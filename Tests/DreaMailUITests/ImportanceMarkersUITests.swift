@@ -11,6 +11,10 @@ final class ImportanceMarkersUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_UI_ROW_BUTTONS"] = "1"
+        // The CI screen's width on every host, with three panes (narrow rows)
+        // when the reading pane shows.
+        app.launchEnvironment["DREAMAIL_UI_TEST_WINDOW_WIDTH"] = "1024"
+        app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane", "-readingPaneHidden", wide ? "YES" : "NO",
