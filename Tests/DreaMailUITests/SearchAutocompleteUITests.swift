@@ -64,7 +64,7 @@ final class SearchAutocompleteUITests: XCTestCase {
 
         // Typing goes on after it; a sublabel is found without its parent.
         app.typeText(" northw")
-        XCTAssertTrue(element(app, "searchSuggestion.operator.label:clients-northwind").appears(timeout: 5),
+        XCTAssertTrue(element(app, "searchSuggestion.operator.label:Clients/Northwind").appears(timeout: 5),
                       "Clients/Northwind is suggested for \"northw\"")
         XCTAssertEqual(fieldValue(app), "is:unread northw", "typing is not replaced")
     }
@@ -81,5 +81,17 @@ final class SearchAutocompleteUITests: XCTestCase {
         XCTAssertTrue(waitForValue(app, "invoice has:attachment"), "got \(fieldValue(app))")
         XCTAssertTrue(element(app, "searchResultsPanel").waitForNonExistence(timeout: 5),
                       "the chip runs the search and closes the panel")
+    }
+
+    /// `label:northw` offers the nested label; accepting it finds its mail.
+    func testAcceptingANestedLabelSuggestionFindsItsMail() {
+        let app = launch()
+        focusSearch(app)
+        app.typeText("label:northw")
+        let row = element(app, "searchSuggestion.operator.label:Clients/Northwind")
+        XCTAssertTrue(row.appears(timeout: 5), "Clients/Northwind is suggested for \"northw\"")
+        row.click()
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t7").appears(timeout: 10),
+                      "the search by the suggested label finds the Northwind intro")
     }
 }
