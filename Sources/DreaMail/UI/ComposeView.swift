@@ -438,6 +438,11 @@ struct ComposeView: View {
     /// Inlines the collapsed quote into the editor, making it editable.
     private func expandQuote() {
         guard !quotedTail.isEmpty else { return }
+        // The rendered signature is drawn under the whole editor, which would
+        // put it below the inlined quote. Its text goes into the head, above
+        // the quote, as in Gmail. shortcut: sent as text then, not as the
+        // rendered look; one editor view cannot hold a block between two texts.
+        if shownRichSignature != nil { editSignatureAsText() }
         // An untouched head (empty, or just the automatic signature) stays
         // untouched once the quote is inline.
         let expanded = fullBody
