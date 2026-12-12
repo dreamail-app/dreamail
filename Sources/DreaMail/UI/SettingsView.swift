@@ -1388,6 +1388,7 @@ struct AppearanceSettings: View {
     @AppStorage(RemoteImagePolicy.defaultsKey) private var remoteImagePolicyRaw =
         RemoteImagePolicy.defaultPolicy.rawValue
     @AppStorage(SenderLogoSettings.defaultsKey) private var showSenderLogos = SenderLogoSettings.defaultValue
+    @AppStorage(TrackingPixels.defaultsKey) private var blockTrackingPixels = true
     @AppStorage(ChatLinkPreviews.enabledKey) private var chatLinkPreviews = true
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
     /// Comma-separated raw values of compose footer / format buttons the user hid.
@@ -1587,6 +1588,16 @@ struct AppearanceSettings: View {
                 } footer: {
                     Text(RemoteImagePolicy.from(raw: remoteImagePolicyRaw).footer
                          + " " + RemoteImagePolicy.alwaysBlockedNote)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Block tracking pixels", isOn: $blockTrackingPixels)
+                        .accessibilityIdentifier("settings.blockTrackingPixels")
+                        // Bodies already prepared keep the old choice: drop them.
+                        .onChange(of: blockTrackingPixels) { store.releaseMemoryUnderPressure() }
+                } footer: {
+                    Text("Tiny or hidden images, and images from known open-tracking addresses, are removed before a message is shown and never fetched, whatever the setting above: the sender does not learn that you opened it from them. Other images follow the setting above. An open message shows how many were removed. Applies to conversations opened after the change.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

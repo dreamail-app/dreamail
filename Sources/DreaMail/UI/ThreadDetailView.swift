@@ -2781,6 +2781,18 @@ struct MessageCard: View {
     @ViewBuilder
     private var headerActions: some View {
         HStack(spacing: 10) {
+            // Tracking pixels left out of the body (DEC-220); counted here, sent nowhere.
+            let trackers = max(bodyPrep?.trackerCount ?? 0, cidPrep?.trackerCount ?? 0)
+            if trackers > 0, pgpBody == nil, !showPlainText {
+                Label("\(trackers)", systemImage: "eye.slash")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .help("Tracking pixels blocked (\(trackers)): hidden images that tell the sender when you open a message. DreaMail removed them without contacting the sender. Turn this off in Settings → Appearance.")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Tracking pixels blocked (\(trackers))")
+                    .accessibilityIdentifier("messageTrackersBlocked")
+            }
             if (message.bodyHTML != nil && !message.bodyText.isEmpty && pgpBody == nil) || pgpShowsHTML {
                 Button {
                     showPlainText.toggle()
