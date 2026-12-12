@@ -14,7 +14,7 @@ Google. Free and open source.
 - AI with the model you choose, off until you turn it on
 - OpenPGP built in
 
-Website: [dreamail-app.github.io](https://dreamail-app.github.io/)
+Website: [dreamail.app](https://dreamail.app/)
 
 ## Get DreaMail
 
@@ -220,7 +220,7 @@ DreaMail server, no analytics, no trackers.
 - **Remote images** load when you open a message, as in Gmail. To ask each
   time instead, choose **Settings → Appearance → Load remote images**.
 
-Read the [privacy policy](https://dreamail-app.github.io/privacy.html), and
+Read the [privacy policy](https://dreamail.app/privacy.html), and
 [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## Keyboard shortcuts
