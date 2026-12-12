@@ -28,6 +28,11 @@ struct GmailFilterEditorSheet: View {
     @State private var error: String?
     @State private var preview: PreviewState = .none
     @State private var confirming = false
+    /// Gmail Web's "Also apply filter to N matching conversations", off by default.
+    @State private var alsoApply = false
+    /// Conversations the criteria find on Gmail; nil while counting or when
+    /// the count failed.
+    @State private var matchCount: (count: Int, more: Bool)?
     /// The edit reached Gmail but left the original behind: saving again
     /// would add a third filter.
     @State private var finished = false
@@ -78,6 +83,7 @@ struct GmailFilterEditorSheet: View {
                 Section("Matching mail on this Mac") { previewView }
                 Section("Actions") {
                     Toggle("Skip the Inbox (Archive it)", isOn: $draft.skipInbox)
+                        .accessibilityIdentifier("filterSkipInbox")
                     Toggle("Mark as read", isOn: $draft.markRead)
                     Toggle("Star it", isOn: $draft.star)
                     Picker("Apply the label", selection: $draft.labelId) {
@@ -141,8 +147,15 @@ struct GmailFilterEditorSheet: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("For \(target.accountId), Gmail will do this to every new message that matches: \(phraseList(actionPhrases)).")
+            Text("For \(target.accountId), Gmail will do this to every new message that matches: \(phraseList(actionPhrases))."
+                 + (applying ? " It will also do it now to the conversations that already match." : ""))
         }
+    }
+
+    /// The box is ticked and the actions change existing mail ("Never send
+    /// it to Spam" alone does not).
+    private var applying: Bool {
+        alsoApply && matchCount?.count != 0 && GmailFilterApply.change(for: draft.action) != nil
     }
 
     private var actionPhrases: [GmailFilterDisplay.Phrase] {
@@ -208,6 +221,15 @@ struct GmailFilterEditorSheet: View {
                     .accessibilityIdentifier("filterEditorMessage")
             }
             HStack {
+                Toggle(GmailFilterApply.checkboxTitle(count: matchCount?.count,
+                                                      more: matchCount?.more ?? false),
+                       isOn: $alsoApply)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .disabled(saving || finished || GmailFilterApply.change(for: draft.action) == nil
+                              || matchCount?.count == 0)
+                    .accessibilityIdentifier("filterAlsoApply")
                 if saving { ProgressView().controlSize(.small) }
                 Spacer()
                 Button(finished ? "Close" : "Cancel") { dismiss() }
@@ -235,6 +257,7 @@ struct GmailFilterEditorSheet: View {
         let empty = criteria.from == nil && criteria.to == nil && criteria.subject == nil
             && criteria.query == nil && criteria.negatedQuery == nil
             && criteria.hasAttachment == nil && criteria.size == nil
+        matchCount = nil
         guard !empty else {
             preview = .none
             return
@@ -248,6 +271,9 @@ struct GmailFilterEditorSheet: View {
         }
         guard !Task.isCancelled else { return }
         preview = state
+        let count = try? await store.countFilterMatches(criteria, account: target.accountId)
+        guard !Task.isCancelled else { return }
+        matchCount = count
     }
 
     private func save() async {
@@ -261,6 +287,7 @@ struct GmailFilterEditorSheet: View {
             } else {
                 try await store.createFilter(draft, account: target.accountId)
             }
+            if applying { store.applyFilterToExisting(draft, account: target.accountId) }
             dismiss()
         } catch {
             if case GmailFilterError.oldFilterKept = error { finished = true }

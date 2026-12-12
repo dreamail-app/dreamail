@@ -373,6 +373,7 @@ enum GmailFilterPreview {
         let from: String
         let subject: String
         let date: Date
+        var threadId = ""
     }
 
     struct Result: Equatable {
@@ -381,6 +382,9 @@ enum GmailFilterPreview {
         var hits: [Hit]
         /// Local rows carry no size, so a size criterion matches nothing here.
         var sizeNotChecked: Bool
+        /// Every matching message's conversation (the fictional inbox's
+        /// "matching conversations").
+        var threadIds: Set<String> = []
     }
 
     static func evaluate(_ criteria: GFilter.Criteria,
@@ -388,7 +392,8 @@ enum GmailFilterPreview {
         let matched = messages.filter { GmailFilterMatch.matches(criteria, message: $0.fields) }
         return Result(scanned: messages.count, matchCount: matched.count,
                       hits: matched.prefix(shownLimit).map(\.hit),
-                      sizeNotChecked: criteria.size != nil)
+                      sizeNotChecked: criteria.size != nil,
+                      threadIds: Set(matched.map(\.hit.threadId)))
     }
 
     /// Labels whose messages a filter never sees: it runs on incoming mail,
@@ -418,7 +423,8 @@ enum GmailFilterPreview {
             var message = row
             if message.bodyText.isEmpty { message.bodyText = bodyById[message.id] ?? "" }
             return (Hit(id: message.id, from: message.fromHeader,
-                        subject: message.subject, date: message.date),
+                        subject: message.subject, date: message.date,
+                        threadId: message.threadId),
                     GmailFilterMatch.MessageFields(message))
         }
         return evaluate(criteria, messages: messages)
