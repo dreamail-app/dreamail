@@ -56,4 +56,41 @@ final class SettingsAIUITests: XCTestCase {
         XCTAssertEqual(port.count, 0, "the port number is not also a label")
         shot(app, settings, "AI, MCP")
     }
+
+    /// The Apple on-device row, with Apple Intelligence pinned off
+    /// (`DREAMAIL_UI_TEST_APPLE_AI`): the reason and the System Settings button.
+    func testAppleOnDeviceRowShowsWhyItCannotRun() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        app.launchEnvironment["DREAMAIL_UI_TEST_APPLE_AI"] = "notEnabled"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-NSQuitAlwaysKeepsWindows", "NO"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+
+        let gear = app.descendants(matching: .any).matching(identifier: "accountRail.settings").firstMatch
+        XCTAssertTrue(gear.appears(timeout: 10))
+        gear.click()
+        let settings = app.windows.matching(NSPredicate(format: "title CONTAINS 'Settings'")).firstMatch
+        XCTAssertTrue(settings.appears(timeout: 5))
+        let pane = settings.descendants(matching: .any).matching(identifier: "settings.pane.ai").firstMatch
+        XCTAssertTrue(pane.appears(timeout: 5))
+        pane.click()
+
+        let status = settings.descendants(matching: .any).matching(identifier: "settings.appleAIStatus").firstMatch
+        // Below the API keys: scroll until it is on screen.
+        for _ in 0..<6 where !status.isHittable {
+            settings.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -300)
+        }
+        XCTAssertTrue(status.appears(timeout: 5))
+        XCTAssertTrue(settings.staticTexts["Apple (on this Mac)"].exists)
+        XCTAssertTrue(settings.staticTexts["Turn on Apple Intelligence in System Settings."].exists)
+        XCTAssertTrue(settings.buttons.matching(identifier: "settings.appleAIOpenSettings").firstMatch.exists)
+        shot(app, settings, "AI, Apple Intelligence off")
+    }
 }
