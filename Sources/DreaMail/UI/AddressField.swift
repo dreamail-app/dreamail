@@ -9,6 +9,20 @@ private final class ChipKeyboardState {
     var selection: TokenAddressEditing.ChipSelection?
 }
 
+/// Asks the owner of several recipient fields to move a chip:
+/// (address, source label, target label). nil where chips cannot move
+/// between fields (calendar guests).
+private struct RecipientMoveKey: EnvironmentKey {
+    static let defaultValue: ((String, String, String) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var recipientMove: ((String, String, String) -> Void)? {
+        get { self[RecipientMoveKey.self] }
+        set { self[RecipientMoveKey.self] = newValue }
+    }
+}
+
 /// Recipient field: accepted addresses render as chips,
 /// with autocomplete backed by contacts mined from synced mail.
 ///
@@ -23,6 +37,7 @@ private final class ChipKeyboardState {
 struct TokenAddressField: View {
     @Environment(\.mailAccent) private var accent
     @Environment(MailStore.self) var store
+    @Environment(\.recipientMove) private var recipientMove
     let label: String
     @Binding var tokens: [String]
     @Binding var draft: String
@@ -60,6 +75,7 @@ struct TokenAddressField: View {
     /// (click-to-edit / ×), which otherwise skips the exit callback and leaves
     /// a stuck pointing hand.
     @State private var chipCursorPushed = false
+    @State private var dropTargeted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -181,6 +197,12 @@ struct TokenAddressField: View {
 
             Divider()
         }
+        .background(dropTargeted ? Color.accentColor.opacity(0.08) : .clear)
+        .overlay {
+            ChipDropTarget(targeted: $dropTargeted) { dropChip($0, from: $1) }
+                .allowsHitTesting(ChipDragState.shared.active)
+                .accessibilityHidden(true)
+        }
         // The suggestion list floats over whatever is below instead of
         // pushing the layout around.
         .overlay(alignment: .topLeading) {
@@ -244,32 +266,32 @@ struct TokenAddressField: View {
         let isSelected = keyboard.selection?.contains(index) == true
         HStack(spacing: 0) {
             // Address (or contact name) — click re-opens for editing.
-            Button {
-                beginEdit(token)
-            } label: {
-                HStack(spacing: 3) {
-                    if invalid.contains(token) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(isSelected ? accent.onFill : Color.red)
-                            .accessibilityLabel("Not a valid email address")
-                    }
-                    if cannotRead(token) {
-                        Image(systemName: "lock.slash")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(isSelected ? accent.onFill : Color.red)
-                            .accessibilityLabel("No key to encrypt to")
-                    }
-                    Text(displayName(token))
-                        .font(.system(size: 12))
-                        .foregroundStyle(isSelected ? accent.onFill : Color.primary)
+            // The overlay below turns a click into edit and a drag into a move.
+            HStack(spacing: 3) {
+                if invalid.contains(token) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(isSelected ? accent.onFill : Color.red)
+                        .accessibilityLabel("Not a valid email address")
                 }
-                .padding(.leading, 8)
-                .padding(.vertical, 3)
-                .padding(.trailing, 3)
-                .contentShape(Rectangle())
+                if cannotRead(token) {
+                    Image(systemName: "lock.slash")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(isSelected ? accent.onFill : Color.red)
+                        .accessibilityLabel("No key to encrypt to")
+                }
+                Text(displayName(token))
+                    .font(.system(size: 12))
+                    .foregroundStyle(isSelected ? accent.onFill : Color.primary)
             }
-            .buttonStyle(.plain)
+            .padding(.leading, 8)
+            .padding(.vertical, 3)
+            .padding(.trailing, 3)
+            .contentShape(Rectangle())
+            .overlay { ChipDragSource(token: token, label: label) { beginEdit(token) } }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { beginEdit(token) }
             .accessibilityIdentifier("addressChip.\(label).\(token)")
             .help(invalid.contains(token)
                   ? "\(token) is not a valid email address — click to edit"
@@ -299,6 +321,14 @@ struct TokenAddressField: View {
             chipFill(isSelected: isSelected, isHovered: isHovered, isInvalid: invalid.contains(token)),
             in: Capsule()
         )
+        // The same move without a pointer (VoiceOver, Switch Control).
+        .accessibilityActions {
+            if recipientMove != nil {
+                ForEach(["To", "Cc", "Bcc"].filter { $0 != label }, id: \.self) { target in
+                    Button("Move to \(target)") { recipientMove?(token, label, target) }
+                }
+            }
+        }
         .onHover { inside in
             if inside {
                 hoveredToken = token
@@ -310,6 +340,15 @@ struct TokenAddressField: View {
                 clearChipHoverChrome()
             }
         }
+    }
+
+    /// A chip dropped here from field `from`. Dropping it on its own field
+    /// does nothing.
+    private func dropChip(_ token: String, from: String) {
+        if from == label { return }
+        if let recipientMove { recipientMove(token, from, label); return }
+        let result = TokenAddressEditing.commit(tokens: tokens, draft: token)
+        if result.tokens != tokens { tokens = result.tokens }
     }
 
     private func cannotRead(_ token: String) -> Bool { unreadable.contains(token) }

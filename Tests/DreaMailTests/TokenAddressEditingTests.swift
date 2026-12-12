@@ -6,6 +6,20 @@ import XCTest
 /// path that focus-loss and click-to-edit both route through.
 final class TokenAddressEditingTests: XCTestCase {
 
+    // MARK: - move (chip dragged between fields)
+
+    func testMoveTakesTheChipFromSourceToTarget() {
+        let r = TokenAddressEditing.move(token: "a@x.com", from: ["a@x.com", "b@x.com"], to: ["c@x.com"])
+        XCTAssertEqual(r.from, ["b@x.com"])
+        XCTAssertEqual(r.to, ["c@x.com", "a@x.com"])
+    }
+
+    func testMoveToAFieldThatAlreadyHasItRemovesFromSourceOnly() {
+        let r = TokenAddressEditing.move(token: "a@x.com", from: ["a@x.com"], to: ["A@X.com"])
+        XCTAssertEqual(r.from, [])
+        XCTAssertEqual(r.to, ["A@X.com"])
+    }
+
     // MARK: - commit (blur / Return / trailing comma)
 
     func testCommitAppendsValidAddressAndClearsDraft() {
