@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 /// The notch presentation of new mail (DEC-218): one borderless,
-/// non-activating panel above the menu bar of the notched display, showing
-/// `NotchQueue`'s current pill. It takes no focus from the user's app
-/// unless the reply field is clicked.
+/// non-activating panel per chosen display (`NotchDisplays`), above the menu
+/// bar, all showing `NotchQueue`'s current pill. It takes no focus from the
+/// user's app unless the reply field is clicked.
 @MainActor @Observable
 final class NotchCenter {
     static let shared = NotchCenter()
@@ -19,7 +19,9 @@ final class NotchCenter {
         }
     }
     @ObservationIgnored weak var store: MailStore?
-    @ObservationIgnored private var panel: NotchPanel?
+    /// Pill top inset per display id: the notch's height, small without one.
+    private(set) var insets: [Int: CGFloat] = [:]
+    @ObservationIgnored private var panels: [Int: NotchPanel] = [:]
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var hideTask: Task<Void, Never>?
     @ObservationIgnored private var shownId: String?
@@ -32,32 +34,65 @@ final class NotchCenter {
 
     // MARK: Screen
 
-    /// The notched built-in display and its notch; nil without one. UI tests
-    /// may simulate one on the main screen (`DREAMAIL_UI_TEST_NOTCH_SCREEN=1`).
-    static func notchScreen() -> (screen: NSScreen, notch: CGRect)? {
+    /// A display that gets a pill. `top` is where the pill's top edge goes:
+    /// the screen's top at a notch, below the menu bar without one.
+    struct Target {
+        var id: Int
+        var screenFrame: CGRect
+        var notch: CGRect
+        var top: CGFloat
+        var inset: CGFloat
+    }
+
+    /// The displays that get a pill now, per "Show on". UI tests simulate a
+    /// notched built-in display on the main screen
+    /// (`DREAMAIL_UI_TEST_NOTCH_SCREEN=1`) and an external one without a
+    /// notch in its lower left corner (`DREAMAIL_UI_TEST_EXTRA_DISPLAY=1`).
+    static func targets() -> [Target] {
         let env = ProcessInfo.processInfo.environment
+        var all: [(isBuiltIn: Bool, isMain: Bool, target: Target)] = []
         if env["DREAMAIL_UI_TEST"] == "1", env["DREAMAIL_UI_TEST_NOTCH_SCREEN"] == "1",
            UITestIdentity.isUITestBundle(Bundle.main.bundleIdentifier),
            let main = NSScreen.main {
-            return (main, NotchGeometry.simulatedNotch(screenFrame: main.frame))
-        }
-        for screen in NSScreen.screens {
-            let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            guard let number, CGDisplayIsBuiltin(number.uint32Value) != 0,
-                  let notch = NotchGeometry.notch(
+            let notch = NotchGeometry.simulatedNotch(screenFrame: main.frame)
+            all.append((true, true, Target(id: 1, screenFrame: main.frame, notch: notch,
+                                           top: main.frame.maxY, inset: notch.height)))
+            if env["DREAMAIL_UI_TEST_EXTRA_DISPLAY"] == "1" {
+                let frame = CGRect(x: main.frame.minX, y: main.frame.minY, width: 700, height: 400)
+                all.append((false, false, plain(id: 2, frame: frame, visibleTop: frame.maxY - 24)))
+            }
+        } else {
+            for screen in NSScreen.screens {
+                let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+                guard let number else { continue }
+                let display = number.uint32Value
+                let notch = NotchGeometry.notch(
                     screenFrame: screen.frame, safeTop: screen.safeAreaInsets.top,
                     leftArea: screen.auxiliaryTopLeftArea, rightArea: screen.auxiliaryTopRightArea)
-            else { continue }
-            return (screen, notch)
+                let target = notch.map {
+                    Target(id: Int(display), screenFrame: screen.frame, notch: $0,
+                           top: screen.frame.maxY, inset: $0.height)
+                } ?? plain(id: Int(display), frame: screen.frame, visibleTop: screen.visibleFrame.maxY)
+                all.append((CGDisplayIsBuiltin(display) != 0, CGDisplayIsMain(display) != 0, target))
+            }
         }
-        return nil
+        let ids = NotchDisplays.choose(NotchDisplays.current(),
+                                       from: all.map { ($0.target.id, $0.isBuiltIn, $0.isMain) })
+        return all.map(\.target).filter { ids.contains($0.id) }
     }
 
-    /// Whether new mail goes to the notch now: the style is on, a notched
-    /// display is attached, and macOS lets DreaMail show alerts. Focus is
+    /// A display without a notch: the pill drops from the top centre.
+    private static func plain(id: Int, frame: CGRect, visibleTop: CGFloat) -> Target {
+        Target(id: id, screenFrame: frame,
+               notch: CGRect(x: frame.midX, y: visibleTop, width: 0, height: 0),
+               top: visibleTop, inset: 4)
+    }
+
+    /// Whether new mail goes to the notch now: the style is on, a display
+    /// is attached, and macOS lets DreaMail show alerts. Focus is
     /// not readable through public API: the notch shows during Focus.
     static func takesNewMail() async -> Bool {
-        guard NotificationStyle.current() == .notch, notchScreen() != nil else { return false }
+        guard NotificationStyle.current() == .notch, !targets().isEmpty else { return false }
         return await Notifier.authorization() == .allowed(alerts: true)
     }
 
@@ -85,12 +120,15 @@ final class NotchCenter {
         refresh()
     }
 
-    @ObservationIgnored private var hovering = false
+    /// Panels the pointer is over (a pill on each display): moving between
+    /// two displays enters one before it leaves the other.
+    @ObservationIgnored private var hoverCount = 0
+    private var hovering: Bool { hoverCount > 0 }
     @ObservationIgnored private var typing = false
 
     /// The pointer is over the pill.
     func setHover(_ on: Bool) {
-        hovering = on
+        hoverCount = max(0, hoverCount + (on ? 1 : -1))
         queue.hold(hovering || typing || !replyText.isEmpty, now: Date())
     }
 
@@ -103,7 +141,7 @@ final class NotchCenter {
     // MARK: Undo send (owner's addition to DEC-218)
 
     func sendQueued(messageId: String, undoId: UUID) {
-        guard NotchSend.showsPill(style: NotificationStyle.current(), hasNotch: Self.notchScreen() != nil,
+        guard NotchSend.showsPill(style: NotificationStyle.current(), hasDisplay: !Self.targets().isEmpty,
                                   appActive: NSApp.isActive) else { return }
         queue.push(.sending(messageId: messageId, undoId: undoId), now: Date(), front: true)
         refresh()
@@ -150,33 +188,40 @@ final class NotchCenter {
     // MARK: Panel
 
     private func refresh() {
-        guard queue.current != nil, let (screen, notch) = Self.notchScreen() else {
+        let targets = Self.targets()
+        guard queue.current != nil, !targets.isEmpty else {
             ticker?.cancel()
             ticker = nil
             shownId = nil
-            // Ordered out, the panel gets no "mouse exited".
-            hovering = false
-            hidePanel()
+            hidePanels(Array(panels.keys))
             return
         }
         hideTask?.cancel()
-        let panel = self.panel ?? makePanel()
-        self.panel = panel
-        panel.place(screen: screen, notch: notch)
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        insets = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0.inset) })
+        for target in targets {
+            let panel = panels[target.id] ?? makePanel(target.id)
+            panels[target.id] = panel
+            panel.place(target)
+            if !panel.isVisible { panel.orderFrontRegardless() }
+        }
+        // A display no longer chosen or attached.
+        hidePanels(panels.keys.filter { id in !targets.contains { $0.id == id } })
+        let shown = panels[targets[0].id]
         if let pill = queue.current, pill.id != shownId {
             shownId = pill.id
             typing = false
             // Still under the pointer: the next pill is held too.
             queue.hold(hovering, now: Date())
             // The next pill must not inherit the keyboard: hand it back.
-            if panel.isKeyWindow {
+            for panel in panels.values where panel.isKeyWindow {
                 panel.orderOut(nil)
                 panel.orderFrontRegardless()
             }
-            NSAccessibility.post(element: panel, notification: .announcementRequested,
-                                 userInfo: [.announcement: pill.accessibilityLabel,
-                                            .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            if let shown {
+                NSAccessibility.post(element: shown, notification: .announcementRequested,
+                                     userInfo: [.announcement: pill.accessibilityLabel,
+                                                .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            }
         }
         startTicker()
     }
@@ -192,18 +237,21 @@ final class NotchCenter {
         }
     }
 
-    private func hidePanel() {
-        guard let panel, panel.isVisible else { return }
+    private func hidePanels(_ ids: [Int]) {
+        let visible = ids.compactMap { panels[$0] }.filter(\.isVisible)
+        guard !visible.isEmpty else { return }
+        // Ordered out, a panel gets no "mouse exited": do not stay held.
+        hoverCount = 0
         // Time for the pill to tuck back into the notch.
-        hideTask = Task { [weak panel] in
+        hideTask = Task {
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
-            panel?.orderOut(nil)
+            for panel in visible { panel.orderOut(nil) }
         }
     }
 
-    private func makePanel() -> NotchPanel {
-        NotchPanel(content: NotchPillView(center: self)) { [weak self] in self?.dismiss() }
+    private func makePanel(_ id: Int) -> NotchPanel {
+        NotchPanel(content: NotchPillView(center: self, displayId: id)) { [weak self] in self?.dismiss() }
     }
 }
 
@@ -240,10 +288,11 @@ final class NotchPanel: NSPanel {
         super.sendEvent(event)
     }
 
-    func place(screen: NSScreen, notch: CGRect) {
+    func place(_ target: NotchCenter.Target) {
         let size = hosting.fittingSize
-        setFrame(NotchGeometry.pillFrame(notch: notch, screenFrame: screen.frame,
-                                         size: CGSize(width: max(size.width, 420), height: size.height)),
+        setFrame(NotchGeometry.pillFrame(notch: target.notch, screenFrame: target.screenFrame,
+                                         size: CGSize(width: max(size.width, 420), height: size.height),
+                                         top: target.top),
                  display: true)
     }
 }
@@ -277,6 +326,8 @@ final class NotchHostingView: NSHostingView<NotchPillView> {
 
 struct NotchPillView: View {
     @Bindable var center: NotchCenter
+    /// The display this view is on: its top inset differs with a notch.
+    let displayId: Int
     @FocusState private var replyFocused: Bool
 
     var body: some View {
@@ -335,7 +386,7 @@ struct NotchPillView: View {
         .accessibilityIdentifier("notch.pill")
     }
 
-    private var notchHeight: CGFloat { NotchCenter.notchScreen()?.notch.height ?? 32 }
+    private var notchHeight: CGFloat { center.insets[displayId] ?? 32 }
 
     private func header(_ pill: NotchPill) -> some View {
         HStack(alignment: .top) {
