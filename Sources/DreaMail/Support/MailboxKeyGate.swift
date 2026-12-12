@@ -21,6 +21,15 @@ enum MailboxKeyGate {
         var textEditing: Bool
     }
 
+    /// Gmail reads the typed character, so a shortcut whose character needs
+    /// ⌥ on the user's layout (`#` is ⌥à on the Italian one, `[` ⌥è) still
+    /// fires: an ⌥-only chord that types a bound key is that key.
+    static func optionTypedKey(_ characters: String?, optionOnly: Bool,
+                               isBound: (String) -> Bool) -> String? {
+        guard optionOnly, let characters, characters.count == 1, isBound(characters) else { return nil }
+        return characters
+    }
+
     static func allowsSingleKeys(_ facts: Facts) -> Bool {
         guard facts.unmodified,
               facts.isMainWindow,

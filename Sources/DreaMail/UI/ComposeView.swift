@@ -5044,6 +5044,8 @@ struct ComposeSubjectField: NSViewRepresentable {
         field.textColor = .labelColor
         field.placeholderString = "Subject"
         field.setAccessibilityIdentifier("composeSubject")
+        // The placeholder goes once the subject is typed; the name stays.
+        field.setAccessibilityLabel("Subject")
         field.lineBreakMode = .byTruncatingTail
         field.cell?.isScrollable = true
         field.cell?.wraps = false

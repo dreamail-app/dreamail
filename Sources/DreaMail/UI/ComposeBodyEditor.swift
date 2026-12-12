@@ -75,6 +75,10 @@ struct ComposeBodyEditor: NSViewRepresentable {
         context.coordinator.textView = textView
         textView.isRichText = false
         textView.allowsUndo = true
+        // On the text view itself: SwiftUI's modifiers land on the scroll
+        // view, so VoiceOver read the body as an unnamed text area (Gmail:
+        // "Message Body").
+        textView.setAccessibilityLabel("Message body")
         textView.font = .systemFont(ofSize: fontSize)
         textView.textColor = .labelColor
         // Natural writing direction so Hebrew/Arabic paragraphs base RTL
@@ -803,6 +807,12 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
     override func insertTab(_ sender: Any?) {
         if !suggestionText.isEmpty, onAcceptSuggestion?() == true { return }
         super.insertTab(sender)
+    }
+
+    /// Gmail: ⇧Tab leaves the body for the field before it (Subject). A
+    /// plain text view does nothing on ⇧Tab, so the keyboard was stuck here.
+    override func insertBacktab(_ sender: Any?) {
+        window?.selectPreviousKeyView(self)
     }
 
     override func moveRight(_ sender: Any?) {

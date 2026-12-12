@@ -1924,8 +1924,12 @@ private extension ContentView {
             // must not let these shortcuts act on the invisible main-window
             // thread list behind it, and no single key fires while an
             // editable field owns the keyboard (MailboxKeyGate).
+            let optionKey = MailboxKeyGate.optionTypedKey(
+                event.characters, optionOnly: mods == .option,
+                isBound: { store.keyBindings.command(for: $0) != nil })
+            let keyChars = optionKey ?? event.charactersIgnoringModifiers
             guard MailboxKeyGate.allowsSingleKeys(.init(
-                unmodified: mods.isEmpty,
+                unmodified: mods.isEmpty || optionKey != nil,
                 isMainWindow: event.window == NSApp.mainWindow,
                 commandPaletteOpen: store.showCommandPalette,
                 labelPickerOpen: store.showLabelPicker,
@@ -1946,7 +1950,7 @@ private extension ContentView {
             // the focused conversation unread, and `g` then an unknown key
             // is eaten rather than run (ShortcutKeyRouter).
             if store.hasPendingShortcutPrefix,
-               let chars = event.charactersIgnoringModifiers, !chars.isEmpty {
+               let chars = keyChars, !chars.isEmpty {
                 _ = store.handleKey(chars)
                 return nil
             }
@@ -2020,7 +2024,7 @@ private extension ContentView {
             default:
                 break
             }
-            guard let chars = event.charactersIgnoringModifiers else { return event }
+            guard let chars = keyChars else { return event }
             // Gmail Shift+I / Shift+U mark read / unread, Shift+N refreshes.
             // Fixed chords (not in KeyBindings): charactersIgnoringModifiers
             // keeps Shift on letters ("I"/"U"/"N"), so they must be handled
