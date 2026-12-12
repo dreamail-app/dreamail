@@ -833,7 +833,6 @@ private struct ThreadListSections: View, Equatable {
     }
 
     var body: some View {
-        let multiSelectActive = !store.checkedThreadIds.isEmpty
         // The row menus' checked set, built once per body pass, not per row.
         let checkedForMenu = store.checkedThreadIds.count > 1 ? store.checkedThreadsInOrder : []
         ForEach(grouped, id: \.0) { title, threads in
@@ -846,7 +845,6 @@ private struct ThreadListSections: View, Equatable {
                             thread: thread,
                             isFocused: false,
                             isChecked: checked,
-                            multiSelectActive: multiSelectActive,
                             category: store.aiCategories[thread.id],
                             display: rowDisplay[thread.id]
                                 ?? ThreadRowDisplay(thread: thread, labels: [])),
@@ -2312,7 +2310,6 @@ struct ThreadRowModel: Equatable {
     /// Set by `FocusedThreadRow`, the only place that reads list focus.
     var isFocused: Bool
     let isChecked: Bool
-    let multiSelectActive: Bool
     let category: String?
     let display: ThreadRowDisplay
 
@@ -2377,10 +2374,6 @@ struct ThreadRow: View, Equatable {
 
     private var thread: MailThread { model.thread }
     private var isChecked: Bool { model.isChecked }
-    /// Show checkboxes when hovering, checked, or any multi-select is active.
-    private var showCheckbox: Bool {
-        hovering || isChecked || model.multiSelectActive
-    }
 
     var body: some View {
         Group {
@@ -2455,14 +2448,16 @@ struct ThreadRow: View, Equatable {
     }
 
     /// Narrow list, Gmail's three lines:
-    /// [check] [dot] sender                     [icons] date|actions
-    ///               subject…                          [star]
-    ///               snippet…                [ai] [labels]
-    /// The star sits in the right column, centred on lines 2 and 3.
+    /// [check] [marker] [dot] sender             [icons] date|actions
+    ///                        subject…                  [star]
+    ///                        snippet…        [ai] [labels]
+    /// The marker leads the sender line, as in Gmail; the star sits in the
+    /// right column, centred on lines 2 and 3.
     private var wrappedRow: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .center, spacing: 8) {
                 checkButton
+                importanceMarker
                 unreadDot
                 sender
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -2494,17 +2489,17 @@ struct ThreadRow: View, Equatable {
                     }
                     .frame(height: metrics.rowContentHeight)
                 }
-                // Under the sender, past the checkbox and the dot.
-                .padding(.leading, 16 * fontScale + 8 + 7 + 8)
+                // Under the sender, past the checkbox, the marker column and the dot.
+                .padding(.leading, 16 * fontScale + 8 + 7 + 8
+                         + (showMarkers || showIndicators ? 17 * fontScale + 8 : 0))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
                 starButton
-                importanceMarker
             }
         }
     }
 
-    /// Select toggle; shift-click selects a range.
+    /// Select toggle, always visible as in Gmail; shift-click selects a range.
     private var checkButton: some View {
         Button {
             let shift = NSEvent.modifierFlags.contains(.shift)
@@ -2517,7 +2512,6 @@ struct ThreadRow: View, Equatable {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(showCheckbox ? 1 : 0)
         .help(isChecked ? "Deselect (x)" : "Select (x). Shift-click for a range.")
         .accessibilityIdentifier("rowCheck")
     }
@@ -2536,7 +2530,8 @@ struct ThreadRow: View, Equatable {
         .accessibilityIdentifier("rowStar")
     }
 
-    /// Gmail's importance marker after the star, one marker for both
+    /// Gmail's importance marker (after the star on the wide row, before the
+    /// sender on the narrow one), one marker for both
     /// settings (DEC-196): the tag, or with indicators on the personal
     /// level's chevrons (› to you and others, » to you only); filled blue
     /// when important, grey outline when not, and a click toggles IMPORTANT.
