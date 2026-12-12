@@ -35,19 +35,21 @@ final class SearchCompletionTests: XCTestCase {
     func testNestedLabelFoundByItsOwnNameWithoutTheParent() {
         let labels = ["C/Collab", "Work"]
         let free = complete("collab", labels: labels)
-        XCTAssertEqual(texts(free), ["label:c-collab"])
+        XCTAssertEqual(texts(free), ["label:C/Collab"])
         XCTAssertEqual(free.suggestions.first?.detail, "C/Collab")
         XCTAssertEqual(free.inline, "", "not a prefix of the term: no grey text")
 
-        XCTAssertEqual(texts(complete("label:coll", labels: labels)), ["label:c-collab"])
-        let full = complete("label:c-", labels: labels)
-        XCTAssertEqual(texts(full), ["label:c-collab"])
-        XCTAssertEqual(full.inline, "collab")
+        XCTAssertEqual(texts(complete("label:coll", labels: labels)), ["label:C/Collab"])
+        XCTAssertEqual(texts(complete("label:colla", labels: labels)), ["label:C/Collab"])
+        let full = complete("label:c/", labels: labels)
+        XCTAssertEqual(texts(full), ["label:C/Collab"])
+        XCTAssertEqual(full.inline, "Collab")
+        XCTAssertEqual(texts(complete("label:c-", labels: labels)), ["label:C/Collab"], "Gmail's hyphen spelling too")
     }
 
     func testFullNameMatchRanksBeforeAWordInsideIt() {
         let r = complete("label:col", labels: ["C/Collab", "Colors"])
-        XCTAssertEqual(texts(r), ["label:colors", "label:c-collab"])
+        XCTAssertEqual(texts(r), ["label:Colors", "label:C/Collab"])
     }
 
     func testLabelNameWithSpacesTypedInQuotes() {
@@ -113,8 +115,8 @@ final class SearchCompletionTests: XCTestCase {
             SearchCompletion.boldRange(of: typed, in: text).map { String(text[$0]) }
         }
         XCTAssertEqual(bold("label", "label:unread"), "label")
-        XCTAssertEqual(bold("collab", "label:c-collab"), "collab")
-        XCTAssertEqual(bold("label:coll", "label:c-collab"), "coll")
+        XCTAssertEqual(bold("collab", "label:C/Collab"), "Collab")
+        XCTAssertEqual(bold("label:coll", "label:C/Collab"), "Coll")
         XCTAssertEqual(bold("label:\"my st", "label:my-stuff"), "my-st")
     }
 }

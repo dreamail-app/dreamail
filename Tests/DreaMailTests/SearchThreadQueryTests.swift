@@ -511,6 +511,21 @@ final class SearchThreadQueryTests: XCTestCase {
         }
     }
 
+    func testSuggestedNestedLabelSpellingFindsItsMail() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "nested", userLabels: ["Label_1"])
+            try seed(db, "none")
+        }
+        let context = SearchThreadQuery.Context(labels: [label("C/Collab", "Label_1")])
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "label:C/Collab", context), ["a:nested"])
+            XCTAssertEqual(try ids(db, "label:c-collab", context), ["a:nested"])
+            // Gmail matches the full name only: the leaf alone finds nothing.
+            XCTAssertEqual(try ids(db, "label:collab", context), [])
+        }
+    }
+
     func testUnknownLabelNameFallsBackToSystemLabel() throws {
         let q = try makeDB()
         try q.write { db in
