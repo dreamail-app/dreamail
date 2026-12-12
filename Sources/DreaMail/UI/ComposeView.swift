@@ -1510,6 +1510,7 @@ struct ComposeView: View {
                               autoFocus: request.restore == nil
                                   && (request.forward
                                       || (original == nil && editingDraft == nil)))
+                .environment(\.recipientMove, { moveRecipient($0, from: $1, to: $2) })
                 .overlay(alignment: .trailing) {
                     // Cc/Bcc live on the To row, Gmail-style.
                     HStack(spacing: 8) {
@@ -1537,6 +1538,7 @@ struct ComposeView: View {
                                   invalid: Self.invalidChips(ccTokens),
                               accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                                   focusRequest: ccFocusRequest)
+                    .environment(\.recipientMove, { moveRecipient($0, from: $1, to: $2) })
                     .zIndex(2)
             }
             if showBcc || !bccTokens.isEmpty {
@@ -1544,6 +1546,7 @@ struct ComposeView: View {
                                   invalid: Self.invalidChips(bccTokens),
                               accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                                   focusRequest: bccFocusRequest)
+                    .environment(\.recipientMove, { moveRecipient($0, from: $1, to: $2) })
                     .zIndex(1)
             }
 
@@ -4216,6 +4219,24 @@ struct ComposeView: View {
 
     /// The padlock on the recipients row: grey with Encrypt off, green when
     /// everyone can read it, red otherwise (analysis 6.1).
+    /// A chip dragged (or sent by an accessibility action) from one
+    /// recipient field to another; Cc and Bcc open when they receive one.
+    private func moveRecipient(_ token: String, from: String, to: String) {
+        func list(_ label: String) -> [String] {
+            label == "To" ? toTokens : label == "Cc" ? ccTokens : bccTokens
+        }
+        guard from != to, ["To", "Cc", "Bcc"].contains(from), ["To", "Cc", "Bcc"].contains(to)
+        else { return }
+        let moved = TokenAddressEditing.move(token: token, from: list(from), to: list(to))
+        for (label, tokens) in [(from, moved.from), (to, moved.to)] {
+            switch label {
+            case "To": toTokens = tokens
+            case "Cc": ccTokens = tokens; showCc = true
+            default: bccTokens = tokens; showBcc = true
+            }
+        }
+    }
+
     private var showsEncryptionPadlock: Bool {
         PGPFeatures.isEnabled && (signKey != nil || encryptOn)
     }
