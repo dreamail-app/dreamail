@@ -82,4 +82,16 @@ final class SearchAutocompleteUITests: XCTestCase {
         XCTAssertTrue(element(app, "searchResultsPanel").waitForNonExistence(timeout: 5),
                       "the chip runs the search and closes the panel")
     }
+
+    /// `label:northw` offers the nested label; accepting it finds its mail.
+    func testAcceptingANestedLabelSuggestionFindsItsMail() {
+        let app = launch()
+        focusSearch(app)
+        app.typeText("label:northw")
+        let row = element(app, "searchSuggestion.operator.label:clients-northwind")
+        XCTAssertTrue(row.appears(timeout: 5), "Clients/Northwind is suggested for \"northw\"")
+        row.click()
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t7").appears(timeout: 10),
+                      "the search by the suggested label finds the Northwind intro")
+    }
 }

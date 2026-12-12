@@ -494,7 +494,7 @@ enum DemoSeed {
             subject: "Intro: you <> Sarah at Northwind",
             snippet: "Alex, meet Sarah — she's leading platform at Northwind and has been thinking hard about exactly the problem you're solving.",
             body: "Alex, meet Sarah — she's leading platform at Northwind.\n\nSarah, Alex has been building a native mail client worth a look.\n\nI'll get out of the way!\n\nMarcus",
-            hoursAgo: 26, unread: true, starred: true,
+            hoursAgo: 26, unread: true, starred: true, extraLabels: ["Label_clients_northwind"],
             // Copied to Sarah: the open message offers Reply all.
             cc: "Sarah Chen <sarah@northwind.example>")
 
