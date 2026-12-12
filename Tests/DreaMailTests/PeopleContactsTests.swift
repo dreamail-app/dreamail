@@ -387,6 +387,23 @@ final class PeopleContactsTests: XCTestCase {
         XCTAssertEqual(ContactSuggestions.suggestions(saved: saved, mined: mined, other: other, matching: " "), [])
     }
 
+    /// Gmail suggests your other addresses like any contact, ranked by weight.
+    func testOwnAddressesAreSuggestedByWeight() {
+        let mined = [ContactMiner.Contact(name: "Pat", email: "pat@example.com", weight: 9),
+                     ContactMiner.Contact(name: "Quinn", email: "quinn@example.com", weight: 1)]
+        let own = [ContactMiner.Contact(name: "", email: "me.personal@example.com", weight: 5),
+                   ContactMiner.Contact(name: "", email: "me.work@example.com", weight: 0)]
+        let all = ContactSuggestions.suggestions(saved: [], mined: mined, other: [], matching: "example", own: own)
+        XCTAssertEqual(all.map(\.email), ["pat@example.com", "me.personal@example.com", "quinn@example.com",
+                                          "me.work@example.com"])
+        XCTAssertEqual(ContactSuggestions.suggestions(saved: [], mined: [], other: [], matching: "me.w",
+                                                      own: own).map(\.email), ["me.work@example.com"],
+                       "an own address with no mail still completes")
+        XCTAssertEqual(ContactSuggestions.suggestions(saved: [], mined: mined, other: [], matching: "example",
+                                                      own: own, limit: 2).map(\.email),
+                       ["pat@example.com", "me.personal@example.com"])
+    }
+
     func testWithoutConsentCompletionIsTheMinedList() {
         let mined = (0..<20).map { ContactMiner.Contact(name: "N\($0)", email: "p\($0)@example.com", weight: 20 - $0) }
         for query in ["p1", "n", "example", "zz"] {
