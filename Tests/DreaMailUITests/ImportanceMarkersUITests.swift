@@ -1,7 +1,7 @@
 import XCTest
 
-/// Gmail's importance marker after the star, and in the reading pane by the
-/// subject (no Important chip). Demo inbox: t1 is important, t2 is not; t1 is
+/// Gmail's importance marker (before the sender on narrow rows, after the star
+/// on wide ones), and in the reading pane by the subject (no Important chip). Demo inbox: t1 is important, t2 is not; t1 is
 /// sent only to the user, t7 to the user and another recipient.
 final class ImportanceMarkersUITests: XCTestCase {
     private func launch(density: String = "comfortable", indicators: Bool = false,
@@ -33,6 +33,13 @@ final class ImportanceMarkersUITests: XCTestCase {
         element(app, "threadRow.you@example.com:\(t)")
     }
 
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
     private func marker(_ r: XCUIElement) -> XCUIElement {
         r.descendants(matching: .any).matching(identifier: "rowImportant").firstMatch
     }
@@ -45,12 +52,34 @@ final class ImportanceMarkersUITests: XCTestCase {
         XCTAssertEqual(marker(r1).value as? String, "Important")
         XCTAssertEqual(marker(r2).label, "Mark as important")
         XCTAssertEqual(marker(r2).value as? String, "Not important")
-        let star = r2.descendants(matching: .any).matching(identifier: "rowStar").firstMatch
-        XCTAssertLessThan(star.frame.midX, marker(r2).frame.midX, "the marker is after the star")
+        let sender = r2.descendants(matching: .any).matching(identifier: "rowSender").firstMatch
+        XCTAssertLessThan(marker(r2).frame.maxX, sender.frame.minX, "narrow row: the marker leads the sender")
+        XCTAssertEqual(marker(r2).frame.midY, sender.frame.midY, accuracy: 6, "on the sender line")
+        shot(app, "light-narrow-markers")
 
         marker(r2).click()
         XCTAssertTrue(UITestWait.until { self.marker(self.row(app, "t2")).value as? String == "Important" },
                       "a click marks the conversation important")
+    }
+
+    /// Narrow rows keep sender, subject and snippet aligned, with or without a
+    /// marker column, and the marker never overlaps the check or the unread dot.
+    func testNarrowRowsKeepTheLeftEdgeAligned() {
+        for (markers, indicators) in [(true, false), (true, true), (false, false)] {
+            let app = launch(indicators: indicators, markers: markers)
+            for t in ["t1", "t2"] {
+                let r = row(app, t)
+                XCTAssertTrue(r.appears(timeout: 10))
+                let sender = r.descendants(matching: .any).matching(identifier: "rowSender").firstMatch
+                let subject = r.descendants(matching: .any).matching(identifier: "rowSubject").firstMatch
+                XCTAssertEqual(sender.frame.minX, subject.frame.minX, accuracy: 2, "markers=\(markers) \(t)")
+                let check = r.descendants(matching: .any).matching(identifier: "rowCheck").firstMatch
+                XCTAssertTrue(check.exists, "the selection circle is visible without hover")
+                XCTAssertLessThanOrEqual(check.frame.maxX, sender.frame.minX)
+                if markers { XCTAssertGreaterThanOrEqual(marker(r).frame.minX, check.frame.maxX - 1) }
+            }
+            app.terminate()
+        }
     }
 
     func testHeaderHasMarkerAndNoImportantChip() {
