@@ -462,6 +462,10 @@ extension MailStore {
         _ = await threadMutationPersistenceTask?.value
         guard !isShuttingDown else { return }
         let current = await currentUnreadInboxCandidates()
+        // Mail read or moved elsewhere (another device, Gmail web) closes
+        // its notch pill, as the conversation is no longer new.
+        let stillNew = Set(current.filter { $0.isUnread && $0.inInbox && !$0.inTrash }.map(\.id))
+        NotchCenter.shared.remove { $0.kind == .mail && !stillNew.contains($0.threadId) }
         let pool = db
         // The blocked check repeats here: a block that lands after the sweep
         // above has no Spam move yet.
@@ -477,6 +481,9 @@ extension MailStore {
                 .order(Column("lastDate").desc).fetchAll(db),
              NotificationContent.detailAccounts(db))
         }) ?? ([], [])
+        // Decided before the settings are read again below: nothing may
+        // wait between that read and the post.
+        let toNotch = await NotchCenter.takesNewMail()
         // The settings again, with no wait before posting: a switch to
         // "Off", or sender and subject turned off, during the read above has
         // already withdrawn the account's notifications and reloaded
@@ -493,9 +500,22 @@ extension MailStore {
             return mode.allows(labelIds: $0.labelIds)
         }.map {
             NotificationContent.MailItem(accountId: $0.accountId, threadId: $0.id,
-                                         sender: $0.fromDisplay, subject: $0.subject)
+                                         sender: $0.fromDisplay, subject: $0.subject,
+                                         code: VerificationCode.find(in: $0.subject + "\n" + $0.snippet))
         }
         let postedAt = Date()
+        if toNotch {
+            let previews = Dictionary(newThreads.map { ($0.id, $0.snippet) },
+                                      uniquingKeysWith: { first, _ in first })
+            NotchCenter.shared.show(items.map {
+                NotchPill.mail($0, preview: previews[$0.threadId] ?? "",
+                               detailed: detailsNow.contains($0.accountId))
+            })
+            for id in Set(items.map(\.accountId)) {
+                lastMailNotification[id] = MailNotificationPost(at: postedAt, errorCode: nil)
+            }
+            return
+        }
         for request in NotificationContent.newMail(
             items, detailAccounts: detailsNow) {
             let named = Set(items.map(\.accountId).filter {

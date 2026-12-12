@@ -1,0 +1,232 @@
+import CoreGraphics
+import Foundation
+
+/// Settings ▸ General ▸ "Notification style" (DEC-218): macOS notifications
+/// (the default) or a pill that grows out of the notch of the built-in
+/// display. Gmail has nothing like it; the owner asked for it. Without a
+/// notched display the notch style falls back to macOS notifications.
+enum NotificationStyle: String, CaseIterable, Identifiable {
+    case system, notch
+
+    static let storageKey = "notificationStyle"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: "macOS notifications"
+        case .notch: "Notch"
+        }
+    }
+
+    static func current(_ defaults: UserDefaults = .standard) -> NotificationStyle {
+        NotificationStyle(rawValue: defaults.string(forKey: storageKey) ?? "") ?? .system
+    }
+}
+
+/// One pill in the notch: a new mail, or a message waiting out Undo send.
+/// In memory only, never stored.
+struct NotchPill: Equatable, Identifiable {
+    enum Kind: Equatable {
+        case mail
+        /// In the undo-send window; Undo runs the toast's own undo (`undoId`).
+        case sending(undoId: UUID)
+        case sent
+    }
+
+    /// The notification identifier for mail (`NotificationContent`), so
+    /// the actions and the withdrawals work as for a notification;
+    /// `send:<Message-ID>` for a send.
+    var id: String
+    var kind: Kind = .mail
+    var accountId = ""
+    var threadId = ""
+    var title: String
+    var detail = ""
+    var code: String? = nil
+    var canReply = false
+
+    /// What a new mail's pill says. Each account's privacy setting applies
+    /// as for a notification (DEC-014, DEC-056): a generic account shows
+    /// "New mail" and the account only, no sender, subject or preview, and
+    /// no Reply. A code is shown in both (owner's choice, DEC-217).
+    static func mail(_ item: NotificationContent.MailItem, preview: String, detailed: Bool,
+                     salt: String = NotificationContent.identifierSalt) -> NotchPill {
+        let id = NotificationContent.threadIdentifiers(
+            accountId: item.accountId, threadId: item.threadId, salt: salt)[0]
+        guard detailed else {
+            return NotchPill(id: id, accountId: item.accountId, threadId: item.threadId,
+                             title: "New mail", detail: item.accountId, code: item.code)
+        }
+        let subject = item.subject.isEmpty ? "(no subject)" : item.subject
+        let lines = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NotchPill(id: id, accountId: item.accountId, threadId: item.threadId,
+                         title: item.sender, detail: lines.isEmpty ? subject : subject + "\n" + lines,
+                         code: item.code, canReply: true)
+    }
+
+    static func sending(messageId: String, undoId: UUID) -> NotchPill {
+        NotchPill(id: "send:\(messageId)", kind: .sending(undoId: undoId), title: "Sending…")
+    }
+
+    /// What VoiceOver reads for the pill.
+    var accessibilityLabel: String {
+        var parts = [title]
+        if !detail.isEmpty { parts.append(detail.replacingOccurrences(of: "\n", with: ", ")) }
+        if let code { parts.append("code \(code.map(String.init).joined(separator: " "))") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// The pills waiting for the notch, one shown at a time (no stacked
+/// windows): about 6 seconds each, held while the pointer is over it or a
+/// reply is being typed, then the next one. Pure, so timing is tested.
+struct NotchQueue: Equatable {
+    static let showFor: TimeInterval = 6
+    /// "Sent" only confirms; it goes sooner.
+    static let sentFor: TimeInterval = 2.5
+
+    private(set) var current: NotchPill?
+    private(set) var waiting: [NotchPill] = []
+    /// When the current pill tucks back; nil while it waits for an update
+    /// (a send in its undo window).
+    private(set) var deadline: Date?
+    private(set) var held = false
+    /// The reply being typed in the current pill. Goes with the pill: text
+    /// written for one conversation never moves to the next one.
+    private(set) var replyDraft = ""
+
+    var isEmpty: Bool { current == nil }
+    /// Pills after the current one, for the "+N" count.
+    var moreCount: Int { waiting.count }
+
+    /// A pill with an id already queued replaces it in place. `front`: shown
+    /// now, the current one goes back to the head of the line (a send).
+    mutating func push(_ pill: NotchPill, now: Date, front: Bool = false) {
+        if current?.id == pill.id {
+            current = pill
+            deadline = Self.deadline(for: pill, now: now)
+            return
+        }
+        if let i = waiting.firstIndex(where: { $0.id == pill.id }) {
+            waiting[i] = pill
+            return
+        }
+        guard let shown = current else { return show(pill, now: now) }
+        guard front else { return waiting.append(pill) }
+        waiting.insert(shown, at: 0)
+        show(pill, now: now)
+    }
+
+    /// Pointer over the pill or a reply being typed. Letting go restarts the
+    /// full time, so the pill never vanishes under the pointer's last move.
+    mutating func hold(_ on: Bool, now: Date) {
+        guard on != held else { return }
+        held = on
+        if !on, let current { deadline = Self.deadline(for: current, now: now) }
+    }
+
+    /// Moves on when the current pill's time is up. True when it changed.
+    @discardableResult
+    mutating func tick(now: Date) -> Bool {
+        guard current != nil, !held, let deadline, now >= deadline else { return false }
+        advance(now: now)
+        return true
+    }
+
+    /// Closes the current pill (Esc, an action done).
+    mutating func dismiss(now: Date) {
+        guard current != nil else { return }
+        advance(now: now)
+    }
+
+    /// Drops every pill that matches: a withdrawal (DEC-019), or mail read
+    /// or deleted elsewhere.
+    mutating func remove(now: Date, where match: (NotchPill) -> Bool) {
+        waiting.removeAll(where: match)
+        if let current, match(current) { advance(now: now) }
+    }
+
+    private mutating func advance(now: Date) {
+        held = false
+        replyDraft = ""
+        guard !waiting.isEmpty else {
+            current = nil
+            deadline = nil
+            return
+        }
+        show(waiting.removeFirst(), now: now)
+    }
+
+    /// The reply field's text; typing holds the pill like the pointer does.
+    mutating func setReply(_ text: String) {
+        guard current?.canReply == true else { return }
+        replyDraft = text
+    }
+
+    private mutating func show(_ pill: NotchPill, now: Date) {
+        if current?.id != pill.id { replyDraft = "" }
+        current = pill
+        deadline = Self.deadline(for: pill, now: now)
+    }
+
+    private static func deadline(for pill: NotchPill, now: Date) -> Date? {
+        switch pill.kind {
+        case .mail: now.addingTimeInterval(showFor)
+        case .sending: nil
+        case .sent: now.addingTimeInterval(sentFor)
+        }
+    }
+}
+
+/// Where the pill goes on the notched display. Pure: the app passes in the
+/// screen's numbers (`NSScreen`), a UI test a simulated notch.
+enum NotchGeometry {
+    /// The notch of a screen, in screen coordinates; nil without one.
+    /// `safeTop` is `NSScreen.safeAreaInsets.top`, the areas
+    /// `auxiliaryTopLeftArea` and `auxiliaryTopRightArea`.
+    static func notch(screenFrame: CGRect, safeTop: CGFloat,
+                      leftArea: CGRect?, rightArea: CGRect?) -> CGRect? {
+        guard safeTop > 0 else { return nil }
+        let top = screenFrame.maxY - safeTop
+        if let leftArea, let rightArea, rightArea.minX > leftArea.maxX {
+            return CGRect(x: leftArea.maxX, y: top, width: rightArea.minX - leftArea.maxX,
+                          height: safeTop)
+        }
+        // shortcut: no side areas reported; assumes a centred 200 pt notch.
+        return CGRect(x: screenFrame.midX - 100, y: top, width: 200, height: safeTop)
+    }
+
+    /// A notch for UI tests on a screen without one: 200 × 32 pt, centred.
+    static func simulatedNotch(screenFrame: CGRect) -> CGRect {
+        CGRect(x: screenFrame.midX - 100, y: screenFrame.maxY - 32, width: 200, height: 32)
+    }
+
+    /// The pill's window: centred under the notch, its top at the top of
+    /// the screen, at least as wide as the notch plus its shoulders, inside
+    /// the screen.
+    static func pillFrame(notch: CGRect, screenFrame: CGRect, size: CGSize) -> CGRect {
+        let width = min(max(size.width, notch.width + 80), screenFrame.width)
+        let x = min(max(notch.midX - width / 2, screenFrame.minX), screenFrame.maxX - width)
+        return CGRect(x: x, y: screenFrame.maxY - size.height, width: width, height: size.height)
+    }
+}
+
+/// The undo-send pill (DEC-218, owner's addition): shown only with the
+/// notch style on a notched display while DreaMail is not the active app;
+/// in front, the window's own toast is the only one.
+enum NotchSend {
+    static func showsPill(style: NotificationStyle, hasNotch: Bool, appActive: Bool) -> Bool {
+        style == .notch && hasNotch && !appActive
+    }
+
+    /// The pill's Undo: runs the undo of the send window still open, the
+    /// one the toast runs, only when it is the pill's own (a later send
+    /// replaced it otherwise). True when it ran.
+    @discardableResult
+    static func undo(pillUndoId: UUID, window: (id: UUID, run: () -> Void)?) -> Bool {
+        guard let window, window.id == pillUndoId else { return false }
+        window.run()
+        return true
+    }
+}
