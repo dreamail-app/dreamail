@@ -3,8 +3,8 @@ import Foundation
 
 /// Settings ▸ General ▸ "Notification style" (DEC-218): macOS notifications
 /// (the default) or a pill that grows out of the notch of the built-in
-/// display. Gmail has nothing like it; the owner asked for it. Without a
-/// notched display the notch style falls back to macOS notifications.
+/// display. Gmail has nothing like it; the owner asked for it. Without any
+/// display to show it on the notch style falls back to macOS notifications.
 enum NotificationStyle: String, CaseIterable, Identifiable {
     case system, notch
 
@@ -21,6 +21,39 @@ enum NotificationStyle: String, CaseIterable, Identifiable {
 
     static func current(_ defaults: UserDefaults = .standard) -> NotificationStyle {
         NotificationStyle(rawValue: defaults.string(forKey: storageKey) ?? "") ?? .system
+    }
+}
+
+/// "Show on" under the notch style: the built-in display only (default), or
+/// every display. A display without a notch gets the pill dropping from the
+/// top centre, below the menu bar.
+enum NotchDisplays: String, CaseIterable, Identifiable {
+    case builtIn, all
+
+    static let storageKey = "notchDisplays"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .builtIn: "Built-in display"
+        case .all: "All displays"
+        }
+    }
+
+    static func current(_ defaults: UserDefaults = .standard) -> NotchDisplays {
+        NotchDisplays(rawValue: defaults.string(forKey: storageKey) ?? "") ?? .builtIn
+    }
+
+    /// The ids of the displays that get a pill. Built-in only: the built-in
+    /// display, or the main one when it is off (lid closed), never none while
+    /// a display is attached.
+    static func choose(_ mode: NotchDisplays,
+                       from screens: [(id: Int, isBuiltIn: Bool, isMain: Bool)]) -> [Int] {
+        if mode == .all { return screens.map(\.id) }
+        let builtIn = screens.filter(\.isBuiltIn)
+        let chosen = builtIn.isEmpty ? screens.filter(\.isMain) : builtIn
+        return (chosen.isEmpty ? Array(screens.prefix(1)) : chosen).map(\.id)
     }
 }
 
@@ -202,22 +235,23 @@ enum NotchGeometry {
         CGRect(x: screenFrame.midX - 100, y: screenFrame.maxY - 32, width: 200, height: 32)
     }
 
-    /// The pill's window: centred under the notch, its top at the top of
-    /// the screen, at least as wide as the notch plus its shoulders, inside
-    /// the screen.
-    static func pillFrame(notch: CGRect, screenFrame: CGRect, size: CGSize) -> CGRect {
+    /// The pill's window: centred under the notch, its top at `top` (the top
+    /// of the screen; below the menu bar without a notch), at least as wide
+    /// as the notch plus its shoulders, inside the screen.
+    static func pillFrame(notch: CGRect, screenFrame: CGRect, size: CGSize,
+                          top: CGFloat? = nil) -> CGRect {
         let width = min(max(size.width, notch.width + 80), screenFrame.width)
         let x = min(max(notch.midX - width / 2, screenFrame.minX), screenFrame.maxX - width)
-        return CGRect(x: x, y: screenFrame.maxY - size.height, width: width, height: size.height)
+        return CGRect(x: x, y: (top ?? screenFrame.maxY) - size.height, width: width, height: size.height)
     }
 }
 
 /// The undo-send pill (DEC-218, owner's addition): shown only with the
-/// notch style on a notched display while DreaMail is not the active app;
+/// notch style on a display with a pill while DreaMail is not the active app;
 /// in front, the window's own toast is the only one.
 enum NotchSend {
-    static func showsPill(style: NotificationStyle, hasNotch: Bool, appActive: Bool) -> Bool {
-        style == .notch && hasNotch && !appActive
+    static func showsPill(style: NotificationStyle, hasDisplay: Bool, appActive: Bool) -> Bool {
+        style == .notch && hasDisplay && !appActive
     }
 
     /// The pill's Undo: runs the undo of the send window still open, the
