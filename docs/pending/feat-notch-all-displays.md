@@ -13,3 +13,11 @@
   same actions and timing. With the lid closed, "Built-in display" uses
   the main display. One pill per display, all closed together when the
   message is handled on any of them.
+
+## docs/registro-decisioni.md: Decisioni
+
+| DEC-225 | **Notch: su quali schermi, e schermi senza notch (modifica DEC-218)** | Sotto lo stile Notch, Settings ▸ General ▸ Notification style ▸ "Show on" sceglie lo schermo interno (predefinito) o tutti gli schermi (#457). Su uno schermo senza notch la pillola scende dal centro in alto, sotto la barra dei menu, con le stesse dimensioni, azioni e tempi. Con il coperchio chiuso "Built-in display" usa lo schermo principale, non le notifiche di macOS. Una pillola per schermo, tutte chiuse insieme quando il messaggio è gestito su una qualsiasi. Modifica DEC-218: un Mac o uno schermo senza notch non ripiega più sulle notifiche di macOS; il ripiego resta solo quando non c'è nessuno schermo collegato. La parte della prova C-377 che descrive il vecchio ripiego (Mac senza notch) è sostituita da C-396. | Richiesta del proprietario (#457); come PostEmail ("ogni schermo o uno solo"); Gmail web non ha un equivalente. |
+
+## docs/registro-decisioni.md: Versioni
+
+| 2026-12-12 | **1.46** | Aggiunta DEC-225: Notch su più schermi e pillola anche sugli schermi senza notch (modifica DEC-218). |
