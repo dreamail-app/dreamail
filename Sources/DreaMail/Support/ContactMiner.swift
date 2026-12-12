@@ -136,6 +136,9 @@ enum ContactMiner {
             ]
             // Gmail suggests people the user blind-copied; weigh them like To/Cc.
             if isSent { headers.append((msg.bccHeader, false)) }
+            // From of our own mail is the user: it would give their own address a
+            // weight for every message sent, now that completion offers it.
+            if isSent || isDraft { headers.removeFirst() }
             for (header, isFrom) in headers {
                 for piece in MessageParser.splitAddresses(header) {
                     let email = MessageParser.emailAddress(piece).lowercased()
