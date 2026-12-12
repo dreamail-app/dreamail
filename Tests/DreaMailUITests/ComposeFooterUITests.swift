@@ -232,6 +232,28 @@ final class ComposeFooterUITests: XCTestCase {
         shot.name = "reply-with-signature"
         shot.lifetime = .keepAlways
         add(shot)
+
+        // Expanding the quote: the signature stays above it (as text in the
+        // editor), not drawn under the quote. Typing first: with AI on,
+        // suggested replies may arrive late and move the pill; typing hides them.
+        editor.click()
+        app.typeText("Thanks")
+        pill.click()
+        let block = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'compose.richSignature' OR label == 'Signature'")).firstMatch
+        XCTAssertTrue(UITestWait.until(5) { !block.exists }, "no rendered block under the quote")
+        // The editor is rebuilt as the quote opens: read it once it settles.
+        var text = ""
+        XCTAssertTrue(UITestWait.until(5) {
+            let byId = app.textViews.matching(identifier: "compose.body").firstMatch
+            let view = byId.exists ? byId : card.textViews.firstMatch
+            text = view.exists ? (view.value as? String ?? "") : ""
+            return text.contains(" wrote:")
+        }, "the quote is in the body: \(text)")
+        let sig = text.range(of: "-- \n")
+        let quote = text.range(of: " wrote:")
+        XCTAssertNotNil(sig, "the signature text is in the body: \(text)")
+        if let sig, let quote { XCTAssertLessThan(sig.lowerBound, quote.lowerBound) }
     }
 
     func testCcBccAndTallSignatureKeepFooter() {

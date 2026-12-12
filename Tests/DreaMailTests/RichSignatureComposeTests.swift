@@ -577,4 +577,28 @@ final class RichSignatureComposeTests: XCTestCase {
                        "On Mon, Bob <b@example.com> wrote:\n> x")
         XCTAssertNil(ComposeQuote.collapsed("Hi\n\n-- \nAnn"))
     }
+
+    /// The quote expanded in the editor (signature as text in the head, as
+    /// "…" does it) or collapsed, nested quote or not: the signature is
+    /// before the first quote in text/plain and in the HTML, once.
+    func testTheSignatureStaysAboveAnExpandedQuoteAlsoWhenNested() throws {
+        let rich = try gmailCopy()
+        let id = try XCTUnwrap(rich.id)
+        let own = ownReplyWithNestedQuote(signature: rich)
+        let tail = ReplyComposer.plainQuote(of: own)
+        // Expanding: the rendered block becomes its text at the end of the head.
+        var state = ComposeSignatureState(richSignatureId: id)
+        let head = try XCTUnwrap(state.editAsText(rich, in: "Thanks"))
+        XCTAssertNil(state.richSignatureId)
+        let editor = head + "\n\n" + tail
+        let quote = try XCTUnwrap(ComposeQuote.quoteStart(in: editor))
+        let signatureText = try XCTUnwrap(editor.range(of: ComposeSignature.normalizedBody(rich.body)))
+        XCTAssertLessThan(signatureText.lowerBound, quote, "above the first quote, not below it")
+        let html = OutgoingHTML.build(body: editor, forwardOf: nil, replyTo: own, draft: nil,
+                                      threadMessages: [], signatures: [rich], style: .plain)
+        let htmlQuote = try XCTUnwrap(html?.range(of: "<div class=\"gmail_quote"))
+        let first = try XCTUnwrap(ComposeSignature.normalizedBody(rich.body).split(separator: "\n").first)
+        let htmlSignature = try XCTUnwrap(html?.range(of: String(first)))
+        XCTAssertLessThan(htmlSignature.lowerBound, htmlQuote.lowerBound)
+    }
 }
