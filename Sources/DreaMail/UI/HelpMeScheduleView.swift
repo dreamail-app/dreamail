@@ -76,8 +76,8 @@ struct HelpMeScheduleView: View {
             }
             HStack(alignment: .top, spacing: 16) {
                 week
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.black.opacity(0.08)))
+                    .background(Color.mailContent, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.primary.opacity(0.08)))
                 sidebar
                     .frame(width: 260)
             }
@@ -359,11 +359,11 @@ struct HelpMeScheduleView: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 ForEach(0..<24, id: \.self) { hour in
-                    Rectangle().fill(Color.black.opacity(0.07))
+                    Rectangle().fill(Color.primary.opacity(0.07))
                         .frame(height: 1)
                         .offset(y: CGFloat(hour) * Self.hourHeight)
                 }
-                Rectangle().fill(Color.black.opacity(0.07)).frame(width: 1)
+                Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1)
                 // Click (or drag) on the grid: a time of the chosen length
                 // from the quarter hour under the pointer.
                 Color.clear
@@ -459,7 +459,7 @@ struct HelpMeScheduleView: View {
                 Label(title, systemImage: systemImage)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(tab == value ? Color.accentColor : Color.primary)
-                Rectangle().fill(tab == value ? Color.accentColor : Color.black.opacity(0.08))
+                Rectangle().fill(tab == value ? Color.accentColor : Color.primary.opacity(0.08))
                     .frame(height: tab == value ? 3 : 1)
             }
             .frame(maxWidth: .infinity)
