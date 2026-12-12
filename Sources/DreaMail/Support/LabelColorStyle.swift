@@ -118,7 +118,7 @@ struct LabelPillStyle: Equatable, Sendable {
     enum Surface: Sendable, CaseIterable {
         /// Plain content background (unread rows, reading pane, popovers).
         case content
-        /// A read row: the list draws a 5% primary-color wash behind it.
+        /// A read row: the list draws the read-row wash behind it (`readRowWash`).
         case readRow
         /// The focused row on the system selection highlight.
         case selection
@@ -212,15 +212,21 @@ struct LabelPillStyle: Equatable, Sendable {
         case .content:
             return [content]
         case .readRow:
-            let primary = appearance == .light ? LabelRGB.black : LabelRGB.white
-            return [content.composited(under: primary, alpha: readRowWashOpacity)]
+            let wash = readRowWash(appearance)
+            return [content.composited(under: wash.ink, alpha: wash.alpha)]
         case .selection:
             return [selectionFill ?? systemSelection(appearance), inactiveSelection(appearance)]
         }
     }
 
-    /// Opacity of the read-row wash (`ThreadListView` listRowBackground).
-    static let readRowWashOpacity = 0.05
+    /// The read-row wash (`Color.readRowWash`), the one place that picks it:
+    /// read rows a step darker than unread ones in both themes, as Gmail's
+    /// light list. Light: black at 5% (#F2F2F2 on white). Dark: black at 30%
+    /// (#121212 on #191919), never the white wash that made read rows the
+    /// lighter ones (#438).
+    static func readRowWash(_ appearance: Appearance) -> (ink: LabelRGB, alpha: Double) {
+        appearance == .light ? (.black, 0.05) : (.black, 0.30)
+    }
 
     /// The style for a label's colors on a surface.
     ///

@@ -26,6 +26,13 @@ extension Color {
     static let mailContent = Color(nsColor: .adaptive(light: 0xFFFFFF, dark: 0x191919))
     /// Sidebar background, a step warmer/lighter than the content.
     static let mailSidebar = Color(nsColor: NSColor.mailSidebar)
+    /// Behind a read row in the message list (`LabelPillStyle.readRowWash`):
+    /// read rows a step darker than unread ones in both themes.
+    static let readRowWash = Color(nsColor: NSColor(name: nil) { appearance in
+        let wash = LabelPillStyle.readRowWash(appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                                              ? .dark : .light)
+        return NSColor(srgbRed: wash.ink.r, green: wash.ink.g, blue: wash.ink.b, alpha: wash.alpha)
+    })
 
     /// The palette offered for account label colors (name, hex).
     /// Muted hues that read well as tinted pills in both themes.

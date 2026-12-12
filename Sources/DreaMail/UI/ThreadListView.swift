@@ -2925,11 +2925,11 @@ private struct ThreadRowBackground: View {
     @Environment(\.mailAccent) private var accent
 
     var body: some View {
-        // READ rows recede on a grey wash (adapts to dark mode); unread
-        // rows sit on the plain background and pop.
+        // READ rows recede on a darker wash; unread rows sit on the plain
+        // background and pop.
         let base: Color = checked
             ? accent.fill.opacity(0.10)
-            : (unread ? Color.clear : Color.primary.opacity(0.05))
+            : (unread ? Color.clear : Color.readRowWash)
         AccentSelectionBackground(selected: focus.id == threadId, accent: accent,
                                   unselected: base)
     }

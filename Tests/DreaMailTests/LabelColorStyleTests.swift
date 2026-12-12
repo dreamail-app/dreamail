@@ -325,7 +325,7 @@ final class LabelColorStyleTests: XCTestCase {
 
     // MARK: - Read (dimmed) rows
 
-    /// Read rows sit on a 5% primary wash and their sender and subject are
+    /// Read rows sit on the read-row wash and their sender and subject are
     /// dimmed; the pill is not dimmed with them. The wash is the surface
     /// the outline rule is checked against, and the pill's own colors are
     /// the same as on an unread row.
@@ -348,6 +348,18 @@ final class LabelColorStyleTests: XCTestCase {
         // #f3f3f3 is almost exactly the light wash: it gets an outline there.
         XCTAssertTrue(LabelPillStyle.resolve(LabelColors(background: "#f3f3f3", text: nil),
                                              appearance: .light, surface: .readRow).needsBorder)
+    }
+
+    /// Read rows are a step darker than unread ones in both themes (#438):
+    /// light unchanged (black 5%), dark no longer the lighter white wash.
+    func testReadRowWashIsDarkerThanUnreadInBothThemes() {
+        XCTAssertEqual(LabelPillStyle.surfaceColor(.readRow, .light), LabelRGB(hex: 0xFFFFFF)
+            .composited(under: .black, alpha: 0.05))
+        for appearance in LabelPillStyle.Appearance.allCases {
+            let unread = LabelPillStyle.surfaceColor(.content, appearance)
+            let read = LabelPillStyle.surfaceColor(.readRow, appearance)
+            XCTAssertLessThan(read.r + read.g + read.b, unread.r + unread.g + unread.b, "\(appearance)")
+        }
     }
 
     // MARK: - From Gmail's response to the pill
