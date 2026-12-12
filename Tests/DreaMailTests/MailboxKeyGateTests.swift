@@ -15,6 +15,18 @@ final class MailboxKeyGateTests: XCTestCase {
         XCTAssertTrue(MailboxKeyGate.allowsSingleKeys(idle))
     }
 
+    /// Italian layout: `#` is ⌥à. The chord counts as `#`; an ⌥ chord that
+    /// types no bound key, or a ⌘⌥ one, does not.
+    func testAnOptionChordThatTypesABoundKeyIsThatKey() {
+        let bound: (String) -> Bool = { ["#", "[", "]", "e"].contains($0) }
+        XCTAssertEqual(MailboxKeyGate.optionTypedKey("#", optionOnly: true, isBound: bound), "#")
+        XCTAssertEqual(MailboxKeyGate.optionTypedKey("[", optionOnly: true, isBound: bound), "[")
+        XCTAssertNil(MailboxKeyGate.optionTypedKey("å", optionOnly: true, isBound: bound))
+        XCTAssertNil(MailboxKeyGate.optionTypedKey("#", optionOnly: false, isBound: bound))
+        XCTAssertNil(MailboxKeyGate.optionTypedKey("##", optionOnly: true, isBound: bound))
+        XCTAssertNil(MailboxKeyGate.optionTypedKey(nil, optionOnly: true, isBound: bound))
+    }
+
     func testTypingInAFieldBlocksSingleKeys() {
         var facts = idle
         facts.textEditing = true   // search field, label query, Settings
