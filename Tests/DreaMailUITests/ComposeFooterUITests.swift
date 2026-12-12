@@ -384,9 +384,10 @@ final class ComposeFooterUITests: XCTestCase {
         XCTAssertTrue(more.appears(timeout: 5))
         more.click()
         for title in ["Default to full screen", "Plain text mode", "Print", "Spell check",
-                      "Label", "Templates"] {
+                      "Label"] {
             XCTAssertTrue(app.menuItems[title].appears(timeout: 3), "⋮ has \(title)")
         }
+        XCTAssertFalse(app.menuItems["Templates"].exists, "Snippets in the toolbar replace Templates")
         // This build has Calendar off: Help me schedule needs it (DEC-188).
         XCTAssertFalse(app.menuItems["Help me schedule"].exists, "no Help me schedule without Calendar")
         // Default to full screen: on fills the host, off gives the card back.
