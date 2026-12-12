@@ -483,7 +483,8 @@ final class RemoteImageRedirectGuard: NSObject, URLSessionTaskDelegate, @uncheck
         }
     }
 
-    private final class UncheckedHandler: @unchecked Sendable {
+    /// Also used by the one-click unsubscribe redirect guard.
+    final class UncheckedHandler: @unchecked Sendable {
         let body: (URLRequest?) -> Void
         init(_ body: @escaping (URLRequest?) -> Void) { self.body = body }
         func call(_ request: URLRequest?) { body(request) }
