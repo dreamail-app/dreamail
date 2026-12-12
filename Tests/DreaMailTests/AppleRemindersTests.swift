@@ -10,17 +10,12 @@ final class AppleRemindersTests: XCTestCase {
         return c
     }()
 
-    /// Wednesday 2026-12-09 15:30 in Rome.
-    private var now: Date {
-        calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 15, minute: 30))!
-    }
-
     private func draft(detailed: Bool, encrypted: Bool = false, snippet: String = "See you at noon",
-                       due: ReminderDue = .none) -> ReminderDraft {
+                       due: Date? = nil) -> ReminderDraft {
         ReminderDraft.make(subject: " Lunch on Friday ", sender: "Ada Example", snippet: snippet,
                            encrypted: encrypted, accountEmail: "you@example.com",
                            gmailThreadId: "18c0ffee", detailed: detailed, due: due,
-                           now: now, calendar: calendar)
+                           calendar: calendar)
     }
 
     func testTitleIsTheSubjectAndTheLinkOpensTheConversationInDreaMail() {
@@ -55,30 +50,19 @@ final class AppleRemindersTests: XCTestCase {
     func testEmptySubjectAndUnlinkableIdFallBack() {
         let d = ReminderDraft.make(subject: "  ", sender: "", snippet: "", encrypted: false,
                                    accountEmail: "you@example.com", gmailThreadId: "a/b",
-                                   detailed: true, due: .none)
+                                   detailed: true, due: nil)
         XCTAssertEqual(d.title, "(no subject)")
         // Not a valid app token: Gmail's web link instead.
         XCTAssertEqual(d.url?.host, "mail.google.com")
     }
 
-    func testDueDates() {
+    func testNoDateOrADueTimeThatRings() {
         XCTAssertNil(draft(detailed: false).due)
         XCTAssertNil(draft(detailed: false).alarm)
-        XCTAssertEqual(draft(detailed: false, due: .tomorrow).due,
-                       DateComponents(year: 2026, month: 12, day: 10))
-        // Next Monday, a whole day.
-        XCTAssertEqual(draft(detailed: false, due: .nextWeek).due,
-                       DateComponents(year: 2026, month: 12, day: 14))
         let picked = calendar.date(from: DateComponents(year: 2026, month: 12, day: 11, hour: 9, minute: 5))!
-        let timed = draft(detailed: false, due: .at(picked))
+        let timed = draft(detailed: false, due: picked)
         XCTAssertEqual(timed.due, DateComponents(year: 2026, month: 12, day: 11, hour: 9, minute: 5))
         XCTAssertEqual(timed.alarm, picked)
-    }
-
-    func testNextWeekOnAMondayIsTheMondayAfter() {
-        let monday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 8))!
-        XCTAssertEqual(ReminderDue.nextWeek.components(now: monday, calendar: calendar),
-                       DateComponents(year: 2026, month: 12, day: 21))
     }
 
     func testUndoRemovesWhatWasAdded() throws {

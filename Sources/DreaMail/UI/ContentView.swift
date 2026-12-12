@@ -726,7 +726,7 @@ struct ContentView: View {
                 ReminderDateSheet(
                     pick: { date in
                         store.dismissReminderDatePicker()
-                        if let date { store.addToReminders(threads, due: .at(date)) }
+                        store.addToReminders(threads, due: date)
                     },
                     cancel: { store.dismissReminderDatePicker() }
                 )

@@ -691,10 +691,10 @@ private struct SelectionBar: View {
             }
             .disabled(!(state.canAct && state.hasMail))
             .accessibilityIdentifier("selectionBar.more.forwardAsAttachment")
-            Menu {
-                AddToRemindersMenuItems(store: store, threads: store.checkedThreadsInOrder)
+            Button {
+                store.mailboxOverlay = .reminderDate(store.checkedThreadsInOrder)
             } label: {
-                Label(AddToRemindersMenuItems.title, systemImage: AddToRemindersMenuItems.symbol)
+                Label(AddToReminders.menuTitle, systemImage: AddToReminders.symbol)
             }
             .disabled(!state.canMove)
             .accessibilityIdentifier("selectionBar.more.addToReminders")

@@ -10,7 +10,7 @@ extension MailStore {
 
     /// Gmail's "Add to Tasks", into Apple's Reminders (DEC-224): one
     /// reminder per conversation, then a toast whose Undo deletes them.
-    func addToReminders(_ threads: [MailThread], due: ReminderDue = .none) {
+    func addToReminders(_ threads: [MailThread], due: Date? = nil) {
         guard !threads.isEmpty else { return }
         let detailed = Set(accounts.filter(\.notificationDetails).map(\.id))
         let drafts = threads.map {

@@ -5,41 +5,13 @@ import Foundation
 /// DEC-224): a conversation becomes a reminder in Apple's Reminders, in the
 /// default list, with a link back to the conversation.
 
-/// When the reminder is due. Gmail's Tasks panel starts with no date and
-/// offers Today / Tomorrow / Next week / a date and time.
-enum ReminderDue: Equatable {
-    case none, tomorrow, nextWeek
-    case at(Date)
-
-    /// Tomorrow and Next week are whole days (Gmail's tasks have a date
-    /// only); a picked date keeps its time. Next week is the next Monday, as
-    /// Gmail's snooze "Next week".
-    func components(now: Date = Date(), calendar: Calendar = .current) -> DateComponents? {
-        let day: Set<Calendar.Component> = [.year, .month, .day]
-        switch self {
-        case .none:
-            return nil
-        case .tomorrow:
-            return calendar.date(byAdding: .day, value: 1, to: now)
-                .map { calendar.dateComponents(day, from: $0) }
-        case .nextWeek:
-            // Weekday 2 is Monday in every Gregorian calendar.
-            return calendar.nextDate(after: now, matching: DateComponents(weekday: 2),
-                                     matchingPolicy: .nextTime)
-                .map { calendar.dateComponents(day, from: $0) }
-        case .at(let date):
-            return calendar.dateComponents(day.union([.hour, .minute]), from: date)
-        }
-    }
-}
-
 /// What one reminder carries, built from a conversation.
 struct ReminderDraft: Equatable {
     var title: String
     var notes: String
     var url: URL?
     var due: DateComponents?
-    /// A picked time also rings, as a Gmail task with a time notifies.
+    /// A due time also rings, as a Gmail task with a time notifies.
     var alarm: Date?
 
     static let snippetLimit = 200
@@ -50,8 +22,7 @@ struct ReminderDraft: Equatable {
     /// (its URL field is not shown on every device).
     static func make(subject: String, sender: String, snippet: String, encrypted: Bool,
                      accountEmail: String, gmailThreadId: String, detailed: Bool,
-                     due: ReminderDue, now: Date = Date(),
-                     calendar: Calendar = .current) -> ReminderDraft {
+                     due: Date?, calendar: Calendar = .current) -> ReminderDraft {
         let title = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         // The app's own link, with Gmail's as the fallback for odd ids.
         let url = DreaMailDeepLinks.threadURL(accountEmail: accountEmail, token: gmailThreadId)
@@ -68,11 +39,11 @@ struct ReminderDraft: Equatable {
             }
         }
         if let url { lines.append(url.absoluteString) }
-        var alarm: Date?
-        if case .at(let date) = due { alarm = date }
         return ReminderDraft(title: title.isEmpty ? "(no subject)" : title,
                              notes: lines.joined(separator: "\n"), url: url,
-                             due: due.components(now: now, calendar: calendar), alarm: alarm)
+                             due: due.map {
+                                 calendar.dateComponents([.year, .month, .day, .hour, .minute], from: $0)
+                             }, alarm: due)
     }
 }
 
