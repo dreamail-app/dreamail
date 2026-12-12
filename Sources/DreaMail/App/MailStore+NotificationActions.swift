@@ -55,20 +55,19 @@ extension MailStore {
         case .copyCode:
             guard let code = VerificationCode.find(in: thread.subject + "\n" + thread.snippet)
             else { return }
-            Self.copyConcealed(code)
+            NotificationActions.copyConcealed(code)
         case .reply(let text):
             replyFromNotification(thread, text: text)
         }
     }
 
-    /// On the pasteboard marked concealed and transient, so clipboard
-    /// managers that honour the nspasteboard.org markers do not keep it.
-    static func copyConcealed(_ code: String) {
-        let board = NSPasteboard.general
-        board.clearContents()
-        board.setString(code, forType: .string)
-        board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-        board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+    /// "Copy sign-in codes as they arrive" (DEC-222): copies the newest new
+    /// mail's code and marks its item, so the alert says "Code copied".
+    func autoCopyCode(_ items: inout [NotificationContent.MailItem]) {
+        let on = UserDefaults.standard.bool(forKey: NotificationActions.autoCopyKey)
+        if let code = NotificationActions.autoCopy(&items, enabled: on) {
+            NotificationActions.copyConcealed(code)
+        }
     }
 
     /// A plain Reply typed in a notification goes through `queueSend`, so the
@@ -116,19 +115,24 @@ extension MailStore {
         let suffix = parts[0]
         if parts.last == "detailed" { setNotificationDetails(DemoSeed.account, true) }
         let pool = db
-        Task {
+        Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             let found = try? await pool.read { db in
                 (try MailThread.fetchOne(db, key: "\(DemoSeed.account):\(suffix)"),
                  NotificationContent.detailAccounts(db))
             }
-            guard let (thread, details) = found, let thread else { return }
-            let item = NotificationContent.MailItem(
+            guard let self, let (thread, details) = found, let thread else { return }
+            // The demo inbox holds no code: `DREAMAIL_DEMO_NOTCH_CODE` is
+            // text to find one in, as in a mail's preview.
+            let text = env["DREAMAIL_DEMO_NOTCH_CODE"] ?? thread.subject + "\n" + thread.snippet
+            var items = [NotificationContent.MailItem(
                 accountId: thread.accountId, threadId: thread.id, sender: thread.fromDisplay,
-                subject: thread.subject,
-                code: VerificationCode.find(in: thread.subject + "\n" + thread.snippet))
-            NotchCenter.shared.show([NotchPill.mail(item, preview: thread.snippet,
-                                                    detailed: details.contains(thread.accountId))])
+                subject: thread.subject, code: VerificationCode.find(in: text))]
+            self.autoCopyCode(&items)
+            NotchCenter.shared.show(items.map {
+                NotchPill.mail($0, preview: thread.snippet,
+                               detailed: details.contains(thread.accountId))
+            })
         }
     }
 
