@@ -88,6 +88,7 @@ final class ComposeTabFocusUITests: XCTestCase {
             ("Tab with a suggestion accepts and moves to Subject", stepTabWithSuggestionAcceptsAndMovesToSubject),
             ("Tab with a plain address moves to Subject", stepTabWithPlainAddressMovesToSubject),
             ("Comma-committed recipients keep To focused", stepCommaCommittedRecipientsKeepToFocused),
+            ("Space, comma and Tab turn a typed address into a chip", stepSeparatorsChipTypedAddress),
             ("A clicked suggestion returns focus to the recipient draft", stepClickedSuggestionReturnsFocusToRecipientDraft),
             ("A Bcc-only recipient of sent mail is suggested", stepBccOnlyRecipientIsSuggested),
             ("Saved and other Google contacts are suggested", stepGoogleContactsAreSuggested),
@@ -159,6 +160,32 @@ final class ComposeTabFocusUITests: XCTestCase {
         XCTAssertTrue(hasKeyboardFocus(to))
         XCTAssertEqual(to.value as? String, "next@example.net",
                        "typing should continue naturally after several chips")
+    }
+
+    /// Gmail: a space after a complete address, a comma and Tab all chip it;
+    /// a space after a bare name does not.
+    private func stepSeparatorsChipTypedAddress(_ app: XCUIApplication) {
+        let (to, subject) = openCompose(app)
+
+        app.typeText("Mario ")
+        XCTAssertEqual(to.value as? String, "Mario ", "a space after a name stays text")
+        app.typeKey("a", modifierFlags: .command)
+        app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
+
+        app.typeText("space@example.net ")
+        XCTAssertEqual(to.value as? String ?? "", "", "space chips a complete address")
+        app.typeText("comma@example.net,")
+        XCTAssertEqual(to.value as? String ?? "", "", "comma chips the address")
+        app.typeText("tab@example.net")
+        app.typeKey("\t", modifierFlags: [])
+        XCTAssertTrue(waitForKeyboardFocus(subject, timeout: 3))
+        XCTAssertEqual(to.value as? String ?? "", "", "Tab chips the address")
+
+        for address in ["space", "comma", "tab"] {
+            XCTAssertTrue(app.descendants(matching: .any).matching(
+                identifier: "addressChip.To.\(address)@example.net").firstMatch.appears(timeout: 3),
+                          "\(address)@example.net should be a chip")
+        }
     }
 
     /// A mouse-picked autocomplete suggestion should behave like Return: it
