@@ -1374,6 +1374,7 @@ struct AppearanceSettings: View {
     @AppStorage(SidebarDensity.storageKey) private var sidebarDensityRaw =
         SidebarDensity.comfortable.rawValue
     @AppStorage("badgeScope") private var badgeScopeRaw = MailStore.BadgeScope.all.rawValue
+    @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
     @AppStorage("vipAlwaysPins") private var vipAlwaysPins = true
     /// Days of recency for Priority hoist; 0 = all starred. Default 7.
@@ -1684,6 +1685,27 @@ struct AppearanceSettings: View {
                     Text("Spelling and grammar")
                 } footer: {
                     Text("Uses the macOS spell checker on this Mac in the message body, subject, and snippets. Automatic follows System Settings ▸ Keyboard ▸ Text Input ▸ Spelling. With specific languages, each paragraph is checked in the language it is written in, and a word spelled correctly in any of them is not underlined. Grammar is checked only in languages macOS supports. Right-click an underlined word for suggestions, or use Edit ▸ Spelling and Grammar (⌘;).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Picker("Notification style", selection: $notificationStyleRaw) {
+                        ForEach(NotificationStyle.allCases) { style in
+                            Text(style == .system ? "\(style.title) (default)" : style.title)
+                                .tag(style.rawValue)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.notificationStyle")
+                    if notificationStyleRaw == NotificationStyle.notch.rawValue,
+                       NotchCenter.notchScreen() == nil {
+                        Text("This Mac has no display with a notch now, so new mail uses macOS notifications.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings.notificationStyle.fallback")
+                    }
+                } header: {
+                    Text("New mail notifications")
+                } footer: {
+                    Text("Notch shows new mail as a pill that grows out of the notch of the built-in display, with Reply, Archive, Delete, Mark as read and Copy code. Each account's notification settings still apply. Macs and displays without a notch use macOS notifications. macOS does not tell apps about Focus: the notch shows during Focus too; turning DreaMail's alerts off in System Settings ▸ Notifications sends new mail back to macOS notifications.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

@@ -191,6 +191,7 @@ struct DreaMailApp: App {
                 // (#ImplicitStrongCapture, Swift 6.4).
                 .onAppear { [store] in
                     AppDelegate.store = store
+                    store.installNotificationActions()
                     AppTheme.apply(.from(raw: appThemeRaw))
                     UpdateChecker.shared.prepareForQuit = { [weak store] in
                         await store?.prepareForTermination()

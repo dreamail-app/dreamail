@@ -67,6 +67,9 @@ enum NotificationContent {
         var id: String
         var title: String
         var body: String
+        /// Which actions it offers (`NotificationActions`); nil: none, as
+        /// for a count, which names no conversation.
+        var category: NotificationActions.Category? = nil
     }
 
     struct MailItem: Equatable {
@@ -74,6 +77,10 @@ enum NotificationContent {
         var threadId: String
         var sender: String
         var subject: String
+        /// The sign-in or verification code the mail holds
+        /// (`VerificationCode`); it only decides whether "Copy code" is
+        /// offered, and never goes into the notification.
+        var code: String? = nil
     }
 
     /// Detailed mode posts this many threads one by one, then a count for
@@ -98,14 +105,16 @@ enum NotificationContent {
                 title: "\(items.count) new messages", body: "")]
         }
         return [Request(id: threadIdentifier(kind: .mail, item: only, salt: salt),
-                        title: "New mail", body: "")]
+                        title: "New mail", body: "",
+                        category: .init(detailed: false, hasCode: only.code != nil))]
     }
 
     private static func detailedMail(_ items: [MailItem], salt: String) -> [Request] {
         guard !items.isEmpty else { return [] }
         var requests = items.prefix(detailedMailLimit).map { item in
             Request(id: threadIdentifier(kind: .mail, item: item, salt: salt),
-                    title: item.sender, body: subjectLine(item.subject))
+                    title: item.sender, body: subjectLine(item.subject),
+                    category: .init(detailed: true, hasCode: item.code != nil))
         }
         if items.count > detailedMailLimit {
             requests.append(Request(

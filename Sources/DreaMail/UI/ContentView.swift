@@ -1431,6 +1431,8 @@ private extension ContentView {
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak store] event in
             guard let store else { return event }
+            // The notch pill's keys (its reply field, Esc) are its own.
+            if event.window is NotchPanel { return event }
             // Settings is capturing a key for rebinding — don't run shortcuts.
             if store.keyBindings.capturing { return event }
             // Any sheet or alert is up (new label, Organize Labels, filter,

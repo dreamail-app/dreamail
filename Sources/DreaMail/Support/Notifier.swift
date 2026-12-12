@@ -12,7 +12,9 @@ enum Notifier {
 
     @MainActor
     static func installPresenter() {
-        UNUserNotificationCenter.current().delegate = presenter
+        let center = UNUserNotificationCenter.current()
+        center.delegate = presenter
+        center.setNotificationCategories(NotificationActions.categories)
     }
 
     /// `resolved` runs once the user has answered (or had answered before).
@@ -30,10 +32,20 @@ enum Notifier {
         let content = UNMutableNotificationContent()
         content.title = request.title
         content.body = request.body
+        if let category = request.category { content.categoryIdentifier = category.rawValue }
         let request = UNNotificationRequest(identifier: request.id, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             done?((error as NSError?)?.code)
         }
+    }
+
+    /// The notch presentation, told of every withdrawal so its pills
+    /// follow the same rules as Notification Center (DEC-019, DEC-218).
+    /// Gets a test on the notification identifier.
+    @MainActor static var onWithdraw: ((@escaping (String) -> Bool) -> Void)?
+
+    private static func withdrawFromNotch(_ match: @escaping @Sendable (String) -> Bool) {
+        Task { @MainActor in onWithdraw?(match) }
     }
 
     /// Withdraws the delivered and pending notifications of a removed
@@ -43,6 +55,7 @@ enum Notifier {
     /// nil, every kind.
     static func removeNotifications(forAccount accountId: String,
                                     kinds: Set<NotificationContent.Kind>? = nil) {
+        withdrawFromNotch { NotificationContent.belongs($0, toAccount: accountId, kinds: kinds) }
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { delivered in
             let ids = delivered.map(\.request.identifier)
@@ -59,6 +72,8 @@ enum Notifier {
     /// Withdraws the notifications of threads whose mail was deleted.
     static func removeNotifications(withIdentifiers ids: [String]) {
         guard !ids.isEmpty else { return }
+        let set = Set(ids)
+        withdrawFromNotch { set.contains($0) }
         let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: ids)
         center.removePendingNotificationRequests(withIdentifiers: ids)
@@ -158,10 +173,34 @@ enum Notifier {
 final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     static let foregroundOptions: UNNotificationPresentationOptions = [.banner, .list]
 
+    /// Runs a picked action (`MailStore.handleNotification`). Set once the
+    /// store exists; an answer that arrives before (an action that launched
+    /// DreaMail) waits in `waiting`.
+    @MainActor var handler: ((NotificationActions.Action, String) -> Void)? {
+        didSet {
+            guard let handler else { return }
+            let queued = waiting
+            waiting = []
+            for (action, id) in queued { handler(action, id) }
+        }
+    }
+    @MainActor private var waiting: [(NotificationActions.Action, String)] = []
+
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         Self.foregroundOptions
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse) async {
+        let id = response.notification.request.identifier
+        let text = (response as? UNTextInputNotificationResponse)?.userText
+        guard let action = NotificationActions.action(
+            identifier: response.actionIdentifier, text: text) else { return }
+        await MainActor.run {
+            if let handler { handler(action, id) } else { waiting.append((action, id)) }
+        }
     }
 }
 
