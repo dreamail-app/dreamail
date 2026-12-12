@@ -19,6 +19,37 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertEqual(NotificationStyle.current(defaults), .system)
     }
 
+    func testShowOnDefaultsToBuiltInAndChoosesDisplays() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "NotchTests.\(UUID().uuidString)"))
+        XCTAssertEqual(NotchDisplays.current(defaults), .builtIn)
+        defaults.set("all", forKey: NotchDisplays.storageKey)
+        XCTAssertEqual(NotchDisplays.current(defaults), .all)
+        defaults.set("future", forKey: NotchDisplays.storageKey)
+        XCTAssertEqual(NotchDisplays.current(defaults), .builtIn)
+
+        let builtIn = (id: 1, isBuiltIn: true, isMain: true)
+        let external = (id: 2, isBuiltIn: false, isMain: false)
+        XCTAssertEqual(NotchDisplays.choose(.builtIn, from: [builtIn]), [1])
+        XCTAssertEqual(NotchDisplays.choose(.all, from: [builtIn]), [1])
+        XCTAssertEqual(NotchDisplays.choose(.builtIn, from: [builtIn, external]), [1])
+        XCTAssertEqual(NotchDisplays.choose(.all, from: [builtIn, external]), [1, 2])
+        // Lid closed: only external displays; the main one stands in.
+        let mainExternal = (id: 2, isBuiltIn: false, isMain: true)
+        let otherExternal = (id: 3, isBuiltIn: false, isMain: false)
+        XCTAssertEqual(NotchDisplays.choose(.builtIn, from: [otherExternal, mainExternal]), [2])
+        XCTAssertEqual(NotchDisplays.choose(.all, from: [otherExternal, mainExternal]), [3, 2])
+        XCTAssertEqual(NotchDisplays.choose(.builtIn, from: []), [])
+    }
+
+    func testPillBelowTheMenuBarOnADisplayWithoutANotch() {
+        let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let frame = NotchGeometry.pillFrame(notch: CGRect(x: 960, y: 1056, width: 0, height: 0),
+                                            screenFrame: screen, size: CGSize(width: 420, height: 100),
+                                            top: 1056)
+        XCTAssertEqual(frame.maxY, 1056, "top below the 24 pt menu bar")
+        XCTAssertEqual(frame.midX, 960, "top centre")
+    }
+
     // MARK: Queue and timing
 
     func testOnePillAtATimeEachForSixSeconds() {
@@ -157,11 +188,11 @@ final class NotchNotificationsTests: XCTestCase {
     // MARK: Undo-send pill
 
     func testSendPillOnlyWhenDreaMailIsNotActive() {
-        XCTAssertTrue(NotchSend.showsPill(style: .notch, hasNotch: true, appActive: false))
-        XCTAssertFalse(NotchSend.showsPill(style: .notch, hasNotch: true, appActive: true),
+        XCTAssertTrue(NotchSend.showsPill(style: .notch, hasDisplay: true, appActive: false))
+        XCTAssertFalse(NotchSend.showsPill(style: .notch, hasDisplay: true, appActive: true),
                        "in front, only the window's toast")
-        XCTAssertFalse(NotchSend.showsPill(style: .system, hasNotch: true, appActive: false))
-        XCTAssertFalse(NotchSend.showsPill(style: .notch, hasNotch: false, appActive: false))
+        XCTAssertFalse(NotchSend.showsPill(style: .system, hasDisplay: true, appActive: false))
+        XCTAssertFalse(NotchSend.showsPill(style: .notch, hasDisplay: false, appActive: false))
     }
 
     func testPillUndoRunsTheToastsUndoOfTheSameSend() {
