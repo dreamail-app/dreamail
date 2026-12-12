@@ -7,6 +7,23 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-12
+
+- **Install with Homebrew.** `brew install --cask dreamail-app/tap/dreamail`
+  installs DreaMail from the release DMG. DreaMail still updates itself;
+  `brew uninstall --zap --cask dreamail` also removes its data. The app is
+  not notarized yet, so the first launch still needs Open Anyway in
+  Privacy & Security.
+
+- **Install from a DMG.** Each release now also has `DreaMail-<version>.dmg`:
+  open it and drag DreaMail onto Applications. The zip is still there, and
+  updates keep using it. The DMG is not notarized yet, so the first launch
+  still needs Open Anyway in Privacy & Security.
+
+- **Drive picker: Drive link stays active.** When the selection holds a
+  Google Doc, Sheet or Slides file (or a file over 25 MB), only "Attachment"
+  greys out; "Drive link" stays active and selected, as in Gmail.
+
 ## [0.11.0] - 2026-12-12
 
 - **Insert files using Google Drive, as in Gmail.** The composer has a Drive
