@@ -2187,16 +2187,6 @@ struct ComposeView: View {
                     }))
             }
         } label: { Label("Label", systemImage: "tag") }
-        // DreaMail's templates are its snippets.
-        Menu {
-            let snippets = store.allSnippets.filter { $0.isAvailable(for: fromAccountId) }
-            if snippets.isEmpty { Text("No snippets yet") }
-            ForEach(snippets) { snippet in
-                Button(snippet.name) { insertSnippet(snippet) }
-            }
-            Divider()
-            Button("Save draft as snippet", action: saveCurrentAsSnippet)
-        } label: { Label("Templates", systemImage: "doc.text") }
         // Calendar alone, not Gemini as in Gmail (DEC-188).
         if offersHelpMeSchedule {
             Divider()
