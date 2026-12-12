@@ -29,6 +29,10 @@ or Google Workspace account.
 
    With [Homebrew](https://brew.sh), steps 1 and 2 are one command:
    `brew install --cask dreamail-app/tap/dreamail`. Step 3 applies too.
+   That full name also trusts the cask, which Homebrew 6 requires for
+   third-party taps. If you ran `brew tap dreamail-app/tap` first and
+   Homebrew says the tap is not trusted, run
+   `brew trust --cask dreamail-app/tap/dreamail` and install again.
 3. Open DreaMail. The release is not notarized by Apple, so the first time
    macOS says it cannot verify the app. Click **Done**, then open
    **System Settings → Privacy & Security**, scroll down and click
