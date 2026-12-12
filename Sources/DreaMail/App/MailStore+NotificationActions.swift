@@ -1,0 +1,131 @@
+import AppKit
+import GRDB
+
+extension MailStore {
+    /// Hands the notification actions to this store (`NotificationPresenter`).
+    func installNotificationActions() {
+        Notifier.presenter.handler = { [weak self] action, id in
+            self?.handleNotification(action, requestId: id)
+        }
+        runDemoNotificationActionsIfRequested()
+    }
+
+    /// Runs what the user picked on the notification `requestId` (DEC-217),
+    /// through the same store operations as the window, Gmail sync and
+    /// offline queue included, then withdraws the notification. Only `.open`
+    /// brings DreaMail forward.
+    func handleNotification(_ action: NotificationActions.Action, requestId: String) {
+        let pool = db
+        // Removed accounts are not candidates: nothing of theirs is acted on.
+        let accountIds = accounts.map(\.id)
+        Task { [weak self] in
+            let thread: MailThread? = (try? await pool.read { db in
+                guard let target = NotificationActions.target(
+                    of: requestId, accounts: accountIds,
+                    threadIds: { account in
+                        (try? String.fetchAll(db, sql: "SELECT id FROM thread WHERE accountId = ?",
+                                              arguments: [account])) ?? []
+                    }) else { return nil }
+                return try MailThread.fetchOne(db, key: target.threadId)
+            }) ?? nil
+            guard let self, !self.isShuttingDown else { return }
+            Notifier.removeNotifications(withIdentifiers: [requestId])
+            guard let thread else {
+                if action == .open { NSApp.activate(ignoringOtherApps: true) }
+                return
+            }
+            self.perform(action, on: thread)
+        }
+    }
+
+    private func perform(_ action: NotificationActions.Action, on thread: MailThread) {
+        switch action {
+        case .open:
+            NSApp.activate(ignoringOtherApps: true)
+            openThread(thread)
+        case .archive:
+            archive(thread)
+        case .trash:
+            trash(thread)
+        case .markRead:
+            if thread.isUnread { setRead(thread, read: true) }
+        case .copyCode:
+            guard let code = VerificationCode.find(in: thread.subject + "\n" + thread.snippet)
+            else { return }
+            Self.copyConcealed(code)
+        case .reply(let text):
+            replyFromNotification(thread, text: text)
+        }
+    }
+
+    /// On the pasteboard marked concealed and transient, so clipboard
+    /// managers that honour the nspasteboard.org markers do not keep it.
+    static func copyConcealed(_ code: String) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(code, forType: .string)
+        board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+    }
+
+    /// A plain Reply typed in a notification goes through `queueSend`, so the
+    /// undo-send window, the outbox and the offline queue apply as for
+    /// compose. Only for an account that shows sender and subject (the only
+    /// one offered Reply). An encrypted original opens compose with the text
+    /// instead: its reply must be encrypted, which needs the window.
+    func replyFromNotification(_ thread: MailThread, text: String) {
+        guard accounts.first(where: { $0.id == thread.accountId })?.notificationDetails == true,
+              let original = messages(inThread: thread.id)
+                .last(where: { !$0.labelIds.split(separator: " ").contains("DRAFT") })
+        else { return }
+        if openPGP.isEncryptedOriginal(original) {
+            NSApp.activate(ignoringOtherApps: true)
+            openCompose(ComposeRequest(replyTo: original, prefillBody: text))
+            return
+        }
+        let accountAddresses = ownAddresses(ofAccount: thread.accountId)
+        guard let reply = NotificationActions.reply(
+            text: text, to: original, ownAddresses: ownEmailAddresses,
+            accountAddresses: accountAddresses,
+            signature: { [weak self] from in
+                self?.defaultSignature(use: .reply, accountId: thread.accountId,
+                                       email: from.isEmpty ? thread.accountId : from)
+            }) else { return }
+        queueSend(PendingSend(
+            accountId: thread.accountId, fromEmail: reply.fromEmail,
+            to: reply.to, cc: "", bcc: "", subject: reply.subject, body: reply.body,
+            replyTo: original, forward: false, attachments: [], replacingDraft: nil,
+            signatureStyle: reply.signatureStyle))
+    }
+
+    /// UI tests only: `DREAMAIL_DEMO_NOTIFICATION_ACTIONS=archive:t5,markRead:t1`
+    /// (with `DREAMAIL_UI_TEST=1`, the UI-test build and the demo inbox) runs
+    /// those actions on the demo conversations as a notification would,
+    /// through `handleNotification`, once the inbox has loaded.
+    private func runDemoNotificationActionsIfRequested() {
+        let env = ProcessInfo.processInfo.environment
+        guard demoMode, env["DREAMAIL_UI_TEST"] == "1",
+              UITestIdentity.isUITestBundle(Bundle.main.bundleIdentifier),
+              let raw = env["DREAMAIL_DEMO_NOTIFICATION_ACTIONS"] else { return }
+        let picks: [(NotificationActions.Action, String)] = raw.split(separator: ",").compactMap {
+            let pair = $0.split(separator: ":", maxSplits: 1).map(String.init)
+            guard pair.count == 2 else { return nil }
+            let action: NotificationActions.Action? = switch pair[0] {
+            case "archive": .archive
+            case "trash": .trash
+            case "markRead": .markRead
+            default: nil
+            }
+            guard let action else { return nil }
+            guard let id = NotificationContent.threadIdentifiers(
+                accountId: DemoSeed.account, threadId: "\(DemoSeed.account):\(pair[1])").first
+            else { return nil }
+            return (action, id)
+        }
+        Task { [weak self] in
+            // Past the first list load, so the test sees the rows change.
+            try? await Task.sleep(for: .seconds(3))
+            for (action, id) in picks { self?.handleNotification(action, requestId: id) }
+        }
+    }
+}

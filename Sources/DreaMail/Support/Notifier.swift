@@ -12,7 +12,9 @@ enum Notifier {
 
     @MainActor
     static func installPresenter() {
-        UNUserNotificationCenter.current().delegate = presenter
+        let center = UNUserNotificationCenter.current()
+        center.delegate = presenter
+        center.setNotificationCategories(NotificationActions.categories)
     }
 
     /// `resolved` runs once the user has answered (or had answered before).
@@ -30,6 +32,7 @@ enum Notifier {
         let content = UNMutableNotificationContent()
         content.title = request.title
         content.body = request.body
+        if let category = request.category { content.categoryIdentifier = category.rawValue }
         let request = UNNotificationRequest(identifier: request.id, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             done?((error as NSError?)?.code)
@@ -158,10 +161,34 @@ enum Notifier {
 final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     static let foregroundOptions: UNNotificationPresentationOptions = [.banner, .list]
 
+    /// Runs a picked action (`MailStore.handleNotification`). Set once the
+    /// store exists; an answer that arrives before (an action that launched
+    /// DreaMail) waits in `waiting`.
+    @MainActor var handler: ((NotificationActions.Action, String) -> Void)? {
+        didSet {
+            guard let handler else { return }
+            let queued = waiting
+            waiting = []
+            for (action, id) in queued { handler(action, id) }
+        }
+    }
+    @MainActor private var waiting: [(NotificationActions.Action, String)] = []
+
     func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
         Self.foregroundOptions
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse) async {
+        let id = response.notification.request.identifier
+        let text = (response as? UNTextInputNotificationResponse)?.userText
+        guard let action = NotificationActions.action(
+            identifier: response.actionIdentifier, text: text) else { return }
+        await MainActor.run {
+            if let handler { handler(action, id) } else { waiting.append((action, id)) }
+        }
     }
 }
 

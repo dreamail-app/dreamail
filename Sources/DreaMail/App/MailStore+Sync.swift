@@ -493,7 +493,8 @@ extension MailStore {
             return mode.allows(labelIds: $0.labelIds)
         }.map {
             NotificationContent.MailItem(accountId: $0.accountId, threadId: $0.id,
-                                         sender: $0.fromDisplay, subject: $0.subject)
+                                         sender: $0.fromDisplay, subject: $0.subject,
+                                         code: VerificationCode.find(in: $0.subject + "\n" + $0.snippet))
         }
         let postedAt = Date()
         for request in NotificationContent.newMail(
