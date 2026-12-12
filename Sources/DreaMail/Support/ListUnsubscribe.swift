@@ -251,13 +251,21 @@ enum ListUnsubscribe {
 
     /// POST with no cookies or credentials; bounded HTTPS-only redirects.
     /// A 303 (not followed) means the POST was processed. Throws otherwise
-    /// on non-2xx.
-    static func performOneClick(_ url: URL, session: URLSession = ListUnsubscribe.session) async throws {
-        guard let req = oneClickRequest(url: url) else {
+    /// on non-2xx. The host of the URL and of every redirect is resolved
+    /// first and refused (`unsafeURL`, no POST) unless every address is
+    /// public, as `RemoteImageHostPolicy.hostIsReachable` does for images;
+    /// the connection resolves again, so a DNS answer that changes in
+    /// between (rebinding) is not caught.
+    static func performOneClick(
+        _ url: URL, session: URLSession = ListUnsubscribe.session,
+        resolve: @escaping @Sendable (String) async -> [[UInt8]]? = RemoteImageHostPolicy.resolveLive
+    ) async throws {
+        guard let req = oneClickRequest(url: url), let host = url.host,
+              await RemoteImageHostPolicy.hostIsReachable(host, resolve: resolve) else {
             throw PerformError.unsafeURL
         }
         let (_, response) = try await session.data(
-            for: req, delegate: OneClickRedirectGuard())
+            for: req, delegate: OneClickRedirectGuard(resolve: resolve))
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200...299).contains(code) || code == 303 else {
             throw PerformError.httpStatus(code)
@@ -273,12 +281,17 @@ enum ListUnsubscribe {
     /// Routes to try, in order, when the one-click request failed, as Gmail
     /// does rather than leave the user on an error: the header's mailto,
     /// then the same URL in the browser. The browser is skipped after a
-    /// refused redirect (it would follow it with the user's cookies). Empty
-    /// when no route is left (show the error): an unsafe URL, a cancelled
-    /// request, or nothing else to try.
+    /// refused redirect (it would follow it with the user's cookies). A host
+    /// that resolves to a non-public address (`unsafeURL`) gets the mailto
+    /// alone, as an offer whose URL is unsafe on its face. Empty when no
+    /// route is left (show the error): an unsafe URL, a cancelled request,
+    /// or nothing else to try.
     static func fallbacks(afterOneClickTo url: URL, offer: Offer,
                           error: Error) -> [Fallback] {
         guard isSafeOneClickURL(url) else { return [] }
+        if (error as? PerformError) == .unsafeURL {
+            return offer.mailto.map { [.mailto($0)] } ?? []
+        }
         let refusal = (error as? PerformError).flatMap { perform -> Int? in
             if case .httpStatus(let code) = perform { return code }
             return nil
@@ -299,6 +312,8 @@ enum ListUnsubscribe {
                                mailFailed: Bool = false) -> String {
         let lead = error is URLError
             ? "Couldn't reach the list;"
+            : (error as? PerformError) == .unsafeURL
+            ? "The unsubscribe link is not a valid HTTPS address;"
             : "The list didn't accept the one-click request;"
         switch route {
         case .mailto(let mailto):
@@ -806,10 +821,16 @@ private final class OneClickSessionDelegate: NSObject, URLSessionTaskDelegate, @
 }
 
 /// Per-request delegate: follows at most `ListUnsubscribe.maxRedirects`
-/// redirects, each to a safe HTTPS URL, with a rebuilt request.
+/// redirects, each to a safe HTTPS URL whose host resolves only to public
+/// addresses, with a rebuilt request.
 private final class OneClickRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private var hops = 0
+    private let resolve: @Sendable (String) async -> [[UInt8]]?
+
+    init(resolve: @escaping @Sendable (String) async -> [[UInt8]]?) {
+        self.resolve = resolve
+    }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse,
@@ -819,8 +840,18 @@ private final class OneClickRedirectGuard: NSObject, URLSessionTaskDelegate, @un
         hops += 1
         let hop = hops
         lock.unlock()
-        completionHandler(ListUnsubscribe.redirectRequest(
-            to: request.url, status: response.statusCode, hop: hop))
+        guard let next = ListUnsubscribe.redirectRequest(
+            to: request.url, status: response.statusCode, hop: hop),
+              let host = next.url?.host else {
+            completionHandler(nil)
+            return
+        }
+        let resolve = resolve
+        let handler = RemoteImageRedirectGuard.UncheckedHandler(completionHandler)
+        Task.detached {
+            let ok = await RemoteImageHostPolicy.hostIsReachable(host, resolve: resolve)
+            handler.call(ok ? next : nil)
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask,

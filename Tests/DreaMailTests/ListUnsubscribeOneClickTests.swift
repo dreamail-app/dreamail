@@ -12,19 +12,26 @@ final class ListUnsubscribeOneClickTests: XCTestCase {
         UnsubscribeStubProtocol.state.reset([:])
     }
 
-    private func perform(_ target: URL) async throws {
+    /// A public answer for every name: no real DNS in these tests.
+    static let publicAnswer: @Sendable (String) async -> [[UInt8]]? = { _ in [[93, 184, 216, 34]] }
+
+    private func perform(_ target: URL,
+                         resolve: @escaping @Sendable (String) async -> [[UInt8]]? = publicAnswer)
+        async throws {
         let config = ListUnsubscribe.sessionConfiguration()
         config.protocolClasses = [UnsubscribeStubProtocol.self]
         config.timeoutIntervalForRequest = 5
         config.timeoutIntervalForResource = 5
         let session = ListUnsubscribe.makeSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
-        try await ListUnsubscribe.performOneClick(target, session: session)
+        try await ListUnsubscribe.performOneClick(target, session: session, resolve: resolve)
     }
 
-    private func performError(_ target: URL) async -> Error? {
+    private func performError(_ target: URL,
+                              resolve: @escaping @Sendable (String) async -> [[UInt8]]? = publicAnswer)
+        async -> Error? {
         do {
-            try await perform(target)
+            try await perform(target, resolve: resolve)
             return nil
         } catch {
             return error
@@ -180,6 +187,62 @@ final class ListUnsubscribeOneClickTests: XCTestCase {
             error: ListUnsubscribe.PerformError.httpStatus(405)), [])
         XCTAssertEqual(ListUnsubscribe.fallbacks(
             afterOneClickTo: url, offer: offer(mailto: mailto), error: URLError(.cancelled)), [])
+    }
+
+    // MARK: Resolved address
+
+    func testHostResolvingToANonPublicAddressIsNeverPosted() async throws {
+        let refused: [String: [[UInt8]]?] = [
+            "loopback": [[127, 0, 0, 1]],
+            "private": [[10, 1, 2, 3]],
+            "private 192.168": [[192, 168, 1, 10]],
+            "link-local": [[169, 254, 169, 254]],
+            "IPv6 loopback": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]],
+            "IPv6 ULA": [[0xFD, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]],
+            "IPv6 link-local": [[0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]],
+            "mapped IPv4": [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 127, 0, 0, 1]],
+            "mixed": [[93, 184, 216, 34], [192, 168, 0, 1]],
+            "no answer": [],
+            "timeout or failure": nil,
+        ]
+        UnsubscribeStubProtocol.state.reset([url.absoluteString: .init(status: 200)])
+        for (name, answer) in refused {
+            let outcome = await performError(url, resolve: { _ in answer })
+            XCTAssertEqual(outcome as? ListUnsubscribe.PerformError, .unsafeURL, name)
+        }
+        XCTAssertEqual(UnsubscribeStubProtocol.state.requests.count, 0)
+
+        let publicV6: [[UInt8]] = [[0x26, 0x06, 0x28, 0, 0x02, 0x20, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]]
+        let none = await performError(url, resolve: { _ in publicV6 })
+        XCTAssertNil(none)
+        XCTAssertEqual(UnsubscribeStubProtocol.state.requests.count, 1)
+    }
+
+    func testNonPublicHostFallsBackToMailtoOnlyWithTheUnsafeLinkNotice() async throws {
+        let outcome = await performError(url, resolve: { _ in [[127, 0, 0, 1]] })
+        let error = try XCTUnwrap(outcome)
+        XCTAssertEqual(
+            ListUnsubscribe.fallbacks(afterOneClickTo: url, offer: offer(mailto: mailto), error: error),
+            [.mailto(mailto)])
+        XCTAssertEqual(
+            ListUnsubscribe.fallbacks(afterOneClickTo: url, offer: offer(mailto: nil), error: error),
+            [])
+        XCTAssertEqual(
+            ListUnsubscribe.fallbackNotice(for: .mailto(mailto), after: error),
+            "The unsubscribe link is not a valid HTTPS address; sent an unsubscribe email to unsub@list.example.com instead.")
+    }
+
+    func testRedirectToANonPublicHostIsNotFollowed() async throws {
+        let moved = URL(string: "https://internal.example.net/u")!
+        UnsubscribeStubProtocol.state.reset([
+            url.absoluteString: .init(status: 307, redirectTo: moved),
+            moved.absoluteString: .init(status: 200),
+        ])
+        let outcome = await performError(url, resolve: { host in
+            host == "internal.example.net" ? [[10, 0, 0, 5]] : [[93, 184, 216, 34]]
+        })
+        XCTAssertEqual(outcome as? ListUnsubscribe.PerformError, .httpStatus(307))
+        XCTAssertEqual(UnsubscribeStubProtocol.state.requests.map(\.url), [url])
     }
 
     func testFallbackCopy() {
