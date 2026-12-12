@@ -691,6 +691,13 @@ private struct SelectionBar: View {
             }
             .disabled(!(state.canAct && state.hasMail))
             .accessibilityIdentifier("selectionBar.more.forwardAsAttachment")
+            Menu {
+                AddToRemindersMenuItems(store: store, threads: store.checkedThreadsInOrder)
+            } label: {
+                Label(AddToRemindersMenuItems.title, systemImage: AddToRemindersMenuItems.symbol)
+            }
+            .disabled(!state.canMove)
+            .accessibilityIdentifier("selectionBar.more.addToReminders")
         } label: {
             SelectionBarIcon(symbol: "ellipsis", side: side, fontScale: fontScale)
         }

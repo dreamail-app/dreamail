@@ -39,4 +39,12 @@ final class GmailMarkReadKeysTests: XCTestCase {
         XCTAssertFalse(GmailRefreshKey.matches(key: "m", shiftOnly: true))
         XCTAssertNil(GmailMarkReadKeys.chord(key: "N", shiftOnly: true))
     }
+
+    /// Shift+T is Gmail's "Add to Tasks" (DreaMail: Add to Reminders).
+    func testShiftTIsTheAddToTasksKey() {
+        XCTAssertTrue(GmailAddToTasksKey.matches(key: "T", shiftOnly: true))
+        XCTAssertFalse(GmailAddToTasksKey.matches(key: "t", shiftOnly: false))
+        XCTAssertFalse(GmailAddToTasksKey.matches(key: "N", shiftOnly: true))
+        XCTAssertFalse(GmailRefreshKey.matches(key: "T", shiftOnly: true))
+    }
 }
