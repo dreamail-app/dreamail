@@ -3143,7 +3143,8 @@ struct ComposeView: View {
         let hydrated = store.messagesWithBodies(ids: [source.id]).first ?? source
         let conversation = ThreadSummaryPolicy.sentMessages(
             store.messages(inThread: source.threadId))
-        let budget = LLMTaskRunner.resolve(.triage)?.config.kind == .ollama ? 6_000 : 12_000
+        let budget = LLMPrompts.threadContextBudget(
+            for: LLMTaskRunner.resolve(.triage)?.config.kind, local: 6_000, hosted: 12_000)
         let prompt = LLMPrompts.quickReplies(
             subject: subject,
             latestFrom: source.fromHeader,
@@ -3258,8 +3259,7 @@ struct ComposeView: View {
         let threadContext = original.map { original in
             LLMPrompts.threadContext(
                 subject: original.subject, messages: conversation,
-                characterBudget: resolved?.config.kind == .ollama
-                    ? LLMPrompts.localThreadContextBudget : LLMPrompts.hostedThreadContextBudget)
+                characterBudget: LLMPrompts.threadContextBudget(for: resolved?.config.kind))
         }
         let recipients = aiRecipients
         let (forwarding, from, subjectLine) = (request.forward, fromEmail, subject)

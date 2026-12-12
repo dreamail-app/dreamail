@@ -149,15 +149,23 @@ actor LLMClient {
     private let transport: LLMTransport
     private let secrets: SecretReader
     private let defaults: UserDefaults
+    private let appleSession: AppleOnDeviceSession
+    private let appleAvailability: @Sendable () -> AppleOnDevice.Availability
 
     init(enabled: Bool = AIFeatures.isEnabled,
          transport: LLMTransport = .live,
          secrets: @escaping SecretReader = LLMClient.keychainSecrets,
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard,
+         appleSession: @escaping AppleOnDeviceSession = AppleOnDeviceWire.liveSession,
+         appleAvailability: @escaping @Sendable () -> AppleOnDevice.Availability = {
+             AppleOnDevice.availability()
+         }) {
         self.enabled = enabled
         self.transport = transport
         self.secrets = secrets
         self.defaults = defaults
+        self.appleSession = appleSession
+        self.appleAvailability = appleAvailability
     }
 
     /// `task` selects the stored thinking effort (every provider) and, for
@@ -191,6 +199,14 @@ actor LLMClient {
                      toolChoiceNone: Bool,
                      yield: @Sendable (LLMEvent) -> Void) async throws {
         guard enabled else { throw LLMClientError.aiDisabled }
+        // On this Mac: no request, no credential, no transport.
+        if config.kind == .appleOnDevice {
+            let cap = maxOutputTokens ?? Ollama.maxOutputTokens(for: task)
+            try await AppleOnDeviceWire.run(messages: messages, tools: tools, maxOutputTokens: cap,
+                                            availability: appleAvailability(),
+                                            session: appleSession, yield: yield)
+            return
+        }
         var attempt = 0
         while true {
             try Task.checkCancellation()
@@ -261,6 +277,8 @@ actor LLMClient {
                                consume: { state.consume(line: $0) },
                                finalFlush: { [.done(stopReason: "stop", usage: nil)] },
                                yield: yield)
+            case .appleOnDevice:
+                break // handled before any request is built
             }
             return
         }
@@ -385,6 +403,8 @@ actor LLMClient {
                 maxOutputTokens: maxOutputTokens ?? Ollama.maxOutputTokens(for: task),
                 toolChoiceNone: toolChoiceNone)
             await Ollama.LoadedModels.shared.note(model)
+        case .appleOnDevice:
+            throw LLMClientError.http(0) // never built: `run` answers it on this Mac
         }
         guard let url = URL(string: path) else { throw LLMClientError.http(0) }
         try validateEndpoint(url, kind: config.kind)

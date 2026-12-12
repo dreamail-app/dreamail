@@ -11,6 +11,10 @@ enum LLMTaskRunner {
 
     static func resolve(_ task: LLMTask) -> Resolved? {
         let assignment = LLMProviderStore.assignment(for: task)
+        // Not in `load()`: only the tasks it fits (`AppleOnDevice.offers`).
+        if assignment.providerID == AppleOnDevice.providerID, AppleOnDevice.offers(task) {
+            return Resolved(config: AppleOnDevice.config(), model: AppleOnDevice.model)
+        }
         let providers = LLMProviderStore.load()
         guard let config = providers.first(where: { $0.id == assignment.providerID }) else {
             // Never Ollama while its switch is off (DEC-167).
