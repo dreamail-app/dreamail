@@ -1558,8 +1558,10 @@ extension MailStore {
 
     /// Newest non-draft in a thread — thin wrapper over
     /// `ForwardComposer.newestSentMessage` for callers that already hold the store.
+    /// Skips emoji reactions, as the reading pane does (DEC-133): `r` on a
+    /// conversation whose newest mail is a reaction replied to the reactor.
     func newestSentMessage(inThread threadId: String) -> Message? {
-        ForwardComposer.newestSentMessage(in: messages(inThread: threadId))
+        ForwardComposer.newestSentMessage(in: EmailReaction.split(messages(inThread: threadId)).shown)
     }
 
     /// Newest draft in a thread.
