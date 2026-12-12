@@ -2130,6 +2130,10 @@ struct MessageCard: View {
     @AppStorage(RemoteImagePolicy.defaultsKey) private var remoteImagePolicyRaw =
         RemoteImagePolicy.defaultPolicy.rawValue
     @AppStorage(SenderLogoSettings.defaultsKey) private var showSenderLogos = SenderLogoSettings.defaultValue
+    /// Senders dismissed with "Looks safe" (`SenderImpersonation`).
+    @AppStorage(SenderImpersonation.looksSafeKey) private var looksSafeSenders = ""
+    /// "Looks safe" in the demo inbox: this session only, never stored.
+    @State private var looksSafeInDemo = false
     let message: Message
     let isLast: Bool
     let attachments: [AttachmentRow]
@@ -3168,6 +3172,9 @@ struct MessageCard: View {
 
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
+                    if let signal = impersonationSignal {
+                        impersonationBanner(signal)
+                    }
                     expandedContent
                     if !shownReactions.isEmpty {
                         reactionChips
@@ -3220,6 +3227,48 @@ struct MessageCard: View {
                 onNeedUnsubscribeHeaders()
             }
         }
+    }
+
+    // MARK: Sender impersonation (DEC-219)
+
+    private var impersonationSignal: SenderImpersonation.Signal? {
+        guard !inTrash, !looksSafeInDemo,
+              !SenderImpersonation.isMarkedSafe(message.fromHeader, stored: looksSafeSenders)
+        else { return nil }
+        return SenderImpersonation.signal(
+            fromHeader: message.fromHeader, replyToHeader: message.replyToHeader,
+            senderAuth: message.senderAuth, ownAddresses: store.ownEmailAddresses)
+    }
+
+    /// Gmail's yellow warning above the message, with "Looks safe".
+    private func impersonationBanner(_ signal: SenderImpersonation.Signal) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Be careful with this message").font(.callout.bold())
+                Text(SenderImpersonation.detail(signal, fromHeader: message.fromHeader))
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Looks safe") {
+                    if store.demoMode {
+                        looksSafeInDemo = true
+                    } else {
+                        looksSafeSenders = SenderImpersonation.markingSafe(
+                            message.fromHeader, stored: looksSafeSenders)
+                    }
+                }
+                .accessibilityIdentifier("impersonationLooksSafe")
+                .help("Stop warning about messages from this sender")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(Color.yellow.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.yellow.opacity(0.5)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("impersonationBanner")
     }
 
     /// An open message below its header: body, quoted-text toggle,
