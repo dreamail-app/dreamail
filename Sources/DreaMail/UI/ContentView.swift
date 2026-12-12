@@ -544,6 +544,16 @@ struct ContentView: View {
             }
             calendarLayer
         }
+        .overlay(alignment: .bottomTrailing) {
+            // UI tests only: the demo's image requests (`demoImageRequests`).
+            if UITestCalendarProbe.isOn, store.demoMode {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .accessibilityElement()
+                    .accessibilityLabel("\(store.demoImageRequests)")
+                    .accessibilityIdentifier("demoImageRequestsProbe")
+            }
+        }
         // The Calendar toggle: the window's top-right corner, outside every
         // column's toolbar (DEC-111).
         .background {

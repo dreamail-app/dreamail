@@ -25,6 +25,9 @@ struct MessageHTMLPrep: Equatable, Sendable {
     /// (`RemoteImageHTML.candidates`). Counted here, off the main actor, so
     /// a card knows without scanning whether its open has a cache to check.
     var remoteImageCount: Int = 0
+    /// Tracking pixels the documents leave out (`TrackingPixels`), for the
+    /// header's note; 0 with blocking off.
+    var trackerCount: Int = 0
 
     static let empty = MessageHTMLPrep(
         textHead: nil, htmlHead: nil, hasQuotedTrail: false,
@@ -225,6 +228,7 @@ enum MessageHTMLPrepBuilder {
             documents = nil
         }
 
+        let scan = bodyHTML.map { RemoteImageHTML.scan($0) }
         return MessageHTMLPrep(
             textHead: textHead,
             htmlHead: htmlHead,
@@ -232,7 +236,8 @@ enum MessageHTMLPrepBuilder {
             htmlBytes: fullHTMLBytes,
             htmlHeadBytes: htmlHeadBytes,
             documents: documents,
-            remoteImageCount: bodyHTML.map { RemoteImageHTML.candidates(in: $0).count } ?? 0)
+            remoteImageCount: scan?.urls.count ?? 0,
+            trackerCount: scan?.trackerCount ?? 0)
     }
 
     /// Prep for a body whose `cid:` images were rewritten to `data:` URIs.
@@ -297,6 +302,7 @@ enum MessageHTMLPrepBuilder {
             authoredSource: authoredSource,
             fullSource: fullSource,
             sourceByteBudget: .max)
+        let scan = countRemoteCandidates ? RemoteImageHTML.scan(inlinedHTML) : nil
 
         return MessageHTMLPrep(
             textHead: nil,
@@ -305,8 +311,8 @@ enum MessageHTMLPrepBuilder {
             htmlBytes: htmlBytes,
             htmlHeadBytes: htmlHeadBytes,
             documents: documents,
-            remoteImageCount: countRemoteCandidates
-                ? RemoteImageHTML.candidates(in: inlinedHTML).count : 0)
+            remoteImageCount: scan?.urls.count ?? 0,
+            trackerCount: scan?.trackerCount ?? 0)
     }
 
     /// Rebuild only the assembled documents for a new font scale, keeping the
