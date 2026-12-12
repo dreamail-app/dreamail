@@ -503,7 +503,11 @@ enum DemoSeed {
             snippet: "The best of the week from Hacker News, hand-curated. Featured: a deep dive on SQLite internals.",
             body: "The best of the week from Hacker News.\n\nFeatured this week: a deep dive on SQLite internals.",
             hoursAgo: 30, unread: false,
-            listUnsubscribe: "<mailto:leave-hn@hackernewsletter.example?subject=unsubscribe>")
+            listUnsubscribe: "<mailto:leave-hn@hackernewsletter.example?subject=unsubscribe>",
+            // A 1×1 open pixel: removed, never fetched (DEC-220).
+            html: "<p>The best of the week from Hacker News.</p>"
+                + "<p>Featured this week: a deep dive on SQLite internals.</p>"
+                + "<img src=\"https://hackernewsletter.example/open/742.gif\" width=\"1\" height=\"1\" alt=\"\">")
 
         add("t9", from: "Apple <no_reply@email.apple.com>",
             subject: "Your invoice from the App Store",
