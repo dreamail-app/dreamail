@@ -1,6 +1,6 @@
 # DreaMail Homebrew tap
 
-[Homebrew](https://brew.sh) cask for [DreaMail](https://dreamail-app.github.io/),
+[Homebrew](https://brew.sh) cask for [DreaMail](https://dreamail.app/),
 a native Gmail and Google Workspace client for macOS. Needs macOS 27 or later
 on a Mac with Apple silicon.
 

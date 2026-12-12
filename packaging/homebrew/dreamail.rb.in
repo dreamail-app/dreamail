@@ -5,7 +5,7 @@ cask "dreamail" do
   url "https://github.com/dreamail-app/dreamail/releases/download/v#{version}/DreaMail-#{version}.dmg"
   name "DreaMail"
   desc "Native client for Gmail and Google Workspace"
-  homepage "https://dreamail-app.github.io/"
+  homepage "https://dreamail.app/"
 
   auto_updates true
   depends_on arch: :arm64
