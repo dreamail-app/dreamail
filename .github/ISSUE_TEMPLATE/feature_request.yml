@@ -1,0 +1,37 @@
+name: Feature request
+description: Something DreaMail should do, usually because Gmail web does it.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        DreaMail follows Gmail web by default: describe what Gmail does, and
+        where DreaMail should differ, if anywhere. Do not paste real e-mail
+        addresses or screenshots with personal data.
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want
+      description: The behaviour, in a sentence or two, and why it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: gmail
+    attributes:
+      label: How Gmail web does it
+      description: Where it is in Gmail, what it shows, its defaults and wording. Say if you have not checked it.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: |
+        Optional: how DreaMail could do it, the code it touches, the risk
+        (auth, network, storage, deletion, logging) and anything that
+        differs from Gmail on purpose (decisions in docs/registro-decisioni.md).
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What must be true to close this, e.g. "the tests run in CI and the setting is in Settings → General".
