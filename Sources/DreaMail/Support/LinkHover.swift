@@ -12,6 +12,8 @@ struct LinkHoverLabel: Equatable {
     var host = ""
     /// Dimmed: port, path, query. Truncated in the middle when long.
     var rest = ""
+    /// The link text names another site (`DeceptiveLink`): the pill warns.
+    var deceptive = false
 
     static let maxRest = 72
     /// Input bound; the page script cuts at the same length.
@@ -19,7 +21,13 @@ struct LinkHoverLabel: Equatable {
 
     /// Nil for no link (empty). A scheme that is not web or mail
     /// (`javascript:`, `data:`, ...) is shown as written, all in `rest`.
-    static func parse(_ raw: String) -> LinkHoverLabel? {
+    static func parse(_ raw: String, text: String = "") -> LinkHoverLabel? {
+        guard var label = parseURL(raw) else { return nil }
+        label.deceptive = DeceptiveLink.isDeceptive(text: text, href: String(raw.prefix(maxInput)))
+        return label
+    }
+
+    private static func parseURL(_ raw: String) -> LinkHoverLabel? {
         // Control and format scalars (bidi overrides) could reorder the text.
         let text = String(String.UnicodeScalarView(raw.prefix(maxInput).unicodeScalars.filter {
             $0.properties.generalCategory != .control && $0.properties.generalCategory != .format
@@ -107,7 +115,8 @@ final class LinkHoverHandler: NSObject, WKScriptMessageHandler {
       document.addEventListener('mouseover',function(e){
         var t=e.target, a=t&&t.closest?t.closest('a[href]'):null;
         var u=a&&typeof a.href==='string'?a.href:'';
-        post(u.slice(0,\(LinkHoverLabel.maxInput)));
+        var x=a?String(a.textContent||'').slice(0,\(LinkHoverLabel.maxInput)):'';
+        post([u.slice(0,\(LinkHoverLabel.maxInput)),x]);
       },true);
       document.addEventListener('mouseout',function(e){ if(!e.relatedTarget) post(''); },true);
     })();
@@ -115,8 +124,9 @@ final class LinkHoverHandler: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let url = message.body as? String else { return }
-        let label = LinkHoverLabel.parse(url)
+        guard message.frameInfo.isMainFrame else { return }
+        let parts = (message.body as? [Any])?.compactMap { $0 as? String } ?? [message.body as? String ?? ""]
+        let label = LinkHoverLabel.parse(parts.first ?? "", text: parts.count > 1 ? parts[1] : "")
         Task { @MainActor in LinkHoverState.shared.label = label }
     }
 }
@@ -129,6 +139,11 @@ struct LinkHoverPill: View {
         if let label = state.label {
             // The host keeps its end (the real domain); the rest gives way first.
             HStack(spacing: 0) {
+                if label.deceptive {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .padding(.trailing, 4)
+                }
                 Text(label.prefix).foregroundStyle(.secondary).lineLimit(1)
                 Text(label.host).bold().lineLimit(1).truncationMode(.head)
                     .layoutPriority(1)
@@ -143,7 +158,8 @@ struct LinkHoverPill: View {
                 .padding(8)
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("linkHoverPill")
-                .accessibilityLabel(label.prefix + label.host + label.rest)
+                .accessibilityLabel((label.deceptive ? "Suspicious link, goes to " : "")
+                    + label.prefix + label.host + label.rest)
         }
     }
 }
