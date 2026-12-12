@@ -1487,6 +1487,8 @@ final class MailStore {
             }
         }
         reloadAccounts()
+        // Sender and subject leave the menu bar as soon as they are off.
+        refreshMenuBar()
     }
 
     /// "Mail notifications" of an account (`MailNotificationMode`). "Off"
@@ -4392,6 +4394,12 @@ struct ComposeRequest: Identifiable {
     /// through it; only what it accepts is painted.
     @ObservationIgnored private(set) var dockBadge = DockBadge.Counter()
 
+    /// What the menu bar icon shows (`MenuBarContent`); refreshed with the
+    /// Dock badge while "Show in menu bar" is on. Assigned only when it changes.
+    var menuBar = MenuBarContent.Snapshot()
+    /// Latest `refreshMenuBar` wins over an older read still in flight.
+    @ObservationIgnored var menuBarGeneration = 0
+
     /// Epoch and loaded flag of the per-account counts (see
     /// `DockBadge.AccountCounts`). Not observed: it changes on every local
     /// action, and only the counts below drive views.
@@ -4446,6 +4454,7 @@ struct ComposeRequest: Identifiable {
     func repaintDockBadge() {
         guard let count = dockBadge.count else { return }
         Notifier.setBadge(count)
+        refreshMenuBar()
     }
 
     func refreshDockBadgeSystemStatus() {

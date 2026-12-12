@@ -142,6 +142,8 @@ struct DreaMailApp: App {
     /// The Calendar side panel's open state (View › Show Calendar, ⌥⌘K).
     @AppStorage(CalendarPanelLayout.shownKey) private var calendarPanelShown = false
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
+    /// Settings ▸ General ▸ "Show in menu bar" (DEC-223), off by default.
+    @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
 
     init() {
         // Before any window reads the policy: a legacy "don't load" choice
@@ -364,6 +366,13 @@ struct DreaMailApp: App {
             SettingsView()
                 .environment(store)
                 .mailAccentRoot(tintsDefault: false)
+        }
+        // Closing the last window never quits DreaMail (a WindowGroup app),
+        // so the icon also serves while no window is open.
+        MenuBarExtra(isInserted: $showMenuBarExtra) {
+            MenuBarMenu().environment(store)
+        } label: {
+            MenuBarLabel().environment(store)
         }
     }
 }
