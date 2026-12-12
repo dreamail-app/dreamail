@@ -25,8 +25,9 @@ enum DemoArrival {
     }
 
     /// Inserts the message and re-derives its thread. Returns false when the
-    /// conversation has no message to follow up on.
-    static func deliver(_ db: DatabasePool, threadId: String) throws -> Bool {
+    /// conversation has no message to follow up on. `snippet`: its text.
+    static func deliver(_ db: DatabasePool, threadId: String,
+                        snippet: String = DemoArrival.snippet) throws -> Bool {
         try db.write { database in
             guard let last = try Message
                 .filter(Column("threadId") == threadId)

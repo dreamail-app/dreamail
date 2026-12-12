@@ -10,6 +10,7 @@ extension MailStore {
         NotchCenter.shared.store = self
         runDemoNotificationActionsIfRequested()
         showDemoNotchIfRequested()
+        deliverDemoCodeIfRequested()
     }
 
     /// Runs what the user picked on the notification `requestId` (DEC-217),
