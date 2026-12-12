@@ -144,8 +144,9 @@ whole window for one conversation. Light and dark, as your Mac is.
 ### AI assistant, with the model you choose
 
 Write, rewrite, summarise and ask about your mail. Run it on your Mac with
-[Ollama](https://ollama.com), or connect a provider you already use with your
-own key: Claude, ChatGPT, Gemini, Grok, OpenRouter, or a custom endpoint.
+[Ollama](https://ollama.com) or Apple Intelligence's on-device model (for
+summaries and triage), or connect a provider you already use with your own
+key: Claude, ChatGPT, Gemini, Grok, OpenRouter, or a custom endpoint.
 
 - **Help me write:** describe the message and get a draft. Refine it with
   Polish, Formalize, Friendly, Shorten, Elaborate or your own instruction,
@@ -157,8 +158,8 @@ own key: Claude, ChatGPT, Gemini, Grok, OpenRouter, or a custom endpoint.
   conversations they come from.
 - **Triage:** sorting suggestions for your inbox.
 
-AI is off until you turn it on in **Settings → AI**. With Ollama nothing
-leaves your Mac. With a hosted provider, only the text needed for the task
+AI is off until you turn it on in **Settings → AI**. With Ollama or Apple's
+on-device model nothing leaves your Mac. With a hosted provider, only the text needed for the task
 goes to it, with your key, stored in the Keychain. Automatic sorting only
 ever uses a model on your Mac. Google Chat and Contacts data never reaches
 the AI. With Calendar on, Ask AI sees only free/busy times and calendar

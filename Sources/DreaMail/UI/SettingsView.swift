@@ -2159,6 +2159,7 @@ struct AISettings: View {
     @State private var disabledOllama = Ollama.disabledModels
     @State private var ollamaLoadID: UUID?
     @State private var providerToRemove: LLMProviderConfig?
+    @State private var appleAvailability = AppleOnDevice.availability()
 
     private var confirmingProviderRemoval: Binding<Bool> {
         Binding(
@@ -2271,6 +2272,7 @@ struct AISettings: View {
                 }
 
                 Section {
+                    appleRow
                     ForEach(providers) { provider in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -2307,12 +2309,13 @@ struct AISettings: View {
                 }
 
                 Section {
-                    if providers.isEmpty {
+                    let tasks = LLMTask.allCases.filter { !pickerProviders(for: $0).isEmpty }
+                    if tasks.isEmpty {
                         Text("Save an API key above, or turn on Ollama, to pick a model.")
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(providers.isEmpty ? [] : LLMTask.allCases, id: \.self) { task in
-                        TaskModelPicker(task: task, providers: providers,
+                    ForEach(tasks, id: \.self) { task in
+                        TaskModelPicker(task: task, providers: pickerProviders(for: task),
                                         ollamaModels: Ollama.enabledModels(installed: ollamaModels))
                     }
                 } header: {
@@ -2362,7 +2365,7 @@ struct AISettings: View {
                             .foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("After each sync, quietly tag new inbox threads (Reply needed, FYI, Newsletter, Receipt) with the Triage model. Auto-sort only runs when that model is local (Ollama on this Mac or on your LAN). A cloud triage model would send every new snippet off this Mac, so auto-sort skips it. A small fast model like llama3.2:3b is ideal here.")
+                    Text("After each sync, quietly tag new inbox threads (Reply needed, FYI, Newsletter, Receipt) with the Triage model. Auto-sort only runs when that model is local (Apple on this Mac, or Ollama on this Mac or on your LAN). A cloud triage model would send every new snippet off this Mac, so auto-sort skips it. A small fast model like llama3.2:3b is ideal here.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2419,6 +2422,7 @@ struct AISettings: View {
             }
             .onAppear {
                 loadUsage()
+                appleAvailability = AppleOnDevice.availability()
                 Task {
                     await Ollama.decideEnabledIfNeeded()
                     ollamaOn = Ollama.isEnabled()
@@ -2446,6 +2450,40 @@ struct AISettings: View {
                 Text("This removes the provider's API key or sign-in. Tasks assigned to it move to another provider with an API key, or to Ollama when it is on.")
             }
         }
+    }
+
+    /// Apple's on-device model, next to the other providers: no key, no
+    /// download, no network. Its state, and the reason when it cannot run.
+    private var appleRow: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(AppleOnDevice.label)
+                Text(appleAvailability.message
+                     ?? "Runs on this Mac: no key, no download, no network. Offered for the tasks that fit its context window.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("settings.appleAIStatus")
+            }
+            Spacer()
+            if appleAvailability == .notEnabled {
+                // Undocumented pane URL, as the Notifications button uses;
+                // an unknown id still opens System Settings.
+                Button("Open System Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("settings.appleAIOpenSettings")
+            }
+        }
+    }
+
+    /// The providers one task's picker lists: Apple's model only where it
+    /// fits (`AppleOnDevice.listed`).
+    private func pickerProviders(for task: LLMTask) -> [LLMProviderConfig] {
+        let assigned = LLMProviderStore.assignment(for: task).providerID == AppleOnDevice.providerID
+        return AppleOnDevice.listed(for: task, availability: appleAvailability, assigned: assigned)
+            ? providers + [AppleOnDevice.config()] : providers
     }
 
     private var triageSendsOffDevice: Bool {
@@ -2592,6 +2630,8 @@ private struct TaskModelPicker: View {
             if provider.kind == .ollama {
                 // Keep the stored default visible even if Ollama is down.
                 models = ollamaModels.isEmpty ? [provider.defaultModel] : ollamaModels
+            } else if provider.kind == .appleOnDevice {
+                return [Entry(providerID: provider.id, model: provider.defaultModel, label: provider.label)]
             } else {
                 var listed = provider
                 var list = provider.models ?? []
@@ -2636,8 +2676,10 @@ private struct TaskModelPicker: View {
         if let sameProvider = all.first(where: { $0.providerID == assignment.providerID }) {
             return sameProvider
         }
+        // Never Apple's row unless chosen: it is not a task default (DEC-221),
+        // and an unmatched selection shows the picker empty.
         return all.first(where: { $0.providerID == LLMProviderStore.builtInOllamaID })
-            ?? all.first
+            ?? all.first(where: { $0.providerID != AppleOnDevice.providerID })
             ?? Entry(providerID: LLMProviderStore.builtInOllamaID,
                      model: Ollama.model, label: "Ollama (local) · \(Ollama.model)")
     }

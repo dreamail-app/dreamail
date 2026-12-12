@@ -191,6 +191,18 @@ enum LLMPrompts {
 
     static let hostedThreadContextBudget = 60_000
     static let localThreadContextBudget = 24_000
+
+    /// Thread-context characters for the provider a task resolved to: the
+    /// local budget for Ollama, at most Apple's small window on this Mac.
+    static func threadContextBudget(for kind: LLMProviderKind?,
+                                    local: Int = localThreadContextBudget,
+                                    hosted: Int = hostedThreadContextBudget) -> Int {
+        switch kind {
+        case .appleOnDevice: return min(local, AppleOnDevice.threadContextBudget())
+        case .ollama: return local
+        default: return hosted
+        }
+    }
     /// `get_thread` tool results on a local model. A small context window
     /// cannot hold several 24k results next to the conversation.
     static let localToolThreadBudget = 12_000

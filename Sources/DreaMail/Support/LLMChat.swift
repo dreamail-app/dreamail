@@ -7,6 +7,8 @@ enum LLMProviderKind: String, Codable, CaseIterable, Sendable {
     case anthropic
     case openAICompatible
     case ollama
+    /// Apple's on-device model (`AppleOnDevice`): no endpoint, no key.
+    case appleOnDevice
 }
 
 enum LLMOAuthVendor: String, Codable, Sendable {
@@ -467,6 +469,7 @@ enum LLMRemotePolicy {
     /// True when this provider's endpoint is not loopback. Fail closed on
     /// a URL we cannot parse: better to skip auto-sort than leak mail.
     static func sendsMailOffDevice(_ config: LLMProviderConfig) -> Bool {
+        if config.kind == .appleOnDevice { return false }
         let trimmed = LLMEndpoint.trimmedBase(config.baseURL)
         guard let url = URL(string: trimmed) else { return true }
         return !LLMEndpoint.isLoopback(url)
@@ -583,6 +586,8 @@ extension LLMEndpoint {
             return base.hasSuffix("/v1") ? "\(base)/messages" : "\(base)/v1/messages"
         case .ollama:
             return "\(base)/api/chat"
+        case .appleOnDevice:
+            return ""
         }
     }
 
@@ -607,6 +612,8 @@ extension LLMEndpoint {
         switch kind {
         case .ollama:
             return "\(base)/api/tags"
+        case .appleOnDevice:
+            return ""
         case .anthropic:
             if base.hasSuffix("/models") { return base }
             return base.hasSuffix("/v1") ? "\(base)/models" : "\(base)/v1/models"

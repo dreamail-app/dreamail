@@ -1843,9 +1843,7 @@ struct ThreadDetailView: View {
             ThreadRefresh.needsBodyLoad($0) && !$0.snippet.isEmpty
         }
         let resolved = LLMTaskRunner.resolve(.summaries)
-        let budget = resolved?.config.kind == .ollama
-            ? LLMPrompts.localThreadContextBudget
-            : LLMPrompts.hostedThreadContextBudget
+        let budget = LLMPrompts.threadContextBudget(for: resolved?.config.kind)
         let body = LLMPrompts.threadContext(
             subject: thread.subject, messages: fullMessages, characterBudget: budget)
         let prompt = LLMPrompts.summarize(subject: thread.subject, body: body,
