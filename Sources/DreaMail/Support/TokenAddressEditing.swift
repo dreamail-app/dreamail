@@ -65,6 +65,14 @@ enum TokenAddressEditing {
         return (next, "")
     }
 
+    /// Moves `token` from one recipient list to another (a chip dragged
+    /// between To / Cc / Bcc, as Gmail). It always leaves the source; an
+    /// address already in the target is not added twice.
+    static func move(token: String, from source: [String], to target: [String])
+        -> (from: [String], to: [String]) {
+        (remove(tokens: source, token: token), commit(tokens: target, draft: token).tokens)
+    }
+
     // MARK: - Recipient lists
 
     /// Where a scan of recipient text stands: inside a quoted string, an
