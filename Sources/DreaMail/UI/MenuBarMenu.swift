@@ -10,7 +10,7 @@ struct MenuBarMenu: View {
     var body: some View {
         let content = store.menuBar
         if let code = content.code {
-            Button(code.title) { MailStore.copyConcealed(code.value) }
+            Button(code.title) { NotificationActions.copyConcealed(code.value) }
             Divider()
         }
         if content.items.isEmpty {
