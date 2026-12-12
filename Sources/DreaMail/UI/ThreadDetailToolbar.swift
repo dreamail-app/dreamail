@@ -187,6 +187,12 @@ struct ThreadDetailToolbar: ViewModifier {
                           ? "Unstar (\(store.keyBindings.displayKey(for: .toggleStar)))"
                           : "Star (\(store.keyBindings.displayKey(for: .toggleStar)))")
                     .disabled(store.isPartlyTrashedRow(thread))
+                    // Gmail's "Add to Tasks", before Labels as in its toolbar.
+                    Button { store.addToReminders([thread]) } label: {
+                        Label(AddToRemindersMenuItems.title, systemImage: AddToRemindersMenuItems.symbol)
+                    }
+                    .help("\(AddToRemindersMenuItems.title) (⇧T)")
+                    .accessibilityIdentifier("toolbar.addToReminders")
                     Button { store.openLabelPicker() } label: {
                         Label("Label", systemImage: ThreadRowMenuItem.labelAs.symbol)
                     }
@@ -328,6 +334,11 @@ private struct MoreMenuContent: View {
                 Label("Snooze", systemImage: ThreadRowMenuItem.snooze.symbol)
             }
             .disabled(store.isPartlyTrashedRow(thread))
+            Menu {
+                AddToRemindersMenuItems(store: store, threads: [thread])
+            } label: {
+                Label(AddToRemindersMenuItems.title, systemImage: AddToRemindersMenuItems.symbol)
+            }
             Button {
                 store.toggleMuteTargets(thread)
             } label: {
@@ -412,6 +423,22 @@ private struct MoreMenuContent: View {
         }
         // macOS menus draw a Label's icon only with this.
         .labelStyle(.titleAndIcon)
+    }
+}
+
+/// "Add to Reminders" with a due date, as Gmail's Tasks panel: none,
+/// Tomorrow, Next week, or a date and time (DEC-224).
+struct AddToRemindersMenuItems: View {
+    static let title = "Add to Reminders"
+    static let symbol = "checklist"
+    let store: MailStore
+    let threads: [MailThread]
+
+    var body: some View {
+        Button("No date") { store.addToReminders(threads) }
+        Button("Tomorrow") { store.addToReminders(threads, due: .tomorrow) }
+        Button("Next week") { store.addToReminders(threads, due: .nextWeek) }
+        Button("Pick date & time…") { store.mailboxOverlay = .reminderDate(threads) }
     }
 }
 
