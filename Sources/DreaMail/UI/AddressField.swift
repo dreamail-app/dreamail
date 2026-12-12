@@ -9,6 +9,27 @@ private final class ChipKeyboardState {
     var selection: TokenAddressEditing.ChipSelection?
 }
 
+/// Asks the owner of several recipient fields to move a chip:
+/// (address, source label, target label). nil where chips cannot move
+/// between fields (calendar guests).
+private struct RecipientMoveKey: EnvironmentKey {
+    static let defaultValue: ((String, String, String) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var recipientMove: ((String, String, String) -> Void)? {
+        get { self[RecipientMoveKey.self] }
+        set { self[RecipientMoveKey.self] = newValue }
+    }
+}
+
+/// The chip being dragged. The drag itself carries the address as plain text
+/// (what another app receives); the source field is only known in-process.
+@MainActor
+private enum ChipDrag {
+    static var current: (token: String, label: String)?
+}
+
 /// Recipient field: accepted addresses render as chips,
 /// with autocomplete backed by contacts mined from synced mail.
 ///
@@ -23,6 +44,7 @@ private final class ChipKeyboardState {
 struct TokenAddressField: View {
     @Environment(\.mailAccent) private var accent
     @Environment(MailStore.self) var store
+    @Environment(\.recipientMove) private var recipientMove
     let label: String
     @Binding var tokens: [String]
     @Binding var draft: String
@@ -60,6 +82,7 @@ struct TokenAddressField: View {
     /// (click-to-edit / ×), which otherwise skips the exit callback and leaves
     /// a stuck pointing hand.
     @State private var chipCursorPushed = false
+    @State private var dropTargeted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -93,6 +116,15 @@ struct TokenAddressField: View {
                                 .frame(minWidth: 160)
                                 .focused($focused)
                                 .onChange(of: draft) { old, new in
+                                    // The text field takes a dropped chip as text
+                                    // before the row's drop target sees it; a whole
+                                    // dragged address arriving at once is that drop.
+                                    if let drag = ChipDrag.current, new == drag.token,
+                                       new.count - old.count > 1 {
+                                        draft = old
+                                        dropAddress(new)
+                                        return
+                                    }
                                     highlighted = 0
                                     // Typing into the draft exits chip selection
                                     // (Gmail: first character replaces selection).
@@ -181,6 +213,15 @@ struct TokenAddressField: View {
 
             Divider()
         }
+        .background(dropTargeted ? Color.accentColor.opacity(0.08) : .clear)
+        .onDrop(of: [.plainText], isTargeted: $dropTargeted) { providers in
+            guard let provider = providers.first else { return false }
+            _ = provider.loadObject(ofClass: NSString.self) { text, _ in
+                guard let text = text as? String else { return }
+                Task { @MainActor in dropAddress(text) }
+            }
+            return true
+        }
         // The suggestion list floats over whatever is below instead of
         // pushing the layout around.
         .overlay(alignment: .topLeading) {
@@ -244,32 +285,32 @@ struct TokenAddressField: View {
         let isSelected = keyboard.selection?.contains(index) == true
         HStack(spacing: 0) {
             // Address (or contact name) — click re-opens for editing.
-            Button {
-                beginEdit(token)
-            } label: {
-                HStack(spacing: 3) {
-                    if invalid.contains(token) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(isSelected ? accent.onFill : Color.red)
-                            .accessibilityLabel("Not a valid email address")
-                    }
-                    if cannotRead(token) {
-                        Image(systemName: "lock.slash")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(isSelected ? accent.onFill : Color.red)
-                            .accessibilityLabel("No key to encrypt to")
-                    }
-                    Text(displayName(token))
-                        .font(.system(size: 12))
-                        .foregroundStyle(isSelected ? accent.onFill : Color.primary)
+            // A tap gesture, not a Button: a Button's mouse tracking swallows
+            // the press, so the chip could never start a drag.
+            HStack(spacing: 3) {
+                if invalid.contains(token) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(isSelected ? accent.onFill : Color.red)
+                        .accessibilityLabel("Not a valid email address")
                 }
-                .padding(.leading, 8)
-                .padding(.vertical, 3)
-                .padding(.trailing, 3)
-                .contentShape(Rectangle())
+                if cannotRead(token) {
+                    Image(systemName: "lock.slash")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(isSelected ? accent.onFill : Color.red)
+                        .accessibilityLabel("No key to encrypt to")
+                }
+                Text(displayName(token))
+                    .font(.system(size: 12))
+                    .foregroundStyle(isSelected ? accent.onFill : Color.primary)
             }
-            .buttonStyle(.plain)
+            .padding(.leading, 8)
+            .padding(.vertical, 3)
+            .padding(.trailing, 3)
+            .contentShape(Rectangle())
+            .onTapGesture { beginEdit(token) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("addressChip.\(label).\(token)")
             .help(invalid.contains(token)
                   ? "\(token) is not a valid email address — click to edit"
@@ -299,6 +340,18 @@ struct TokenAddressField: View {
             chipFill(isSelected: isSelected, isHovered: isHovered, isInvalid: invalid.contains(token)),
             in: Capsule()
         )
+        .onDrag {
+            ChipDrag.current = (token, label)
+            return NSItemProvider(object: token as NSString)
+        }
+        // The same move without a pointer (VoiceOver, Switch Control).
+        .accessibilityActions {
+            if recipientMove != nil {
+                ForEach(["To", "Cc", "Bcc"].filter { $0 != label }, id: \.self) { target in
+                    Button("Move to \(target)") { recipientMove?(token, label, target) }
+                }
+            }
+        }
         .onHover { inside in
             if inside {
                 hoveredToken = token
@@ -311,6 +364,20 @@ struct TokenAddressField: View {
             }
         }
     }
+
+    /// A chip dropped here: moved from its field, or, for text from another
+    /// app, added as a chip. Dropping on its own field does nothing.
+    private func dropAddress(_ text: String) {
+        defer { ChipDrag.current = nil }
+
+        if let drag = ChipDrag.current, drag.token == text {
+            if drag.label == label { return }
+            if let recipientMove { recipientMove(drag.token, drag.label, label); return }
+        }
+        let result = TokenAddressEditing.commit(tokens: tokens, draft: text)
+        if result.tokens != tokens { tokens = result.tokens }
+    }
+
 
     private func cannotRead(_ token: String) -> Bool { unreadable.contains(token) }
 
