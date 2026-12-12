@@ -641,6 +641,7 @@ extension MailStore {
     /// auto-advance (otherwise the row sticks until async reload, advance
     /// sees it still present, and selection ends up empty).
     private func applyOptimisticThreadUpdate(_ updated: MailThread) {
+        if !updated.isUnread || !updated.inInbox { NotchCenter.shared.closeThread(updated.id) }
         let plan = ThreadListOptimistic.plan(leavesCurrentList: threadLeavesCurrentList(updated))
         guard let idx = threads.firstIndex(where: { $0.id == updated.id }) else {
             if plan.effect == .updateInPlace {

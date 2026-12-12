@@ -113,6 +113,15 @@ extension MailStore {
             }
         }
         sendWindow = SendWindow(message: pending, undo: undo, timer: timer)
+        NotchCenter.shared.sendQueued(messageId: pending.messageId, undoId: id)
+    }
+
+    /// Whether a reply typed outside compose (a notification, the notch)
+    /// must go through compose instead: the original is encrypted, or its
+    /// account signs or encrypts by default (DEC-106). Both need the window.
+    func replyNeedsCompose(to original: Message) -> Bool {
+        openPGP.isEncryptedOriginal(original)
+            || (PGPFeatures.isEnabled && PGPComposeDefault.stored(accountId: original.accountId) != .off)
     }
 
     /// Gmail's "Send + archive": the conversation replied to is archived
@@ -139,6 +148,7 @@ extension MailStore {
     /// neither is lost.
     func cancelPendingSend() {
         guard let p = takePendingSend() else { return }
+        NotchCenter.shared.sendFinished(messageId: p.messageId, sent: false)
         removeSentEcho(p.echo)
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
         if composeHoldsUnsavedEncryptedText {
@@ -211,6 +221,7 @@ extension MailStore {
     /// does not reopen with an error the user can do nothing about.
     private func performSend(_ p: PendingSend) async {
         let outcome = await attemptSend(p)
+        NotchCenter.shared.sendFinished(messageId: p.messageId, sent: outcome == .sent)
         // Not sent: it must not stay looking sent in its conversation.
         if outcome != .sent { removeSentEcho(p.echo) }
         switch outcome {

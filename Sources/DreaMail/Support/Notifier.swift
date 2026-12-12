@@ -39,6 +39,15 @@ enum Notifier {
         }
     }
 
+    /// The notch presentation, told of every withdrawal so its pills
+    /// follow the same rules as Notification Center (DEC-019, DEC-218).
+    /// Gets a test on the notification identifier.
+    @MainActor static var onWithdraw: ((@escaping (String) -> Bool) -> Void)?
+
+    private static func withdrawFromNotch(_ match: @escaping @Sendable (String) -> Bool) {
+        Task { @MainActor in onWithdraw?(match) }
+    }
+
     /// Withdraws the delivered and pending notifications of a removed
     /// account, plus any from earlier builds whose identifiers name no
     /// account (see `NotificationContent.belongs`).
@@ -46,6 +55,7 @@ enum Notifier {
     /// nil, every kind.
     static func removeNotifications(forAccount accountId: String,
                                     kinds: Set<NotificationContent.Kind>? = nil) {
+        withdrawFromNotch { NotificationContent.belongs($0, toAccount: accountId, kinds: kinds) }
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { delivered in
             let ids = delivered.map(\.request.identifier)
@@ -62,6 +72,8 @@ enum Notifier {
     /// Withdraws the notifications of threads whose mail was deleted.
     static func removeNotifications(withIdentifiers ids: [String]) {
         guard !ids.isEmpty else { return }
+        let set = Set(ids)
+        withdrawFromNotch { set.contains($0) }
         let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: ids)
         center.removePendingNotificationRequests(withIdentifiers: ids)

@@ -7,7 +7,9 @@ extension MailStore {
         Notifier.presenter.handler = { [weak self] action, id in
             self?.handleNotification(action, requestId: id)
         }
+        NotchCenter.shared.store = self
         runDemoNotificationActionsIfRequested()
+        showDemoNotchIfRequested()
     }
 
     /// Runs what the user picked on the notification `requestId` (DEC-217),
@@ -71,14 +73,15 @@ extension MailStore {
     /// A plain Reply typed in a notification goes through `queueSend`, so the
     /// undo-send window, the outbox and the offline queue apply as for
     /// compose. Only for an account that shows sender and subject (the only
-    /// one offered Reply). An encrypted original opens compose with the text
-    /// instead: its reply must be encrypted, which needs the window.
+    /// one offered Reply). An encrypted original, or an account that signs or
+    /// encrypts by default, opens compose with the text instead: signing
+    /// and encrypting need the window.
     func replyFromNotification(_ thread: MailThread, text: String) {
         guard accounts.first(where: { $0.id == thread.accountId })?.notificationDetails == true,
               let original = messages(inThread: thread.id)
                 .last(where: { !$0.labelIds.split(separator: " ").contains("DRAFT") })
         else { return }
-        if openPGP.isEncryptedOriginal(original) {
+        if replyNeedsCompose(to: original) {
             NSApp.activate(ignoringOtherApps: true)
             openCompose(ComposeRequest(replyTo: original, prefillBody: text))
             return
@@ -96,6 +99,36 @@ extension MailStore {
             to: reply.to, cc: "", bcc: "", subject: reply.subject, body: reply.body,
             replyTo: original, forward: false, attachments: [], replacingDraft: nil,
             signatureStyle: reply.signatureStyle))
+    }
+
+    /// UI tests only: `DREAMAIL_DEMO_NOTCH=t1` (with `DREAMAIL_UI_TEST=1`,
+    /// the UI-test build and the demo inbox) shows that demo conversation's
+    /// pill as new mail would, in the notch `DREAMAIL_UI_TEST_NOTCH_SCREEN=1`
+    /// simulates. `t1:detailed` first turns the demo account's "Show sender
+    /// and subject in notifications" on, through the real setting.
+    private func showDemoNotchIfRequested() {
+        let env = ProcessInfo.processInfo.environment
+        guard demoMode, env["DREAMAIL_UI_TEST"] == "1",
+              UITestIdentity.isUITestBundle(Bundle.main.bundleIdentifier),
+              let raw = env["DREAMAIL_DEMO_NOTCH"], !raw.isEmpty else { return }
+        let parts = raw.split(separator: ":").map(String.init)
+        let suffix = parts[0]
+        if parts.last == "detailed" { setNotificationDetails(DemoSeed.account, true) }
+        let pool = db
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            let found = try? await pool.read { db in
+                (try MailThread.fetchOne(db, key: "\(DemoSeed.account):\(suffix)"),
+                 NotificationContent.detailAccounts(db))
+            }
+            guard let (thread, details) = found, let thread else { return }
+            let item = NotificationContent.MailItem(
+                accountId: thread.accountId, threadId: thread.id, sender: thread.fromDisplay,
+                subject: thread.subject,
+                code: VerificationCode.find(in: thread.subject + "\n" + thread.snippet))
+            NotchCenter.shared.show([NotchPill.mail(item, preview: thread.snippet,
+                                                    detailed: details.contains(thread.accountId))])
+        }
     }
 
     /// UI tests only: `DREAMAIL_DEMO_NOTIFICATION_ACTIONS=archive:t5,markRead:t1`
