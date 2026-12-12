@@ -3,7 +3,7 @@ import XCTest
 /// Gmail: a recipient chip dragged from one field to another moves there.
 /// Demo data.
 final class ComposeDragRecipientChipUITests: XCTestCase {
-    func testDragChipFromToToCcMovesIt() {
+    private func openComposeWithChip() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -26,21 +26,37 @@ final class ComposeDragRecipientChipUITests: XCTestCase {
         XCTAssertTrue(to.appears(timeout: 5))
         to.click()
         to.typeText("ada@example.com,")
-        func element(_ id: String) -> XCUIElement {
-            app.descendants(matching: .any).matching(identifier: id).firstMatch
-        }
-        let chip = element("addressChip.To.ada@example.com")
+        XCTAssertTrue(element(app, "addressChip.To.ada@example.com").appears(timeout: 5))
+        return app
+    }
+
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    func testClickingAChipStillEditsIt() {
+        let app = openComposeWithChip()
+        element(app, "addressChip.To.ada@example.com").click()
+        XCTAssertTrue(UITestWait.until {
+            !self.element(app, "addressChip.To.ada@example.com").exists
+        }, "the chip opens for editing")
+        let to = app.textFields.matching(identifier: "addressField.To").firstMatch
+        XCTAssertEqual(to.value as? String, "ada@example.com")
+    }
+
+    func testDragChipFromToToCcMovesIt() {
+        let app = openComposeWithChip()
+        let chip = element(app, "addressChip.To.ada@example.com")
         XCTAssertTrue(chip.appears(timeout: 5))
         app.buttons["Cc"].firstMatch.click()
         let ccField = app.textFields.matching(identifier: "addressField.Cc").firstMatch
         XCTAssertTrue(ccField.appears(timeout: 5))
 
-        chip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-            .press(forDuration: 1, thenDragTo: ccField.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 1)
+        chip.click(forDuration: 0.5, thenDragTo: ccField, withVelocity: .slow, thenHoldForDuration: 0.5)
 
-        XCTAssertTrue(element("addressChip.Cc.ada@example.com").appears(timeout: 5),
+        XCTAssertTrue(element(app, "addressChip.Cc.ada@example.com").appears(timeout: 5),
                       "the chip lands in Cc")
-        XCTAssertFalse(element("addressChip.To.ada@example.com").exists,
-                       "and leaves To")
+        XCTAssertTrue(UITestWait.until { !self.element(app, "addressChip.To.ada@example.com").exists },
+                      "and leaves To")
     }
 }

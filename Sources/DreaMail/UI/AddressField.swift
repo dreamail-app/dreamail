@@ -23,13 +23,6 @@ extension EnvironmentValues {
     }
 }
 
-/// The chip being dragged. The drag itself carries the address as plain text
-/// (what another app receives); the source field is only known in-process.
-@MainActor
-private enum ChipDrag {
-    static var current: (token: String, label: String)?
-}
-
 /// Recipient field: accepted addresses render as chips,
 /// with autocomplete backed by contacts mined from synced mail.
 ///
@@ -116,15 +109,6 @@ struct TokenAddressField: View {
                                 .frame(minWidth: 160)
                                 .focused($focused)
                                 .onChange(of: draft) { old, new in
-                                    // The text field takes a dropped chip as text
-                                    // before the row's drop target sees it; a whole
-                                    // dragged address arriving at once is that drop.
-                                    if let drag = ChipDrag.current, new == drag.token,
-                                       new.count - old.count > 1 {
-                                        draft = old
-                                        dropAddress(new)
-                                        return
-                                    }
                                     highlighted = 0
                                     // Typing into the draft exits chip selection
                                     // (Gmail: first character replaces selection).
@@ -214,13 +198,10 @@ struct TokenAddressField: View {
             Divider()
         }
         .background(dropTargeted ? Color.accentColor.opacity(0.08) : .clear)
-        .onDrop(of: [.plainText], isTargeted: $dropTargeted) { providers in
-            guard let provider = providers.first else { return false }
-            _ = provider.loadObject(ofClass: NSString.self) { text, _ in
-                guard let text = text as? String else { return }
-                Task { @MainActor in dropAddress(text) }
-            }
-            return true
+        .overlay {
+            ChipDropTarget(targeted: $dropTargeted) { dropChip($0, from: $1) }
+                .allowsHitTesting(ChipDragState.shared.active)
+                .accessibilityHidden(true)
         }
         // The suggestion list floats over whatever is below instead of
         // pushing the layout around.
@@ -285,8 +266,7 @@ struct TokenAddressField: View {
         let isSelected = keyboard.selection?.contains(index) == true
         HStack(spacing: 0) {
             // Address (or contact name) — click re-opens for editing.
-            // A tap gesture, not a Button: a Button's mouse tracking swallows
-            // the press, so the chip could never start a drag.
+            // The overlay below turns a click into edit and a drag into a move.
             HStack(spacing: 3) {
                 if invalid.contains(token) {
                     Image(systemName: "exclamationmark.circle.fill")
@@ -308,9 +288,10 @@ struct TokenAddressField: View {
             .padding(.vertical, 3)
             .padding(.trailing, 3)
             .contentShape(Rectangle())
-            .onTapGesture { beginEdit(token) }
+            .overlay { ChipDragSource(token: token, label: label) { beginEdit(token) } }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
+            .accessibilityAction { beginEdit(token) }
             .accessibilityIdentifier("addressChip.\(label).\(token)")
             .help(invalid.contains(token)
                   ? "\(token) is not a valid email address — click to edit"
@@ -340,10 +321,6 @@ struct TokenAddressField: View {
             chipFill(isSelected: isSelected, isHovered: isHovered, isInvalid: invalid.contains(token)),
             in: Capsule()
         )
-        .onDrag {
-            ChipDrag.current = (token, label)
-            return NSItemProvider(object: token as NSString)
-        }
         // The same move without a pointer (VoiceOver, Switch Control).
         .accessibilityActions {
             if recipientMove != nil {
@@ -365,19 +342,14 @@ struct TokenAddressField: View {
         }
     }
 
-    /// A chip dropped here: moved from its field, or, for text from another
-    /// app, added as a chip. Dropping on its own field does nothing.
-    private func dropAddress(_ text: String) {
-        defer { ChipDrag.current = nil }
-
-        if let drag = ChipDrag.current, drag.token == text {
-            if drag.label == label { return }
-            if let recipientMove { recipientMove(drag.token, drag.label, label); return }
-        }
-        let result = TokenAddressEditing.commit(tokens: tokens, draft: text)
+    /// A chip dropped here from field `from`. Dropping it on its own field
+    /// does nothing.
+    private func dropChip(_ token: String, from: String) {
+        if from == label { return }
+        if let recipientMove { recipientMove(token, from, label); return }
+        let result = TokenAddressEditing.commit(tokens: tokens, draft: token)
         if result.tokens != tokens { tokens = result.tokens }
     }
-
 
     private func cannotRead(_ token: String) -> Bool { unreadable.contains(token) }
 
