@@ -3,7 +3,7 @@ import Foundation
 /// Completion for the search field, as Gmail web's: the word at the caret is
 /// completed to an operator (`label` → `label:unread`), an operator value
 /// (`is:unr` → `is:unread`), a label in Gmail's search spelling (`collab` or
-/// `label:coll` → `label:c-collab` for "C/Collab") or a contact address after
+/// `label:coll` → `label:C/Collab`) or a contact address after
 /// `from:` / `to:` / `cc:` / `bcc:`. Pure: the store hands in the labels, the
 /// contacts and the recent searches it keeps in memory, so a keystroke costs
 /// no database query.
@@ -71,7 +71,10 @@ enum SearchCompletion {
         func addLabels(_ v: String) {
             for name in labels {
                 let token = LabelChipSearch.token(name)
-                add("label:" + token, .label, name, keys: labelKeys(token), typed: v)
+                // The name as Gmail inserts it (`label:C/Collab`); the hyphen
+                // spelling only where the name would split the term.
+                let spelled = name.contains { "\"(){}".contains($0) || $0.isWhitespace } ? token : name
+                add("label:" + spelled, .label, name, keys: labelKeys(token), typed: v)
             }
         }
 
@@ -134,7 +137,7 @@ enum SearchCompletion {
 
     /// The part of `text` to show bold for `typed`: the typed word itself,
     /// else its value in Gmail's label spelling (`label:coll` in
-    /// `label:c-collab`).
+    /// `label:C/Collab`).
     static func boldRange(of typed: String, in text: String) -> Range<String.Index>? {
         if let r = text.range(of: typed, options: [.caseInsensitive, .anchored]) { return r }
         let value = typed.split(separator: ":", maxSplits: 1).last.map(String.init) ?? typed
