@@ -113,10 +113,11 @@ struct TokenAddressField: View {
                                     // Typing into the draft exits chip selection
                                     // (Gmail: first character replaces selection).
                                     if keyboard.selection != nil { keyboard.selection = nil }
-                                    // `,` or `;` ends a mailbox unless it is inside a
+                                    // A space after a complete address, or `,` / `;`, ends a mailbox unless it is inside a
                                     // quoted name; a pasted column arrives with newlines.
                                     // A pasted list becomes chips at once, as Gmail's.
                                     if TokenAddressEditing.shouldCommitOnSeparator(draft)
+                                        || TokenAddressEditing.shouldCommitOnSpace(draft)
                                         || draft.contains(where: \.isNewline)
                                         || TokenAddressEditing.isPastedList(old: old, new: new) {
                                         commitDraft()
