@@ -2828,7 +2828,7 @@ struct SearchResultsPanel: View {
         }
         .buttonStyle(.plain)
         .background(rowBackground(index))
-        .onHover { if $0 { store.searchHighlight = index } }
+        .onHover { if $0, SearchHover.movesHighlight(NSApp.currentEvent?.type) { store.searchHighlight = index } }
         .accessibilityIdentifier("searchSuggestion.operator.\(suggestion.text)")
     }
 
@@ -2860,7 +2860,7 @@ struct SearchResultsPanel: View {
         }
         .buttonStyle(.plain)
         .background(rowBackground(index))
-        .onHover { if $0 { store.searchHighlight = index } }
+        .onHover { if $0, SearchHover.movesHighlight(NSApp.currentEvent?.type) { store.searchHighlight = index } }
     }
 
     private func contactRow(_ contact: MailStore.Contact, index: Int) -> some View {
@@ -2885,7 +2885,7 @@ struct SearchResultsPanel: View {
         }
         .buttonStyle(.plain)
         .background(rowBackground(index))
-        .onHover { if $0 { store.searchHighlight = index } }
+        .onHover { if $0, SearchHover.movesHighlight(NSApp.currentEvent?.type) { store.searchHighlight = index } }
     }
 
     private func threadRow(_ thread: MailThread, index: Int) -> some View {
@@ -2914,7 +2914,7 @@ struct SearchResultsPanel: View {
         }
         .buttonStyle(.plain)
         .background(rowBackground(index))
-        .onHover { if $0 { store.searchHighlight = index } }
+        .onHover { if $0, SearchHover.movesHighlight(NSApp.currentEvent?.type) { store.searchHighlight = index } }
     }
 
     /// The subject with each typed word bold (Gmail's match highlight);
@@ -2977,7 +2977,7 @@ struct SearchResultsPanel: View {
                     }
                     .buttonStyle(.plain)
                     .background(rowBackground(i))
-                    .onHover { if $0 { store.searchHighlight = i } }
+                    .onHover { if $0, SearchHover.movesHighlight(NSApp.currentEvent?.type) { store.searchHighlight = i } }
                     .id(i)
                 }
                 .padding(.bottom, 5)
