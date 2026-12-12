@@ -81,7 +81,12 @@ enum NotificationContent {
         /// (`VerificationCode`); it only decides whether "Copy code" is
         /// offered, and never goes into the notification.
         var code: String? = nil
+        /// The code is already on the clipboard (DEC-222): the alert says
+        /// "Code copied", never the code.
+        var codeCopied = false
     }
+
+    static let codeCopiedText = "Code copied"
 
     /// Detailed mode posts this many threads one by one, then a count for
     /// the rest. Same cap as before the setting existed.
@@ -102,10 +107,11 @@ enum NotificationContent {
             return [Request(
                 id: identifier(kind: .mail, accounts: items.map(\.accountId), key: "batch",
                                salt: salt),
-                title: "\(items.count) new messages", body: "")]
+                title: "\(items.count) new messages",
+                body: items.contains(where: \.codeCopied) ? codeCopiedText : "")]
         }
         return [Request(id: threadIdentifier(kind: .mail, item: only, salt: salt),
-                        title: "New mail", body: "",
+                        title: "New mail", body: only.codeCopied ? codeCopiedText : "",
                         category: .init(detailed: false, hasCode: only.code != nil))]
     }
 
@@ -113,14 +119,18 @@ enum NotificationContent {
         guard !items.isEmpty else { return [] }
         var requests = items.prefix(detailedMailLimit).map { item in
             Request(id: threadIdentifier(kind: .mail, item: item, salt: salt),
-                    title: item.sender, body: subjectLine(item.subject),
+                    title: item.sender,
+                    body: item.codeCopied ? codeCopiedText + "\n" + subjectLine(item.subject)
+                        : subjectLine(item.subject),
                     category: .init(detailed: true, hasCode: item.code != nil))
         }
         if items.count > detailedMailLimit {
+            let copiedInCount = items.dropFirst(detailedMailLimit).contains(where: \.codeCopied)
             requests.append(Request(
                 id: identifier(kind: .mail, accounts: items.map(\.accountId), key: "batch",
                                salt: salt),
-                title: "DreaMail", body: "\(items.count) new messages"))
+                title: "DreaMail",
+                body: "\(items.count) new messages" + (copiedInCount ? "\n" + codeCopiedText : "")))
         }
         return requests
     }
