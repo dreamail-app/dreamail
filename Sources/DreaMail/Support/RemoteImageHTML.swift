@@ -51,18 +51,30 @@ enum RemoteImageHTML {
         var rewrittenCount: Int
         /// Some remote image could still load from the network.
         var needsNetwork: Bool
+        /// Tracking pixels removed (`TrackingPixels`; 0 unless blocking).
+        var trackerCount = 0
     }
 
-    /// The candidate URLs of `html` (see the type's documentation).
-    static func candidates(in html: String) -> [String] {
-        process(html, replacements: [:], budget: 0).urls
+    /// The candidate URLs of `html` (see the type's documentation). A
+    /// tracking pixel is never one while `blockingTrackers`.
+    static func candidates(in html: String,
+                           blockingTrackers: Bool = TrackingPixels.isEnabled()) -> [String] {
+        scan(html, blockingTrackers: blockingTrackers).urls
+    }
+
+    /// `candidates` with the tracking pixels found, from one scan.
+    static func scan(_ html: String,
+                     blockingTrackers: Bool = TrackingPixels.isEnabled()) -> Result {
+        process(html, replacements: [:], budget: 0, blockingTrackers: blockingTrackers)
     }
 
     /// Rewrites every candidate whose normalised URL has a `data:` URL in
-    /// `dataURLs`; the rest stay as they are.
+    /// `dataURLs`; the rest stay as they are. While `blockingTrackers`,
+    /// every tracking pixel is removed, whole tag.
     static func rewrite(_ html: String, dataURLs: [String: String],
-                        budget: Int = outputBudget) -> Result {
-        process(html, replacements: dataURLs, budget: budget)
+                        budget: Int = outputBudget,
+                        blockingTrackers: Bool = TrackingPixels.isEnabled()) -> Result {
+        process(html, replacements: dataURLs, budget: budget, blockingTrackers: blockingTrackers)
     }
 
     /// Lookup key of one URL: SHA-256 (hex) of the normalised URL string.
@@ -109,11 +121,15 @@ enum RemoteImageHTML {
     /// are left to `upgrade-insecure-requests` in the allowed CSP, which
     /// also drops port 80 as `normalizedHTTPSURL` does. Links, `xmlns` and
     /// every other attribute stay as they are. Returns `html` itself when
-    /// there is nothing to change.
-    static func upgradingInsecureImageURLs(in html: String) -> String {
+    /// there is nothing to change. While `blockingTrackers`, every tracking
+    /// pixel is removed too (`TrackingPixels`), so the web view never asks
+    /// for one.
+    static func upgradingInsecureImageURLs(
+        in html: String, blockingTrackers: Bool = TrackingPixels.isEnabled()) -> String {
         let bytes = Array(html.utf8)
-        guard mayHaveProtocolRelativeURL(bytes) else { return html }
-        var state = State(replacements: [:], budget: 0, upgrade: true)
+        guard blockingTrackers || mayHaveProtocolRelativeURL(bytes) else { return html }
+        var state = State(replacements: [:], budget: 0, upgrade: true,
+                          blockingTrackers: blockingTrackers)
         scanDocument(bytes, &state)
         guard !state.edits.isEmpty else { return html }
         return String(decoding: applying(state.edits, to: bytes), as: UTF8.self)
@@ -209,6 +225,9 @@ enum RemoteImageHTML {
         var budget: Int
         /// `upgradingInsecureImageURLs`: record `//` → `https://`, no data.
         var upgrade = false
+        /// Remove every tracking pixel, whole tag, and count it.
+        var blockingTrackers = false
+        var trackers = 0
 
         mutating func found(_ url: String) {
             if seen.insert(url).inserted { urls.append(url) }
@@ -250,17 +269,19 @@ enum RemoteImageHTML {
     ]
 
     private static func process(_ html: String, replacements: [String: String],
-                                budget: Int) -> Result {
+                                budget: Int, blockingTrackers: Bool) -> Result {
         let bytes = Array(html.utf8)
-        var state = State(replacements: replacements, budget: budget)
+        var state = State(replacements: replacements, budget: budget,
+                          blockingTrackers: blockingTrackers)
         scanDocument(bytes, &state)
         guard !state.edits.isEmpty else {
             return Result(html: html, urls: state.urls, rewrittenCount: 0,
-                          needsNetwork: state.needsNetwork)
+                          needsNetwork: state.needsNetwork, trackerCount: state.trackers)
         }
         let out = applying(state.edits, to: bytes)
         return Result(html: String(decoding: out, as: UTF8.self), urls: state.urls,
-                      rewrittenCount: state.rewritten, needsNetwork: state.needsNetwork)
+                      rewrittenCount: state.rewritten, needsNetwork: state.needsNetwork,
+                      trackerCount: state.trackers)
     }
 
     private static func scanDocument(_ b: [UInt8], _ state: inout State) {
@@ -291,7 +312,13 @@ enum RemoteImageHTML {
                 continue
             }
             guard let (name, attributes, end) = parseStartTag(b, at: i) else { return }
-            handleTag(name, attributes, b, &state)
+            if state.blockingTrackers, name == "img", isTracker(attributes, b) {
+                // Gone whole: nothing is fetched and nothing takes room.
+                state.edits.append(Edit(range: i..<end, bytes: []))
+                state.trackers += 1
+            } else {
+                handleTag(name, attributes, b, &state)
+            }
             i = end
             if rawTextElements.contains(name) {
                 guard let close = findCloseTag(b, name: name, from: i) else {
@@ -457,6 +484,18 @@ enum RemoteImageHTML {
                 return
             }
         }
+    }
+
+    private static func isTracker(_ attributes: [Attribute], _ b: [UInt8]) -> Bool {
+        func value(_ name: String) -> String? {
+            guard let range = attributes.first(where: { $0.name == name })?.value else { return nil }
+            if range.count > longValueBytes, isDataURL(b, range) { return nil }
+            return String(decoding: b[range], as: UTF8.self).decodingHTMLEntities()
+        }
+        return TrackingPixels.isTracker(
+            src: value("src"), srcset: value("srcset"), width: value("width"),
+            height: value("height"), style: value("style"),
+            hidden: attributes.contains { $0.name == "hidden" })
     }
 
     /// `<img>`: a usable `srcset` wins (it is what WebKit shows): its chosen

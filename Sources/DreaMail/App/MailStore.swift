@@ -2092,6 +2092,9 @@ struct ComposeRequest: Identifiable {
     /// The app's own remote-image client (`RemoteImageTransport.live`).
     @ObservationIgnored
     var remoteImageTransport: RemoteImageTransport = .live
+    /// Demo only: image requests the app's own client made (the demo's
+    /// transport answers 404, never the network). Read by UI tests.
+    private(set) var demoImageRequests = 0
     @ObservationIgnored
     var syncTimer: Timer?
     @ObservationIgnored
@@ -2295,6 +2298,15 @@ struct ComposeRequest: Identifiable {
         // fake/offline account when seeding was correctly refused.
         demoMode = demoSeeded && !accounts.isEmpty
             && accounts.allSatisfy { DemoSeed.owns($0.id) }
+        if demoMode {
+            let count: @MainActor @Sendable () -> Void = { [weak self] in self?.demoImageRequests += 1 }
+            remoteImageTransport = RemoteImageTransport(fetch: { request, _, _ in
+                await count()
+                let url = request.url ?? URL(fileURLWithPath: "/")
+                return (Data(), HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil,
+                                                headerFields: nil)!)
+            }, resolve: { _ in [[93, 184, 216, 34]] })
+        }
         // Primaries immediately; send-as aliases fill in after the API call.
         sendIdentities = fallbackIdentities()
         reloadSavedViews()
