@@ -10,6 +10,15 @@ on a Mac with Apple silicon.
 brew install --cask dreamail-app/tap/dreamail
 ```
 
+Homebrew 6 and later ignore third-party taps until you trust them
+([Tap Trust](https://docs.brew.sh/Tap-Trust)). Installing by the full name,
+as above, trusts this cask only. If you added the tap first with
+`brew tap dreamail-app/tap` and Homebrew says it is not trusted, run:
+
+```sh
+brew trust --cask dreamail-app/tap/dreamail
+```
+
 DreaMail is signed but not notarized by Apple yet. The first time you open
 it, macOS says it cannot verify the app: click **Done**, open
 **System Settings → Privacy & Security**, scroll down and click
