@@ -64,7 +64,7 @@ final class SearchAutocompleteUITests: XCTestCase {
 
         // Typing goes on after it; a sublabel is found without its parent.
         app.typeText(" northw")
-        XCTAssertTrue(element(app, "searchSuggestion.operator.label:clients-northwind").appears(timeout: 5),
+        XCTAssertTrue(element(app, "searchSuggestion.operator.label:Clients/Northwind").appears(timeout: 5),
                       "Clients/Northwind is suggested for \"northw\"")
         XCTAssertEqual(fieldValue(app), "is:unread northw", "typing is not replaced")
     }
@@ -88,7 +88,7 @@ final class SearchAutocompleteUITests: XCTestCase {
         let app = launch()
         focusSearch(app)
         app.typeText("label:northw")
-        let row = element(app, "searchSuggestion.operator.label:clients-northwind")
+        let row = element(app, "searchSuggestion.operator.label:Clients/Northwind")
         XCTAssertTrue(row.appears(timeout: 5), "Clients/Northwind is suggested for \"northw\"")
         row.click()
         XCTAssertTrue(element(app, "threadRow.you@example.com:t7").appears(timeout: 10),

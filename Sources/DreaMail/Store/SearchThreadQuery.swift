@@ -134,19 +134,15 @@ enum SearchThreadQuery {
             // A label name resolves to Gmail label ids (it can exist on
             // several accounts), compared in Gmail's search spelling so
             // `label:projects-alpha-beta` finds "Projects/Alpha Beta". Gmail
-            // matches the full name; DreaMail also takes a sublabel's last
-            // path component ("beta" → "Alpha/Beta") when no label has that
-            // full name (shortcut: Gmail web's bare-leaf behaviour is not
-            // verified, delete `leafMatches` to revert). Unknown names fall
-            // back to the raw token uppercased (matches nothing unless it is a system id).
+            // matches the full name only: a sublabel's leaf name alone
+            // ("alpha-beta") finds nothing. Unknown names fall back to the
+            // raw token uppercased (matches nothing unless it is a system id).
             // System ids from `in:inbox`, `is:starred`, `category:` are taken
             // as they are: no user label can stand in for them.
             let wanted = LabelChipSearch.token(name)
-            let user = LabelChipSearch.systemLabelIds.contains(name) ? [] : context.labels
-            var ids = user.filter { LabelChipSearch.token($0.name) == wanted }.map(\.gmailLabelId)
-            if ids.isEmpty {
-                ids = user.filter { leafMatches($0.name, wanted) }.map(\.gmailLabelId)
-            }
+            var ids = LabelChipSearch.systemLabelIds.contains(name) ? [] : context.labels
+                .filter { LabelChipSearch.token($0.name) == wanted }
+                .map(\.gmailLabelId)
             if ids.isEmpty { ids = [name.uppercased()] }
             return labelCondition(ids, starKeepIds: context.starKeepIds) ?? ("0", [])
         case .unread(let unread):
@@ -237,13 +233,6 @@ enum SearchThreadQuery {
         try request(search: search, db: db, context: context)
             .order(Column("lastDate").desc, Column("id").desc)
             .limit(limit).fetchAll(db)
-    }
-
-    /// `name` is nested ("C/Collab") and its last path component, in Gmail's
-    /// spelling, is `wanted`.
-    private static func leafMatches(_ name: String, _ wanted: String) -> Bool {
-        guard let leaf = name.split(separator: "/").last, leaf.count < name.count else { return false }
-        return LabelChipSearch.token(String(leaf)) == wanted
     }
 
     /// Threads that have any of `labelIds`, as SQL. Same rules as

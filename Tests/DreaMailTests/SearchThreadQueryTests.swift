@@ -511,29 +511,18 @@ final class SearchThreadQueryTests: XCTestCase {
         }
     }
 
-    func testBareLeafMatchesNestedLabelOnlyWhenNoFullNameDoes() throws {
+    func testSuggestedNestedLabelSpellingFindsItsMail() throws {
         let q = try makeDB()
         try q.write { db in
             try seed(db, "nested", userLabels: ["Label_1"])
-            try seed(db, "other", userLabels: ["Label_2"])
-            try seed(db, "top", userLabels: ["Label_3"])
+            try seed(db, "none")
         }
-        let context = SearchThreadQuery.Context(labels: [
-            label("C/Collab", "Label_1"), label("D/Collab", "Label_2"), label("Work", "Label_3"),
-            label("X/Work", "Label_4"),
-        ])
+        let context = SearchThreadQuery.Context(labels: [label("C/Collab", "Label_1")])
         try q.read { db in
-            // Leaf: both nested labels sharing it match.
-            XCTAssertEqual(try ids(db, "label:collab", context).sorted(), ["a:nested", "a:other"])
-            XCTAssertEqual(try ids(db, "label:COLLAB", context).sorted(), ["a:nested", "a:other"])
-            // A top-level label of that name wins over a nested leaf.
-            XCTAssertEqual(try ids(db, "label:work", context), ["a:top"])
-            // Slash path, hyphen spelling and quoted path keep working.
             XCTAssertEqual(try ids(db, "label:C/Collab", context), ["a:nested"])
             XCTAssertEqual(try ids(db, "label:c-collab", context), ["a:nested"])
-            XCTAssertEqual(try ids(db, "label:\"C/Collab\"", context), ["a:nested"])
-            // The parent alone is not a leaf of anything.
-            XCTAssertEqual(try ids(db, "label:c", context), [])
+            // Gmail matches the full name only: the leaf alone finds nothing.
+            XCTAssertEqual(try ids(db, "label:collab", context), [])
         }
     }
 
