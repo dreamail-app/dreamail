@@ -129,7 +129,7 @@ final class NotchCenter {
     func perform(_ action: NotificationActions.Action) {
         guard let pill = queue.current, pill.kind == .mail else { return }
         if action == .copyCode, let code = pill.code {
-            MailStore.copyConcealed(code)
+            NotificationActions.copyConcealed(code)
         } else {
             store?.handleNotification(action, requestId: pill.id)
         }
@@ -306,11 +306,16 @@ struct NotchPillView: View {
                     HStack {
                         Text(code).font(.system(size: 26, weight: .semibold, design: .monospaced))
                         Spacer()
-                        Label("Copy code", systemImage: "doc.on.doc")
+                        if pill.codeCopied {
+                            Label(NotificationContent.codeCopiedText, systemImage: "checkmark")
+                        } else {
+                            Label("Copy code", systemImage: "doc.on.doc")
+                        }
                     }
                 }
                 .buttonStyle(.bordered)
-                .accessibilityLabel("Copy code \(code.map(String.init).joined(separator: " "))")
+                .accessibilityLabel(
+                    "\(pill.codeCopied ? NotificationContent.codeCopiedText + ":" : "Copy code") \(code.map(String.init).joined(separator: " "))")
                 .accessibilityIdentifier("notch.copyCode")
             }
             actions(pill)

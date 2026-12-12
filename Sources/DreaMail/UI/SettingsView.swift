@@ -1375,6 +1375,7 @@ struct AppearanceSettings: View {
         SidebarDensity.comfortable.rawValue
     @AppStorage("badgeScope") private var badgeScopeRaw = MailStore.BadgeScope.all.rawValue
     @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
+    @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = false
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
     @AppStorage("vipAlwaysPins") private var vipAlwaysPins = true
     /// Days of recency for Priority hoist; 0 = all starred. Default 7.
@@ -1713,10 +1714,12 @@ struct AppearanceSettings: View {
                             .font(.caption).foregroundStyle(.secondary)
                             .accessibilityIdentifier("settings.notificationStyle.fallback")
                     }
+                    Toggle("Copy sign-in codes as they arrive", isOn: $autoCopyCodes)
+                        .accessibilityIdentifier("settings.autoCopyCodes")
                 } header: {
                     Text("New mail notifications")
                 } footer: {
-                    Text("Notch shows new mail as a pill that grows out of the notch of the built-in display, with Reply, Archive, Delete, Mark as read and Copy code. Each account's notification settings still apply. Macs and displays without a notch use macOS notifications. macOS does not tell apps about Focus: the notch shows during Focus too; turning DreaMail's alerts off in System Settings ▸ Notifications sends new mail back to macOS notifications.")
+                    Text("Notch shows new mail as a pill that grows out of the notch of the built-in display, with Reply, Archive, Delete, Mark as read and Copy code. Each account's notification settings still apply. Macs and displays without a notch use macOS notifications. macOS does not tell apps about Focus: the notch shows during Focus too; turning DreaMail's alerts off in System Settings ▸ Notifications sends new mail back to macOS notifications. With Copy sign-in codes on, the code of a new mail that gets an alert goes straight to the clipboard and the alert says \"Code copied\"; clipboard managers that honour the concealed marker do not keep it.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
