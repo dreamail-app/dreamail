@@ -119,7 +119,7 @@ final class ContactMinerTests: XCTestCase {
         // A full scan over all messages rebuilds from scratch.
         let full = [
             msg(rowid: 10, from: "Zed <zed@x.com>"),
-            msg(rowid: 11, from: "Ann <ann@x.com>", labels: "SENT"),
+            msg(rowid: 11, to: "Ann <ann@x.com>", labels: "SENT"),
             msg(rowid: 12, to: "Ann <ann@x.com>", labels: "SENT"),
         ]
         let fullMax = ContactMiner.merge(messages: full, into: &weights, excluding: ["me@x.com"])
@@ -412,6 +412,21 @@ final class ContactMinerTests: XCTestCase {
         XCTAssertEqual(weights["joshua@glyphic.bio"]?.nameFromSelf, true)
     }
 
+    /// The user's own From on sent mail and drafts is not evidence of anything:
+    /// own addresses are suggested now, so it must not weigh them.
+    func testOwnFromOnSentMailAndDraftsIsNotCounted() {
+        var weights: ContactMiner.WeightMap = [:]
+        ContactMiner.merge(
+            messages: [
+                msg(rowid: 1, from: "Me <me@x.com>", to: "me.other@x.com", labels: "SENT"),
+                msg(rowid: 2, from: "Me <me@x.com>", to: "ann@y.com", labels: "DRAFT"),
+            ],
+            into: &weights, excluding: [])
+        XCTAssertNil(weights["me@x.com"])
+        XCTAssertEqual(weights["me.other@x.com"]?.weight, 5)
+        XCTAssertEqual(weights["ann@y.com"]?.weight, 1)
+    }
+
     // MARK: - ownAddresses (rebuildContacts restart guard)
 
     /// Regression: rebuildContacts compared "own addresses at start"
@@ -448,8 +463,8 @@ final class ContactMinerTests: XCTestCase {
                     to: "Me Alias <alias@x.com>"),
             ],
             into: &weights, excluding: [])
-        // Unfiltered: the map carries own addresses too.
-        XCTAssertNotNil(weights["me@x.com"])
+        // Unfiltered: the map carries own addresses too (not as the From of sent mail).
+        XCTAssertNil(weights["me@x.com"])
         XCTAssertNotNil(weights["alias@x.com"])
 
         // Before aliases arrive: only the primary is "me".
