@@ -59,6 +59,7 @@ struct HTMLBodyView: NSViewRepresentable {
         container.wantsLayer = true
         context.coordinator.container = container
         context.coordinator.contentID = contentID
+        context.coordinator.linkHTML = html
         context.coordinator.onSettled = onSettled
         context.coordinator.onLoadFinished = onLoadFinished
 
@@ -116,6 +117,7 @@ struct HTMLBodyView: NSViewRepresentable {
     func updateNSView(_ container: NSView, context: Context) {
         context.coordinator.container = container
         context.coordinator.contentID = contentID
+        context.coordinator.linkHTML = html
         context.coordinator.onSettled = onSettled
         context.coordinator.onLoadFinished = onLoadFinished
         // Refresh the binding callback even when the document identity did not
@@ -180,6 +182,8 @@ struct HTMLBodyView: NSViewRepresentable {
         var onSettled: (() -> Void)?
         var onLoadFinished: ((HTMLBodyLoadKey) -> Void)?
         var contentID: String = ""
+        /// The body's HTML, scanned for deceptive links only when one is clicked.
+        var linkHTML = ""
         weak var container: NSView?
         private(set) var current: PassthroughWebView?
         private var incoming: PassthroughWebView?
@@ -698,6 +702,24 @@ struct HTMLBodyView: NSViewRepresentable {
             applyMeasuredHeight(message.body, from: webView)
         }
 
+        /// A link whose text names another site asks first (DEC-219), as
+        /// Gmail's "This link looks suspicious" page; anything else opens.
+        private func openCheckingDeception(_ url: URL, from webView: WKWebView) {
+            guard let real = DeceptiveLink.host(ofURL: url.absoluteString),
+                  let claimed = DeceptiveLink.deceptiveHosts(inHTML: linkHTML)[real] else {
+                NSWorkspace.shared.open(url)
+                return
+            }
+            let alert = DeceptiveLinkAlert.make(claimed: claimed, destination: url.host ?? real)
+            guard let window = webView.window else {
+                if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.open(url) }
+                return
+            }
+            alert.beginSheetModal(for: window) { response in
+                if response == .alertSecondButtonReturn { NSWorkspace.shared.open(url) }
+            }
+        }
+
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             let url = navigationAction.request.url
@@ -710,7 +732,7 @@ struct HTMLBodyView: NSViewRepresentable {
             // ExternalLinkRecovery.
             if navigationAction.navigationType == .linkActivated {
                 if let external = ExternalLinkRecovery.recoveredExternalURL(from: url) {
-                    NSWorkspace.shared.open(external)
+                    openCheckingDeception(external, from: webView)
                 }
                 decisionHandler(.cancel)
                 return

@@ -669,6 +669,20 @@ enum DemoSeed {
                 + "Morgan Hale<br>Studio Hale<br><img src=\"cid:\(signatureLogoCID)\" "
                 + "width=\"64\" height=\"64\" alt=\"Studio Hale logo\"></div>")
 
+        // A phish (DEC-219): the display name is another site's address and
+        // the link text names that site while it goes elsewhere. Gmail could
+        // not verify the sender. The oldest and read, so the rows above keep
+        // their places and the unread counts stay as they were.
+        add("t18", from: "\"\(phishClaimedAddress)\" <alerts@account-check.example.net>",
+            subject: "Your account is on hold",
+            snippet: "We could not verify your last payment. Sign in to keep your account.",
+            body: "We could not verify your last payment.\n\nSign in to keep your account: \(phishLinkText)\n\nNorthbank Support",
+            hoursAgo: 150, unread: false,
+            html: "<div dir=\"ltr\">We could not verify your last payment.<br><br>"
+                + "Sign in to keep your account: <a href=\"https://account-check.example.net/login\">"
+                + "\(phishLinkText)</a><br><br>Northbank Support</div>")
+        out[out.count - 1].senderAuth = false
+
         return out
     }
 
@@ -692,6 +706,10 @@ enum DemoSeed {
         ]
         return Data((lines.joined(separator: "\r\n") + "\r\n").utf8)
     }
+
+    /// Demo t18's spoofed display name and its deceptive link's text.
+    static let phishClaimedAddress = "support@northbank.example.com"
+    static let phishLinkText = "www.northbank.example.com/login"
 
     /// Content-ID of demo t17's signature logo, and its 64x64 blue PNG.
     static let signatureLogoCID = "logo@studiohale.example"
