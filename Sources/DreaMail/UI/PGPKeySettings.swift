@@ -108,7 +108,7 @@ struct PGPKeySettings: View {
             .frame(maxWidth: 360)
             .disabled(accountId.isEmpty)
             .accessibilityIdentifier("settings.openPGP.composeDefault")
-            Text("Applies when you write, reply or forward from this account and its address has a key. Drafts keep their own setting, and replies to encrypted mail stay encrypted.")
+            Text("Applies to new messages from this account. Replies to encrypted mail stay encrypted.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             // No sending address has a key to sign with yet.
             if keysAccount == accountId && identities.isEmpty {
@@ -138,7 +138,7 @@ struct PGPKeySettings: View {
 
     var body: some View {
         PaneScaffold(title: "OpenPGP keys",
-                     subtitle: "Used to check signed mail and to read encrypted mail. Each account has its own keys.") {
+                     subtitle: "Check signed mail and read encrypted mail. Each account has its own keys.") {
             if store.accounts.isEmpty {
                 Text("Add a Google account first.")
                     .foregroundStyle(.secondary)
@@ -163,7 +163,7 @@ struct PGPKeySettings: View {
                             Button("Import your secret key…") { startImport(.secretKeys) }
                                 .accessibilityIdentifier("settings.openPGP.importSecret")
                         }
-                        Text("A secret key stays under its own passphrase. DreaMail asks for it when a message needs it and keeps it in memory only, until it quits, the screen locks or the Mac sleeps.")
+                        Text("DreaMail asks for the passphrase when needed and keeps it in memory until it quits, the screen locks or the Mac sleeps.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                         sendPermissionRow
                         composeDefaultRow
@@ -624,7 +624,7 @@ private struct PGPImportReviewSheet: View {
                 // had a passphrase, and an existing one may be short); add it when it does.
                 SecureField("Confirm passphrase", text: $confirmation)
                     .accessibilityIdentifier("settings.openPGP.review.confirmation")
-                Text("This key was made by another app. DreaMail protects it as it protects its own keys before storing it, so it can sign; it keeps this passphrase. A key without a passphrase gets this one.")
+                Text("Made by another app. DreaMail re-protects it so it can sign. A key without a passphrase gets this one.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -789,7 +789,7 @@ private struct PGPKeyGenerationSheet: View {
             if let algorithm = PGPKeyAlgorithms.text(for: key.summary) {
                 Text(algorithm).font(.system(size: 11)).foregroundStyle(.secondary)
             }
-            Text("DreaMail keeps the key only once both files are saved: it can’t export the secret key later. Keep them somewhere safe, away from this Mac. The secret key stays under your passphrase. The revocation certificate lets you revoke the key if it is lost or someone else gets it; DreaMail doesn’t keep it. Cancel keeps nothing; delete any file you saved.")
+            Text("DreaMail keeps the key only once both files are saved, and can’t export the secret key later. Keep them away from this Mac. The revocation certificate revokes the key if it is lost or stolen; DreaMail doesn’t keep it.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             backupRow("Save secret key…", saved: backup.secretKeySaved, id: "secretKey") { save(.secretKey, of: key) }

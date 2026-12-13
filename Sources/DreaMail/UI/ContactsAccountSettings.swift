@@ -60,7 +60,7 @@ struct ContactsAccountSettings: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("DreaMail forgets the Contacts sign-in and the contacts it copied for this account. Mail is not affected.")
+            Text("Removes the Contacts sign-in and copied contacts from this Mac. Mail is not affected.")
         }
     }
 }

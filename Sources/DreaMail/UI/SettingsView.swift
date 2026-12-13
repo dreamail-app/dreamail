@@ -194,7 +194,7 @@ struct GoogleAPISettings: View {
             Form {
                 if isFixtureProcess {
                     Section {
-                        Text("The fictional demo can't store Google API credentials — nothing here syncs or signs in. Quit and run make run DEMO=0 to configure a real inbox.")
+                        Text("The demo can't store Google API credentials. Quit and run make run DEMO=0 to configure a real inbox.")
                             .foregroundStyle(.secondary)
                     } header: {
                         Text("Google OAuth (Desktop app client)")
@@ -225,7 +225,7 @@ struct GoogleAPISettings: View {
                     } header: {
                         Text("Google OAuth (Desktop app client)")
                     } footer: {
-                        Text("Create a free OAuth client in Google Cloud Console → APIs & Services → Credentials → Create Credentials → OAuth client ID → Desktop app. The secret is stored in your Keychain.")
+                        Text("Create a Desktop app OAuth client in Google Cloud Console. The secret stays in your Keychain.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } else {
@@ -250,7 +250,7 @@ struct GoogleAPISettings: View {
                     } header: {
                         Text("Google OAuth (Desktop app client)")
                     } footer: {
-                        Text("These credentials are saved — the Client ID in app preferences, the secret in your Keychain. Click Edit to change them.")
+                        Text("The Client ID is in app preferences, the secret in your Keychain.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -303,9 +303,9 @@ struct UpdatesSettings: View {
     private var disabledFooter: String {
         switch updates.availability {
         case .unsignedInstall:
-            return "A release channel is configured, but an ad-hoc signed app has no Team ID to match an update's publisher against, so DreaMail never contacts the releases server and never replaces itself. Sign the build with your team (Config/Local.xcconfig) to use the channel."
+            return "An ad-hoc signed app can't verify an update's publisher, so DreaMail never contacts the releases server. Sign the build with your team to use the channel."
         case .noChannel, .enabled:
-            return "This build has no release channel, so DreaMail never contacts a releases server and never replaces itself. A channel is set at build time with DREAMAIL_UPDATE_CHANNEL (owner/repo) in Config/Local.xcconfig, and is used only by a build signed with a Team ID."
+            return "This build has no release channel, so DreaMail never contacts a releases server. Set one at build time with DREAMAIL_UPDATE_CHANNEL."
         }
     }
 
@@ -344,7 +344,7 @@ struct UpdatesSettings: View {
                         Text(status).font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("Installing downloads the release zip, checks SHA-256 (when published), code signature, Team ID, and notarization for Developer ID builds, then replaces DreaMail where it's installed and restarts it. The first update asks once for permission to that folder, since the app is sandboxed. Failed checks open the GitHub release page; a failed install reveals the verified app in Finder to drag in by hand. Quiet daily checks also surface an update button in the sidebar.")
+                    Text("Each update's signature is verified before it replaces DreaMail. The first update asks for permission to the app's folder.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
@@ -498,7 +498,7 @@ struct AccountsSettings: View {
                                     if store.accountsNeedingReauth.contains(account.id) {
                                         Image(systemName: "exclamationmark.triangle.fill")
                                             .foregroundStyle(.orange)
-                                            .help("Google no longer accepts this account's saved sign-in (expired or revoked). Reauthorize to resume syncing.")
+                                            .help("Google no longer accepts this sign-in. Reauthorize to resume syncing.")
                                     }
                                 }
                                 TimelineView(.periodic(from: .now, by: SyncHealth.refreshInterval)) { context in
@@ -577,8 +577,8 @@ struct AccountsSettings: View {
                     }
                 } footer: {
                     Text(store.demoMode
-                         ? "After Google sign-in succeeds, DreaMail removes the fictional inbox and starts syncing your account."
-                         : "Keep mail from controls what is stored on this Mac per account — Gmail itself is never changed. Narrowing it (or choosing Nothing) removes the older local copies; widening downloads older mail in the background. Starred mail is always kept and downloaded regardless of age.")
+                         ? "After Google sign-in, DreaMail removes the fictional inbox and syncs your account."
+                         : "Gmail itself is never changed. Narrowing this removes older local copies. Starred mail is always kept.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -619,7 +619,7 @@ struct AccountsSettings: View {
                 set: { store.setShowsPromotionsAndSocial(account.id, $0) }))
                 .accessibilityIdentifier("settings.account.categoryRows.\(account.id)")
                 .accessibilityLabel("Show Promotions and Social for \(account.id)")
-            Text("Off: this account has no Promotions and Social views. Its mail stays in the Inbox, All Mail and search.")
+            Text("Off hides Promotions and Social; their mail stays in the Inbox.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -634,7 +634,7 @@ struct AccountsSettings: View {
             }
             .accessibilityIdentifier("settings.account.mailNotifications.\(account.id)")
             .accessibilityLabel("Mail notifications for \(account.id)")
-            Text("New mail in the Inbox, or only mail Gmail marks important. Off: no notifications for this account's mail, and those already in Notification Center are removed; unread counts and the Dock badge stay.")
+            Text("Off: no notifications for this account; unread counts and the Dock badge stay.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -647,7 +647,7 @@ struct AccountsSettings: View {
                 set: { store.setNotificationDetails(account.id, $0) }))
                 .accessibilityIdentifier("settings.account.notificationDetails.\(account.id)")
                 .accessibilityLabel("Show sender and subject in notifications for \(account.id)")
-            Text("Off: notifications about this account only say “New mail”, so none of its mail details are kept in Notification Center. Turning it off also removes this account's notifications already there.")
+            Text("Off: notifications only say “New mail”, and ones already in Notification Center are removed.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -675,7 +675,7 @@ struct GmailFiltersSettings: View {
 
     var body: some View {
         PaneScaffold(title: "Gmail filters",
-                     subtitle: "Each account has its own filters. Gmail applies them to the account's incoming mail; changes here are saved to Gmail.") {
+                     subtitle: "Each account has its own filters. Changes are saved to Gmail.") {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if store.accounts.isEmpty {
@@ -871,7 +871,7 @@ struct SnippetsSettings: View {
 
     var body: some View {
         PaneScaffold(title: "Snippets",
-                     subtitle: "Reusable text you can drop into any email by typing / in compose. Import JSON or CSV with name and body fields.") {
+                     subtitle: "Reusable text you insert by typing / in compose.") {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     SearchField(prompt: "Search snippets…", text: $search)
@@ -1118,7 +1118,7 @@ private struct SnippetEditor: View {
             TemplateTextEditor(text: $body_)
                 .frame(minHeight: 140)
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
-            Text("Type { for variables: {first_name} {name} {email} {date} {my_first_name} {my_name} — and on move-to-Bcc snippets, {bcc_first_name} for the introducer. Anything else in braces stays as a fill-in prompt.")
+            Text("Type { for variables: {first_name} {name} {email} {date} {my_first_name} {my_name}, and {bcc_first_name} on move-to-Bcc snippets.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1150,7 +1150,7 @@ private struct SnippetEditor: View {
 
                 if limitToAccounts {
                     if store.accounts.isEmpty && orphanAccountIds.isEmpty {
-                        Text("Add a Google account first — until then this stays available everywhere.")
+                        Text("Add a Google account first; until then it is available everywhere.")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     } else {
@@ -1289,7 +1289,7 @@ struct GeneralSettings: View {
                 } header: {
                     Text("Default email app")
                 } footer: {
-                    Text("When \(DefaultMailClient.appDisplayName) is the default, email links in browsers and other apps open a new message here.")
+                    Text("Email links in browsers and other apps open a new message in \(DefaultMailClient.appDisplayName).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
@@ -1307,7 +1307,7 @@ struct GeneralSettings: View {
                     .pickerStyle(.radioGroup)
                     .accessibilityIdentifier("settings.sendAndArchive")
                 } footer: {
-                    Text("Send & Archive sends your reply and archives the conversation, then moves on as archiving does.")
+                    Text("Send & Archive sends your reply and archives the conversation.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -1393,7 +1393,7 @@ struct AppearanceSettings: View {
                         AppTheme.apply(.from(raw: appThemeRaw))
                     }
                 } footer: {
-                    Text("System follows your Mac's light/dark appearance; Light and Dark keep DreaMail fixed regardless of macOS.")
+                    Text("System follows your Mac; Light and Dark stay fixed.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1403,14 +1403,14 @@ struct AppearanceSettings: View {
                     Toggle("Show unified inbox (All accounts)", isOn: Bindable(store).unifiedInboxEnabled)
                         .accessibilityIdentifier("settings.showUnifiedInbox")
                 } footer: {
-                    Text("You can always add an account in Settings → Accounts. Without the unified inbox, DreaMail always shows one account; views saved for all accounts come back when you turn it on again.")
+                    Text("Without the unified inbox, DreaMail shows one account at a time.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
                 Section {
                     AccentColorSetting()
                 } footer: {
-                    Text("Default keeps DreaMail's blue, and your Mac's accent colour for selected rows. A colour you pick is used for buttons, links, badges and highlights, and for selected rows too; text on it turns white or black to stay readable.")
+                    Text("Default keeps DreaMail's blue. A colour you pick is used for buttons, links, badges and selected rows.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1421,7 +1421,7 @@ struct AppearanceSettings: View {
                         Text("Opens in a centered card").tag(ThreadOpenStyle.centerPeek.rawValue)
                     }
                 } footer: {
-                    Text("The reading pane (the default, as in Gmail) shows the conversation beside the message list; a narrow window swaps between the two. Fills the window: click a conversation (or press o or ↩) and it takes over the window; Esc, u or g i (any go-to) returns to the list. The centered card (center peek) floats the conversation over the list; Esc, u or clicking outside it returns to the list.")
+                    Text("The reading pane, as in Gmail, shows the conversation beside the list. Esc returns to the list from the other two.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1433,7 +1433,7 @@ struct AppearanceSettings: View {
                     }
                     .accessibilityIdentifier("settings.markReadDelay")
                 } footer: {
-                    Text("As in Gmail: how long a conversation stays in the reading pane before it is marked read, also when new mail arrives in the conversation you are reading. Mail that arrives while DreaMail is in the background stays unread until you come back to it. A conversation that fills the window or opens in a centered card is marked read at once.")
+                    Text("How long a conversation stays in the reading pane before it is marked read. A conversation that fills the window is marked read at once.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1465,7 +1465,7 @@ struct AppearanceSettings: View {
                         }
                     }
                 } footer: {
-                    Text("What pins to the top of the Inbox. VIPs only is the tightest — just mail from your VIP senders. Starred is what you've hand-picked; Starred + Important adds everything Gmail predicts matters, which can be a lot. Older starred mail stays in its place in the date list instead of pinning. When more qualify, only the newest pin; the rest stay in the date list.")
+                    Text("What pins to the top of the Inbox. Only the newest pin; the rest stay in the date list.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1482,7 +1482,7 @@ struct AppearanceSettings: View {
                 } header: {
                     Text("VIP senders")
                 } footer: {
-                    Text("New mail from these addresses pins to Priority the moment it arrives. You can also click a sender name in a message, or right-click any thread → Add sender to VIPs.")
+                    Text("New mail from these addresses pins to Priority. Right-click any thread → Add sender to VIPs.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1497,7 +1497,7 @@ struct AppearanceSettings: View {
                     .pickerStyle(.radioGroup)
                     .accessibilityIdentifier("settings.listDensity")
                 } footer: {
-                    Text("How much space the conversation list leaves around each row. Applies to every account.")
+                    Text("Applies to every account.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1507,7 +1507,7 @@ struct AppearanceSettings: View {
                     Toggle("Show personal level indicators", isOn: $showPersonalIndicators)
                         .accessibilityIdentifier("settings.personalLevelIndicators")
                 } footer: {
-                    Text("As in Gmail. Markers: a tag after the star, blue when the conversation is important; click it to change. Indicators: › for mail sent to you and others, » for mail sent only to you.")
+                    Text("› marks mail sent to you and others, » mail sent only to you.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1522,7 +1522,7 @@ struct AppearanceSettings: View {
                     .pickerStyle(.radioGroup)
                     .accessibilityIdentifier("settings.sidebarDensity")
                 } footer: {
-                    Text("How much space the sidebar leaves around each row. Separate from the list density.")
+                    Text("Separate from the list density.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1558,7 +1558,7 @@ struct AppearanceSettings: View {
                         // Bodies already prepared keep the old choice: drop them.
                         .onChange(of: blockTrackingPixels) { store.releaseMemoryUnderPressure() }
                 } footer: {
-                    Text("Tiny or hidden images, and images from known open-tracking addresses, are removed before a message is shown and never fetched, whatever the setting above: the sender does not learn that you opened it from them. Other images follow the setting above. An open message shows how many were removed. Applies to conversations opened after the change.")
+                    Text("Tiny, hidden and known tracking images are never fetched, so senders can't tell you opened a message. Applies to conversations opened after the change.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1567,7 +1567,7 @@ struct AppearanceSettings: View {
                         .disabled(RemoteImagePolicy.from(raw: remoteImagePolicyRaw) == .ask)
                         .accessibilityIdentifier("settings.senderLogos")
                 } footer: {
-                    Text("A brand's logo (BIMI) as the avatar of mail that passed Gmail's authentication checks under a strict policy, as in Gmail. Gmail fetches logos through Google's servers; DreaMail cannot, so this Mac asks the sender's DNS for the logo record and downloads the logo from the sender's server, at most once a day per sender domain: they learn your IP address and that mail from them was shown. Off while remote images are on Ask each time, and never for mail in Spam.")
+                    Text("Shows a brand's logo (BIMI) as the avatar, as in Gmail. This Mac fetches it from the sender's server, which learns your IP address and that its mail was shown.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1579,7 +1579,7 @@ struct AppearanceSettings: View {
                     } header: {
                         Text("Google Chat")
                     } footer: {
-                        Text("A card with the page's title, site and image under a message with a link. To make it, this Mac contacts the linked site when the message is shown, which tells the site your IP address and that the message was read.")
+                        Text("A card with the page's title and image under a link. This Mac contacts the linked site, which learns your IP address and that the message was read.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -1633,7 +1633,7 @@ struct AppearanceSettings: View {
                 } header: {
                     Text("Compose toolbar")
                 } footer: {
-                    Text("Drag a row by its handle to reorder the toolbar; hide buttons you don't use (math, \(AIFeatures.isEnabled ? "AI draft, " : "")format tools…) so the footer stays roomy on narrow windows. Keyboard shortcuts (⌘B, ⌘⇧M, ⌘/, …) and markdown you type still work.")
+                    Text("Drag a row to reorder the toolbar; hide buttons you don't use. Keyboard shortcuts still work.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1643,7 +1643,7 @@ struct AppearanceSettings: View {
                 } header: {
                     Text("Greeting")
                 } footer: {
-                    Text("In a reply, suggests the greeting in grey (Hi, Ciao, Gentile…) in the language and tone of the message you answer; press Tab to accept. It works on this Mac, with no AI.")
+                    Text("Suggests a greeting in grey in a reply; press Tab to accept. Works on this Mac, with no AI.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1655,7 +1655,7 @@ struct AppearanceSettings: View {
                 } header: {
                     Text("Spelling and grammar")
                 } footer: {
-                    Text("Uses the macOS spell checker on this Mac in the message body, subject, and snippets. Automatic follows System Settings ▸ Keyboard ▸ Text Input ▸ Spelling. With specific languages, each paragraph is checked in the language it is written in, and a word spelled correctly in any of them is not underlined. Grammar is checked only in languages macOS supports. Right-click an underlined word for suggestions, or use Edit ▸ Spelling and Grammar (⌘;).")
+                    Text("Uses the macOS spell checker on this Mac. Right-click an underlined word for suggestions.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1687,7 +1687,7 @@ struct AppearanceSettings: View {
                 } header: {
                     Text("New mail notifications")
                 } footer: {
-                    Text("Notch shows new mail as a pill that grows out of the notch of the built-in display, with Reply, Archive, Delete, Mark as read and Copy code. Each account's notification settings still apply. On a display without a notch the pill drops from the top centre, below the menu bar; \"Show on\" chooses the built-in display (the main display when the lid is closed) or all displays. macOS does not tell apps about Focus: the notch shows during Focus too; turning DreaMail's alerts off in System Settings ▸ Notifications sends new mail back to macOS notifications. With Copy sign-in codes on, the code of a new mail that gets an alert goes straight to the clipboard and the alert says \"Code copied\"; clipboard managers that honour the concealed marker do not keep it.")
+                    Text("Notch shows new mail as a pill at the top of the screen, also during Focus. Copied sign-in codes go to the clipboard, hidden from clipboard managers that honour it.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1707,7 +1707,7 @@ struct AppearanceSettings: View {
                 } header: {
                     Text("Dock badge")
                 } footer: {
-                    Text("What the red unread count on the app icon covers. Focused inbox follows the account picked in the sidebar (all accounts when unified). Capped at 999+.")
+                    Text("What the red unread count on the app icon covers.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -1718,7 +1718,7 @@ struct AppearanceSettings: View {
                 } header: {
                     Text("Menu bar")
                 } footer: {
-                    Text("An icon in the menu bar with the Dock badge's unread count, the latest unread conversations of each account, the latest sign-in code and Check for Mail, also while no DreaMail window is open. Accounts that do not show sender and subject in notifications show only “New mail” under the account.")
+                    Text("Shows unread mail and the latest sign-in code, also with no window open. Accounts that hide sender and subject show only “New mail”.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -1926,7 +1926,7 @@ private struct VIPManager: View {
                         }
                     }
                     if store.vipEmails.isEmpty {
-                        Text("No VIP senders yet — add one above, paste a list below, click a sender name in a message, or right-click any thread → Add sender to VIPs.")
+                        Text("No VIP senders yet. Add one above or paste a list below.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -1942,7 +1942,7 @@ private struct VIPManager: View {
                                toggleGroup: { store.toggleVIPGroup(email, group: $0) })
                     }
                     if store.vipEmails.isEmpty {
-                        Text("No VIP senders yet — add one above, paste a list below, click a sender name in a message, or right-click any thread → Add sender to VIPs.")
+                        Text("No VIP senders yet. Add one above or paste a list below.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -1953,7 +1953,7 @@ private struct VIPManager: View {
                 .font(.system(size: 12.5, weight: .medium))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Paste any text that contains email addresses — an address book export, a CSV column, To/Cc lines, or one address per line — or drag a CSV file in. Every address is picked up automatically; duplicates and ones already on the list are skipped.")
+                Text("Paste text with email addresses, or drag in a CSV file. Duplicates are skipped.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2224,10 +2224,10 @@ struct AISettings: View {
                     Text("Local AI drafting (Ollama)")
                 } footer: {
                     Text(!ollamaOn
-                         ? "Off: DreaMail sends nothing to Ollama and lists no local model. Auto-sort and on-Mac summaries need a local model."
+                         ? "Off: DreaMail sends nothing to Ollama. Auto-sort and on-Mac summaries need a local model."
                          : endpointIsRemote
-                         ? "This URL is not on this Mac. DreaMail will only send message content there if you enable the toggle above, and only over HTTPS."
-                         : "AI drafting runs entirely on this Mac via Ollama. Install from ollama.com, then run: ollama pull \(model). The Draft with AI button appears when replying.")
+                         ? "This URL is not on this Mac. Message content goes there only if you enable the toggle above, over HTTPS."
+                         : "Runs on this Mac via Ollama. Install it from ollama.com, then run: ollama pull \(model).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2255,7 +2255,7 @@ struct AISettings: View {
                     } header: {
                         Text("Local model memory")
                     } footer: {
-                        Text("A local model holds its weights in memory after it answers. A shorter time frees memory sooner but reloads the model on the next request. Context length sizes the key/value cache — “Model default” can reserve many gigabytes on a large model.")
+                        Text("A shorter time frees memory sooner but reloads the model on the next request. “Model default” context can reserve many gigabytes.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -2269,7 +2269,7 @@ struct AISettings: View {
                 } header: {
                     Text("Thinking")
                 } footer: {
-                    Text("A thinking model reasons before it answers. That helps Ask AI, and mostly wastes time on a one-word category or a short draft — one classification measured 11.4 s with thinking and 0.85 s without. Models that cannot think ignore this. Hosted models that support thinking use the same setting.")
+                    Text("Thinking helps Ask AI but slows short tasks like categories and drafts.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2282,7 +2282,7 @@ struct AISettings: View {
                 } header: {
                     Text("API keys")
                 } footer: {
-                    Text("Paste an API key from the provider's site to use its models. The key stays in your Keychain, and the provider bills its use. OpenRouter can also create a key for DreaMail when you sign in.")
+                    Text("The key stays in your Keychain, and the provider bills its use.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2319,7 +2319,7 @@ struct AISettings: View {
                 } header: {
                     Text("Model providers")
                 } footer: {
-                    Text("Add other OpenAI-compatible services (Groq, custom endpoints) here. Keys stay in your Keychain.")
+                    Text("Add other OpenAI-compatible services here. Keys stay in your Keychain.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2336,7 +2336,7 @@ struct AISettings: View {
                 } header: {
                     Text("Model per task")
                 } footer: {
-                    Text("Pick which model each feature uses. A task you have not set uses the first provider with an API key, triage on its fastest model, or Ollama when it is on and no provider has a key.")
+                    Text("A task you have not set uses the first provider with an API key, or Ollama.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2362,7 +2362,7 @@ struct AISettings: View {
                 } header: {
                     Text("Usage (30 days)")
                 } footer: {
-                    Text("Tokens each feature used. Your provider's console shows what they cost.")
+                    Text("Tokens each feature used. Your provider's console shows the cost.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2375,12 +2375,12 @@ struct AISettings: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else if autoClassify, triageSendsOffDevice {
-                        Text("Auto-sort is on, but Triage uses a hosted model. New mail is not sent there. Pick a local model for Triage, or turn auto-sort off.")
+                        Text("Triage uses a hosted model, so nothing is sorted. Pick a local model, or turn auto-sort off.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("After each sync, quietly tag new inbox threads (Reply needed, FYI, Newsletter, Receipt) with the Triage model. Auto-sort only runs when that model is local (Apple on this Mac, or Ollama on this Mac or on your LAN). A cloud triage model would send every new snippet off this Mac, so auto-sort skips it. A small fast model like llama3.2:3b is ideal here.")
+                    Text("Tags new inbox threads after each sync. Runs only with a local Triage model: a cloud model would send every new snippet off this Mac.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2399,7 +2399,7 @@ struct AISettings: View {
                 } header: {
                     Text("How I write")
                 } footer: {
-                    Text("Remember your tone, sign-off, or booking link for drafts, suggested replies, and Ask AI. Specific instructions for an email take precedence.")
+                    Text("Your tone, sign-off or booking link for drafts, suggested replies and Ask AI.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2407,7 +2407,7 @@ struct AISettings: View {
                     Section {
                         Toggle("Summarize long threads on this Mac", isOn: $autoSummarizeLocal)
                     } footer: {
-                        Text("When you open a long conversation, prepare a short summary and next action using local Ollama. Completed summaries are saved and flag new replies. Hosted and LAN models require the Summarize button.")
+                        Text("Uses local Ollama. Hosted and LAN models need the Summarize button.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -2415,7 +2415,7 @@ struct AISettings: View {
                 Section {
                     Toggle("Suggest replies when you reply", isOn: $suggestReplies)
                 } footer: {
-                    Text("Opening a reply shows up to three suggested responses inside the compose card. Uses the Triage model above; the strip names the model it used.")
+                    Text("Shows up to three suggested responses in the compose card, from the Triage model.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2423,7 +2423,7 @@ struct AISettings: View {
                     Toggle("Writing suggestions", isOn: $writingSuggestions)
                         .accessibilityIdentifier("settings.aiWritingSuggestions")
                 } footer: {
-                    Text("Suggests how to finish your sentence as you type, in grey; press Tab or → to accept. Each pause sends the text before the cursor (up to 2,000 characters), the subject, the recipients, in a reply the message you are answering, and up to 3 of your earlier messages to the same recipients to the Writing suggestions model above. Never while Encrypt is on.")
+                    Text("Suggests how to finish your sentence; press Tab to accept. Each pause sends your draft, the recipients and the message you answer to the Writing suggestions model, never while Encrypt is on.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -3281,7 +3281,7 @@ private struct MCPSettingsSection: View {
         } header: {
             Text("MCP")
         } footer: {
-            Text("Lets local AI agents (Claude Code, Codex, etc.) read mail, manage drafts, set thread summaries, and edit VIPs over 127.0.0.1. Off by default; the bearer token lives in your Keychain and is not written to mcp.json. A fixed port keeps agent configs valid across relaunches — set 0 for a random port each launch.")
+            Text("Lets local AI agents read mail and manage drafts over 127.0.0.1. Off by default; the token stays in your Keychain.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

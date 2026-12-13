@@ -44,7 +44,7 @@ final class SettingsAIUITests: XCTestCase {
         shot(app, settings, "AI, Ollama on")
 
         toggle.click()
-        XCTAssertTrue(settings.staticTexts["Off: DreaMail sends nothing to Ollama and lists no local model. Auto-sort and on-Mac summaries need a local model."]
+        XCTAssertTrue(settings.staticTexts["Off: DreaMail sends nothing to Ollama. Auto-sort and on-Mac summaries need a local model."]
             .appears(timeout: 5))
         XCTAssertFalse(ollamaURL.exists)
         XCTAssertFalse(settings.staticTexts["Ollama (local)"].exists)

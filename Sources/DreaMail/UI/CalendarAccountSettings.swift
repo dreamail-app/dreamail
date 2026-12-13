@@ -41,7 +41,7 @@ struct CalendarAccountSettings: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("DreaMail forgets the Calendar sign-in and the calendars you chose for this account. Mail is not affected.")
+            Text("Removes the Calendar sign-in and chosen calendars from this Mac. Mail is not affected.")
         }
     }
 
@@ -59,7 +59,7 @@ struct CalendarAccountSettings: View {
                 .labelStyle(.titleAndIcon)
                 .font(.caption)
                 .foregroundStyle(.orange)
-                .help("Google no longer accepts this account's Calendar access (revoked or expired). Reconnect to use it again.")
+                .help("Google no longer accepts this Calendar access. Reconnect to use it again.")
                 .accessibilityLabel("Google Calendar needs your permission again")
         }
     }
@@ -127,7 +127,7 @@ private struct CalendarChoiceSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Calendars for availability")
                 .font(.headline)
-            Text("Invitations are checked against these calendars for conflicts. Only your choice is stored on this Mac, never the events.")
+            Text("Invitations are checked against these calendars for conflicts. Events are never stored on this Mac.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             content
