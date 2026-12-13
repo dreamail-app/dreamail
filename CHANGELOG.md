@@ -7,6 +7,64 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-13
+
+- **Shorter Settings explanations.** The text under the options in Settings is cut to a line or two; warnings about privacy, data removal and permissions stay.
+
+- **Send test notification, and a compact notch pill that shows the account.**
+  Settings ▸ Appearance ▸ New mail notifications has "Send test notification":
+  an invented mail in the chosen style (the notch on the displays in "Show on",
+  or a macOS notification), with the privacy setting of the account in view;
+  its buttons only close it, and it says so when macOS does not allow
+  DreaMail's notifications. The notch pill is smaller, with round icon
+  buttons, the sender's avatar with a badge of the receiving account, the
+  account's name instead of its address, and a sign-in code on its own row.
+  Accounts that do not show sender and subject show the account's avatar and
+  name only.
+- **Copying a code from the notch no longer risks trashing the next mail.**
+  Copy code used to close the pill and bring the next one up at once, with
+  its Delete where the code had been, so a second click trashed that mail.
+  Copy code now keeps the pill and says "Code copied", and a new pill ignores clicks until the double-click interval has passed
+  since the previous one left.
+
+- **Clearer importance markers.** With personal level indicators on, » (sent only to you) is now a tall double chevron and › (to you and others) a shorter single one. On the selected row the importance marker stays blue and the star yellow, as in Gmail, with a thin outline so they stay visible on the selection colour.
+
+- **Support DreaMail.** The About panel and a new Settings → Support pane show
+  the GitHub Sponsors, Patreon and Buy me a coffee buttons. The pane also has
+  "Report a problem", "Write to us" and a link to dreamail.app.
+
+- **Accounts in the Dock menu.** Right-click the Dock icon to see each
+  account with its colour and unread count, and open its Inbox; New Message
+  and Check for Mail are there too. The menu bar menu now groups unread mail
+  by account, up to 3 conversations each.
+
+- **Summarize on the label row.** In the reading pane, "Summarize with AI" now
+  sits at the trailing end of the label row instead of a line of its own, and
+  wraps below the labels when they fill the row. "Add label" has a tag icon.
+
+- **Check for Updates… in the app menu.** DreaMail ▸ Check for Updates…, right
+  after About DreaMail, runs the same check as Settings ▸ Updates without
+  opening Settings.
+- **Sidebar toggle clears the account rail's edge.** With the sidebar closed,
+  the toggle icon no longer sits on the line between the rail's top band and
+  the content.
+
+- **Sign with a key made by GnuPG.** "Import your secret key…" asks for
+  the passphrase of a key made by another app, such as GnuPG, and protects
+  it as DreaMail protects its own keys, keeping that passphrase. GnuPG's
+  default Ed25519 keys can then sign mail from the addresses they name,
+  "Send mail as" aliases included, and GnuPG users can verify that mail.
+  Encrypted mail still needs keys that support the newer OpenPGP format.
+
+- **Default email app: no more "The file couldn't be opened."** macOS does
+  not let a sandboxed app make itself the default email app. Settings ▸
+  General and the launch offer now say how to do it, in Mail ▸ Settings ▸
+  General ▸ Default email reader, and open Mail for you.
+
+- **No type-to-select in the lists.** Typing a letter that has no shortcut no
+  longer jumps to the first conversation (or label) starting with it, as in
+  Gmail.
+
 - The OpenPGP library moves to v0.3.4 (rPGP `pgp` 0.21.1);
   docs/DEPENDENCIES.md has the pin and its checks.
 ## [0.12.0] - 2026-12-13
