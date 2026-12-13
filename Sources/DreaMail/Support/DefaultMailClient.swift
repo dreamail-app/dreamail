@@ -1,34 +1,21 @@
 import AppKit
 import Foundation
 
-/// Become (and detect) the system default handler for `mailto:` links, and
-/// parse those URLs into compose prefills. Parse helpers are pure so unit
-/// tests don't need LaunchServices or a running app.
+/// Detect whether this app handles `mailto:` links, point the user at Apple
+/// Mail's setting to change it, and parse those URLs into compose prefills.
+/// Parse helpers are pure so unit tests don't need LaunchServices or a running app.
 enum DefaultMailClient {
 
     static let mailtoScheme = "mailto"
 
-    /// LaunchServices accepted the request but `mailto:` still points elsewhere.
-    enum SelectionError: Error {
-        case didNotChange
+    /// How to make this app the default. The App Sandbox forbids changing
+    /// handler bindings (setDefaultApplication fails with permErr, no prompt;
+    /// DEC-229), so the user picks it in Apple Mail.
+    static var howToMakeDefault: String {
+        "Choose \(appDisplayName) in Mail ▸ Settings ▸ General ▸ Default email reader."
     }
 
-    /// Short text for a failed `makeDefault`, pointing at Apple Mail's own
-    /// setting; nil when the user declined the system confirmation.
-    static func failureMessage(for error: Error) -> String? {
-        let ns = error as NSError
-        if ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError { return nil }
-        // The App Sandbox refuses to change handler bindings: Cocoa 256 over
-        // OSStatus -54 (permErr), with no prompt (Apple DTS, forums thread 731555).
-        let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
-        let sandboxDenied = underlying?.domain == NSOSStatusErrorDomain && underlying?.code == -54
-        let reason = sandboxDenied
-            ? "macOS doesn’t let \(appDisplayName) change this itself."
-            : "macOS didn’t change the default email app."
-        return reason + " Choose it in Mail ▸ Settings ▸ General ▸ Default email reader."
-    }
-
-    /// The manual path: Apple Mail owns the "Default email reader" setting.
+    /// Apple Mail owns the "Default email reader" setting.
     static func openMail() {
         guard let mail = NSWorkspace.shared.urlForApplication(
             withBundleIdentifier: "com.apple.mail") else { return }
@@ -71,50 +58,6 @@ enum DefaultMailClient {
 
     static func dismissDefaultOffer() {
         UserDefaults.standard.set(true, forKey: promptDismissedKey)
-    }
-
-    static func markDefaultOfferHandled() {
-        UserDefaults.standard.set(true, forKey: promptDismissedKey)
-    }
-
-    /// Ask LaunchServices to route `mailto:` to this app. macOS may still show
-    /// a system confirmation. Verify the resulting handler because a successful
-    /// request callback does not guarantee LaunchServices has published the
-    /// selection by the time Settings redraws.
-    static func makeDefault(completion: @escaping (Error?) -> Void) {
-        // Prefer trailing-closure form — the labeled `completionHandler:`
-        // argument is not accepted by the current AppKit Swift overlay.
-        NSWorkspace.shared.setDefaultApplication(
-            at: Bundle.main.bundleURL,
-            toOpenURLsWithScheme: mailtoScheme) { error in
-                if let error {
-                    DiagnosticLog.defaultMailFailure(error)
-                    completion(error)
-                    return
-                }
-                // 8 s window: the change lands only after the user clicks
-                // through the system confirmation dialog, which is user-paced.
-                verifyDefault(attemptsRemaining: 40, completion: completion)
-            }
-    }
-
-    private static func verifyDefault(
-        attemptsRemaining: Int,
-        completion: @escaping (Error?) -> Void
-    ) {
-        if isDefault {
-            markDefaultOfferHandled()
-            completion(nil)
-        } else if attemptsRemaining > 1 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                verifyDefault(
-                    attemptsRemaining: attemptsRemaining - 1,
-                    completion: completion)
-            }
-        } else {
-            DiagnosticLog.defaultMailFailure(SelectionError.didNotChange)
-            completion(SelectionError.didNotChange)
-        }
     }
 
     // MARK: - mailto: parse

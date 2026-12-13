@@ -1265,8 +1265,6 @@ private struct SnippetEditor: View {
 struct GeneralSettings: View {
     /// Lazy: don't hit LaunchServices on every view construction.
     @State private var isDefaultMailApp = false
-    @State private var settingDefaultMail = false
-    @State private var defaultMailError: String?
     @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = false
 
     var body: some View {
@@ -1278,38 +1276,10 @@ struct GeneralSettings: View {
                               systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.secondary)
                     } else {
-                        HStack {
-                            Button {
-                                settingDefaultMail = true
-                                defaultMailError = nil
-                                DefaultMailClient.makeDefault { error in
-                                    Task { @MainActor in
-                                        settingDefaultMail = false
-                                        defaultMailError = error.flatMap(DefaultMailClient.failureMessage)
-                                        isDefaultMailApp = DefaultMailClient.isDefault
-                                    }
-                                }
-                            } label: {
-                                if settingDefaultMail {
-                                    HStack(spacing: 6) {
-                                        ProgressView().controlSize(.small)
-                                        Text("Setting…")
-                                    }
-                                } else {
-                                    Text("Make \(DefaultMailClient.appDisplayName) your default email app")
-                                }
-                            }
-                            .disabled(settingDefaultMail)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(DefaultMailClient.howToMakeDefault)
                             Spacer()
-                        }
-                        if let defaultMailError {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(defaultMailError)
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Button("Open Mail") { DefaultMailClient.openMail() }
-                            }
+                            Button("Open Mail") { DefaultMailClient.openMail() }
                         }
                     }
                 } header: {

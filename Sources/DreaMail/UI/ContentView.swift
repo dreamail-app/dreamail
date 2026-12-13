@@ -91,8 +91,6 @@ struct ContentView: View {
     @State private var calendarOverlayCheckPending = false
     @State private var splitColumns = SplitColumns()
     @State private var showDefaultMailPrompt = false
-    @State private var settingDefaultMail = false
-    @State private var defaultMailFailure: String?
 
     /// Whether a sidebar is on screen: not collapsed, not replaced by the
     /// split compose or by a full-window conversation (the center peek keeps
@@ -667,35 +665,16 @@ struct ContentView: View {
             Text("This can't be undone.")
         }
         .alert("Open mailto: links in DreaMail?", isPresented: $showDefaultMailPrompt) {
-            Button("Set as Default") {
-                settingDefaultMail = true
-                DefaultMailClient.makeDefault { error in
-                    Task { @MainActor in
-                        settingDefaultMail = false
-                        if DefaultMailClient.isDefault {
-                            showDefaultMailPrompt = false
-                        } else if let message = error.flatMap(DefaultMailClient.failureMessage) {
-                            // Answered with the manual path: don't offer again at launch.
-                            DefaultMailClient.markDefaultOfferHandled()
-                            defaultMailFailure = message
-                        }
-                    }
-                }
+            Button("Open Mail") {
+                DefaultMailClient.dismissDefaultOffer()
+                DefaultMailClient.openMail()
             }
-            .disabled(settingDefaultMail)
             Button("Not Now", role: .cancel) {
                 DefaultMailClient.dismissDefaultOffer()
             }
         } message: {
-            Text("When DreaMail is your default email app, browsers and other apps open compose here for mailto: links.")
-        }
-        .alert("Couldn’t set the default email app",
-               isPresented: Binding(get: { defaultMailFailure != nil },
-                                    set: { if !$0 { defaultMailFailure = nil } })) {
-            Button("Open Mail") { DefaultMailClient.openMail() }
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(defaultMailFailure ?? "")
+            Text("Browsers and other apps can open compose here for mailto: links. "
+                 + DefaultMailClient.howToMakeDefault)
         }
         .sheet(isPresented: bound.showShortcutsHelp) {
             ShortcutsHelpView(bindings: store.keyBindings)

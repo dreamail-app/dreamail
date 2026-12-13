@@ -125,38 +125,4 @@ final class DefaultMailClientTests: XCTestCase {
         let m = DefaultMailClient.parseMailto("mailto:?body=100%%20sure")
         XCTAssertEqual(m?.body, "100% sure")
     }
-
-    // MARK: - makeDefault failures (C-407)
-
-    /// What a sandboxed app gets from setDefaultApplication (reproduced on macOS 27).
-    private let sandboxDenied = NSError(
-        domain: NSCocoaErrorDomain, code: NSFileReadUnknownError,
-        userInfo: [NSUnderlyingErrorKey: NSError(domain: NSOSStatusErrorDomain, code: -54)])
-
-    func testSandboxDenialSaysWhatToDo() {
-        let text = DefaultMailClient.failureMessage(for: sandboxDenied)
-        XCTAssertEqual(text?.hasPrefix("macOS doesn’t let"), true)
-        XCTAssertEqual(text?.hasSuffix("Mail ▸ Settings ▸ General ▸ Default email reader."), true)
-        XCTAssertFalse(text?.contains("couldn’t be opened") ?? true)
-    }
-
-    func testOtherFailuresStillPointAtMail() {
-        for error: Error in [DefaultMailClient.SelectionError.didNotChange,
-                             NSError(domain: NSOSStatusErrorDomain, code: -10814)] {
-            XCTAssertEqual(DefaultMailClient.failureMessage(for: error),
-                           "macOS didn’t change the default email app."
-                           + " Choose it in Mail ▸ Settings ▸ General ▸ Default email reader.")
-        }
-    }
-
-    func testDecliningTheSystemConfirmationShowsNothing() {
-        let cancelled = NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)
-        XCTAssertNil(DefaultMailClient.failureMessage(for: cancelled))
-    }
-
-    func testFailureIsLoggedByDomainAndCode() {
-        XCTAssertEqual(DiagnosticLog.describeDefaultMailFailure(sandboxDenied),
-                       "DEFAULT-MAIL-FAIL error=NSError domain=NSCocoaErrorDomain code=256"
-                       + " underlying=NSOSStatusErrorDomain/-54")
-    }
 }
