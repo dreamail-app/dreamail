@@ -162,9 +162,22 @@ final class NotchCenter {
 
     // MARK: Actions
 
-    /// A click on pill `pillId`'s buttons may act (`NotchQueue.accepts`).
+    /// A click on pill `pillId`'s buttons may act (`NotchQueue.accepts`),
+    /// judged on the click itself, not on when a busy app gets to it:
+    /// - the second click of a double click never acts: the first one
+    ///   already did, on this pill or on the one it replaced;
+    /// - the arm delay counts to when the user clicked (the event's time).
     func accepts(_ pillId: String) -> Bool {
-        queue.accepts(pillId, now: Date(), armDelay: NSEvent.doubleClickInterval)
+        // Only a mouse click counts: `clickCount` raises on other events,
+        // and a key or VoiceOver press has no click to judge.
+        let click = NSApp.currentEvent.flatMap {
+            [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0 : nil
+        }
+        if let click, click.clickCount > 1 { return false }
+        let clicked = click.map {
+            Date(timeIntervalSinceNow: $0.timestamp - ProcessInfo.processInfo.systemUptime)
+        } ?? Date()
+        return queue.accepts(pillId, now: clicked, armDelay: NSEvent.doubleClickInterval)
     }
 
     /// The same handler as a notification's action, for the pill whose

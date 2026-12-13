@@ -90,8 +90,9 @@ final class NotchPanelUITests: XCTestCase {
     }
 
     /// A double click on Archive archives its own mail only: the second
-    /// click falls on the next pill, which ignores it for the double-click
-    /// interval.
+    /// click falls on the next pill, and the second click of a double click
+    /// never acts (judged on the event's click count, so a slow CI runner
+    /// that handles it late gets the same result).
     func testDoubleClickOnArchiveActsOnItsOwnPillOnly() {
         let app = launch(notch: "t1,t2")
         let t1 = element(app, "threadRow.you@example.com:t1")
