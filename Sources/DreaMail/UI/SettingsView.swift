@@ -1374,6 +1374,7 @@ struct AppearanceSettings: View {
     @AppStorage(SidebarDensity.storageKey) private var sidebarDensityRaw =
         SidebarDensity.comfortable.rawValue
     @AppStorage("badgeScope") private var badgeScopeRaw = MailStore.BadgeScope.all.rawValue
+    @AppStorage(NotchDisplays.storageKey) private var notchDisplaysRaw = NotchDisplays.builtIn.rawValue
     @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
     @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = false
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
@@ -1708,9 +1709,18 @@ struct AppearanceSettings: View {
                         }
                     }
                     .accessibilityIdentifier("settings.notificationStyle")
+                    if notificationStyleRaw == NotificationStyle.notch.rawValue {
+                        Picker("Show on", selection: $notchDisplaysRaw) {
+                            ForEach(NotchDisplays.allCases) { mode in
+                                Text(mode == .builtIn ? "\(mode.title) (default)" : mode.title)
+                                    .tag(mode.rawValue)
+                            }
+                        }
+                        .accessibilityIdentifier("settings.notchDisplays")
+                    }
                     if notificationStyleRaw == NotificationStyle.notch.rawValue,
-                       NotchCenter.notchScreen() == nil {
-                        Text("This Mac has no display with a notch now, so new mail uses macOS notifications.")
+                       NotchCenter.targets().isEmpty {
+                        Text("No display is attached now, so new mail uses macOS notifications.")
                             .font(.caption).foregroundStyle(.secondary)
                             .accessibilityIdentifier("settings.notificationStyle.fallback")
                     }
@@ -1719,7 +1729,7 @@ struct AppearanceSettings: View {
                 } header: {
                     Text("New mail notifications")
                 } footer: {
-                    Text("Notch shows new mail as a pill that grows out of the notch of the built-in display, with Reply, Archive, Delete, Mark as read and Copy code. Each account's notification settings still apply. Macs and displays without a notch use macOS notifications. macOS does not tell apps about Focus: the notch shows during Focus too; turning DreaMail's alerts off in System Settings ▸ Notifications sends new mail back to macOS notifications. With Copy sign-in codes on, the code of a new mail that gets an alert goes straight to the clipboard and the alert says \"Code copied\"; clipboard managers that honour the concealed marker do not keep it.")
+                    Text("Notch shows new mail as a pill that grows out of the notch of the built-in display, with Reply, Archive, Delete, Mark as read and Copy code. Each account's notification settings still apply. On a display without a notch the pill drops from the top centre, below the menu bar; \"Show on\" chooses the built-in display (the main display when the lid is closed) or all displays. macOS does not tell apps about Focus: the notch shows during Focus too; turning DreaMail's alerts off in System Settings ▸ Notifications sends new mail back to macOS notifications. With Copy sign-in codes on, the code of a new mail that gets an alert goes straight to the clipboard and the alert says \"Code copied\"; clipboard managers that honour the concealed marker do not keep it.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
