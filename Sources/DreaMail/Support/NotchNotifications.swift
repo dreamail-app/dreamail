@@ -73,6 +73,8 @@ struct NotchPill: Equatable, Identifiable {
     var id: String
     var kind: Kind = .mail
     var accountId = ""
+    /// The receiving account as the app names it (`AccountLabelColor.title`).
+    var accountTitle = ""
     var threadId = ""
     var title: String
     var detail = ""
@@ -80,25 +82,49 @@ struct NotchPill: Equatable, Identifiable {
     /// Already on the clipboard (DEC-222): the pill says "Code copied".
     var codeCopied = false
     var canReply = false
+    /// "Send test notification" (DEC-228): no mail behind it, so every
+    /// action only closes it.
+    var isSample = false
+
+    /// Sender and subject are shown, so the avatar is the sender's; Reply is
+    /// offered exactly then (DEC-014).
+    var showsSender: Bool { canReply }
 
     /// What a new mail's pill says. Each account's privacy setting applies
     /// as for a notification (DEC-014, DEC-056): a generic account shows
     /// "New mail" and the account only, no sender, subject or preview, and
     /// no Reply. A code is shown in both (owner's choice, DEC-217).
     static func mail(_ item: NotificationContent.MailItem, preview: String, detailed: Bool,
+                     accountTitle: String,
                      salt: String = NotificationContent.identifierSalt) -> NotchPill {
         let id = NotificationContent.threadIdentifiers(
             accountId: item.accountId, threadId: item.threadId, salt: salt)[0]
         guard detailed else {
-            return NotchPill(id: id, accountId: item.accountId, threadId: item.threadId,
-                             title: "New mail", detail: item.accountId, code: item.code,
+            return NotchPill(id: id, accountId: item.accountId, accountTitle: accountTitle,
+                             threadId: item.threadId, title: "New mail", code: item.code,
                              codeCopied: item.codeCopied)
         }
         let subject = item.subject.isEmpty ? "(no subject)" : item.subject
         let lines = preview.trimmingCharacters(in: .whitespacesAndNewlines)
-        return NotchPill(id: id, accountId: item.accountId, threadId: item.threadId,
-                         title: item.sender, detail: lines.isEmpty ? subject : subject + "\n" + lines,
+        return NotchPill(id: id, accountId: item.accountId, accountTitle: accountTitle,
+                         threadId: item.threadId, title: item.sender,
+                         detail: lines.isEmpty ? subject : subject + "\n" + lines,
                          code: item.code, codeCopied: item.codeCopied, canReply: true)
+    }
+
+    /// The invented mail of "Send test notification" (DEC-228).
+    static let sampleItem = NotificationContent.MailItem(
+        accountId: "", threadId: "", sender: "Alex Rivera", subject: "Lunch on Friday?")
+    static let samplePreview = "Are you free at 12:30? I booked a table for two."
+
+    /// The sample as `accountId` would show it, with its privacy setting.
+    static func sample(accountId: String, accountTitle: String, detailed: Bool) -> NotchPill {
+        var item = sampleItem
+        item.accountId = accountId
+        var pill = mail(item, preview: samplePreview, detailed: detailed, accountTitle: accountTitle)
+        pill.id = "sample"
+        pill.isSample = true
+        return pill
     }
 
     static func sending(messageId: String, undoId: UUID) -> NotchPill {
@@ -108,6 +134,7 @@ struct NotchPill: Equatable, Identifiable {
     /// What VoiceOver reads for the pill.
     var accessibilityLabel: String {
         var parts = [title]
+        if !accountTitle.isEmpty { parts.append(accountTitle) }
         if !detail.isEmpty { parts.append(detail.replacingOccurrences(of: "\n", with: ", ")) }
         if let code { parts.append("code \(code.map(String.init).joined(separator: " "))") }
         if codeCopied { parts.append(NotificationContent.codeCopiedText) }
@@ -132,8 +159,22 @@ struct NotchQueue: Equatable {
     /// The reply being typed in the current pill. Goes with the pill: text
     /// written for one conversation never moves to the next one.
     private(set) var replyDraft = ""
+    /// When the pill before the current one left the screen (`distantPast`
+    /// when none did); an update in place keeps it.
+    private(set) var shownAt: Date?
 
     var isEmpty: Bool { current == nil }
+
+    /// Whether a click on pill `id`'s buttons may act now: only the pill on
+    /// screen, and only `armDelay` (the double-click interval) after the pill
+    /// before it left. It ignores the rest of a click or double click meant
+    /// for that one:
+    /// its Delete can sit where the previous pill's button was (owner's
+    /// report on 0.12.0: a click after Copy code trashed the next mail).
+    func accepts(_ id: String, now: Date, armDelay: TimeInterval) -> Bool {
+        guard current?.id == id, let shownAt else { return false }
+        return now.timeIntervalSince(shownAt) >= armDelay
+    }
     /// Pills after the current one, for the "+N" count.
     var moreCount: Int { waiting.count }
 
@@ -190,6 +231,9 @@ struct NotchQueue: Equatable {
         guard !waiting.isEmpty else {
             current = nil
             deadline = nil
+            // The notch emptied now: a pill arriving within `armDelay`
+            // could still catch the rest of a click meant for this one.
+            shownAt = now
             return
         }
         show(waiting.removeFirst(), now: now)
@@ -202,7 +246,12 @@ struct NotchQueue: Equatable {
     }
 
     private mutating func show(_ pill: NotchPill, now: Date) {
-        if current?.id != pill.id { replyDraft = "" }
+        if current?.id != pill.id {
+            replyDraft = ""
+            // Armed from when the previous pill left: now when it is
+            // replaced, else when the notch emptied (never: at once).
+            if current != nil { shownAt = now } else if shownAt == nil { shownAt = .distantPast }
+        }
         current = pill
         deadline = Self.deadline(for: pill, now: now)
     }

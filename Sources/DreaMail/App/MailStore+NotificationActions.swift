@@ -70,6 +70,34 @@ extension MailStore {
         }
     }
 
+    /// The name the pill shows for an account (DEC-228); the address when
+    /// it is no longer listed.
+    func accountTitle(_ accountId: String) -> String {
+        accounts.first { $0.id == accountId }.map(AccountLabelColor.title) ?? accountId
+    }
+
+    /// "Send test notification" (DEC-228): an invented mail in the chosen
+    /// style, with the privacy setting of the account in view (else the
+    /// first). Nothing behind it: no thread, no account data. The pill's
+    /// actions only close it; the macOS one offers no actions.
+    func sendTestNotification() {
+        let account = accounts.first { $0.id == activeAccountId } ?? accounts.first
+        let id = account?.id ?? ""
+        let title = account.map(AccountLabelColor.title) ?? "DreaMail"
+        let detailed = account?.notificationDetails ?? false
+        if NotificationStyle.current() == .notch, !NotchCenter.targets().isEmpty {
+            NotchCenter.shared.show([.sample(accountId: id, accountTitle: title, detailed: detailed)])
+            return
+        }
+        var item = NotchPill.sampleItem
+        item.accountId = id
+        guard var request = NotificationContent.newMail(
+            [item], detailAccounts: detailed ? [id] : []).first else { return }
+        request.id = "sample"
+        request.category = nil
+        Notifier.notify(request)
+    }
+
     /// A plain Reply typed in a notification goes through `queueSend`, so the
     /// undo-send window, the outbox and the offline queue apply as for
     /// compose. Only for an account that shows sender and subject (the only
@@ -112,26 +140,31 @@ extension MailStore {
               UITestIdentity.isUITestBundle(Bundle.main.bundleIdentifier),
               let raw = env["DREAMAIL_DEMO_NOTCH"], !raw.isEmpty else { return }
         let parts = raw.split(separator: ":").map(String.init)
-        let suffix = parts[0]
+        // `t1,t2`: several pills, the first shown and the others waiting.
+        let keys = parts[0].split(separator: ",").map { "\(DemoSeed.account):\($0)" }
         if parts.last == "detailed" { setNotificationDetails(DemoSeed.account, true) }
         let pool = db
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             let found = try? await pool.read { db in
-                (try MailThread.fetchOne(db, key: "\(DemoSeed.account):\(suffix)"),
+                (try keys.compactMap { try MailThread.fetchOne(db, key: $0) },
                  NotificationContent.detailAccounts(db))
             }
-            guard let self, let (thread, details) = found, let thread else { return }
+            guard let self, let (threads, details) = found, !threads.isEmpty else { return }
             // The demo inbox holds no code: `DREAMAIL_DEMO_NOTCH_CODE` is
-            // text to find one in, as in a mail's preview.
-            let text = env["DREAMAIL_DEMO_NOTCH_CODE"] ?? thread.subject + "\n" + thread.snippet
-            var items = [NotificationContent.MailItem(
-                accountId: thread.accountId, threadId: thread.id, sender: thread.fromDisplay,
-                subject: thread.subject, code: VerificationCode.find(in: text))]
+            // text to find one in, as in a mail's preview (first pill only).
+            var items = threads.enumerated().map { i, thread in
+                let text = i == 0 ? env["DREAMAIL_DEMO_NOTCH_CODE"] : nil
+                return NotificationContent.MailItem(
+                    accountId: thread.accountId, threadId: thread.id, sender: thread.fromDisplay,
+                    subject: thread.subject,
+                    code: VerificationCode.find(in: text ?? thread.subject + "\n" + thread.snippet))
+            }
             self.autoCopyCode(&items)
-            NotchCenter.shared.show(items.map {
-                NotchPill.mail($0, preview: thread.snippet,
-                               detailed: details.contains(thread.accountId))
+            NotchCenter.shared.show(zip(items, threads).map { item, thread in
+                NotchPill.mail(item, preview: thread.snippet,
+                               detailed: details.contains(thread.accountId),
+                               accountTitle: self.accountTitle(thread.accountId))
             })
         }
     }
