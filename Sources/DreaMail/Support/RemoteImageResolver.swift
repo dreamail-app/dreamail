@@ -259,18 +259,17 @@ enum RemoteImageRendering {
                                     fontScale: fontScale)
     }
 
-    /// What the neighbour pre-render paints (always with the blocked CSP),
-    /// or nil to skip: the document the open would claim, never one that
-    /// needs the network.
-    static func prerender(opensWithRemoteImages: Bool, remoteBody: RemoteInlinedBody?) -> Choice? {
-        switch choice(allowRemoteImages: opensWithRemoteImages, remoteBody: remoteBody) {
-        case .base(let allow):
-            return allow ? nil : .base(allowRemoteImages: false)
-        case .remote(let body):
-            return body.loadAllowsRemoteImages ? nil : .remote(body)
-        case .awaitingCacheCheck:
-            return nil
+    /// What the neighbour pre-render paints, always with the blocked CSP
+    /// and so with no network: the body the open would show (from the
+    /// cache when its decision allows images), else the stored body. An
+    /// open that loads images live claims this paint and loads its own
+    /// document behind it (`HTMLBodyView.Coordinator.mount`).
+    static func prerender(opensWithRemoteImages: Bool, remoteBody: RemoteInlinedBody?) -> Choice {
+        if case .remote(let body) = choice(allowRemoteImages: opensWithRemoteImages,
+                                           remoteBody: remoteBody) {
+            return .remote(body)
         }
+        return .base(allowRemoteImages: false)
     }
 }
 

@@ -202,11 +202,10 @@ targets:
       - path: Sources/DreaMail/Support
         excludes:
           # MailStore / SwiftUI-environment — app target only. The WebKit
-          # pool and HTMLBodyView are compiled here so tests drive the real
-          # body coordinator.
+          # pool, HTMLBodyView and the neighbour pre-render are compiled here
+          # so tests drive the real body coordinator.
           - AskAIController.swift
           - GmailFilterDisplay.swift
-          - HTMLBodyPrerender.swift
           - QuickLookController.swift
           - Styles.swift
           - UITestBreadcrumbs.swift

@@ -227,8 +227,9 @@ struct HTMLWebViewPoolLedger {
 }
 
 /// Neighbor pre-render privacy: never load remote content for a thread the
-/// user has not opened. Pool keys include `allowRemoteImages`, so a blocked
-/// pre-render cannot satisfy an allowed open (claim miss → cold load).
+/// user has not opened. Pool keys include `allowRemoteImages`: an allowed
+/// open claims the blocked pre-render only to show it while its own allowed
+/// document loads (`HTMLBodyView.Coordinator.mount`).
 enum HTMLBodyPrerenderPolicy {
     /// Always false — pre-render is only a warm blocked CSP variant.
     static let allowRemoteImages = false
