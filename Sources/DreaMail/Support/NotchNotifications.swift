@@ -159,8 +159,22 @@ struct NotchQueue: Equatable {
     /// The reply being typed in the current pill. Goes with the pill: text
     /// written for one conversation never moves to the next one.
     private(set) var replyDraft = ""
+    /// When the current pill took another pill's place (`distantPast` when
+    /// it came on an empty notch); an update in place keeps it.
+    private(set) var shownAt: Date?
 
     var isEmpty: Bool { current == nil }
+
+    /// Whether a click on pill `id`'s buttons may act now: only the pill on
+    /// screen, and, when it took another pill's place, only `armDelay` (the
+    /// double-click interval) later. Such a pill ignores the rest of a click
+    /// or double click meant for the one before:
+    /// its Delete can sit where the previous pill's button was (owner's
+    /// report on 0.12.0: a click after Copy code trashed the next mail).
+    func accepts(_ id: String, now: Date, armDelay: TimeInterval) -> Bool {
+        guard current?.id == id, let shownAt else { return false }
+        return now.timeIntervalSince(shownAt) >= armDelay
+    }
     /// Pills after the current one, for the "+N" count.
     var moreCount: Int { waiting.count }
 
@@ -217,6 +231,7 @@ struct NotchQueue: Equatable {
         guard !waiting.isEmpty else {
             current = nil
             deadline = nil
+            shownAt = nil
             return
         }
         show(waiting.removeFirst(), now: now)
@@ -229,7 +244,12 @@ struct NotchQueue: Equatable {
     }
 
     private mutating func show(_ pill: NotchPill, now: Date) {
-        if current?.id != pill.id { replyDraft = "" }
+        if current?.id != pill.id {
+            replyDraft = ""
+            // Only a pill taking another's place can catch a click meant
+            // for that one.
+            shownAt = current == nil ? .distantPast : now
+        }
         current = pill
         deadline = Self.deadline(for: pill, now: now)
     }

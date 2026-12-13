@@ -140,25 +140,29 @@ extension MailStore {
               UITestIdentity.isUITestBundle(Bundle.main.bundleIdentifier),
               let raw = env["DREAMAIL_DEMO_NOTCH"], !raw.isEmpty else { return }
         let parts = raw.split(separator: ":").map(String.init)
-        let suffix = parts[0]
+        // `t1,t2`: several pills, the first shown and the others waiting.
+        let keys = parts[0].split(separator: ",").map { "\(DemoSeed.account):\($0)" }
         if parts.last == "detailed" { setNotificationDetails(DemoSeed.account, true) }
         let pool = db
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
             let found = try? await pool.read { db in
-                (try MailThread.fetchOne(db, key: "\(DemoSeed.account):\(suffix)"),
+                (try keys.compactMap { try MailThread.fetchOne(db, key: $0) },
                  NotificationContent.detailAccounts(db))
             }
-            guard let self, let (thread, details) = found, let thread else { return }
+            guard let self, let (threads, details) = found, !threads.isEmpty else { return }
             // The demo inbox holds no code: `DREAMAIL_DEMO_NOTCH_CODE` is
-            // text to find one in, as in a mail's preview.
-            let text = env["DREAMAIL_DEMO_NOTCH_CODE"] ?? thread.subject + "\n" + thread.snippet
-            var items = [NotificationContent.MailItem(
-                accountId: thread.accountId, threadId: thread.id, sender: thread.fromDisplay,
-                subject: thread.subject, code: VerificationCode.find(in: text))]
+            // text to find one in, as in a mail's preview (first pill only).
+            var items = threads.enumerated().map { i, thread in
+                let text = i == 0 ? env["DREAMAIL_DEMO_NOTCH_CODE"] : nil
+                return NotificationContent.MailItem(
+                    accountId: thread.accountId, threadId: thread.id, sender: thread.fromDisplay,
+                    subject: thread.subject,
+                    code: VerificationCode.find(in: text ?? thread.subject + "\n" + thread.snippet))
+            }
             self.autoCopyCode(&items)
-            NotchCenter.shared.show(items.map {
-                NotchPill.mail($0, preview: thread.snippet,
+            NotchCenter.shared.show(zip(items, threads).map { item, thread in
+                NotchPill.mail(item, preview: thread.snippet,
                                detailed: details.contains(thread.accountId),
                                accountTitle: self.accountTitle(thread.accountId))
             })

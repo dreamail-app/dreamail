@@ -162,18 +162,33 @@ final class NotchCenter {
 
     // MARK: Actions
 
-    /// The same handler as a notification's action; the code is copied
-    /// from the pill, which already holds it.
-    func perform(_ action: NotificationActions.Action) {
-        guard let pill = queue.current, pill.kind == .mail else { return }
-        if pill.isSample {
-            // No mail behind it (DEC-228).
-        } else if action == .copyCode, let code = pill.code {
-            NotificationActions.copyConcealed(code)
-        } else {
-            store?.handleNotification(action, requestId: pill.id)
+    /// A click on pill `pillId`'s buttons may act (`NotchQueue.accepts`).
+    func accepts(_ pillId: String) -> Bool {
+        queue.accepts(pillId, now: Date(), armDelay: NSEvent.doubleClickInterval)
+    }
+
+    /// The same handler as a notification's action, for the pill whose
+    /// button it is; the code is copied from the pill, which already holds
+    /// it. Copy code keeps the pill, now saying "Code copied": closing it
+    /// would bring the next pill, and its buttons, under the pointer.
+    func perform(_ action: NotificationActions.Action, pillId: String) {
+        guard accepts(pillId), let pill = queue.current, pill.kind == .mail else { return }
+        if action == .copyCode, let code = pill.code {
+            if !pill.isSample { NotificationActions.copyConcealed(code) }
+            var copied = pill
+            copied.codeCopied = true
+            queue.push(copied, now: Date())
+            return refresh()
         }
+        // The sample has no mail behind it (DEC-228).
+        if !pill.isSample { store?.handleNotification(action, requestId: pill.id) }
         typing = false
+        dismiss()
+    }
+
+    /// The Close button: as Esc, for its own pill only.
+    func close(pillId: String) {
+        guard accepts(pillId) else { return }
         dismiss()
     }
 
@@ -351,14 +366,15 @@ struct NotchPillView: View {
 
     private func content(_ pill: NotchPill) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { center.perform(.open) } label: {
-                header(pill)
+            // Without Reply the buttons fit beside the text: one row.
+            if pill.kind == .mail, !pill.canReply {
+                HStack(spacing: 6) {
+                    openButton(pill)
+                    mailButtons(pill)
+                }
+            } else {
+                openButton(pill)
             }
-            .buttonStyle(.plain)
-            .disabled(pill.kind != .mail)
-            .accessibilityLabel(pill.accessibilityLabel)
-            .accessibilityHint(pill.kind == .mail ? "Opens the conversation" : "")
-            .accessibilityIdentifier("notch.pill.open")
             if let code = pill.code, pill.kind == .mail {
                 codeRow(pill, code)
             }
@@ -381,15 +397,26 @@ struct NotchPillView: View {
 
     private var notchHeight: CGFloat { center.insets[displayId] ?? 32 }
 
+    private func openButton(_ pill: NotchPill) -> some View {
+        Button { center.perform(.open, pillId: pill.id) } label: {
+            header(pill)
+        }
+        .buttonStyle(.plain)
+        .disabled(pill.kind != .mail)
+        .accessibilityLabel(pill.accessibilityLabel)
+        .accessibilityHint(pill.kind == .mail ? "Opens the conversation" : "")
+        .accessibilityIdentifier("notch.pill.open")
+    }
+
     private func header(_ pill: NotchPill) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: pill.showsSender ? .top : .center, spacing: 10) {
             if pill.kind == .mail { avatar(pill) }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text(pill.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                         .layoutPriority(1)
                     Spacer(minLength: 4)
-                    if !pill.accountTitle.isEmpty {
+                    if pill.showsSender {
                         Text(pill.accountTitle).font(.caption).foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -403,22 +430,33 @@ struct NotchPillView: View {
                 }
                 if !pill.detail.isEmpty {
                     Text(pill.detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                } else if !pill.showsSender, !pill.accountTitle.isEmpty {
+                    Text(pill.accountTitle).font(.system(size: 12)).foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
         }
         .contentShape(Rectangle())
     }
 
-    /// The sender's initial with the account's badge at its lower right; a
-    /// generic account's pill shows the account instead, never the sender.
+    /// The sender's initials on a neutral disc, so the account's badge at
+    /// its lower right is the only colour; a generic account's pill shows
+    /// the account instead, never the sender.
     private func avatar(_ pill: NotchPill) -> some View {
         let account = center.store?.accounts.first { $0.id == pill.accountId }
         let photo = center.store?.accountPhotos[pill.accountId]
         let color = Color(nsColor: AccountLabelColor.nsColor(hex: account?.labelColor,
                                                              accountId: pill.accountId))
+        let initials = pill.title.split(separator: " ").prefix(2).compactMap(\.first)
+            .map(String.init).joined().uppercased()
         return Group {
             if pill.showsSender {
-                AccountAvatarView(name: pill.title, key: pill.title, size: 32, decorative: true)
+                Circle().fill(.white.opacity(0.22))
+                    .frame(width: 32, height: 32)
+                    .overlay {
+                        Text(initials).font(.system(size: 12, weight: .semibold))
+                            .offset(x: -1, y: -1)
+                    }
                     .overlay(alignment: .bottomTrailing) {
                         Group {
                             if let photo {
@@ -427,12 +465,13 @@ struct NotchPillView: View {
                                 color
                             }
                         }
-                        .frame(width: 14, height: 14)
+                        .frame(width: 15, height: 15)
                         .clipShape(Circle())
-                        .padding(1.5)
+                        .padding(2)
                         .background(Circle().fill(.black))
-                        .offset(x: 3, y: 3)
+                        .offset(x: 5, y: 5)
                     }
+                    .accessibilityHidden(true)
             } else {
                 AccountAvatarView(name: pill.accountTitle, key: pill.accountId, size: 32,
                                   photo: photo, decorative: true)
@@ -446,7 +485,7 @@ struct NotchPillView: View {
             Text(code).font(.system(size: 22, weight: .semibold, design: .monospaced))
                 .accessibilityHidden(true)
             Spacer()
-            Button { center.perform(.copyCode) } label: {
+            Button { center.perform(.copyCode, pillId: pill.id) } label: {
                 if pill.codeCopied {
                     Label(NotificationContent.codeCopiedText, systemImage: "checkmark")
                 } else {
@@ -481,31 +520,37 @@ struct NotchPillView: View {
     }
 
     @ViewBuilder
+    private func mailButtons(_ pill: NotchPill) -> some View {
+        roundButton("archivebox", "Archive", id: "notch.archive") {
+            center.perform(.archive, pillId: pill.id)
+        }
+        roundButton("trash", "Delete, moves to Trash", help: "Delete", id: "notch.delete") {
+            center.perform(.trash, pillId: pill.id)
+        }
+        roundButton("envelope.open", "Mark as read", id: "notch.markRead") {
+            center.perform(.markRead, pillId: pill.id)
+        }
+        roundButton("xmark", "Close", help: "Close (Esc)", id: "notch.close") { center.close(pillId: pill.id) }
+    }
+
+    @ViewBuilder
     private func actions(_ pill: NotchPill) -> some View {
         switch pill.kind {
         case .mail:
-            HStack(spacing: 6) {
-                if pill.canReply {
+            // Without Reply the buttons are on the first row (`content`).
+            if pill.canReply {
+                HStack(spacing: 6) {
                     TextField("Reply", text: $center.replyText)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
                         .focused($replyFocused)
-                        .onSubmit(sendReply)
+                        .onSubmit { sendReply(pill) }
                         .accessibilityLabel("Reply to \(pill.title)")
                         .accessibilityIdentifier("notch.reply")
-                    roundButton("arrow.up", "Send reply", id: "notch.send", action: sendReply)
+                    roundButton("arrow.up", "Send reply", id: "notch.send") { sendReply(pill) }
                         .disabled(center.replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } else {
-                    Spacer()
+                    mailButtons(pill)
                 }
-                roundButton("archivebox", "Archive", id: "notch.archive") { center.perform(.archive) }
-                roundButton("trash", "Delete, moves to Trash", help: "Delete", id: "notch.delete") {
-                    center.perform(.trash)
-                }
-                roundButton("envelope.open", "Mark as read", id: "notch.markRead") {
-                    center.perform(.markRead)
-                }
-                roundButton("xmark", "Close", help: "Close (Esc)", id: "notch.close") { center.dismiss() }
             }
         case .sending:
             Button("Undo") { center.undoSend() }
@@ -516,10 +561,10 @@ struct NotchPillView: View {
         }
     }
 
-    private func sendReply() {
+    private func sendReply(_ pill: NotchPill) {
         let text = center.replyText
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        center.perform(.reply(text))
+        center.perform(.reply(text), pillId: pill.id)
         replyFocused = false
     }
 }

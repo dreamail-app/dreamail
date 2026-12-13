@@ -67,6 +67,29 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertTrue(q.isEmpty, "then it tucks back")
     }
 
+    /// Owner's report on 0.12.0: a click meant for one pill must not act on
+    /// the pill that takes its place (a click after Copy code trashed the
+    /// next mail). Buttons act only for their own pill, and a pill that
+    /// replaced another waits out the double-click interval.
+    func testAPillThatReplacedAnotherIgnoresClicksMeantForIt() {
+        var q = NotchQueue()
+        XCTAssertFalse(q.accepts("p1", now: t0, armDelay: 0.5), "nothing on screen")
+        q.push(pill(1), now: t0)
+        q.push(pill(2), now: t0)
+        XCTAssertTrue(q.accepts("p1", now: t0, armDelay: 0.5), "first on an empty notch: at once")
+        XCTAssertFalse(q.accepts("p2", now: t0, armDelay: 0.5), "a waiting pill's buttons never act")
+        q.dismiss(now: t0.addingTimeInterval(1))
+        XCTAssertFalse(q.accepts("p1", now: t0.addingTimeInterval(1.1), armDelay: 0.5), "gone")
+        XCTAssertFalse(q.accepts("p2", now: t0.addingTimeInterval(1.4), armDelay: 0.5),
+                       "the rest of the click meant for p1")
+        XCTAssertTrue(q.accepts("p2", now: t0.addingTimeInterval(1.5), armDelay: 0.5))
+        var copied = pill(2)
+        copied.codeCopied = true
+        q.push(copied, now: t0.addingTimeInterval(1.5))
+        XCTAssertTrue(q.accepts("p2", now: t0.addingTimeInterval(1.5), armDelay: 0.5),
+                      "an update in place is the same pill")
+    }
+
     func testHoverKeepsItOpenAndRestartsTheTime() {
         var q = NotchQueue()
         q.push(pill(1), now: t0)
