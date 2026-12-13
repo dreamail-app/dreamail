@@ -39,10 +39,10 @@ final class AutoCopyCodeTests: XCTestCase {
                            "the code itself never goes into the notification")
         }
 
-        let pill = NotchPill.mail(items[1], preview: "", detailed: false, salt: salt)
+        let pill = NotchPill.mail(items[1], preview: "", detailed: false, accountTitle: "Work", salt: salt)
         XCTAssertTrue(pill.codeCopied)
         XCTAssertTrue(pill.accessibilityLabel.hasSuffix("Code copied"))
-        XCTAssertFalse(NotchPill.mail(items[2], preview: "", detailed: false, salt: salt).codeCopied)
+        XCTAssertFalse(NotchPill.mail(items[2], preview: "", detailed: false, accountTitle: "Work", salt: salt).codeCopied)
     }
 
     func testNoCodeCopiesNothing() {

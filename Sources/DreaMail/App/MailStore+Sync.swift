@@ -516,7 +516,8 @@ extension MailStore {
                                       uniquingKeysWith: { first, _ in first })
             NotchCenter.shared.show(items.map {
                 NotchPill.mail($0, preview: previews[$0.threadId] ?? "",
-                               detailed: detailsNow.contains($0.accountId))
+                               detailed: detailsNow.contains($0.accountId),
+                               accountTitle: accountTitle($0.accountId))
             })
             for id in Set(items.map(\.accountId)) {
                 lastMailNotification[id] = MailNotificationPost(at: postedAt, errorCode: nil)
