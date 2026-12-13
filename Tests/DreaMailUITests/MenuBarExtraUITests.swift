@@ -1,8 +1,9 @@
 import XCTest
 
-/// #456, DEC-223: the optional menu bar icon. Off by default; on, its menu
-/// lists the unread demo conversations (generic, as the demo account's
-/// notifications are) and Copy code for the sign-in code that
+/// #456, DEC-223, DEC-227: the optional menu bar icon. Off by default; on,
+/// its menu has a section for the demo account (header "Personal" and one
+/// generic "New mail" row, as the demo account's notifications are
+/// generic) and Copy code for the sign-in code that
 /// `DREAMAIL_DEMO_MENU_BAR_CODE=1` delivers into t2. macOS draws status
 /// items and their menus outside the app, where XCUITest cannot reach, so
 /// that hook shows the same menu content (`MenuBarMenu`) in a panel.
@@ -35,10 +36,9 @@ final class MenuBarExtraUITests: XCTestCase {
         let app = launch(menuBar: true)
         XCTAssertTrue(app.buttons["Copy code"].waitForExistence(timeout: 15),
                       "Copy code is offered for the demo code")
-        let generic = app.buttons.matching(
-            NSPredicate(format: "label == %@", "New mail — you@example.com"))
-        XCTAssertGreaterThanOrEqual(generic.count, 2, "unread demo conversations listed")
-        XCTAssertLessThanOrEqual(generic.count, 5)
+        XCTAssertTrue(app.buttons["Personal"].exists, "the account's section header")
+        let generic = app.buttons.matching(NSPredicate(format: "label == %@", "New mail"))
+        XCTAssertEqual(generic.count, 1, "a generic account shows only that it has new mail")
         XCTAssertFalse(app.buttons["Copy code 482913"].exists,
                        "a generic account does not show the digits")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Dana"))
