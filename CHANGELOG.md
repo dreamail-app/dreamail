@@ -7,6 +7,8 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- The OpenPGP library moves to v0.3.4 (rPGP `pgp` 0.21.1);
+  docs/DEPENDENCIES.md has the pin and its checks.
 ## [0.12.0] - 2026-12-13
 
 - **DreaMail in the menu bar.** Settings ▸ General ▸ "Show in menu bar"
