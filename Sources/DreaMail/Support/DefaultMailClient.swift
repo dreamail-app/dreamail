@@ -8,17 +8,31 @@ enum DefaultMailClient {
 
     static let mailtoScheme = "mailto"
 
-    enum SelectionError: LocalizedError {
-        case didNotChange(currentHandler: String?)
+    /// LaunchServices accepted the request but `mailto:` still points elsewhere.
+    enum SelectionError: Error {
+        case didNotChange
+    }
 
-        var errorDescription: String? {
-            switch self {
-            case .didNotChange(let currentHandler):
-                let current = currentHandler.map { " It is still \($0)." } ?? ""
-                return "macOS did not change the default email app.\(current)"
-                    + " Please approve the system confirmation and try again."
-            }
-        }
+    /// Short text for a failed `makeDefault`, pointing at Apple Mail's own
+    /// setting; nil when the user declined the system confirmation.
+    static func failureMessage(for error: Error) -> String? {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError { return nil }
+        // The App Sandbox refuses to change handler bindings: Cocoa 256 over
+        // OSStatus -54 (permErr), with no prompt (Apple DTS, forums thread 731555).
+        let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError
+        let sandboxDenied = underlying?.domain == NSOSStatusErrorDomain && underlying?.code == -54
+        let reason = sandboxDenied
+            ? "macOS doesn’t let \(appDisplayName) change this itself."
+            : "macOS didn’t change the default email app."
+        return reason + " Choose it in Mail ▸ Settings ▸ General ▸ Default email reader."
+    }
+
+    /// The manual path: Apple Mail owns the "Default email reader" setting.
+    static func openMail() {
+        guard let mail = NSWorkspace.shared.urlForApplication(
+            withBundleIdentifier: "com.apple.mail") else { return }
+        NSWorkspace.shared.openApplication(at: mail, configuration: .init())
     }
 
     /// Display name for Settings copy (Debug builds say "DreaMail Debug").
@@ -74,6 +88,7 @@ enum DefaultMailClient {
             at: Bundle.main.bundleURL,
             toOpenURLsWithScheme: mailtoScheme) { error in
                 if let error {
+                    DiagnosticLog.defaultMailFailure(error)
                     completion(error)
                     return
                 }
@@ -97,8 +112,8 @@ enum DefaultMailClient {
                     completion: completion)
             }
         } else {
-            completion(SelectionError.didNotChange(
-                currentHandler: currentHandlerBundleID()))
+            DiagnosticLog.defaultMailFailure(SelectionError.didNotChange)
+            completion(SelectionError.didNotChange)
         }
     }
 

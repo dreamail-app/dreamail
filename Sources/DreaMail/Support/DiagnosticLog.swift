@@ -97,6 +97,20 @@ enum DiagnosticLog {
             + "source=\(token(source) ?? "?") \(describe(error))")
     }
 
+    /// "Make DreaMail your default email app" failed: domain and code, plus
+    /// the underlying error's, which says why (OSStatus -54: the sandbox).
+    static func defaultMailFailure(_ error: Error) {
+        record(describeDefaultMailFailure(error))
+    }
+
+    static func describeDefaultMailFailure(_ error: Error) -> String {
+        var line = "DEFAULT-MAIL-FAIL \(describe(error))"
+        if let under = (error as NSError).userInfo[NSUnderlyingErrorKey] as? NSError {
+            line += " underlying=\(token(under.domain) ?? "unknown")/\(under.code)"
+        }
+        return line
+    }
+
     /// The reading pane's images for the open message, when one failed
     /// (`RemoteImageCensus`): counts and URL kinds only.
     static func remoteImages(_ census: RemoteImageCensus) {

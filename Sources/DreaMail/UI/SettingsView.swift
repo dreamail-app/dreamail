@@ -1269,25 +1269,6 @@ struct GeneralSettings: View {
     @State private var defaultMailError: String?
     @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = false
 
-    /// Debug builds use a separate bundle id + sandbox; claiming mailto: only
-    /// affects this build (not the installed Release app in /Applications).
-    private var isDebugBundle: Bool {
-        UITestIdentity.isDevelopmentBundle(Bundle.main.bundleIdentifier)
-    }
-
-    private var defaultMailFooter: String {
-        var parts = [
-            "When set, clicking a mailto: link in a browser or another app opens compose here (To, Cc, Bcc, subject, and body when the link includes them).",
-            "Opening .eml files is not supported yet.",
-            "There is no in-app “unset”; change it in Apple Mail → Settings → General → Default email reader."
-        ]
-        if isDebugBundle {
-            parts.append(
-                "This is the Debug build — it claims mailto for itself only, from its build folder; a clean/rebuild can leave links pointing at a stale path. Use the installed Release app for a durable default.")
-        }
-        return parts.joined(separator: " ")
-    }
-
     var body: some View {
         PaneScaffold(title: "General") {
             Form {
@@ -1304,9 +1285,7 @@ struct GeneralSettings: View {
                                 DefaultMailClient.makeDefault { error in
                                     Task { @MainActor in
                                         settingDefaultMail = false
-                                        if let error {
-                                            defaultMailError = error.localizedDescription
-                                        }
+                                        defaultMailError = error.flatMap(DefaultMailClient.failureMessage)
                                         isDefaultMailApp = DefaultMailClient.isDefault
                                     }
                                 }
@@ -1324,15 +1303,19 @@ struct GeneralSettings: View {
                             Spacer()
                         }
                         if let defaultMailError {
-                            Text(defaultMailError)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.red)
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(defaultMailError)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Open Mail") { DefaultMailClient.openMail() }
+                            }
                         }
                     }
                 } header: {
                     Text("Default email app")
                 } footer: {
-                    Text(defaultMailFooter)
+                    Text("When \(DefaultMailClient.appDisplayName) is the default, email links in browsers and other apps open a new message here.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
