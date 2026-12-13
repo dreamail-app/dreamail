@@ -56,6 +56,32 @@ final class NotchPanelUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { !open.exists }, "the pill closes")
     }
 
+    /// DEC-228: "Send test notification" shows a sample pill in the notch
+    /// style, with the demo account's generic text; its actions only close
+    /// it and touch no mail.
+    func testTestNotificationShowsASamplePillThatTouchesNoMail() {
+        let app = launch(notch: "")
+        let t1 = element(app, "threadRow.you@example.com:t1")
+        XCTAssertTrue(t1.appears(timeout: 10), "demo inbox should load")
+        app.typeKey(",", modifierFlags: .command)
+        let settings = app.windows.matching(NSPredicate(format: "title CONTAINS 'Settings'")).firstMatch
+        XCTAssertTrue(settings.appears(timeout: 5))
+        let pane = element(app, "settings.pane.appearance")
+        XCTAssertTrue(pane.appears(timeout: 5))
+        pane.click()
+        let button = element(app, "settings.testNotification")
+        XCTAssertTrue(button.appears(timeout: 5), "the button is there")
+        button.click()
+
+        let open = element(app, "notch.pill.open")
+        XCTAssertTrue(open.appears(timeout: 10), "the sample pill shows")
+        XCTAssertTrue(open.label.hasPrefix("New mail"), "generic account: \(open.label)")
+        XCTAssertFalse(open.label.contains("Alex"), "no sender for a generic account")
+        element(app, "notch.archive").click()
+        XCTAssertTrue(UITestWait.until(5) { !open.exists }, "Archive closes the sample")
+        XCTAssertTrue(t1.exists, "no mail was archived")
+    }
+
     /// With sender and subject on, the pill names the sender and has a reply
     /// field; Esc in the field closes the pill.
     func testDetailedPillHasReplyAndEscClosesIt() {

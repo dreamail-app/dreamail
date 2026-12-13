@@ -1378,6 +1378,9 @@ struct AppearanceSettings: View {
     @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
     @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
     @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = false
+    /// Read when "Send test notification" is clicked: anything but allowed
+    /// alerts is said there, with a way to System Settings.
+    @State private var testAuthorization: NotificationAuthorization?
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
     @AppStorage("vipAlwaysPins") private var vipAlwaysPins = true
     /// Days of recency for Priority hoist; 0 = all starred. Default 7.
@@ -1725,12 +1728,27 @@ struct AppearanceSettings: View {
                             .font(.caption).foregroundStyle(.secondary)
                             .accessibilityIdentifier("settings.notificationStyle.fallback")
                     }
+                    Button("Send test notification") {
+                        store.sendTestNotification()
+                        Task { testAuthorization = await Notifier.authorization() }
+                    }
+                    .accessibilityIdentifier("settings.testNotification")
+                    if let testAuthorization, testAuthorization != .allowed(alerts: true) {
+                        HStack {
+                            Text("DreaMail's notifications are \(testAuthorization.label): new mail shows no alert.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.testNotification.blocked")
+                            Spacer()
+                            Button("Open System Settings") { Notifier.openNotificationSettings() }
+                                .controlSize(.small)
+                        }
+                    }
                     Toggle("Copy sign-in codes as they arrive", isOn: $autoCopyCodes)
                         .accessibilityIdentifier("settings.autoCopyCodes")
                 } header: {
                     Text("New mail notifications")
                 } footer: {
-                    Text("Notch shows new mail as a pill that grows out of the notch of the built-in display, with Reply, Archive, Delete, Mark as read and Copy code. Each account's notification settings still apply. On a display without a notch the pill drops from the top centre, below the menu bar; \"Show on\" chooses the built-in display (the main display when the lid is closed) or all displays. macOS does not tell apps about Focus: the notch shows during Focus too; turning DreaMail's alerts off in System Settings ▸ Notifications sends new mail back to macOS notifications. With Copy sign-in codes on, the code of a new mail that gets an alert goes straight to the clipboard and the alert says \"Code copied\"; clipboard managers that honour the concealed marker do not keep it.")
+                    Text("Notch shows new mail as a pill that grows out of the notch of the built-in display, with Reply, Archive, Delete, Mark as read and Copy code. Each account's notification settings still apply. On a display without a notch the pill drops from the top centre, below the menu bar; \"Show on\" chooses the built-in display (the main display when the lid is closed) or all displays. macOS does not tell apps about Focus: the notch shows during Focus too; turning DreaMail's alerts off in System Settings ▸ Notifications sends new mail back to macOS notifications. With Copy sign-in codes on, the code of a new mail that gets an alert goes straight to the clipboard and the alert says \"Code copied\"; clipboard managers that honour the concealed marker do not keep it. Send test notification shows an invented mail in the chosen style, with the privacy setting of the account in view; its buttons only close it.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

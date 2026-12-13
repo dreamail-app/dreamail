@@ -70,6 +70,34 @@ extension MailStore {
         }
     }
 
+    /// The name the pill shows for an account (DEC-228); the address when
+    /// it is no longer listed.
+    func accountTitle(_ accountId: String) -> String {
+        accounts.first { $0.id == accountId }.map(AccountLabelColor.title) ?? accountId
+    }
+
+    /// "Send test notification" (DEC-228): an invented mail in the chosen
+    /// style, with the privacy setting of the account in view (else the
+    /// first). Nothing behind it: no thread, no account data. The pill's
+    /// actions only close it; the macOS one offers no actions.
+    func sendTestNotification() {
+        let account = accounts.first { $0.id == activeAccountId } ?? accounts.first
+        let id = account?.id ?? ""
+        let title = account.map(AccountLabelColor.title) ?? "DreaMail"
+        let detailed = account?.notificationDetails ?? false
+        if NotificationStyle.current() == .notch, !NotchCenter.targets().isEmpty {
+            NotchCenter.shared.show([.sample(accountId: id, accountTitle: title, detailed: detailed)])
+            return
+        }
+        var item = NotchPill.sampleItem
+        item.accountId = id
+        guard var request = NotificationContent.newMail(
+            [item], detailAccounts: detailed ? [id] : []).first else { return }
+        request.id = "sample"
+        request.category = nil
+        Notifier.notify(request)
+    }
+
     /// A plain Reply typed in a notification goes through `queueSend`, so the
     /// undo-send window, the outbox and the offline queue apply as for
     /// compose. Only for an account that shows sender and subject (the only
@@ -131,7 +159,8 @@ extension MailStore {
             self.autoCopyCode(&items)
             NotchCenter.shared.show(items.map {
                 NotchPill.mail($0, preview: thread.snippet,
-                               detailed: details.contains(thread.accountId))
+                               detailed: details.contains(thread.accountId),
+                               accountTitle: self.accountTitle(thread.accountId))
             })
         }
     }
