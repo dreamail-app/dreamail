@@ -123,6 +123,16 @@ enum AppFontScale {
     }
 }
 
+/// App menu item; own view so the menu observes the checker and disables
+/// itself while a check or an install runs (as the Settings button does).
+private struct CheckForUpdatesButton: View {
+    @ObservedObject private var updates = UpdateChecker.shared
+    var body: some View {
+        Button("Check for Updates…") { Task { await updates.checkFromMenu() } }
+            .disabled(updates.checking || updates.installing)
+    }
+}
+
 @main
 struct DreaMailApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -220,6 +230,7 @@ struct DreaMailApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About DreaMail") { AboutPanel.show() }
+                CheckForUpdatesButton()
             }
             CommandGroup(after: .newItem) {
                 Button("Sync All") { Task { await store.syncAll() } }

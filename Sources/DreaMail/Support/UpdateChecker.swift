@@ -156,18 +156,19 @@ final class UpdateChecker: ObservableObject {
         Task { await check(quietly: true) }
     }
 
-    func check(quietly: Bool = false) async {
+    @discardableResult
+    func check(quietly: Bool = false) async -> CheckOutcome {
         guard let channel else {
             available = nil
             if !quietly { status = disabledStatus }
-            return
+            return .disabled(disabledStatus ?? Self.noChannelStatus)
         }
         if checking {
             // A click during the background check should report its outcome.
             if !quietly { activity = .checking(quietly: false) }
-            return
+            return .skipped
         }
-        guard activity == .idle else { return }
+        guard activity == .idle else { return .skipped }
         activity = .checking(quietly: quietly)
         defer {
             activity = .idle
@@ -179,13 +180,11 @@ final class UpdateChecker: ObservableObject {
             let (data, resp) = try await fetch(req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200 else {
-                if code == 404 {
-                    available = nil
-                    if activity == .checking(quietly: false) { status = "No releases have been published on GitHub yet." }
-                } else if activity == .checking(quietly: false) {
-                    status = "GitHub returned an error (HTTP \(code)). Try again later."
-                }
-                return
+                let message = code == 404 ? "No releases have been published on GitHub yet."
+                    : "GitHub returned an error (HTTP \(code)). Try again later."
+                if code == 404 { available = nil }
+                if activity == .checking(quietly: false) { status = message }
+                return .failed(message)
             }
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.lastCheckKey)
             struct GHRelease: Decodable {
@@ -208,13 +207,48 @@ final class UpdateChecker: ObservableObject {
                                     checksumURL: checksumAsset,
                                     notes: gh.body ?? "")
                 status = nil
+                return .updateFound
             } else {
                 available = nil
                 if activity == .checking(quietly: false) { status = "You're up to date." }
+                return .upToDate
             }
         } catch {
             if activity == .checking(quietly: false) { status = error.localizedDescription }
+            return .failed(error.localizedDescription)
         }
+    }
+
+    /// What a check found, for callers that report it themselves.
+    enum CheckOutcome: Equatable {
+        case upToDate, updateFound
+        case failed(String)
+        /// Updates are off in this build; the text says why.
+        case disabled(String)
+        /// Another check or an install was running; nothing happened.
+        case skipped
+    }
+
+    /// The alert for an outcome, or nil when the sidebar button (an update
+    /// was found) or nothing at all (skipped) is the answer.
+    static func alert(for outcome: CheckOutcome, version: String) -> (title: String, message: String)? {
+        switch outcome {
+        case .upToDate: return ("DreaMail is up to date", "You have version \(version).")
+        case .failed(let message): return ("Couldn't check for updates", message)
+        case .disabled(let message): return ("Updates are off", message)
+        case .updateFound, .skipped: return nil
+        }
+    }
+
+    /// App menu ▸ Check for Updates…: the same check as Settings, without
+    /// opening it. A found update shows in the sidebar button; any other
+    /// outcome is an alert, as in macOS apps.
+    func checkFromMenu() async {
+        guard let text = Self.alert(for: await check(), version: currentVersion) else { return }
+        let alert = NSAlert()
+        alert.messageText = text.title
+        alert.informativeText = text.message
+        alert.runModal()
     }
 
     /// Numeric dotted-version compare: "0.2.0" is newer than "0.1.9".
