@@ -42,7 +42,7 @@ struct SignatureSettings: View {
 
     var body: some View {
         PaneScaffold(title: "Signatures",
-                     subtitle: "Added at the end of the messages you write, above the quoted text in replies. Each account has its own.") {
+                     subtitle: "Added to the messages you write. Each account has its own.") {
             if store.accounts.isEmpty {
                 Text("Add a Google account first.")
                     .foregroundStyle(.secondary)
@@ -256,7 +256,7 @@ struct SignatureSettings: View {
     private var defaultsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Defaults").font(.headline)
-            Text("Chosen automatically in compose. You can still pick another one, or none, in the compose window.")
+            Text("Chosen automatically in compose; you can pick another there.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
                 GridRow {
@@ -498,7 +498,7 @@ private struct SignatureEditor: View {
                 .frame(minHeight: 140)
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
                 .accessibilityIdentifier("settings.signatures.body")
-            Text("Written like a message: **bold** (⌘B), *italic* (⌘I), [link](https://…), lists with “- ”. DreaMail adds the “-- ” line above it. You can paste a signature copied from Gmail; images are dropped.")
+            Text("Written like a message: **bold**, *italic*, [link](https://…), lists with “- ”. Images in pasted signatures are dropped.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let pasteNote {
@@ -507,7 +507,7 @@ private struct SignatureEditor: View {
                     .accessibilityIdentifier("settings.signatures.pasteNote")
             }
             if signature.html != nil, pastedBody == nil, !lookRemoved {
-                Text("This signature has Gmail's layout and colours. A change to its text here sends it as text, without them; “Use Gmail's” brings them back.")
+                Text("Editing the text here drops Gmail's layout and colours; “Use Gmail's” brings them back.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

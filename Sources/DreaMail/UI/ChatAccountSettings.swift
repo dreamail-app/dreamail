@@ -35,7 +35,7 @@ struct ChatAccountSettings: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("DreaMail forgets the Chat sign-in and the conversations saved on this Mac for this account. Mail is not affected.")
+                Text("Removes the Chat sign-in and saved conversations from this Mac. Mail is not affected.")
             }
         }
     }
@@ -52,7 +52,7 @@ struct ChatAccountSettings: View {
                 .labelStyle(.titleAndIcon)
                 .font(.caption)
                 .foregroundStyle(.orange)
-                .help("Sending, reacting, and editing or deleting your messages need more permissions than this connection gave. Reading goes on; reconnect to give them.")
+                .help("Sending and editing need more permissions. Reconnect to give them.")
         case .connected:
             Text("Connected").font(.caption).foregroundStyle(.secondary)
         case .needsConsent:
@@ -60,13 +60,13 @@ struct ChatAccountSettings: View {
                 .labelStyle(.titleAndIcon)
                 .font(.caption)
                 .foregroundStyle(.orange)
-                .help("Google no longer accepts this account's Chat access (revoked or expired). Reconnect to use it again.")
+                .help("Google no longer accepts this Chat access. Reconnect to use it again.")
         case .needsUpgrade:
             Label("Needs new permissions", systemImage: "exclamationmark.triangle.fill")
                 .labelStyle(.titleAndIcon)
                 .font(.caption)
                 .foregroundStyle(.orange)
-                .help("DreaMail now shows your conversations, which needs more permissions than this connection gave. Reconnect to give them.")
+                .help("Conversations need more permissions. Reconnect to give them.")
         case .unavailable(let reason):
             Label("Not available", systemImage: "exclamationmark.triangle.fill")
                 .labelStyle(.titleAndIcon)
