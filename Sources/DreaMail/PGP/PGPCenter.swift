@@ -399,9 +399,23 @@ final class PGPCenter {
     /// A secret key that can sign becomes the key of each of
     /// `sendingAddresses` its user IDs name (`plannedBindings`), so it can
     /// sign as a generated key does; an address's usable key is kept.
+    ///
+    /// With `passphrase` (a secret key that `needsReprotection`, e.g. from
+    /// GnuPG), the file's one key is first re-protected as the library
+    /// requires, under that passphrase; only that copy is stored.
     func importKeys(_ data: Data, accountId: String, secret: Bool,
-                    sendingAddresses: [String] = []) async throws -> [PGPKeySummary] {
+                    sendingAddresses: [String] = [], passphrase: Data? = nil) async throws -> [PGPKeySummary] {
+        var data = data
+        var reviewed: [PGPKeyReference]?
+        if secret, let passphrase {
+            reviewed = try await inspect(data, accountId: accountId).map(\.key)
+            data = try await engine(accountId: accountId).reprotectSecretKey(data, passphrase: passphrase)
+        }
         let inspected = try await inspect(data, accountId: accountId)
+        // The copy must be the key the user reviewed, and now able to sign.
+        if let reviewed, inspected.map(\.key) != reviewed || inspected.contains(where: \.needsReprotection) {
+            throw PGPEngineError.malformed
+        }
         if !secret && Self.holdsSecretKeys(data, inspected) { throw PGPKeyImportError.secretKeyInPublicImport }
         var store = DatabasePGPKeyStore(accountId: accountId, database: database,
                                         secrets: secrets, passphrases: passphrases)
@@ -575,8 +589,10 @@ final class PGPCenter {
     /// is missing or can no longer sign (gone, no secret half, expired,
     /// revoked, or refused by the outbound policy); the first candidate
     /// wins an address. `replaceable` are those unusable keys' fingerprints.
-    /// A bound key the library cannot read counts as usable. Nil when the
-    /// keys cannot be read.
+    /// A bound key the library cannot read counts as usable. Bound keys are
+    /// judged as stored with their secret half (`keys()`), so one whose
+    /// protection must still be renewed (DEC-230) is replaceable. Nil when
+    /// the keys cannot be read.
     func plannedBindings(for candidates: [PGPKeySummary], accountId: String, sendingAddresses: [String]) async
         -> (bindings: [(key: PGPKeyReference, addresses: [String])], replaceable: [String])? {
         guard enabled else { return nil }
@@ -587,12 +603,11 @@ final class PGPCenter {
         }) else { return nil }
         let (rows, bound) = read
         let secretRows = Dictionary(rows.map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first })
-        let engine = engine(accountId: accountId)
+        let stored = (try? await engine(accountId: accountId).keys()) ?? []
         var replaceable: Set<String> = []
         for fingerprint in Set(bound.values.map(\.fingerprint)) {
-            guard let row = secretRows[fingerprint] else { replaceable.insert(fingerprint); continue }
-            guard let listed = try? await engine.inspectKeys(row.certificate),
-                  let key = listed.first(where: { $0.key.fingerprint == fingerprint }) else { continue }
+            guard secretRows[fingerprint] != nil else { replaceable.insert(fingerprint); continue }
+            guard let key = stored.first(where: { $0.key.fingerprint == fingerprint }) else { continue }
             if !PGPIdentityTable.canSign(key) { replaceable.insert(fingerprint) }
         }
         var free = sendingAddresses.map(PGPIdentityTable.normalized).filter { address in
@@ -611,9 +626,10 @@ final class PGPCenter {
 
     /// Secret keys imported before an import bound them to an address: they
     /// are bound as an import now binds (`plannedBindings`). Idempotent;
-    /// never replaces a usable binding; reads certificates only, no secret
-    /// key; nothing over a fictional mailbox (demo, UI test). Errors bind
-    /// nothing. With `oncePerRevision`, an account and set of addresses is
+    /// never replaces a usable binding; reads the stored keys as `keys()`
+    /// lists them (the secret half says whether it is protected as signing
+    /// requires), never unlocks one; nothing over a fictional mailbox (demo,
+    /// UI test). Errors bind nothing. With `oncePerRevision`, an account and set of addresses is
     /// looked at once until its keys change.
     func bindImportedKeys(accountId: String, sendingAddresses: [String], oncePerRevision: Bool = false,
                           environment: [String: String] = ProcessInfo.processInfo.environment) async {
@@ -628,11 +644,9 @@ final class PGPCenter {
             try PGPKeyRecord.filter(Column("accountId") == accountId && Column("hasSecretKey") == true)
                 .order(Column("addedAt"), Column("fingerprint")).fetchAll(db)
         }), !rows.isEmpty, !sendingAddresses.isEmpty else { return }
-        let engine = engine(accountId: accountId)
-        var candidates: [PGPKeySummary] = []
-        for row in rows {
-            guard let listed = try? await engine.inspectKeys(row.certificate) else { continue }
-            candidates += listed.filter { $0.key.fingerprint == row.fingerprint }
+        guard let stored = try? await engine(accountId: accountId).keys() else { return }
+        let candidates = rows.compactMap { row in
+            stored.first { $0.key.fingerprint == row.fingerprint && $0.hasSecretKey }
         }
         guard let plan = await plannedBindings(for: candidates, accountId: accountId,
                                                sendingAddresses: sendingAddresses),

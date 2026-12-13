@@ -20,6 +20,7 @@ final class PGPIdentityBindingTests: XCTestCase {
     /// Two secret keys of the account (markers, no key material); `old`
     /// bound to the account's address when `boundOld`.
     private func makeCenter(_ engine: FakeOpenPGPEngine, boundOld: Bool) throws -> (PGPCenter, DatabaseQueue) {
+        engine.listed = engine.importable
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q)
         let account = self.account, old = self.old, new = self.new
@@ -50,6 +51,25 @@ final class PGPIdentityBindingTests: XCTestCase {
         await center.bindImportedKeys(accountId: account, sendingAddresses: [account], environment: [:])
         XCTAssertNil(try bound(q))
         XCTAssertEqual(PGPIdentityTable.bindableAddresses(summary(new, signs: false), sending: [account]), [])
+    }
+
+    /// A key imported before DreaMail re-protected keys made elsewhere
+    /// (DEC-230) can't sign yet: it is not bound, and a binding to it is
+    /// taken over by a key that can sign.
+    func testAKeyStillToReprotectIsNotBoundAndIsReplaced() async throws {
+        var unprotected = summary(old)
+        unprotected.needsReprotection = true
+        let engine = FakeOpenPGPEngine()
+        engine.importable = [unprotected]
+        let (center, q) = try makeCenter(engine, boundOld: false)
+        await center.bindImportedKeys(accountId: account, sendingAddresses: [account], environment: [:])
+        XCTAssertNil(try bound(q))
+
+        let other = FakeOpenPGPEngine()
+        other.importable = [unprotected, summary(new)]
+        let (replacing, boundQ) = try makeCenter(other, boundOld: true)
+        await replacing.bindImportedKeys(accountId: account, sendingAddresses: [account], environment: [:])
+        XCTAssertEqual(try bound(boundQ), new)
     }
 
     func testAnUnusableBindingIsTakenOverAndAUsableOneKept() async throws {

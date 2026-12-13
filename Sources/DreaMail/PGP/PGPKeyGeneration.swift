@@ -90,10 +90,11 @@ enum PGPIdentityTable {
         return list.isEmpty ? [normalized(accountId)] : list
     }
 
-    /// Whether `key` can sign outgoing mail: valid, with a subkey the
-    /// library signs with under its outbound policy.
+    /// Whether `key` can sign outgoing mail: valid, with a subkey (or
+    /// primary key) the library signs with under its outbound policy, and
+    /// a secret half protected as it requires (DEC-230).
     static func canSign(_ key: PGPKeySummary) -> Bool {
-        key.validity == .valid && key.canSignOutbound
+        key.validity == .valid && key.canSignOutbound && !key.needsReprotection
     }
 
     /// The addresses of `sending` that an imported secret key that can sign
