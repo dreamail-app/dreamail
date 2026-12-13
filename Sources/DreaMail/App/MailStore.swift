@@ -3126,8 +3126,20 @@ struct ComposeRequest: Identifiable {
         return PerfMetrics.measure(.searchContacts, meta: "qLen=\(q.count)") {
             ContactSuggestions.suggestions(
                 saved: people.saved, mined: accountId.map { contactsByAccount[$0] ?? [] } ?? contacts,
-                other: people.other, matching: q, excluding: ownEmailAddresses,
+                other: people.other, matching: q,
+                own: ownSuggestionContacts(accountId: accountId),
                 accountId: accountId, limit: 6)
+        }
+    }
+
+    /// The user's own addresses as completion candidates (Gmail suggests your
+    /// other addresses). The mined lists leave them out; their weight is the
+    /// mail the account exchanged with them, From excluded (`ContactMiner.merge`).
+    private func ownSuggestionContacts(accountId: String?) -> [Contact] {
+        let maps = accountId.map { [contactWeights[$0] ?? [:]] } ?? Array(contactWeights.values)
+        return ownEmailAddresses.map { email in
+            Contact(name: ownDisplayNames[email] ?? "", email: email,
+                    weight: maps.reduce(0) { $0 + ($1[email]?.weight ?? 0) })
         }
     }
 
