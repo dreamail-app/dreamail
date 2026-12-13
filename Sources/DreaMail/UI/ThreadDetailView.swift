@@ -309,9 +309,9 @@ struct ThreadDetailView: View {
                     // Its .task is the auto-summary: gone with the section.
                     // Not for the trashed messages of a live conversation
                     // opened from the Trash view.
-                    if AIFeatures.isEnabled, !store.opensTrashReader(threadId: thread.id) {
+                    if showsSummarySection {
                         summarySection
-                            .padding(.bottom, Self.headerBlockSpacing)
+                            .padding(.bottom, showsSummaryBody ? Self.headerBlockSpacing : 0)
                     }
 
                     // Slim cue for long threads only: on short threads the draft
@@ -1611,77 +1611,119 @@ struct ThreadDetailView: View {
     /// category chips (Gmail categories and user labels), and
     /// "Add label" opening the label picker.
     private var threadMetaRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                if !threadAttachments.isEmpty {
-                    Menu {
-                        ForEach(threadAttachments, id: \.attachment.displayIdentity) { pair in
-                            Button {
-                                store.quickLookAttachment(pair.attachment, message: pair.message)
-                            } label: {
-                                Label(pair.attachment.filename, systemImage: "doc")
-                            }
+        // Wraps onto further lines when the chips fill the pane; "Summarize
+        // with AI", when shown, is the last item and sits at the trailing edge.
+        LabelRowLayout(spacing: 8, trailingLast: showsSummarizeButton) {
+            if !threadAttachments.isEmpty {
+                Menu {
+                    ForEach(threadAttachments, id: \.attachment.displayIdentity) { pair in
+                        Button {
+                            store.quickLookAttachment(pair.attachment, message: pair.message)
+                        } label: {
+                            Label(pair.attachment.filename, systemImage: "doc")
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "paperclip")
-                                .font(.system(size: 11 * fontScale))
-                            Text(threadAttachments.count == 1
-                                 ? "1 attachment"
-                                 : "\(threadAttachments.count) attachments")
-                                .font(.system(size: 12 * fontScale))
-                        }
-                        .foregroundStyle(.secondary)
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .help("Attachments in this thread — click to Quick Look")
-                }
-                if thread.isMuted {
-                    // Gmail shows "Muted" among the labels; its x unmutes.
-                    // The mute is on this Mac only (`MutedThreads`), so the
-                    // name searches nothing (no local `is:muted`).
-                    SplitLabelChip(name: "Muted", colors: nil, fontSize: 11.5 * fontScale,
-                                   removeHelp: "Unmute", search: nil) {
-                        store.toggleMuteTargets(thread)
-                    }
-                    .help("Muted on this Mac: new replies skip the Inbox")
-                }
-                // Gmail web: the name searches for the label, the x removes it.
-                ForEach(categoryChipItems, id: \.id) { chip in
-                    SplitLabelChip(name: chip.name, colors: chip.colors,
-                                   fontSize: 11.5 * fontScale,
-                                   removeHelp: "Remove \(chip.name)", identifier: chip.id,
-                                   search: {
-                                       store.searchFromLabelChip(
-                                           LabelChipSearch.query(labelId: chip.id, name: chip.name))
-                                   },
-                                   remove: {
-                                       // The Inbox x is Gmail's archive (undo, mark read,
-                                       // selection advance); the others remove the label,
-                                       // with Undo.
-                                       if chip.id == "INBOX" {
-                                           store.archive(thread)
-                                       } else {
-                                           store.removeLabelFromChip(thread, labelId: chip.id,
-                                                                     name: chip.name)
-                                       }
-                                   })
-                }
-                Button {
-                    store.openLabelPicker()
                 } label: {
-                    Text("Add label")
-                        .font(.system(size: 12 * fontScale))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Image(systemName: "paperclip")
+                            .font(.system(size: 11 * fontScale))
+                        Text(threadAttachments.count == 1
+                             ? "1 attachment"
+                             : "\(threadAttachments.count) attachments")
+                            .font(.system(size: 12 * fontScale))
+                    }
+                    .foregroundStyle(.secondary)
                 }
+                .menuStyle(.button)
                 .buttonStyle(.plain)
-                .help("Label this thread (\(store.keyBindings.displayKey(for: .label)))")
-                Spacer(minLength: 0)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Attachments in this thread — click to Quick Look")
             }
-            .padding(.horizontal)
+            if thread.isMuted {
+                // Gmail shows "Muted" among the labels; its x unmutes.
+                // The mute is on this Mac only (`MutedThreads`), so the
+                // name searches nothing (no local `is:muted`).
+                SplitLabelChip(name: "Muted", colors: nil, fontSize: 11.5 * fontScale,
+                               removeHelp: "Unmute", search: nil) {
+                    store.toggleMuteTargets(thread)
+                }
+                .help("Muted on this Mac: new replies skip the Inbox")
+            }
+            // Gmail web: the name searches for the label, the x removes it.
+            ForEach(categoryChipItems, id: \.id) { chip in
+                SplitLabelChip(name: chip.name, colors: chip.colors,
+                               fontSize: 11.5 * fontScale,
+                               removeHelp: "Remove \(chip.name)", identifier: chip.id,
+                               search: {
+                                   store.searchFromLabelChip(
+                                       LabelChipSearch.query(labelId: chip.id, name: chip.name))
+                               },
+                               remove: {
+                                   // The Inbox x is Gmail's archive (undo, mark read,
+                                   // selection advance); the others remove the label,
+                                   // with Undo.
+                                   if chip.id == "INBOX" {
+                                       store.archive(thread)
+                                   } else {
+                                       store.removeLabelFromChip(thread, labelId: chip.id,
+                                                                 name: chip.name)
+                                   }
+                               })
+            }
+            Button {
+                store.openLabelPicker()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "tag")
+                    Text("Add label")
+                }
+                .font(.system(size: 12 * fontScale))
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Label this thread (\(store.keyBindings.displayKey(for: .label)))")
+            .accessibilityIdentifier("thread.addLabel")
+            if showsSummarizeButton { summarizeButton }
+        }
+        .padding(.horizontal)
+    }
+
+    /// Summarize with AI and, while it runs, Stop: the meta row's last item.
+    private var showsSummarizeButton: Bool {
+        showsSummarySection && (summaryEligible || persistedSummary != nil || aiSummary != nil)
+            && (aiSummary ?? persistedSummary?.summary) == nil
+    }
+
+    /// The summary card or an error: the Summarize button is on the meta row.
+    private var showsSummaryBody: Bool {
+        (aiSummary ?? persistedSummary?.summary) != nil || summaryError != nil
+    }
+
+    private var showsSummarySection: Bool {
+        AIFeatures.isEnabled && !store.opensTrashReader(threadId: thread.id)
+    }
+
+    private var summarizeButton: some View {
+        HStack(spacing: 8) {
+            Button { summarizeThread() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: summarizing ? "hourglass" : "sparkles")
+                    Text(summarizing ? "Summarizing…" : "Summarize with AI")
+                }
+                .font(.system(size: 12 * fontScale))
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(summarizing)
+            .help("Generate an AI TL;DR of this thread")
+            .accessibilityIdentifier("thread.summarize")
+            if summarizing {
+                Button("Stop") { cancelSummary() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12 * fontScale))
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -1751,27 +1793,6 @@ struct ThreadDetailView: View {
                     .padding(10)
                     .background(.accentFill.opacity(0.08), in: RoundedRectangle(cornerRadius: PMRadius.md))
                     .accessibilityIdentifier("thread.summary")
-                } else {
-                    HStack(spacing: 8) {
-                    Button { summarizeThread() } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: summarizing ? "hourglass" : "sparkles")
-                            Text(summarizing ? "Summarizing…" : "Summarize with AI")
-                        }
-                        .font(.system(size: 11 * fontScale))
-                        .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(summarizing)
-                    .help("Generate an AI TL;DR of this thread")
-                    .accessibilityIdentifier("thread.summarize")
-                    if summarizing {
-                        Button("Stop") { cancelSummary() }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11 * fontScale))
-                            .foregroundStyle(.secondary)
-                    }
-                    }
                 }
                 if let summaryError {
                     Text(summaryError)
@@ -4220,5 +4241,64 @@ struct EmojiGridPicker: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("reactionPicker.heading")
         }
+    }
+}
+
+/// The meta row's layout: items left to right at their own size, onto a new
+/// line when the next does not fit, each line centred vertically. With
+/// `trailingLast` the last item sits at the trailing edge of the last line,
+/// or on a line of its own when that line has no room for it.
+private struct LabelRowLayout: Layout {
+    var spacing: CGFloat
+    var trailingLast: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let frames = Self.frames(subviews, width: width, spacing: spacing, trailingLast: trailingLast)
+        return CGSize(width: width.isFinite ? width : (frames.map(\.maxX).max() ?? 0),
+                      height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = Self.frames(subviews, width: bounds.width, spacing: spacing, trailingLast: trailingLast)
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private static func frames(_ subviews: Subviews, width: CGFloat, spacing: CGFloat,
+                               trailingLast: Bool) -> [CGRect] {
+        // A single item wider than the row is squeezed to it, not run past the edge.
+        let sizes = subviews.map { view -> CGSize in
+            let size = view.sizeThatFits(.unspecified)
+            return CGSize(width: min(size.width, width), height: size.height)
+        }
+        let flowCount = trailingLast ? sizes.count - 1 : sizes.count
+        var frames: [CGRect] = []
+        var lineStart = 0, x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0
+        func closeLine(upTo end: Int) {
+            for i in lineStart..<end {
+                frames[i].origin.y = y + (lineHeight - sizes[i].height) / 2
+            }
+            y += lineHeight + spacing
+            lineStart = end
+            x = 0
+            lineHeight = 0
+        }
+        for i in 0..<max(flowCount, 0) {
+            if x > 0, x + sizes[i].width > width { closeLine(upTo: i) }
+            frames.append(CGRect(origin: CGPoint(x: x, y: 0), size: sizes[i]))
+            x += sizes[i].width + spacing
+            lineHeight = max(lineHeight, sizes[i].height)
+        }
+        if trailingLast, let last = sizes.last {
+            if x > 0, x + last.width > width { closeLine(upTo: frames.count) }
+            let lastX = width.isFinite ? max(x, width - last.width) : x
+            frames.append(CGRect(origin: CGPoint(x: lastX, y: 0), size: last))
+            lineHeight = max(lineHeight, last.height)
+        }
+        closeLine(upTo: frames.count)
+        return frames
     }
 }
