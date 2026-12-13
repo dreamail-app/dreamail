@@ -29,10 +29,22 @@ extension MailStore {
             let details = read.details.intersection(
                 self.accounts.filter(\.notificationDetails).map(\.id))
             let snapshot = MenuBarContent.snapshot(count: count, unread: read.unread,
+                                                   counts: read.counts, accounts: self.accounts,
                                                    recent: read.recent,
                                                    detailAccounts: details, now: now)
             if snapshot != self.menuBar { self.menuBar = snapshot }
         }
+    }
+
+    /// An account picked in the Dock or menu bar menu: its Inbox, as a
+    /// click on the account rail and then on Inbox.
+    func openAccountInbox(_ accountId: String) {
+        guard accounts.contains(where: { $0.id == accountId }) else { return }
+        setActiveAccount(accountId)
+        guard selectedView != .inbox else { return }
+        goTo(.inbox)
+        // ContentView's onChange reloads too, but only while a window is open.
+        reloadThreads()
     }
 
     /// A conversation picked in the menu bar: the window comes forward on it.

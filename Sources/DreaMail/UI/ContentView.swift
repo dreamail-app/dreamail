@@ -41,6 +41,7 @@ struct ContentView: View {
     // `focusFacts`, which only changes when one of those bits flips.
     @State private var focusFacts = ListFocusFacts()
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keyMonitor: Any?
     /// Toolbar bridge for the split-compose conversation column.
@@ -386,6 +387,8 @@ struct ContentView: View {
         }
         .onChange(of: store.chips) { store.reloadThreadsDebounced() }
         .onAppear {
+            // The Dock menu reopens the window through it (`MainWindow`).
+            MainWindow.openAction = openWindow
             store.readingPaneHiddenForCompose = effectivePaneHidden
             // No `openDetail(selectedThreadId)` here: an open conversation is
             // already in the store (`openedThreadId`), and a selection that

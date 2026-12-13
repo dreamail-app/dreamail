@@ -1761,7 +1761,7 @@ struct AppearanceSettings: View {
                 } header: {
                     Text("Menu bar")
                 } footer: {
-                    Text("An icon in the menu bar with the Dock badge's unread count, the latest unread conversations, the latest sign-in code and Check for Mail, also while no DreaMail window is open. Accounts that do not show sender and subject in notifications show only “New mail” and the account.")
+                    Text("An icon in the menu bar with the Dock badge's unread count, the latest unread conversations of each account, the latest sign-in code and Check for Mail, also while no DreaMail window is open. Accounts that do not show sender and subject in notifications show only “New mail” under the account.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
