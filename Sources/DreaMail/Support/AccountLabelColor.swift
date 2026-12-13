@@ -78,4 +78,22 @@ enum AccountLabelColor {
         let rgb = LabelRGB(hexString: hex) ?? defaultRGB(for: accountId)
         return NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
     }
+
+    /// The account's colour as a dot for menu items (Dock and menu bar
+    /// menus, DEC-227). Not a template, or the menu would tint it like the
+    /// text; a faint dark edge keeps it apart from a highlight of the same hue.
+    static func dotImage(hex: String?, accountId: String, diameter: CGFloat = 10) -> NSImage {
+        let color = nsColor(hex: hex, accountId: accountId)
+        let image = NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) {
+            let dot = NSBezierPath(ovalIn: $0.insetBy(dx: 0.5, dy: 0.5))
+            color.setFill()
+            dot.fill()
+            NSColor(white: 0, alpha: 0.25).setStroke()
+            dot.lineWidth = 1
+            dot.stroke()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
 }

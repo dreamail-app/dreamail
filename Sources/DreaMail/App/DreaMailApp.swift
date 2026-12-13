@@ -37,6 +37,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         memoryPressureSource = source
     }
 
+    /// The Dock icon's menu (DEC-227): each account with its colour and the
+    /// Dock badge's count for it, then New Message and Check for Mail.
+    /// macOS adds the window list and its own items around it.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        guard let store = Self.store else { return nil }
+        let menu = NSMenu()
+        let rows = DockMenuContent.rows(accounts: store.accounts, unread: store.accountUnread,
+                                        badgeAccount: store.dockBadgeAccount)
+        for row in rows {
+            let item = NSMenuItem(title: row.title, action: #selector(openAccountInbox(_:)),
+                                  keyEquivalent: "")
+            item.target = self
+            item.representedObject = row.id
+            item.image = AccountLabelColor.dotImage(hex: row.colorHex, accountId: row.id)
+            if let count = row.count { item.badge = NSMenuItemBadge(count: count) }
+            menu.addItem(item)
+        }
+        if !rows.isEmpty { menu.addItem(.separator()) }
+        for (title, action) in [("New Message", #selector(newMessage)),
+                                ("Check for Mail", #selector(checkForMail))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    @objc private func openAccountInbox(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        MainWindow.show()
+        Self.store?.openAccountInbox(id)
+    }
+
+    @objc private func newMessage() {
+        MainWindow.show()
+        Self.store?.openCompose(.init(replyTo: nil))
+    }
+
+    @objc private func checkForMail() {
+        guard let store = Self.store else { return }
+        Task { await store.syncAll() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let store = Self.store else { return .terminateNow }
         // The updater quits via `NSApp.terminate` from inside a main-actor
