@@ -9,7 +9,7 @@ struct SettingsView: View {
     @Environment(MailStore.self) var store
 
     enum Pane: String, Identifiable {
-        case accounts, googleAPI, filters, snippets, signatures, openPGP, general, appearance, shortcuts, ai, updates, diagnostics
+        case accounts, googleAPI, filters, snippets, signatures, openPGP, general, appearance, shortcuts, ai, updates, diagnostics, support
 
         var id: String { rawValue }
 
@@ -27,6 +27,7 @@ struct SettingsView: View {
             case .ai: return "AI"
             case .updates: return "Updates"
             case .diagnostics: return "Diagnostics"
+            case .support: return "Support"
             }
         }
 
@@ -44,6 +45,7 @@ struct SettingsView: View {
             case .ai: return "sparkles"
             case .updates: return "arrow.down.circle"
             case .diagnostics: return "stethoscope"
+            case .support: return "heart"
             }
         }
     }
@@ -78,6 +80,7 @@ struct SettingsView: View {
                     }
                     row(.updates)
                     row(.diagnostics)
+                    row(.support)
                 }
             }
             .listStyle(.sidebar)
@@ -141,6 +144,7 @@ struct SettingsView: View {
             if AIFeatures.isEnabled { AISettings() } else { GeneralSettings() }
         case .updates: UpdatesSettings()
         case .diagnostics: DiagnosticsSettings()
+        case .support: SupportSettings()
         }
     }
 }
