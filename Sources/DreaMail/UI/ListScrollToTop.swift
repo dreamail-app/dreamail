@@ -17,8 +17,6 @@ struct ListScrollToTop: NSViewRepresentable {
     }
 
     func updateNSView(_ view: ScrollerView, context: Context) {
-        // A list update may have swapped the table: `layout()` re-applies type-select off.
-        view.needsLayout = true
         guard view.token != token else { return }
         view.token = token
         // After this update's layout, so the reloaded rows are in.
@@ -30,12 +28,18 @@ struct ListScrollToTop: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+        /// The table configured last: layout runs on every frame of a resize,
+        /// so the tree is walked again only when it left the window.
+        private weak var configured: NSTableView?
+
         /// Gmail has no type-to-select: a letter the shortcuts do not use
         /// does nothing, and never jumps to the sender starting with it.
-        /// Every layout, so a table SwiftUI recreates is covered too.
         override func layout() {
             super.layout()
-            if let table = findTable(), table.allowsTypeSelect { table.allowsTypeSelect = false }
+            if let configured, configured.window != nil, configured.window === window { return }
+            guard let table = findTable() else { return }
+            table.allowsTypeSelect = false
+            configured = table
         }
 
         private func findTable() -> NSTableView? {
