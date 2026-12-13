@@ -23,6 +23,14 @@ final class MenuBarExtraUITests: XCTestCase {
         return app
     }
 
+    /// The app menu offers Check for Updates… (macOS convention).
+    func testAppMenuHasCheckForUpdates() {
+        let app = launch(menuBar: false)
+        app.menuBars.menuBarItems.element(boundBy: 1).click() // 0 is the Apple menu
+        XCTAssertTrue(app.menuBars.menuItems["Check for Updates…"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
     func testOffByDefault() {
         let app = launch(menuBar: false)
         XCTAssertTrue(app.descendants(matching: .any)

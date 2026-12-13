@@ -217,6 +217,19 @@ final class UpdateChecker: ObservableObject {
         }
     }
 
+    /// App menu ▸ Check for Updates…: the same check as Settings, without
+    /// opening it. A found update shows in the sidebar button; any other
+    /// outcome ("up to date", an error) is an alert, as in macOS apps.
+    func checkFromMenu() async {
+        status = nil
+        await check()
+        guard available == nil, let status else { return }
+        let alert = NSAlert()
+        alert.messageText = status == "You're up to date." ? "DreaMail is up to date" : "Couldn't check for updates"
+        alert.informativeText = status == "You're up to date." ? "You have version \(currentVersion)." : status
+        alert.runModal()
+    }
+
     /// Numeric dotted-version compare: "0.2.0" is newer than "0.1.9".
     ///
     /// The candidate must be digits and dots only. A suffixed tag is never
