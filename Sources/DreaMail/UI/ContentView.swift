@@ -452,8 +452,14 @@ struct ContentView: View {
         }
     }
 
-    /// Same writer and animation as ⌃⌘S (View menu) and ←/→. The shortcut is
-    /// bound by the menu item only; a second binding here would be ambiguous.
+    /// Same writer as ⌃⌘S (View menu) and ←/→. The shortcut is bound by the
+    /// menu item only; a second binding here would be ambiguous.
+    /// No `withAnimation`, here or in the other writers: the sidebar shows
+    /// and hides at once, as in Gmail web (DEC-231). In an animated
+    /// transaction `NavigationSplitView` slid the column, relaying out the
+    /// window and its toolbar on every frame (Instruments: 60 to 80 slow
+    /// frames per toggle, two or three panes).
+    /// AppShortcutTooltipTests keeps the writers plain.
     ///
     /// The size of the system toggle it replaces, and of `CalendarPanelButton`:
     /// 44 x 52 pt. The toolbar adds 4 pt on each side of a plain button (CI:
@@ -467,7 +473,7 @@ struct ContentView: View {
     private var sidebarToggleButton: some View {
         let label = sidebarHidden ? "Show Sidebar" : "Hide Sidebar"
         return Button {
-            withAnimation { sidebarHidden.toggle() }
+            sidebarHidden.toggle()
         } label: {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 17, weight: .regular))
@@ -1988,10 +1994,10 @@ private extension ContentView {
             // screen — the mailbox key would otherwise open the next email.
             switch event.keyCode {
             case 123:  // left — collapse the sidebar
-                withAnimation { sidebarHidden = true }
+                sidebarHidden = true
                 return nil
             case 124:  // right — reveal the sidebar
-                withAnimation { sidebarHidden = false }
+                sidebarHidden = false
                 return nil
             case 125:  // down (⇧↓ extends the multi-select range)
                 browseKeyIsRepeat = event.isARepeat

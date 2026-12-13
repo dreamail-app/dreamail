@@ -215,6 +215,44 @@ final class SidebarToggleUITests: XCTestCase {
         XCTAssertEqual(before, [], "\(state): toolbar items before or over the sidebar button")
     }
 
+    /// The sidebar column shows and hides, with two and with three panes,
+    /// and the list moves by its width in one step: read right after the
+    /// click, the list is where it still is a second later (DEC-231).
+    /// XCUITest waits for animations before it reads a frame, so a slide
+    /// would pass here too: AppShortcutTooltipTests keeps the writers of
+    /// `sidebarHidden` out of `withAnimation`.
+    func testToggleMovesTheListInOneStep() {
+        for (layout, paneHidden) in [("two panes", "YES"), ("three panes", "NO")] {
+            let app = launch(["-readingPaneHidden", paneHidden],
+                             env: ["DREAMAIL_UI_TEST_WINDOW_WIDTH": "1024",
+                                   "DREAMAIL_THREE_PANE_MIN_WIDTH": "900"])
+            let row = app.descendants(matching: .any)
+                .matching(identifier: "threadRow.you@example.com:t1").firstMatch
+            let starred = app.descendants(matching: .any)
+                .matching(identifier: "sidebar.starred").firstMatch
+            let toggle = app.buttons["sidebarToggle"].firstMatch
+            XCTAssertTrue(row.appears(timeout: 10), layout)
+            XCTAssertTrue(toggle.appears(timeout: 10), layout)
+            XCTAssertFalse(starred.exists, "\(layout): the sidebar starts hidden")
+            let hiddenX = row.frame.minX
+            for (step, shown) in [("show", true), ("hide", false)] {
+                toggle.click()
+                let now = row.frame.minX
+                RunLoop.current.run(until: Date().addingTimeInterval(1))
+                let settled = row.frame.minX
+                print("MEASURE \(layout), \(step): list x \(now), a second later \(settled) (hidden: \(hiddenX))")
+                XCTAssertEqual(now, settled, accuracy: 0.5, "\(layout), \(step): the list was still moving")
+                XCTAssertEqual(starred.exists, shown, "\(layout), \(step): the sidebar column")
+                if shown {
+                    XCTAssertGreaterThan(settled, hiddenX + 100, "\(layout): the list makes room for the sidebar")
+                } else {
+                    XCTAssertEqual(settled, hiddenX, accuracy: 0.5, "\(layout): the list is back")
+                }
+            }
+            app.terminate()
+        }
+    }
+
     /// Sidebar closed, dark (the band is short there; light's spans the
     /// window): the toggle's glyph starts clear of the top band's right edge.
     /// With the icon strip (list layout, band = rail + strip) and without it
