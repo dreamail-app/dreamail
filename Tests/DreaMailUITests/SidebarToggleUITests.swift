@@ -215,6 +215,59 @@ final class SidebarToggleUITests: XCTestCase {
         XCTAssertEqual(before, [], "\(state): toolbar items before or over the sidebar button")
     }
 
+    /// Sidebar closed, dark (the band is short there; light's spans the
+    /// window): the toggle's glyph starts clear of the top band's right edge.
+    /// With the icon strip (list layout, band = rail + strip) and without it
+    /// (a conversation in place of the list, band = window buttons).
+    func testClosedToggleClearsTheBandEdge() {
+        for (name, compact) in [("strip", false), ("no strip", true)] {
+            let app = launch(["-readingPaneHidden", compact ? "NO" : "YES", "-appTheme", "dark"],
+                             env: ["DREAMAIL_UI_TEST_WINDOW_WIDTH": "1024",
+                                   "DREAMAIL_THREE_PANE_MIN_WIDTH": "5000"])
+            if compact {
+                let row = app.descendants(matching: .any)
+                    .matching(identifier: "threadRow.you@example.com:t1").firstMatch
+                XCTAssertTrue(row.appears(timeout: 10), name)
+                row.click()
+                XCTAssertTrue(app.buttons["compactBackButton"].appears(timeout: 5), name)
+            }
+            let toggle = app.buttons["sidebarToggle"].firstMatch
+            let band = app.descendants(matching: .any)
+                .matching(identifier: "accountRail.topBand").firstMatch
+            XCTAssertTrue(toggle.appears(timeout: 10), name)
+            XCTAssertTrue(band.appears(timeout: 10), name)
+            XCTAssertEqual(toggle.label, "Show Sidebar", name)
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            let window = app.windows.firstMatch
+            attachToolbar(window, "dark, \(name)")
+            // The accessibility frame is the button's layout frame, which the
+            // glyph's offset does not change: find the symbol in the picture.
+            let shot = window.screenshot()
+            guard let glyph = brightColumn(in: shot, from: 84, windowWidth: window.frame.width) else {
+                XCTFail("\(name): no sidebar symbol found in the title bar"); continue }
+            print("MEASURE \(name): band edge \(band.frame.maxX - window.frame.minX), glyph \(glyph)")
+            XCTAssertGreaterThanOrEqual(glyph, band.frame.maxX - window.frame.minX + 4,
+                                        "\(name): the symbol must clear the band's edge by 4 pt")
+        }
+    }
+
+    /// The leftmost column (pt from the window's left, from `x0` on) with a
+    /// bright pixel in the title-bar row: the sidebar symbol, white on dark.
+    private func brightColumn(in shot: XCUIScreenshot, from x0: CGFloat, windowWidth: CGFloat) -> CGFloat? {
+        var rect = CGRect(origin: .zero, size: shot.image.size)
+        guard let cg = shot.image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        let scale = CGFloat(cg.width) / windowWidth
+        for px in Int(x0 * scale)..<Int(200 * scale) {
+            for py in Int(12 * scale)..<Int(40 * scale) {
+                if let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.sRGB), c.brightnessComponent > 0.6 {
+                    return CGFloat(px) / scale
+                }
+            }
+        }
+        return nil
+    }
+
     /// The window's top 60 pt at full width, kept in the result bundle (CI
     /// uploads it as `sidebar-toolbar-screenshots`).
     private func attachToolbar(_ window: XCUIElement, _ state: String) {
