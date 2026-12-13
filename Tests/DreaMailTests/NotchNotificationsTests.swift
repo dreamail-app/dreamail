@@ -88,6 +88,12 @@ final class NotchNotificationsTests: XCTestCase {
         q.push(copied, now: t0.addingTimeInterval(1.5))
         XCTAssertTrue(q.accepts("p2", now: t0.addingTimeInterval(1.5), armDelay: 0.5),
                       "an update in place is the same pill")
+        // The last pill closes, and new mail arrives right under the click.
+        q.dismiss(now: t0.addingTimeInterval(2))
+        q.push(pill(3), now: t0.addingTimeInterval(2.1))
+        XCTAssertFalse(q.accepts("p3", now: t0.addingTimeInterval(2.2), armDelay: 0.5),
+                       "armed from when the notch emptied")
+        XCTAssertTrue(q.accepts("p3", now: t0.addingTimeInterval(2.5), armDelay: 0.5))
     }
 
     func testHoverKeepsItOpenAndRestartsTheTime() {

@@ -192,9 +192,12 @@ final class NotchCenter {
         dismiss()
     }
 
-    /// The pill's Undo: the toast's own undo of the same send window.
-    func undoSend() {
-        guard case .sending(let undoId) = queue.current?.kind, let store else { return }
+    /// The pill's Undo: the toast's own undo of the same send window. A
+    /// "Sending…" pill comes in front of the one a reply was sent from:
+    /// the rest of that click must not undo it.
+    func undoSend(pillId: String) {
+        guard accepts(pillId), case .sending(let undoId) = queue.current?.kind,
+              let store else { return }
         let window = store.sendWindow.map { (id: $0.undo.id, run: $0.undo.undo) }
         if NotchSend.undo(pillUndoId: undoId, window: window) {
             // The undone message is back in compose: show it.
@@ -553,7 +556,7 @@ struct NotchPillView: View {
                 }
             }
         case .sending:
-            Button("Undo") { center.undoSend() }
+            Button("Undo") { center.undoSend(pillId: pill.id) }
                 .accessibilityLabel("Undo send")
                 .accessibilityIdentifier("notch.undoSend")
         case .sent:
