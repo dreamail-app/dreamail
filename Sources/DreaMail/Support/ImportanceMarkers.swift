@@ -148,8 +148,11 @@ struct ImportanceMarkerShape: View {
     let filled: Bool
     let color: Color
     var level: PersonalLevel = .none
+    /// Drawn round the marker on a selected row, so its colour stays
+    /// recognisable on the selection fill (nil elsewhere).
+    var halo: Color?
 
-    private struct Outline: Shape {
+    struct Outline: Shape {
         let level: PersonalLevel
 
         func path(in r: CGRect) -> Path {
@@ -157,19 +160,21 @@ struct ImportanceMarkerShape: View {
                 CGPoint(x: r.minX + x * r.width, y: r.minY + y * r.height)
             }
             var path = Path()
-            // A chevron of label_important's depth (0.22), its V notch as deep as its point.
-            func chevron(_ x: CGFloat) {
-                path.move(to: p(x, 0.22))
-                path.addLine(to: p(x + 0.22, 0.22))
-                path.addLine(to: p(x + 0.44, 0.50))
-                path.addLine(to: p(x + 0.22, 0.78))
-                path.addLine(to: p(x, 0.78))
-                path.addLine(to: p(x + 0.22, 0.50))
+            // A chevron `h` above and below the middle, its V notch as deep as its point.
+            func chevron(_ x: CGFloat, h: CGFloat) {
+                path.move(to: p(x, 0.5 - h))
+                path.addLine(to: p(x + 0.2, 0.5 - h))
+                path.addLine(to: p(x + 0.4, 0.50))
+                path.addLine(to: p(x + 0.2, 0.5 + h))
+                path.addLine(to: p(x, 0.5 + h))
+                path.addLine(to: p(x + 0.2, 0.50))
                 path.closeSubpath()
             }
+            // At list density the two must differ by more than a chevron: the
+            // one for you and others is short, the double one for you alone tall.
             switch level {
-            case .group: chevron(0.26)
-            case .onlyYou: chevron(0.08); chevron(0.48)
+            case .group: chevron(0.30, h: 0.26)
+            case .onlyYou: chevron(0.06, h: 0.38); chevron(0.46, h: 0.38)
             case .none:
                 path.move(to: p(0.14, 0.22))
                 path.addLine(to: p(0.70, 0.22))
@@ -190,6 +195,11 @@ struct ImportanceMarkerShape: View {
                     .overlay(Outline(level: level).stroke(color, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round)))
             } else {
                 Outline(level: level).stroke(color, style: StrokeStyle(lineWidth: 1.4, lineJoin: .round))
+            }
+        }
+        .background {
+            if let halo {
+                Outline(level: level).stroke(halo, style: StrokeStyle(lineWidth: 3.4, lineJoin: .round))
             }
         }
         .accessibilityHidden(true)

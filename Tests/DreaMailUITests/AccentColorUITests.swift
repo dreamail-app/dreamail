@@ -79,6 +79,10 @@ final class AccentColorUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        // The row's buttons in the tree: `capture` masks the star and the importance marker.
+        app.launchEnvironment["DREAMAIL_UI_ROW_BUTTONS"] = "1"
+        // CI's screen width on every host: where the About panel lands depends on it.
+        app.launchEnvironment["DREAMAIL_UI_TEST_WINDOW_WIDTH"] = "1024"
         // The short label list: a ~70-row sidebar makes every query slow.
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         // The reading pane hidden: moving the selection in the list only
@@ -244,7 +248,7 @@ final class AccentColorUITests: XCTestCase {
                 let frame = row.frame
                 guard !frame.isEmpty, window.frame.contains(frame) else { continue }
                 let id = row.identifier
-                let strip = { Self.threadStrip(row: window.descendants(matching: .any)
+                let strip = { self.threadStrip(row: window.descendants(matching: .any)
                     .matching(identifier: id).firstMatch, window: window) }
                 let stats = try capture(strip(), in: window, "probe \(id)").stats
                 seen.append("tab \(attempt + 1) \(id): \(stats.summary)")
@@ -256,6 +260,9 @@ final class AccentColorUITests: XCTestCase {
     }
 
     private struct NotReached: Error {}
+
+    /// The frames of the selected row's star and importance marker, set by `threadStrip`.
+    private var stripMasks: [CGRect] = []
 
     // MARK: - No focus bar
 
@@ -344,9 +351,14 @@ final class AccentColorUITests: XCTestCase {
 
     /// The leading part of a thread row: unread dot and sender (no label
     /// chips, no star; clear of the centred About panel, which the account
-    /// rail's width moves the list towards: hence 44 pt, not 100).
-    private static func threadStrip(row: XCUIElement, window: XCUIElement) -> CGRect {
+    /// rail's width moves the list towards: hence 44 pt, not 100). The star
+    /// and the importance marker in it keep their own colours (yellow, blue)
+    /// on a selected row, so `capture` masks them: they are not drawn in the ink.
+    private func threadStrip(row: XCUIElement, window: XCUIElement) -> CGRect {
         let r = row.frame
+        stripMasks = ["rowStar", "rowImportant"].map {
+            row.descendants(matching: .any).matching(identifier: $0).firstMatch
+        }.filter(\.exists).map(\.frame)
         return CGRect(x: r.minX, y: r.minY + 2, width: min(44, r.width), height: max(1, r.height - 4))
     }
 
@@ -446,7 +458,14 @@ final class AccentColorUITests: XCTestCase {
             .integral.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
         let crop = try XCTUnwrap(cg.cropping(to: pixelRect), "\(context): crop \(pixelRect)",
                                  file: file, line: line)
-        return (Pixels(crop), crop)
+        // The star and the importance marker in the rect keep their colours on
+        // a selected row: their pixels are left out of the stats.
+        let masks = stripMasks.filter { $0.intersects(rect) }.map { f -> CGRect in
+            let l = f.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            return CGRect(x: l.minX * scale - pixelRect.minX, y: l.minY * scale - pixelRect.minY,
+                          width: l.width * scale, height: l.height * scale).insetBy(dx: -2, dy: -2)
+        }
+        return (Pixels(crop, masks: masks), crop)
     }
 
     /// The strip's background (most common colour) and the pixels that
@@ -468,7 +487,7 @@ final class AccentColorUITests: XCTestCase {
                           sum.0 / n, sum.1 / n, sum.2 / n)
         }
 
-        init(_ image: CGImage) {
+        init(_ image: CGImage, masks: [CGRect] = []) {
             let w = image.width, h = image.height
             width = w
             height = h
@@ -480,7 +499,11 @@ final class AccentColorUITests: XCTestCase {
             else { return }
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             var histogram: [Int: (Int, Double, Double, Double)] = [:]
-            for i in stride(from: 0, to: data.count, by: 4) {
+            func masked(_ i: Int) -> Bool {
+                let p = CGPoint(x: (i / 4) % w, y: (i / 4) / w)
+                return masks.contains { $0.contains(p) }
+            }
+            for i in stride(from: 0, to: data.count, by: 4) where !masked(i) {
                 let key = (Int(data[i]) >> 3) << 10 | (Int(data[i + 1]) >> 3) << 5 | Int(data[i + 2]) >> 3
                 let e = histogram[key] ?? (0, 0, 0, 0)
                 histogram[key] = (e.0 + 1, e.1 + Double(data[i]), e.2 + Double(data[i + 1]),
@@ -491,7 +514,8 @@ final class AccentColorUITests: XCTestCase {
             let bg = (mode.1 / n, mode.2 / n, mode.3 / n)
             background = bg
             for i in stride(from: 0, to: data.count, by: 4) {
-                let p = (Double(data[i]), Double(data[i + 1]), Double(data[i + 2]))
+                // A masked pixel counts as background, so `all` stays row-major.
+                let p = masked(i) ? bg : (Double(data[i]), Double(data[i + 1]), Double(data[i + 2]))
                 all.append(p)
                 if Pixels.distance(p, bg) > 40 { drawn.append(p) }
             }
