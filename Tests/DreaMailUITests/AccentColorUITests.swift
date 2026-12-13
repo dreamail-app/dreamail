@@ -79,8 +79,10 @@ final class AccentColorUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
-        // The row's buttons in the tree: the strip must find the importance marker's frame.
+        // The row's buttons in the tree: `capture` masks the star and the importance marker.
         app.launchEnvironment["DREAMAIL_UI_ROW_BUTTONS"] = "1"
+        // CI's screen width on every host: where the About panel lands depends on it.
+        app.launchEnvironment["DREAMAIL_UI_TEST_WINDOW_WIDTH"] = "1024"
         // The short label list: a ~70-row sidebar makes every query slow.
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         // The reading pane hidden: moving the selection in the list only
@@ -177,11 +179,10 @@ final class AccentColorUITests: XCTestCase {
         // No system blue at the painted row's leading edge either (label
         // chips further along may be blue).
         let row = selected()
-        let threadEdge = { Self.threadEdge(row: self.selectedRow(in: main)) }
+        let threadEdge = { Self.threadEdge(strip: selected()) }
         let threadFocusedEdge = try capture(threadEdge(), in: main, "thread edge, focused").stats.all
-        // The strip starts after the importance marker, which stays blue.
-        try assertNoSystemBlue(in: CGRect(x: row.minX, y: row.minY - 2,
-                                          width: row.width, height: row.height + 4),
+        try assertNoSystemBlue(in: CGRect(x: row.minX - 10, y: row.minY - 2,
+                                          width: row.width + 10, height: row.height + 4),
                                window: main, "thread list, focused")
         // The sidebar's selection is no longer emphasized: it keeps the
         // accent (and its ink), not the system grey.
@@ -247,11 +248,11 @@ final class AccentColorUITests: XCTestCase {
                 let frame = row.frame
                 guard !frame.isEmpty, window.frame.contains(frame) else { continue }
                 let id = row.identifier
-                let strip = { Self.threadStrip(row: window.descendants(matching: .any)
+                let strip = { self.threadStrip(row: window.descendants(matching: .any)
                     .matching(identifier: id).firstMatch, window: window) }
                 let stats = try capture(strip(), in: window, "probe \(id)").stats
                 seen.append("tab \(attempt + 1) \(id): \(stats.summary)")
-                if Pixels.distance(stats.background, accent.rgb) < 40 { selectedRowId = id; return strip }
+                if Pixels.distance(stats.background, accent.rgb) < 40 { return strip }
             }
         }
         XCTFail("no thread row drew the accent after focusing the list:\n" + seen.joined(separator: "\n"))
@@ -260,13 +261,8 @@ final class AccentColorUITests: XCTestCase {
 
     private struct NotReached: Error {}
 
-    /// The row `focusThreadList` found selected (its edge strip must not
-    /// follow the ink strip, which starts after the importance marker).
-    private var selectedRowId = ""
-
-    private func selectedRow(in window: XCUIElement) -> XCUIElement {
-        window.descendants(matching: .any).matching(identifier: selectedRowId).firstMatch
-    }
+    /// The frames of the selected row's star and importance marker, set by `threadStrip`.
+    private var stripMasks: [CGRect] = []
 
     // MARK: - No focus bar
 
@@ -284,9 +280,8 @@ final class AccentColorUITests: XCTestCase {
 
     /// The selected thread row's leading edge, left of its content (inside
     /// the list's own padding, which the row's band covers).
-    private static func threadEdge(row: XCUIElement) -> CGRect {
-        let r = row.frame
-        return CGRect(x: r.minX - 40, y: r.minY + 2, width: 50, height: max(1, r.height - 4))
+    private static func threadEdge(strip: CGRect) -> CGRect {
+        CGRect(x: strip.minX - 40, y: strip.minY, width: 50, height: strip.height)
     }
 
     /// Pixels that differ clearly between two captures of the same rect.
@@ -356,14 +351,15 @@ final class AccentColorUITests: XCTestCase {
 
     /// The leading part of a thread row: unread dot and sender (no label
     /// chips, no star; clear of the centred About panel, which the account
-    /// rail's width moves the list towards: hence 44 pt, not 100). It starts
-    /// after the importance marker, which keeps its own blue on a selected
-    /// row (with a ring in the ink) and so is not drawn in the ink.
-    private static func threadStrip(row: XCUIElement, window: XCUIElement) -> CGRect {
+    /// rail's width moves the list towards: hence 44 pt, not 100). The star
+    /// and the importance marker in it keep their own colours (yellow, blue)
+    /// on a selected row, so `capture` masks them: they are not drawn in the ink.
+    private func threadStrip(row: XCUIElement, window: XCUIElement) -> CGRect {
         let r = row.frame
-        let marker = row.descendants(matching: .any).matching(identifier: "rowImportant").firstMatch
-        let x = marker.exists && !marker.frame.isEmpty ? max(r.minX, marker.frame.maxX + 2) : r.minX
-        return CGRect(x: x, y: r.minY + 2, width: min(44, r.maxX - x), height: max(1, r.height - 4))
+        stripMasks = ["rowStar", "rowImportant"].map {
+            row.descendants(matching: .any).matching(identifier: $0).firstMatch
+        }.filter(\.exists).map(\.frame)
+        return CGRect(x: r.minX, y: r.minY + 2, width: min(44, r.width), height: max(1, r.height - 4))
     }
 
     // MARK: - Pixels
@@ -462,7 +458,14 @@ final class AccentColorUITests: XCTestCase {
             .integral.intersection(CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
         let crop = try XCTUnwrap(cg.cropping(to: pixelRect), "\(context): crop \(pixelRect)",
                                  file: file, line: line)
-        return (Pixels(crop), crop)
+        // The star and the importance marker in the rect keep their colours on
+        // a selected row: their pixels are left out of the stats.
+        let masks = stripMasks.filter { $0.intersects(rect) }.map { f -> CGRect in
+            let l = f.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            return CGRect(x: l.minX * scale - pixelRect.minX, y: l.minY * scale - pixelRect.minY,
+                          width: l.width * scale, height: l.height * scale).insetBy(dx: -2, dy: -2)
+        }
+        return (Pixels(crop, masks: masks), crop)
     }
 
     /// The strip's background (most common colour) and the pixels that
@@ -484,7 +487,7 @@ final class AccentColorUITests: XCTestCase {
                           sum.0 / n, sum.1 / n, sum.2 / n)
         }
 
-        init(_ image: CGImage) {
+        init(_ image: CGImage, masks: [CGRect] = []) {
             let w = image.width, h = image.height
             width = w
             height = h
@@ -496,7 +499,11 @@ final class AccentColorUITests: XCTestCase {
             else { return }
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
             var histogram: [Int: (Int, Double, Double, Double)] = [:]
-            for i in stride(from: 0, to: data.count, by: 4) {
+            func masked(_ i: Int) -> Bool {
+                let p = CGPoint(x: (i / 4) % w, y: (i / 4) / w)
+                return masks.contains { $0.contains(p) }
+            }
+            for i in stride(from: 0, to: data.count, by: 4) where !masked(i) {
                 let key = (Int(data[i]) >> 3) << 10 | (Int(data[i + 1]) >> 3) << 5 | Int(data[i + 2]) >> 3
                 let e = histogram[key] ?? (0, 0, 0, 0)
                 histogram[key] = (e.0 + 1, e.1 + Double(data[i]), e.2 + Double(data[i + 1]),
@@ -507,7 +514,8 @@ final class AccentColorUITests: XCTestCase {
             let bg = (mode.1 / n, mode.2 / n, mode.3 / n)
             background = bg
             for i in stride(from: 0, to: data.count, by: 4) {
-                let p = (Double(data[i]), Double(data[i + 1]), Double(data[i + 2]))
+                // A masked pixel counts as background, so `all` stays row-major.
+                let p = masked(i) ? bg : (Double(data[i]), Double(data[i + 1]), Double(data[i + 2]))
                 all.append(p)
                 if Pixels.distance(p, bg) > 40 { drawn.append(p) }
             }
