@@ -173,6 +173,15 @@ enum TokenAddressEditing {
         return lastIsSeparator
     }
 
+    /// True when the draft ends in a typed space after one complete, valid
+    /// mailbox (Gmail web). Anything else keeps the space: "Mario Rossi"
+    /// stays typeable to search contacts, and invalid text never chips here.
+    static func shouldCommitOnSpace(_ draft: String) -> Bool {
+        guard draft.last == " " else { return false }
+        let text = draft.trimmingCharacters(in: .whitespaces)
+        return !text.contains(where: { ",;".contains($0) }) && AddressHeader.isValidMailbox(text)
+    }
+
     /// True when an edit inserted a whole list of mailboxes at once (a
     /// paste or a drop), which Gmail turns into chips at once. Typing adds
     /// one character at a time, so a half-typed second address is never
