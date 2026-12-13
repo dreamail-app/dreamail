@@ -29,6 +29,9 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Add to Reminders (DEC-224): asked on first use only. -->
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>DreaMail adds the conversations you choose to Reminders, with a link back to the message, and deletes one again when you click Undo.</string>
 	<!-- In-app update channel (OWNER/REPO). Empty unless the build sets
 	     DREAMAIL_UPDATE_CHANNEL (see Config/Signing.xcconfig); empty means the
 	     updater is disabled. -->
