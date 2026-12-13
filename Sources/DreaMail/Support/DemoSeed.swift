@@ -423,6 +423,10 @@ enum DemoSeed {
             // The user's own reply is in Sent, not the Inbox; a deleted
             // message is in the Trash only; a draft in Drafts only.
             var labels = (draft ? ["DRAFT"] : trashed ? ["TRASH"] : sent ? ["SENT"] : ["INBOX"]) + extraLabels
+            // UI tests only: more labels on t2 (comma-separated label ids), to fill the header row.
+            if t == "t2", !sent, let more = ProcessInfo.processInfo.environment["DREAMAIL_DEMO_T2_LABELS"] {
+                labels += more.split(separator: ",").map(String.init)
+            }
             if starred { labels.append("STARRED") }
             if unread { labels.append("UNREAD") }
             out.append(Message(
