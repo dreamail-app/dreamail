@@ -70,6 +70,11 @@ final class RPGPEngineTests: XCTestCase {
                     "passphrase": passphrase, "signingOptions": signingOptions]
             return answer("signEncrypt", now)
         }
+        func reprotectSecret(_ secretKey: Data, _ oldPassphrase: Data, _ newPassphrase: Data,
+                             _ now: Int64) -> RPGPRawReply {
+            last = ["secret": secretKey, "old": oldPassphrase, "new": newPassphrase]
+            return answer("reprotectSecret", now)
+        }
     }
 
     private final class MemoryStore: PGPKeyStore, @unchecked Sendable {
@@ -204,6 +209,52 @@ final class RPGPEngineTests: XCTestCase {
         let keys = try await engine.inspectKeys(Data("k".utf8))
         XCTAssertEqual(keys.map(\.canSignOutbound), [true, false, false, false])
         XCTAssertEqual(keys.map(\.canEncryptOutbound), [true, false, false, false])
+    }
+
+    /// The primary key's own verdict (a newer library; GnuPG's default keys
+    /// sign with it) counts as signing; a key rated `needs_reprotection` on
+    /// the primary or a subkey is marked. An older library says neither.
+    func testPrimaryVerdictAndReprotectionAreRead() async throws {
+        let (engine, _) = self.engine(#"""
+            {"ok":true,"keys":[
+              {"fingerprint":"AAAA","user_ids":[],"has_secret":true,"created":0,"expires":null,"validity":"valid",
+               "can_sign_outbound":true,"signing_usability":"needs_reprotection",
+               "subkeys":[{"fingerprint":"A1","can_sign_outbound":false,"can_encrypt_outbound":false,
+                           "signing_usability":"not_eligible"}]},
+              {"fingerprint":"BBBB","user_ids":[],"has_secret":true,"created":0,"expires":null,"validity":"valid",
+               "subkeys":[{"fingerprint":"B1","can_sign_outbound":true,"can_encrypt_outbound":true,
+                           "signing_usability":"needs_reprotection"}]},
+              {"fingerprint":"CCCC","user_ids":[],"has_secret":true,"created":0,"expires":null,"validity":"valid",
+               "can_sign_outbound":false,"signing_usability":"not_eligible",
+               "subkeys":[{"fingerprint":"C1","can_sign_outbound":true,"can_encrypt_outbound":true,
+                           "signing_usability":"usable"}]},
+              {"fingerprint":"DDDD","user_ids":[],"has_secret":true,"created":0,"expires":null,"validity":"valid",
+               "subkeys":[{"fingerprint":"D1","can_sign_outbound":false,"can_encrypt_outbound":false}]}]}
+            """#, data: Data())
+        let keys = try await engine.inspectKeys(Data("k".utf8))
+        XCTAssertEqual(keys.map(\.canSignOutbound), [true, true, true, false])
+        XCTAssertEqual(keys.map(\.needsReprotection), [true, true, false, false])
+    }
+
+    /// Re-protection hands the library the key and the one passphrase as
+    /// both old and new, and returns only a secret key armor; a refusal is
+    /// its outbound error.
+    func testReprotectionPassesThePassphraseAndChecksTheArmor() async throws {
+        let armor = Data(("-----BEGIN PGP " + "PRIVATE KEY BLOCK-----\nx\n").utf8)
+        let (engine, canned) = self.engine(#"{"ok":true,"keys":[],"policy_version":1}"#, data: armor)
+        let copy = try await engine.reprotectSecretKey(Data("key".utf8), passphrase: Data("pw".utf8))
+        XCTAssertEqual(copy, armor)
+        XCTAssertEqual(canned.calls, ["reprotectSecret"])
+        XCTAssertEqual(canned.last, ["secret": Data("key".utf8), "old": Data("pw".utf8), "new": Data("pw".utf8)])
+
+        let (notArmor, _) = self.engine(#"{"ok":true,"keys":[]}"#, data: Data("plain".utf8))
+        await assertOutbound(.malformed) {
+            _ = try await notArmor.reprotectSecretKey(Data("key".utf8), passphrase: Data("pw".utf8))
+        }
+        let (wrong, _) = self.engine(#"{"ok":false,"error":"bad_passphrase"}"#, data: armor)
+        await assertOutbound(.badPassphrase) {
+            _ = try await wrong.reprotectSecretKey(Data("key".utf8), passphrase: Data("no".utf8))
+        }
     }
 
     /// Algorithms and version as the library states them: the primary

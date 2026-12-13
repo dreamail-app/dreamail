@@ -183,6 +183,10 @@ enum PGPOutboundNotice {
     /// user's own (secret) keys.
     static func text(for key: PGPKeySummary, canEncrypt: Bool) -> String? {
         guard key.validity == .valid else { return nil }
+        // Imported before DreaMail re-protected keys made elsewhere (DEC-230).
+        if key.hasSecretKey && key.canSignOutbound && key.needsReprotection {
+            return "DreaMail can’t sign with this key yet: import it again with “Import your secret key…” and its passphrase."
+        }
         let cannotSign = key.hasSecretKey && !key.canSignOutbound
         switch (cannotSign, !canEncrypt) {
         case (true, true):

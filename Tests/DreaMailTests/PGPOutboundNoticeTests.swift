@@ -38,6 +38,10 @@ final class PGPOutboundNoticeTests: XCTestCase {
         let signsOnly = key("AA", secret: true, signs: true)
         XCTAssertTrue(PGPOutboundNotice.text(for: signsOnly, canEncrypt: false)?.contains("can’t encrypt") == true)
         XCTAssertNil(PGPOutboundNotice.text(for: signsOnly, canEncrypt: true))
+        var unprotected = key("AA", secret: true, signs: true, encrypts: true)
+        unprotected.needsReprotection = true
+        XCTAssertTrue(PGPOutboundNotice.text(for: unprotected, canEncrypt: true)?.contains("import it again") == true,
+                      "a key stored before re-protection (DEC-230) is imported again")
         // A correspondent's key: signing is not asked of it.
         let theirs = key("BB", secret: false)
         XCTAssertTrue(PGPOutboundNotice.text(for: theirs, canEncrypt: false)?.contains("can’t send encrypted mail") == true)
