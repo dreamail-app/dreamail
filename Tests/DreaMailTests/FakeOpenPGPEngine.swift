@@ -12,6 +12,8 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
         case importKeys(Data)
         case importSecretKeys(Data)
         case readSecretKeys(Data)
+        /// The passphrase is not recorded.
+        case reprotectSecretKey(Data)
         case keys
         case deleteKey(PGPKeyReference)
         case capabilities
@@ -38,6 +40,10 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
     /// Thrown by `importSecretKeys` after it stored the keys' public
     /// halves, as a Keychain that refuses the secret half does.
     var secretImportError: PGPEngineError?
+    /// What `keys()` lists, when set, instead of the keys imported so far.
+    var listed: [PGPKeySummary]?
+    /// What `reprotectSecretKey` returns for any key.
+    var reprotected: Result<Data, PGPOutboundError> = .failure(.unavailable)
 
     // Outbound answers. Each fails until a test sets it, as a real engine
     // without keys would.
@@ -107,9 +113,14 @@ final class FakeOpenPGPEngine: OpenPGPEngine, @unchecked Sendable {
         return importable
     }
 
+    func reprotectSecretKey(_ data: Data, passphrase: Data) async throws -> Data {
+        record(.reprotectSecretKey(data))
+        return try reprotected.get()
+    }
+
     func keys() async throws -> [PGPKeySummary] {
         record(.keys)
-        return locked { stored }
+        return locked { listed ?? stored }
     }
 
     func deleteKey(_ key: PGPKeyReference) async throws {

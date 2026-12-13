@@ -307,6 +307,8 @@ protocol RPGPBindings: Sendable {
     func encrypt(_ data: Data, _ certs: Data, _ options: Data, _ now: Int64) -> RPGPRawReply
     func signEncrypt(_ data: Data, _ certs: Data, _ options: Data, _ secretKey: Data,
                      _ passphrase: Data, _ signingOptions: Data, _ now: Int64) -> RPGPRawReply
+    func reprotectSecret(_ secretKey: Data, _ oldPassphrase: Data, _ newPassphrase: Data,
+                         _ now: Int64) -> RPGPRawReply
 }
 
 struct RPGPRawReply: Sendable, Equatable {
@@ -326,17 +328,24 @@ struct RPGPReply: Decodable, Equatable {
         let algorithm: String?
         let version: Int?
         let subkeys: [Subkey]?
+        /// The primary key's own signing verdict (GnuPG's default keys sign
+        /// with it). Absent before dreamail-openpgp's v4 signing release:
+        /// nil, read as "does not sign".
+        let canSign: Bool?
+        let signingUsability: String?
 
         /// What the library says a subkey is and can do outbound.
         struct Subkey: Decodable, Equatable {
             let algorithm: String?
             let canSign: Bool?
             let canEncrypt: Bool?
+            let signingUsability: String?
 
             enum CodingKeys: String, CodingKey {
                 case algorithm
                 case canSign = "can_sign_outbound"
                 case canEncrypt = "can_encrypt_outbound"
+                case signingUsability = "signing_usability"
             }
         }
 
@@ -344,6 +353,8 @@ struct RPGPReply: Decodable, Equatable {
             case fingerprint, created, expires, validity, subkeys, algorithm, version
             case userIDs = "user_ids"
             case hasSecret = "has_secret"
+            case canSign = "can_sign_outbound"
+            case signingUsability = "signing_usability"
         }
 
         var summary: PGPKeySummary {
@@ -353,7 +364,7 @@ struct RPGPReply: Decodable, Equatable {
                           expires: expires.map { Date(timeIntervalSince1970: TimeInterval($0)) },
                           // An unknown state is not trusted.
                           validity: PGPKeyValidity(rawValue: validity) ?? .unsupported,
-                          canSignOutbound: subkeys?.contains { $0.canSign == true } ?? false,
+                          canSignOutbound: canSign == true || subkeys?.contains { $0.canSign == true } == true,
                           canEncryptOutbound: subkeys?.contains { $0.canEncrypt == true } ?? false,
                           // Only subkeys the outbound policy would use: an
                           // unbound, revoked or expired subkey appended to a
@@ -361,7 +372,9 @@ struct RPGPReply: Decodable, Equatable {
                           algorithms: ([algorithm] + (subkeys ?? [])
                               .filter { $0.canSign == true || $0.canEncrypt == true }
                               .map(\.algorithm)).compactMap { $0 },
-                          version: version)
+                          version: version,
+                          needsReprotection: ([signingUsability] + (subkeys ?? []).map(\.signingUsability))
+                              .contains("needs_reprotection"))
         }
     }
 

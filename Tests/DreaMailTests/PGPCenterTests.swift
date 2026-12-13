@@ -227,6 +227,37 @@ final class PGPCenterTests: XCTestCase {
         XCTAssertNotEqual(center.keysRevision, revision)
     }
 
+    /// A key made elsewhere (GnuPG) is re-protected before anything is
+    /// read or stored: only the re-protected copy reaches the import. A
+    /// passphrase that does not unlock it stores nothing.
+    func testASecretImportWithAPassphraseStoresOnlyTheReprotectedCopy() async throws {
+        let engine = FakeOpenPGPEngine()
+        var yours = FakeOpenPGPEngine.alice
+        yours.hasSecretKey = true
+        engine.importable = [yours]
+        engine.reprotected = .success(Data("protected".utf8))
+        let center = try makeCenter(enabled: true, engine: engine)
+        _ = try await center.importKeys(Data("gnupg".utf8), accountId: "a@x.com", secret: true,
+                                        passphrase: Data("pw".utf8))
+        XCTAssertEqual(Array(engine.calls.prefix(2)),
+                       [.inspectKeys(Data("gnupg".utf8)), .reprotectSecretKey(Data("gnupg".utf8))])
+        XCTAssertTrue(engine.calls.contains(.importSecretKeys(Data("protected".utf8))))
+        XCTAssertFalse(engine.calls.contains(.importSecretKeys(Data("gnupg".utf8))))
+
+        let refusing = FakeOpenPGPEngine()
+        refusing.importable = [FakeOpenPGPEngine.alice]
+        refusing.reprotected = .failure(.badPassphrase)
+        let other = try makeCenter(enabled: true, engine: refusing)
+        do {
+            _ = try await other.importKeys(Data("gnupg".utf8), accountId: "a@x.com", secret: true,
+                                           passphrase: Data("wrong".utf8))
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(error as? PGPOutboundError, .badPassphrase)
+        }
+        XCTAssertEqual(refusing.calls, [.inspectKeys(Data("gnupg".utf8)), .reprotectSecretKey(Data("gnupg".utf8))])
+    }
+
     /// The owner's report: "Import your secret key…" imported only the
     /// public half, because the kind was read from the panel's binding,
     /// which SwiftUI clears before the completion runs. The kind and the
