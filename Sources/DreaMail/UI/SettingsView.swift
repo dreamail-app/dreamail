@@ -1335,6 +1335,9 @@ struct AppearanceSettings: View {
     @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
     @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
     @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = false
+    /// Read when "Send test notification" is clicked: anything but allowed
+    /// alerts is said there, with a way to System Settings.
+    @State private var testAuthorization: NotificationAuthorization?
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
     @AppStorage("vipAlwaysPins") private var vipAlwaysPins = true
     /// Days of recency for Priority hoist; 0 = all starred. Default 7.
@@ -1681,6 +1684,21 @@ struct AppearanceSettings: View {
                         Text("No display is attached now, so new mail uses macOS notifications.")
                             .font(.caption).foregroundStyle(.secondary)
                             .accessibilityIdentifier("settings.notificationStyle.fallback")
+                    }
+                    Button("Send test notification") {
+                        store.sendTestNotification()
+                        Task { testAuthorization = await Notifier.authorization() }
+                    }
+                    .accessibilityIdentifier("settings.testNotification")
+                    if let testAuthorization, testAuthorization != .allowed(alerts: true) {
+                        HStack {
+                            Text("DreaMail's notifications are \(testAuthorization.label): new mail shows no alert.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.testNotification.blocked")
+                            Spacer()
+                            Button("Open System Settings") { Notifier.openNotificationSettings() }
+                                .controlSize(.small)
+                        }
                     }
                     Toggle("Copy sign-in codes as they arrive", isOn: $autoCopyCodes)
                         .accessibilityIdentifier("settings.autoCopyCodes")
