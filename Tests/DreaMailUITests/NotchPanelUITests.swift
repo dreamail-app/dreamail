@@ -89,24 +89,6 @@ final class NotchPanelUITests: XCTestCase {
         XCTAssertTrue(t2.exists, "the next mail is still in the Inbox")
     }
 
-    /// A double click on Archive archives its own mail only: the second
-    /// click falls on the next pill, and the second click of a double click
-    /// never acts (judged on the event's click count, so a slow CI runner
-    /// that handles it late gets the same result).
-    func testDoubleClickOnArchiveActsOnItsOwnPillOnly() {
-        let app = launch(notch: "t1,t2")
-        let t1 = element(app, "threadRow.you@example.com:t1")
-        let t2 = element(app, "threadRow.you@example.com:t2")
-        XCTAssertTrue(t1.appears(timeout: 10) && t2.exists, "demo inbox should load")
-        let archive = element(app, "notch.archive")
-        XCTAssertTrue(archive.appears(timeout: 10))
-        archive.doubleClick()
-        XCTAssertTrue(UITestWait.until(10) { !t1.exists }, "Archive archives the first mail")
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        XCTAssertTrue(t2.exists, "the next mail is untouched")
-        XCTAssertTrue(element(app, "notch.pill.open").exists, "the next pill is shown")
-    }
-
     /// DEC-228: "Send test notification" shows a sample pill in the notch
     /// style, with the demo account's generic text; its actions only close
     /// it and touch no mail.

@@ -111,6 +111,14 @@ final class ImportanceMarkersTests: XCTestCase {
         XCTAssertEqual(l["\(me):b"], 0)
     }
 
+    func testDoubleChevronIsClearlyBiggerThanSingle() {
+        let r = CGRect(x: 0, y: 0, width: 17, height: 16)
+        let one = ImportanceMarkerShape.Outline(level: .group).path(in: r).boundingRect
+        let two = ImportanceMarkerShape.Outline(level: .onlyYou).path(in: r).boundingRect
+        XCTAssertGreaterThanOrEqual(two.height, one.height * 1.4)
+        XCTAssertGreaterThanOrEqual(two.width, one.width * 1.8)
+    }
+
     func testMarkerState() {
         XCTAssertEqual(ImportanceMarkers.accessibilityValue(important: true), "Important")
         XCTAssertEqual(ImportanceMarkers.accessibilityValue(important: false), "Not important")
