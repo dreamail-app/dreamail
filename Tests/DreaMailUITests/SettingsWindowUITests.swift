@@ -377,4 +377,33 @@ final class SettingsWindowUITests: XCTestCase {
             XCTAssertTrue(element(id, in: settings).isEnabled, id)
         }
     }
+
+    /// Settings → Support: the three buttons and the three links, all present.
+    /// Nothing is clicked: the links open external pages.
+    func testSupportPaneShowsItsButtons() {
+        let app = launch()
+        let settings = openSettings(app)
+        let pane = element("settings.pane.support", in: settings)
+        XCTAssertTrue(pane.appears(timeout: 5))
+        pane.click()
+        for id in ["support.github", "support.patreon", "support.coffee",
+                   "support.report", "support.email", "support.website"] {
+            XCTAssertTrue(element(id, in: settings).appears(timeout: 5), id)
+        }
+        XCTAssertEqual(element("support.github", in: settings).label, "Sponsor on GitHub")
+    }
+
+    /// The About panel shows the three support buttons as links under the credit.
+    func testAboutPanelShowsSupportButtons() {
+        let app = launch()
+        let about = app.menuItems["About DreaMail"]
+        XCTAssertTrue(about.appears(timeout: 5))
+        about.click()
+        let panel = app.dialogs.firstMatch
+        XCTAssertTrue(panel.appears(timeout: 5), "the About panel should open")
+        // The images are text attachments: XCUITest lists each as a link whose
+        // title is the attachment character, after "MishMail".
+        let links = panel.links.matching(NSPredicate(format: "title == %@", "\u{FFFC}"))
+        XCTAssertTrue(waitUntil { links.count == 3 }, "three support buttons, found \(links.count)")
+    }
 }
