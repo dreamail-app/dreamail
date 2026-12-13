@@ -44,6 +44,8 @@ struct NotchPill: Equatable, Identifiable {
     var title: String
     var detail = ""
     var code: String? = nil
+    /// Already on the clipboard (DEC-222): the pill says "Code copied".
+    var codeCopied = false
     var canReply = false
 
     /// What a new mail's pill says. Each account's privacy setting applies
@@ -56,13 +58,14 @@ struct NotchPill: Equatable, Identifiable {
             accountId: item.accountId, threadId: item.threadId, salt: salt)[0]
         guard detailed else {
             return NotchPill(id: id, accountId: item.accountId, threadId: item.threadId,
-                             title: "New mail", detail: item.accountId, code: item.code)
+                             title: "New mail", detail: item.accountId, code: item.code,
+                             codeCopied: item.codeCopied)
         }
         let subject = item.subject.isEmpty ? "(no subject)" : item.subject
         let lines = preview.trimmingCharacters(in: .whitespacesAndNewlines)
         return NotchPill(id: id, accountId: item.accountId, threadId: item.threadId,
                          title: item.sender, detail: lines.isEmpty ? subject : subject + "\n" + lines,
-                         code: item.code, canReply: true)
+                         code: item.code, codeCopied: item.codeCopied, canReply: true)
     }
 
     static func sending(messageId: String, undoId: UUID) -> NotchPill {
@@ -74,6 +77,7 @@ struct NotchPill: Equatable, Identifiable {
         var parts = [title]
         if !detail.isEmpty { parts.append(detail.replacingOccurrences(of: "\n", with: ", ")) }
         if let code { parts.append("code \(code.map(String.init).joined(separator: " "))") }
+        if codeCopied { parts.append(NotificationContent.codeCopiedText) }
         return parts.joined(separator: ", ")
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// DEC-218: with the notch style, new mail shows as a pill at the top of the
@@ -6,8 +7,11 @@ import XCTest
 /// (`DREAMAIL_DEMO_NOTCH=t1`). The demo account has generic notifications
 /// unless `:detailed` turns its "Show sender and subject" on.
 final class NotchPanelUITests: XCTestCase {
-    private func launch(notch: String) -> XCUIApplication {
+    private func launch(notch: String, code: String? = nil,
+                        arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
+        if let code { app.launchEnvironment["DREAMAIL_DEMO_NOTCH_CODE"] = code }
+        app.launchArguments += arguments
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
@@ -62,5 +66,35 @@ final class NotchPanelUITests: XCTestCase {
                       "typing reaches the field: \(String(describing: reply.value))")
         reply.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(UITestWait.until(5) { !open.exists }, "Esc closes the pill")
+    }
+
+    /// DEC-222 (#455): with "Copy sign-in codes as they arrive" on, a new
+    /// mail's code is on the clipboard, marked concealed and transient, and
+    /// the pill says "Code copied"; off (the default), nothing is copied.
+    func testCopySignInCodesAsTheyArrive() {
+        let board = NSPasteboard.general
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+        board.clearContents()
+        board.setString("before", forType: .string)
+
+        var app = launch(notch: "t1", code: "Your sign-in code is 482193",
+                         arguments: ["-autoCopyCodes", "NO"])
+        var copy = element(app, "notch.copyCode")
+        XCTAssertTrue(copy.appears(timeout: 10), "the pill offers the code")
+        XCTAssertTrue(copy.label.hasPrefix("Copy code"), "off: \(copy.label)")
+        XCTAssertEqual(board.string(forType: .string), "before", "off: nothing is copied")
+        app.terminate()
+
+        app = launch(notch: "t1", code: "Your sign-in code is 482193",
+                     arguments: ["-autoCopyCodes", "YES"])
+        copy = element(app, "notch.copyCode")
+        XCTAssertTrue(copy.appears(timeout: 10), "the pill shows")
+        XCTAssertTrue(copy.label.hasPrefix("Code copied"), "the pill says so: \(copy.label)")
+        XCTAssertTrue(UITestWait.until(5) { board.string(forType: .string) == "482193" },
+                      "exactly the code: \(String(describing: board.string(forType: .string)))")
+        let types = board.types ?? []
+        XCTAssertTrue(types.contains(concealed) && types.contains(transient),
+                      "marked for clipboard managers: \(types)")
     }
 }

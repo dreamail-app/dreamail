@@ -484,6 +484,11 @@ extension MailStore {
         // Decided before the settings are read again below: nothing may
         // wait between that read and the post.
         let toNotch = await NotchCenter.takesNewMail()
+        // A code is copied only where the alert saying so can show.
+        var alertsShow = toNotch
+        if !alertsShow, UserDefaults.standard.bool(forKey: NotificationActions.autoCopyKey) {
+            alertsShow = await Notifier.authorization() == .allowed(alerts: true)
+        }
         // The settings again, with no wait before posting: a switch to
         // "Off", or sender and subject turned off, during the read above has
         // already withdrawn the account's notifications and reloaded
@@ -495,7 +500,7 @@ extension MailStore {
             accounts.filter(\.notificationDetails).map(\.id))
         // Generic text unless the thread's account opted in to sender and
         // subject (F-11).
-        let items = newThreads.filter {
+        var items = newThreads.filter {
             guard let mode = modesNow[$0.accountId] else { return false }
             return mode.allows(labelIds: $0.labelIds)
         }.map {
@@ -503,6 +508,8 @@ extension MailStore {
                                          sender: $0.fromDisplay, subject: $0.subject,
                                          code: VerificationCode.find(in: $0.subject + "\n" + $0.snippet))
         }
+        // Only mail that gets an alert (each account's "Mail notifications").
+        if alertsShow { autoCopyCode(&items) }
         let postedAt = Date()
         if toNotch {
             let previews = Dictionary(newThreads.map { ($0.id, $0.snippet) },
