@@ -79,6 +79,8 @@ final class AccentColorUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        // The row's buttons in the tree: the strip must find the importance marker's frame.
+        app.launchEnvironment["DREAMAIL_UI_ROW_BUTTONS"] = "1"
         // The short label list: a ~70-row sidebar makes every query slow.
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         // The reading pane hidden: moving the selection in the list only
@@ -175,10 +177,11 @@ final class AccentColorUITests: XCTestCase {
         // No system blue at the painted row's leading edge either (label
         // chips further along may be blue).
         let row = selected()
-        let threadEdge = { Self.threadEdge(strip: selected()) }
+        let threadEdge = { Self.threadEdge(row: self.selectedRow(in: main)) }
         let threadFocusedEdge = try capture(threadEdge(), in: main, "thread edge, focused").stats.all
-        try assertNoSystemBlue(in: CGRect(x: row.minX - 10, y: row.minY - 2,
-                                          width: row.width + 10, height: row.height + 4),
+        // The strip starts after the importance marker, which stays blue.
+        try assertNoSystemBlue(in: CGRect(x: row.minX, y: row.minY - 2,
+                                          width: row.width, height: row.height + 4),
                                window: main, "thread list, focused")
         // The sidebar's selection is no longer emphasized: it keeps the
         // accent (and its ink), not the system grey.
@@ -248,7 +251,7 @@ final class AccentColorUITests: XCTestCase {
                     .matching(identifier: id).firstMatch, window: window) }
                 let stats = try capture(strip(), in: window, "probe \(id)").stats
                 seen.append("tab \(attempt + 1) \(id): \(stats.summary)")
-                if Pixels.distance(stats.background, accent.rgb) < 40 { return strip }
+                if Pixels.distance(stats.background, accent.rgb) < 40 { selectedRowId = id; return strip }
             }
         }
         XCTFail("no thread row drew the accent after focusing the list:\n" + seen.joined(separator: "\n"))
@@ -256,6 +259,14 @@ final class AccentColorUITests: XCTestCase {
     }
 
     private struct NotReached: Error {}
+
+    /// The row `focusThreadList` found selected (its edge strip must not
+    /// follow the ink strip, which starts after the importance marker).
+    private var selectedRowId = ""
+
+    private func selectedRow(in window: XCUIElement) -> XCUIElement {
+        window.descendants(matching: .any).matching(identifier: selectedRowId).firstMatch
+    }
 
     // MARK: - No focus bar
 
@@ -273,8 +284,9 @@ final class AccentColorUITests: XCTestCase {
 
     /// The selected thread row's leading edge, left of its content (inside
     /// the list's own padding, which the row's band covers).
-    private static func threadEdge(strip: CGRect) -> CGRect {
-        CGRect(x: strip.minX - 40, y: strip.minY, width: 50, height: strip.height)
+    private static func threadEdge(row: XCUIElement) -> CGRect {
+        let r = row.frame
+        return CGRect(x: r.minX - 40, y: r.minY + 2, width: 50, height: max(1, r.height - 4))
     }
 
     /// Pixels that differ clearly between two captures of the same rect.
@@ -344,10 +356,14 @@ final class AccentColorUITests: XCTestCase {
 
     /// The leading part of a thread row: unread dot and sender (no label
     /// chips, no star; clear of the centred About panel, which the account
-    /// rail's width moves the list towards: hence 44 pt, not 100).
+    /// rail's width moves the list towards: hence 44 pt, not 100). It starts
+    /// after the importance marker, which keeps its own blue on a selected
+    /// row (with a ring in the ink) and so is not drawn in the ink.
     private static func threadStrip(row: XCUIElement, window: XCUIElement) -> CGRect {
         let r = row.frame
-        return CGRect(x: r.minX, y: r.minY + 2, width: min(44, r.width), height: max(1, r.height - 4))
+        let marker = row.descendants(matching: .any).matching(identifier: "rowImportant").firstMatch
+        let x = marker.exists && !marker.frame.isEmpty ? max(r.minX, marker.frame.maxX + 2) : r.minX
+        return CGRect(x: x, y: r.minY + 2, width: min(44, r.maxX - x), height: max(1, r.height - 4))
     }
 
     // MARK: - Pixels
