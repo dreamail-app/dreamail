@@ -79,20 +79,29 @@ final class ComposeTabFocusUITests: XCTestCase {
         XCTAssertEqual(subject.value as? String, expected)
     }
 
-    /// One launch for the four checks. Each opens a new compose with `c`;
-    /// Esc then saves and closes it (a first Esc may only close the contact
-    /// suggestions), so the next starts from the mailbox again.
+    /// Two launches, so each test stays well inside CI's 3-minute allowance.
+    /// Each step opens a new compose with `c`; Esc then saves and closes it
+    /// (a first Esc may only close the contact suggestions), so the next
+    /// starts from the mailbox again.
     func testRecipientFocusAndTab() {
-        let app = launchDemo()
-        let steps: [(String, (XCUIApplication) -> Void)] = [
+        runSteps([
             ("Tab with a suggestion accepts and moves to Subject", stepTabWithSuggestionAcceptsAndMovesToSubject),
             ("Tab with a plain address moves to Subject", stepTabWithPlainAddressMovesToSubject),
             ("Comma-committed recipients keep To focused", stepCommaCommittedRecipientsKeepToFocused),
             ("Space, comma and Tab turn a typed address into a chip", stepSeparatorsChipTypedAddress),
+        ])
+    }
+
+    func testRecipientSuggestions() {
+        runSteps([
             ("A clicked suggestion returns focus to the recipient draft", stepClickedSuggestionReturnsFocusToRecipientDraft),
             ("A Bcc-only recipient of sent mail is suggested", stepBccOnlyRecipientIsSuggested),
             ("Saved and other Google contacts are suggested", stepGoogleContactsAreSuggested),
-        ]
+        ])
+    }
+
+    private func runSteps(_ steps: [(String, (XCUIApplication) -> Void)]) {
+        let app = launchDemo()
         for (name, step) in steps {
             XCTContext.runActivity(named: name) { _ in step(app) }
             closeCompose(app, after: name)
