@@ -33,12 +33,15 @@ struct PeopleContact: Equatable, Sendable {
 /// Completion over every source (DEC-145): saved contacts first (starred
 /// ones, then those the user mails most), then mined mail by weight, then
 /// Google's "Other contacts". Gmail does not publish its formula. Matching
-/// is the substring match on name and address of `ContactMiner`. With an
+/// is the substring match on name and address of `ContactMiner`. `own`, the
+/// user's own addresses (the mined list leaves them out), rank among the mined
+/// ones by weight, as Gmail suggests your other addresses. With an
 /// `accountId`, Google contacts of other accounts are left out. Pure.
 enum ContactSuggestions {
     static func suggestions(saved: [PeopleContact], mined: [ContactMiner.Contact],
                             other: [PeopleContact], matching query: String,
                             excluding ownAddresses: Set<String> = [],
+                            own: [ContactMiner.Contact] = [],
                             accountId: String? = nil,
                             limit: Int = 6) -> [ContactMiner.Contact] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -68,13 +71,29 @@ enum ContactSuggestions {
             }
         }
         // Mined and other contacts are already in order: stop at the limit.
+        // `own` is tiny and joins the mined list by weight.
+        func matchesMined(_ contact: ContactMiner.Contact) -> Bool {
+            contact.email.contains(q) || (!contact.name.isEmpty && contact.name.lowercased().contains(q))
+        }
+        let ownMatches = own.filter(matchesMined).sorted { $0.weight > $1.weight }
+        var nextOwn = 0
+        func addOwn(whileHeavierThan weight: Int) -> Bool {
+            while nextOwn < ownMatches.count, ownMatches[nextOwn].weight >= weight {
+                let contact = ownMatches[nextOwn]
+                nextOwn += 1
+                if seen.insert(contact.email).inserted { out.append(contact) }
+                if out.count == limit { return true }
+            }
+            return false
+        }
         for contact in mined where !seen.contains(contact.email) {
-            guard contact.email.contains(q) || (!contact.name.isEmpty && contact.name.lowercased().contains(q))
-            else { continue }
+            guard matchesMined(contact) else { continue }
+            if addOwn(whileHeavierThan: contact.weight) { return out }
             seen.insert(contact.email)
             out.append(contact)
             if out.count == limit { return out }
         }
+        if addOwn(whileHeavierThan: Int.min) { return out }
         for contact in other where !seen.contains(contact.email) && matches(contact) {
             seen.insert(contact.email)
             out.append(ContactMiner.Contact(name: contact.name, email: contact.email, weight: 0))

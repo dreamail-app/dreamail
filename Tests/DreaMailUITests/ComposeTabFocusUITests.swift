@@ -10,9 +10,10 @@ import XCTest
 /// swallowed the traversal, and the blur-side commitDraft mutated the token
 /// row mid-traversal.
 final class ComposeTabFocusUITests: XCTestCase {
-    private func launchDemo() -> XCUIApplication {
+    private func launchDemo(secondAccount: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        if secondAccount { app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1" }
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         // The short label list: a ~70-row sidebar makes every query slow.
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
@@ -77,6 +78,23 @@ final class ComposeTabFocusUITests: XCTestCase {
         XCTAssertTrue(hasKeyboardFocus(subject),
                       "subject must keep keyboard focus after autosave settles")
         XCTAssertEqual(subject.value as? String, expected)
+    }
+
+    /// Gmail suggests your other addresses and the one you send from.
+    func testOwnAddressesAreSuggested() {
+        let app = launchDemo(secondAccount: true)
+        _ = openCompose(app)
+        app.typeText("zoe@")
+        let other = app.buttons.matching(NSPredicate(
+            format: "identifier == 'addressSuggestion.To.zoe@example.com' "
+                + "OR label CONTAINS 'zoe@example.com'")).firstMatch
+        XCTAssertTrue(other.appears(timeout: 10), "another account's address should be suggested")
+        for _ in 0..<"zoe@".count { app.typeKey(.delete, modifierFlags: []) }
+        app.typeText("you@")
+        let current = app.buttons.matching(NSPredicate(
+            format: "identifier == 'addressSuggestion.To.you@example.com' "
+                + "OR label CONTAINS 'you@example.com'")).firstMatch
+        XCTAssertTrue(current.appears(timeout: 10), "the sending account's address should be suggested")
     }
 
     /// Two launches, so each test stays well inside CI's 3-minute allowance.
