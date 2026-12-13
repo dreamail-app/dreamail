@@ -7,6 +7,150 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-13
+
+- **DreaMail in the menu bar.** Settings ▸ General ▸ "Show in menu bar"
+  (off by default) adds an envelope icon with the Dock badge's unread
+  count. Its menu lists the latest unread conversations (a click opens
+  one), offers Copy code for a sign-in code that arrived in the last 10
+  minutes, and has Open DreaMail, Check for Mail and Quit, also while no
+  DreaMail window is open. Accounts with generic notifications show only
+  "New mail" and the account there too.
+
+- **Add to Reminders.** As Gmail's "Add to Tasks", a conversation becomes a
+  reminder in Apple's Reminders: the toolbar button, `⇧T`, or More ▸ Add to
+  Reminders… with a due date (the snooze presets, a typed date, or none). It
+  goes to your default list with the subject as its title and a link that
+  opens the conversation in DreaMail; sender and preview are added only
+  for accounts that show them in notifications. Works on several selected
+  conversations too, and Undo deletes the reminder. DreaMail asks for
+  access to Reminders the first time.
+
+- **Notch notifications on more than one display.** With the Notch
+  notification style, Settings ▸ General has a new "Show on" choice:
+  "Built-in display" (default) or "All displays". On a display without a
+  notch the pill drops from the top centre, below the menu bar, with the
+  same actions and timing. With the lid closed, "Built-in display" uses
+  the main display. One pill per display, all closed together when the
+  message is handled on any of them.
+
+- **Copy sign-in codes as they arrive.** A new setting under Settings ▸
+  General ▸ New mail notifications, off by default, puts the sign-in or
+  verification code of a new mail straight on the clipboard, so you can
+  paste it without touching the notification. The notification or the
+  notch pill says "Code copied". The clipboard item is marked concealed and
+  transient, so clipboard managers that honour those markers do not keep
+  it, and it stays on this Mac: Universal Clipboard does not send it to
+  your other devices (Copy code works the same way). Mail from a first sync or older mail found on a sync is never copied.
+
+- **Your own addresses are suggested when you address a message.** As in
+  Gmail, the address field now offers your other accounts, your aliases and
+  the address you are sending from, ranked by how often you write to them.
+  Reply all still leaves your own address out.
+
+- **Recipients become chips on a space.** In To, Cc and Bcc, a space after
+  a complete email address turns it into a chip, as in Gmail. A name such as
+  "Mario Rossi" can still be typed to search contacts.
+
+- **Apple Intelligence on this Mac.** Settings → AI lists "Apple (on this
+  Mac)", Apple's on-device model: no key, no download, and mail text never
+  leaves your Mac. Pick it for Summaries and Triage (auto-sort and suggested
+  replies). When it cannot run, the row says why, for example "Turn on Apple
+  Intelligence in System Settings", with a button to that pane. Ask AI,
+  drafts and writing suggestions need more than its context window and keep
+  their models.
+
+- **Tracking pixels blocked.** Tiny or hidden images, and images from
+  known open-tracking addresses, are removed from a message before it is
+  shown and are never fetched, whatever the remote image setting. Normal
+  images still load as before. An open message shows how many were
+  removed (an eye with a slash next to "to me"). On by default; turn it
+  off in Settings → Appearance → "Block tracking pixels". The known
+  addresses come from MailTrackerBlocker's list (BSD-3-Clause), shipped
+  with the app and never downloaded.
+
+- **Warnings for deceptive links and impersonating senders, as in Gmail.**
+  A link whose text is a web address on one site but which goes to another
+  asks first ("This link looks suspicious", the real destination in bold,
+  Go back or Open anyway); the link pill under the pointer marks it with a
+  warning sign. A message whose sender name holds another site's address,
+  or that failed Gmail's sender check and sends replies to another domain,
+  shows a yellow "Be careful with this message" banner; "Looks safe" stops
+  it for that sender. Everything is decided on the Mac, with no network.
+
+- **Act on new mail from its notification.** A new-mail notification
+  offers Archive, Delete (to Trash, as Gmail does) and Mark as read, and
+  Copy code when the mail holds a sign-in or verification code. Accounts
+  that show sender and subject in notifications also get Reply: type the
+  answer in the notification and it is sent as a plain reply from the
+  address that received the mail, with the account's signature and the
+  usual Undo send delay. The actions work without bringing DreaMail
+  forward; a click on the notification opens the conversation.
+- **New mail in the notch.** Settings ▸ General ▸ "Notification style"
+  can now show new mail as a pill that grows out of the notch of a
+  MacBook's built-in display instead of a macOS notification: sender,
+  subject and first lines (or just "New mail" for accounts with generic
+  notifications), a large Copy code button when there is a code, an
+  inline reply field, Archive, Delete and Mark as read. It stays about 6
+  seconds, longer while the pointer is over it, and several mails queue in
+  one pill with a count. While DreaMail is in the background, a message
+  you send shows "Sending…" with Undo there too. Macs and displays without
+  a notch keep using macOS notifications. macOS does not let apps read
+  Focus, so the notch also shows during Focus.
+
+- **One-click unsubscribe checks where the link really points.** Before the
+  request, DreaMail now resolves the unsubscribe link's host (and that of
+  every redirect) and sends nothing when any address is local, private or
+  link-local, as it already did for remote images. It then sends the
+  list's unsubscribe email if the header offers one.
+
+- **Importance marker before the sender.** In the narrow message list the
+  marker (» ›, or the tag) now sits at the left of the sender line, as in
+  Gmail, instead of at the right of the snippet line. The selection circle is
+  now always visible at the left of each row, not only on hover.
+
+- **Drag recipients between fields.** In compose, drag a recipient chip from
+  To, Cc or Bcc to another of those fields and it moves there, as in Gmail.
+  Dropping it on the same field does nothing, and an address already in the
+  target is not added twice. Dragging a chip to another app gives the address
+  as text, dropping an address as text on a field adds a chip, and VoiceOver
+  gets "Move to To / Cc / Bcc" actions on each chip.
+
+- **No "Templates" in the compose "⋮" menu.** It listed the same snippets as
+  the Snippets button in the toolbar; the button stays, with "Save draft as
+  snippet".
+
+- **Label suggestions use the label's own name.** Typing `label:coll` in the search field now suggests `label:C/Collab` for a nested label "C/Collab", as Gmail web does, instead of `label:c-collab`.
+
+- **Search: Return searches what you typed.** A resting mouse pointer over
+  the search suggestions no longer highlights a message as you type, so
+  Return runs the search as in Gmail instead of opening that message. The
+  arrow keys and a moving pointer still choose a row.
+
+- **Shortcuts that need ⌥ on your keyboard.** As in Gmail, a shortcut is
+  the character you type: `#` (⌥à on the Italian layout), `[` and `]` now
+  work where they need ⌥.
+- **Reply from the keyboard to the right message.** `r`, `a` and `f` (and
+  the list's menu) no longer pick an emoji reaction as the message to
+  answer; they take the newest message the conversation shows.
+- **Keyboard and VoiceOver.** ⇧Tab in the message body goes back to
+  Subject, as in Gmail, and VoiceOver names the Subject and message body
+  fields. `ACCESSIBILITY.md` lists what works with the keyboard and with
+  VoiceOver, the known gaps and how to report a problem.
+
+- **Apply a new filter to existing mail, as in Gmail.** The filter dialog
+  has Gmail's "Also apply filter to N matching conversations" checkbox
+  next to Create filter (and Save), off by default. N is counted on Gmail
+  with the filter's search. Ticked, the filter's actions also reach every
+  matching conversation now: "Delete it" moves to Trash, "Never send it to
+  Spam" is for new mail only. Progress and the outcome show in a notice; a
+  partial failure says how many conversations were not changed.
+
+- **Reply signature above an expanded quote.** Clicking "…" on a reply no
+  longer leaves a Gmail signature below the quote: it moves into the text,
+  above the quote, and is sent there. It is then sent as text, without its
+  rendered look.
+
 ## [0.11.1] - 2026-12-12
 
 - **Install with Homebrew.** `brew install --cask dreamail-app/tap/dreamail`
