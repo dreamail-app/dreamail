@@ -44,7 +44,7 @@ struct ComposeSpellLanguageSettings: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 180)
-            Text("Applies while you type. Edit ▸ Spelling and Grammar ▸ Check Document Now and the Spelling panel follow the macOS language setting.")
+            Text("Applies while you type. Check Document Now follows the macOS language.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
