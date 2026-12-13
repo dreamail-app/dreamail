@@ -11,7 +11,7 @@ struct ShortcutsSettings: View {
 
     var body: some View {
         PaneScaffold(title: "Keyboard shortcuts",
-                     subtitle: "Click a key to change it, then press the new key. Press ? in the app to see every shortcut.") {
+                     subtitle: "Click a key, then press the new one.") {
             Form {
                 ForEach(KeyBindings.Category.allCases, id: \.self) { category in
                     Section(category.rawValue) {
@@ -47,7 +47,7 @@ struct ShortcutsSettings: View {
                         }
                     }
                 } footer: {
-                    Text("Single character keys only — g, *, ? and / are reserved, Return, arrow and function keys can't be used, and ⌘ shortcuts can't be changed yet.")
+                    Text("Single character keys only; g, *, ? and / are reserved.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

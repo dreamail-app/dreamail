@@ -47,17 +47,17 @@ enum RemoteImagePolicy: String, CaseIterable, Identifiable {
     var footer: String {
         switch self {
         case .ask:
-            return "No remote image loads until you click Load images on a message, or load them for the whole conversation from its menu."
+            return "No remote image loads until you click Load images."
         case .vip:
-            return "HTTPS images load automatically only from VIP senders that pass Gmail's authentication checks. Other messages need a click."
+            return "HTTPS images load only from VIP senders that pass Gmail's authentication checks."
         case .always:
-            return "HTTPS images load when a message is opened: clicking it, moving to it in the list with the reading pane showing, or landing on it after archive or delete. The sender's servers then learn when you opened it, your IP address (approximate location and network), and details of your Mac's mail client. The first time, DreaMail's own client asks the sender for each image a second time (a request distinguishable from the message view's) to keep an encrypted copy with the message, so reopening it usually asks the sender for nothing more; this is not a protection against tracking, as a sender can make an image load on every open. Choose Ask each time to stop this."
+            return "HTTPS images load when you open a message. The sender learns when you opened it and your IP address. Choose Ask each time to stop this."
         }
     }
 
     /// Note shown under every policy: what stays blocked regardless.
     static let alwaysBlockedNote =
-        "Messages in Spam always need their own click, and conversations you have not opened never load remote images. Images with a cleartext (http) address are never fetched over http: they load over https, as in Gmail, or not at all."
+        "Spam always needs a click, and conversations you have not opened never load remote images. Plain http images load over https, as in Gmail, or not at all."
 
     /// Whether `labelIds` (space-separated Gmail label ids) put the message
     /// in Spam.

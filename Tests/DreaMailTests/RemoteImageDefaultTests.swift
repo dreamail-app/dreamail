@@ -237,7 +237,6 @@ final class RemoteImageDefaultTests: XCTestCase {
         let footer = RemoteImagePolicy.always.footer
         XCTAssertTrue(footer.contains("when you opened it"))
         XCTAssertTrue(footer.contains("IP address"))
-        XCTAssertTrue(footer.contains("archive or delete"))
         XCTAssertTrue(footer.contains("Ask each time"))
         XCTAssertTrue(RemoteImagePolicy.alwaysBlockedNote.contains("Spam"))
         XCTAssertTrue(RemoteImagePolicy.alwaysBlockedNote.contains("not opened"))
