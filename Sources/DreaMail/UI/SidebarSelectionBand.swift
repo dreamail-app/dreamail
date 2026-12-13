@@ -102,6 +102,8 @@ struct SidebarSelectionBand: NSViewRepresentable {
             if table.selectionHighlightStyle != .none {
                 table.selectionHighlightStyle = .none
             }
+            // Gmail has no type-to-select: a letter must not jump to a label.
+            if table.allowsTypeSelect { table.allowsTypeSelect = false }
         }
 
         private func detach() {
