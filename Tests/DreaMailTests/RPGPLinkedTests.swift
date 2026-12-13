@@ -324,7 +324,8 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     /// The library's own verdict on what DreaMail can do outbound: GnuPG's
-    /// RSA and legacy EdDSA keys do not qualify; a key the library makes does.
+    /// RSA keys do not qualify, nor do its EdDSALegacy keys before the v4
+    /// signing release; a key the library makes does.
     func testOutboundVerdictsOfGnuPGAndGeneratedKeys() async throws {
         let (engine, _, _, _) = try makeEngine()
         let legacy = try await gnupg.makeKey("Alice Example <alice@example.org>")
@@ -335,9 +336,10 @@ final class RPGPLinkedTests: XCTestCase {
         let rsa = try XCTUnwrap(listing.split(separator: "\n").first { $0.hasPrefix("fpr:") }?
             .split(separator: ":", omittingEmptySubsequences: false)[9])
 
-        for fingerprint in [legacy, String(rsa)] {
+        // GnuPG's Ed25519 key signs from the v4 signing release (DEC-230).
+        for (fingerprint, signs) in [(legacy, signsWithGnuPGKeys), (String(rsa), false)] {
             let keys = try await engine.inspectKeys(try gnupg.publicKey(fingerprint))
-            XCTAssertEqual(keys.map(\.canSignOutbound), [false], fingerprint)
+            XCTAssertEqual(keys.map(\.canSignOutbound), [signs], fingerprint)
             XCTAssertEqual(keys.map(\.canEncryptOutbound), [false], fingerprint)
         }
 
@@ -784,13 +786,16 @@ final class RPGPLinkedTests: XCTestCase {
         await assertOutbound(.recipientKeyNotAccepted) { _ = try await engine.encrypt(body, toStranger) }
         await assertOutbound(.noSecretKey) { _ = try await engine.signDetached(body, signer: stranger) }
 
-        // A GnuPG 2.4 key (v4, legacy EdDSA and Curve25519) is outside the
-        // outbound policy. Its public half only: no GnuPG secret key is read.
+        // A GnuPG 2.4 key (v4, legacy EdDSA and Curve25519) is not encrypted
+        // to (DEC-097): its whole certificate was refused before the v4
+        // signing release (DEC-230); from it, for its lack of SEIPD v2.
+        // Its public half only: no GnuPG secret key is read.
         let carol = try await gnupg.makeKey("Carol <carol@example.org>")
         _ = try await engine.importKeys(try gnupg.publicKey(carol))
         let toCarol = PGPEncryptionRequest(sender: alice.summary.key, recipients: [PGPKeyReference(fingerprint: carol)])
-        await assertOutbound(.policyViolation) { _ = try await engine.planEncryption(toCarol) }
-        await assertOutbound(.policyViolation) { _ = try await engine.encrypt(body, toCarol) }
+        let refusal: PGPOutboundError = signsWithGnuPGKeys ? .noCommonAlgorithm : .policyViolation
+        await assertOutbound(refusal) { _ = try await engine.planEncryption(toCarol) }
+        await assertOutbound(refusal) { _ = try await engine.encrypt(body, toCarol) }
 
         // The revocation certificate, imported later, stops the key for
         // signing and for encryption to self.
@@ -880,6 +885,104 @@ final class RPGPLinkedTests: XCTestCase {
         XCTAssertEqual(missing, [alice.summary.key])
         _ = try await center.importKeys(file, accountId: account, secret: true)
         try await assertYourKey()
+    }
+
+    /// Whether the linked library signs with v4 EdDSALegacy and primary
+    /// keys (dreamail-openpgp's v4 signing release, DEC-230): GnuPG's
+    /// default keys sign from it on, not before.
+    private var signsWithGnuPGKeys: Bool {
+        let json = LinkedRPGPBindings().capabilities().json
+        let object = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any]
+        return (object?["capabilities"] as? [String: Any])?["v4_legacy_signing"] as? Bool == true
+    }
+
+    /// "Import your secret key…" with a key GnuPG made (v4: EdDSALegacy
+    /// primary that signs, Cv25519 subkey, under GnuPG's own protection): it
+    /// is re-protected under its passphrase before it is stored, and a
+    /// wrong passphrase stores nothing. With a library that signs with
+    /// GnuPG's keys it then becomes the key of a "Send mail as" alias it
+    /// names, signs mail from it, and GnuPG verifies that mail (C-408);
+    /// with an older one it still can't sign.
+    @MainActor
+    func testAGnuPGSecretKeyIsReprotectedAndSignsForAnAlias() async throws {
+        let alias = "alias@example.com", phrase = "gnupg test passphrase"
+        let fingerprint = try await gnupg.makeKey("Alias Example <\(alias)>", passphrase: phrase)
+        let file = try gnupg.secretKey(fingerprint, passphrase: phrase)
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        try await q.write { db in
+            try Account(id: self.account, displayName: self.account, historyId: nil, lastSyncAt: nil,
+                        senderName: "").insert(db)
+        }
+        let center = PGPCenter(database: q, enabled: true, secrets: MemorySecretKeys(),
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                               forgetSendPermission: { _ in })
+        let signs = signsWithGnuPGKeys
+        let inspected = try await center.inspect(file, accountId: account)
+        XCTAssertEqual(inspected.map(\.needsReprotection), [signs], "the library rates GnuPG's protection")
+
+        do {
+            _ = try await center.importKeys(file, accountId: account, secret: true,
+                                            sendingAddresses: [account, alias], passphrase: Data("wrong".utf8))
+            XCTFail("a wrong passphrase must not import")
+        } catch {
+            XCTAssertEqual(error as? PGPOutboundError, .badPassphrase)
+        }
+        let nothing = try await center.keys(accountId: account)
+        XCTAssertEqual(nothing, [])
+
+        let passphrase = Data(phrase.utf8)
+        let imported = try await center.importKeys(file, accountId: account, secret: true,
+                                                   sendingAddresses: [account, alias], passphrase: passphrase)
+        XCTAssertEqual(imported.map(\.key), [PGPKeyReference(fingerprint: fingerprint)])
+        let listed = try await center.keys(accountId: account)
+        XCTAssertEqual(listed.map(\.hasSecretKey), [true])
+        XCTAssertEqual(listed.map(\.needsReprotection), [false], "the stored copy is re-protected")
+        XCTAssertEqual(listed.map(\.canSignOutbound), [signs])
+        XCTAssertEqual(listed.map(\.canEncryptOutbound), [false], "encryption is unchanged (DEC-097)")
+
+        let signer = await center.signingKey(accountId: account, address: alias)
+        guard signs else {
+            XCTAssertNil(signer, "an older library does not sign with GnuPG's keys")
+            return
+        }
+        XCTAssertEqual(signer, PGPKeyReference(fingerprint: fingerprint))
+        let envelope = MIMEBuilder.Envelope(from: "Alias Example <\(alias)>", to: "Bob <bob@example.org>",
+                                            subject: "Signed", messageId: "<v4@example.com>")
+        let sent = try await center.signedMessage(envelope, MIMEBuilder.Content(bodyText: "Hi\n", bodyHTML: nil),
+                                                  accountId: account, address: alias, passphrase: passphrase)
+        // What a GnuPG user checks: the signed part, byte for byte, against
+        // the detached signature (RFC 3156).
+        let root = RawMIME.parse(sent)
+        XCTAssertEqual(root.children.count, 2)
+        let signedPart = RawMIME.canonicalCRLF(RawMIME.bytes(sent, root.children[0].range))
+        let signature = RawMIME.decodedBody(root.children[1], in: sent)
+        let data = gnupg.home.appendingPathComponent("signed"), sig = gnupg.home.appendingPathComponent("signed.asc")
+        try signedPart.write(to: data)
+        try signature.write(to: sig)
+        try gnupg.run(["--verify", sig.path, data.path])
+    }
+
+    /// A GnuPG key without a passphrase takes the one typed at import: the
+    /// stored copy is protected under it, and nothing else unlocks it.
+    @MainActor
+    func testAGnuPGKeyWithoutAPassphraseTakesTheOneTyped() async throws {
+        let fingerprint = try await gnupg.makeKey("Plain Example <plain@example.com>")
+        let (engine, _, _, q) = try makeEngine()
+        let center = PGPCenter(database: q, enabled: true, secrets: MemorySecretKeys(),
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                               forgetSendPermission: { _ in })
+        let typed = Data("typed at import".utf8)
+        let imported = try await center.importKeys(try gnupg.secretKey(fingerprint), accountId: account,
+                                                   secret: true, passphrase: typed)
+        XCTAssertEqual(imported.map(\.key), [PGPKeyReference(fingerprint: fingerprint)])
+        let reprotected = try await engine.reprotectSecretKey(try gnupg.secretKey(fingerprint), passphrase: typed)
+        do {
+            _ = try await engine.reprotectSecretKey(reprotected, passphrase: Data("something else".utf8))
+            XCTFail("the copy is protected under the passphrase typed")
+        } catch {
+            XCTAssertEqual(error as? PGPOutboundError, .badPassphrase)
+        }
     }
 
     /// A secret key imported (not generated here) signs from the account's

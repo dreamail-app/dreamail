@@ -57,6 +57,22 @@ extension RPGPEngine {
         return PGPDetachedSignature(armored: reply.data, hash: hash)
     }
 
+    /// The same passphrase unlocks the key and protects the copy; the
+    /// library refuses more than one key, an unknown protection, or a wrong
+    /// passphrase (`badPassphrase`).
+    func reprotectSecretKey(_ data: Data, passphrase: Data) async throws -> Data {
+        guard data.count <= Self.maxInputBytes else { throw PGPOutboundError.tooLarge }
+        let now = unixNow
+        let reply = try await call(on: Self.outboundQueue) {
+            $0.reprotectSecret(data, passphrase, passphrase, now)
+        }
+        _ = try RPGPOutboundReply.decode(reply.json)
+        guard RPGPOutboundReply.isArmor(reply.data, "PRIVATE KEY BLOCK") else {
+            throw PGPOutboundError.malformed
+        }
+        return reply.data
+    }
+
     func planEncryption(_ request: PGPEncryptionRequest) async throws -> PGPEncryptionPlan {
         let (certs, options) = try await encryptionInputs(request)
         let now = unixNow
@@ -385,6 +401,13 @@ extension LinkedRPGPBindings {
                      _ passphrase: Data, _ signingOptions: Data, _ now: Int64) -> RPGPRawReply {
         Self.take(Self.inputs([data, certs, options, secretKey, passphrase, signingOptions]) {
             dm_pgp_sign_encrypt($0[0], $0[1], $0[2], $0[3], $0[4], $0[5], now)
+        })
+    }
+
+    func reprotectSecret(_ secretKey: Data, _ oldPassphrase: Data, _ newPassphrase: Data,
+                         _ now: Int64) -> RPGPRawReply {
+        Self.take(Self.inputs([secretKey, oldPassphrase, newPassphrase]) {
+            dm_pgp_reprotect_secret($0[0], $0[1], $0[2], now)
         })
     }
 

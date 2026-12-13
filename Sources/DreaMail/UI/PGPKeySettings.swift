@@ -56,6 +56,10 @@ struct PGPKeySettings: View {
         let outboundNotices: [PGPKeyReference: String]
         /// The sending addresses each secret key will sign for.
         var signsFrom: [PGPKeyReference: [String]] = [:]
+
+        /// A secret key made elsewhere (GnuPG): its passphrase is asked so
+        /// it can be re-protected as DreaMail's own keys are, or it can't sign.
+        var needsPassphrase: Bool { kind == .secretKeys && keys.contains(where: \.needsReprotection) }
     }
 
     typealias ImportKind = PGPKeyImportKind
@@ -199,9 +203,9 @@ struct PGPKeySettings: View {
         }
         .sheet(item: $reviewing) { pending in
             PGPImportReviewSheet(pending: pending,
-                                 onImport: {
+                                 onImport: { typed in
                                      reviewing = nil
-                                     Task { await confirmImport(pending) }
+                                     Task { await confirmImport(pending, typed: typed) }
                                  },
                                  onCancel: { reviewing = nil })
         }
@@ -422,9 +426,15 @@ struct PGPKeySettings: View {
             // The account changed while the file was read: the sheet would
             // import into an account no longer on screen.
             guard account == accountId else { return }
+            // A key to re-protect is planned as it will be stored, re-protected.
+            let asStored = keys.map { key -> PGPKeySummary in
+                var key = key
+                key.needsReprotection = false
+                return key
+            }
             let plan = kind == .secretKeys
                 ? await store.openPGP.plannedBindings(
-                    for: keys, accountId: account,
+                    for: asStored, accountId: account,
                     sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: account))
                 : nil
             guard account == accountId else { return }
@@ -439,11 +449,16 @@ struct PGPKeySettings: View {
         }
     }
 
-    private func confirmImport(_ pending: PendingImport) async {
+    private func confirmImport(_ pending: PendingImport, typed: String?) async {
+        // Best effort, as in `generate()`: these bytes are zeroed once the
+        // library has them; the `String`s cannot be zeroed from Swift.
+        var passphrase = typed.map { Data($0.utf8) }
+        defer { if passphrase != nil { passphrase!.resetBytes(in: 0..<passphrase!.count) } }
         do {
             let imported = try await store.openPGP.importKeys(
                 pending.data, accountId: pending.accountId, secret: pending.kind == .secretKeys,
-                sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: pending.accountId))
+                sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: pending.accountId),
+                passphrase: passphrase)
             // The status belongs to the list on screen: another account's
             // import says nothing about it.
             guard pending.accountId == accountId else { return }
@@ -512,6 +527,16 @@ struct PGPKeySettings: View {
             return "The key was stored but doesn’t show as expected in this account’s list. Import it again."
         case nil: break
         }
+        switch error as? PGPOutboundError {
+        case .badPassphrase?: return "That passphrase doesn’t unlock the key. Import it again."
+        case .noSecretKey?: return "Import one secret key at a time to re-protect it."
+        case .policyViolation?: return "DreaMail can’t use that key."
+        case .tooLarge?: return "That file or passphrase is too large."
+        case .malformed?: return "That file holds no key DreaMail can use."
+        case .unavailable?: return "This version of DreaMail has no OpenPGP support."
+        case nil: break
+        default: return "That didn’t work."
+        }
         switch error as? PGPEngineError {
         case .noSecretKey?: return "No usable secret key in that file (it may be expired, revoked or public only)."
         case .malformed?, .unsupported?: return "That file holds no key DreaMail can use."
@@ -529,8 +554,11 @@ struct PGPKeySettings: View {
 /// addresses another stored key already claims.
 private struct PGPImportReviewSheet: View {
     let pending: PGPKeySettings.PendingImport
-    let onImport: () -> Void
+    /// With the key's passphrase when `needsPassphrase`, else nil.
+    let onImport: (String?) -> Void
     let onCancel: () -> Void
+    @State private var passphrase = ""
+    @State private var confirmation = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -561,7 +589,8 @@ private struct PGPImportReviewSheet: View {
                                     .foregroundStyle(.secondary)
                                     .accessibilityIdentifier("settings.openPGP.review.algorithm")
                             }
-                            if let notice = pending.outboundNotices[key.key] {
+                            // A key to re-protect is explained by the passphrase field.
+                            if let notice = pending.outboundNotices[key.key], !pending.needsPassphrase {
                                 Label(notice, systemImage: "info.circle")
                                     .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
@@ -587,12 +616,30 @@ private struct PGPImportReviewSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: 280)
+            if pending.needsPassphrase {
+                SecureField("Passphrase of this key", text: $passphrase)
+                    .accessibilityIdentifier("settings.openPGP.review.passphrase")
+                // A key without a passphrase takes this one: a typo would stick.
+                // shortcut: no minimum length (the library does not say whether the key
+                // had a passphrase, and an existing one may be short); add it when it does.
+                SecureField("Confirm passphrase", text: $confirmation)
+                    .accessibilityIdentifier("settings.openPGP.review.confirmation")
+                Text("This key was made by another app. DreaMail protects it as it protects its own keys before storing it, so it can sign; it keeps this passphrase. A key without a passphrase gets this one.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                Button("Import", action: onImport)
-                    .accessibilityIdentifier("settings.openPGP.review.import")
+                Button("Import") {
+                    let typed = pending.needsPassphrase ? passphrase : nil
+                    passphrase = ""
+                    confirmation = ""
+                    onImport(typed)
+                }
+                .disabled(pending.needsPassphrase && (passphrase.isEmpty || passphrase != confirmation))
+                .accessibilityIdentifier("settings.openPGP.review.import")
             }
         }
         .padding(20)

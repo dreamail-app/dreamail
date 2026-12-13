@@ -65,6 +65,12 @@ protocol OpenPGPEngine: Sendable {
     /// import. Throws where that import would.
     func readSecretKeys(_ data: Data) async throws -> [PGPKeySummary]
 
+    /// A copy of the one secret key in `data` under the library's own
+    /// protection (Argon2id, AES-256-GCM), with `passphrase` both to unlock
+    /// it and as its passphrase afterwards; a key without one gets it.
+    /// Nothing is stored. Throws `PGPOutboundError`.
+    func reprotectSecretKey(_ data: Data, passphrase: Data) async throws -> Data
+
     /// Every stored key.
     func keys() async throws -> [PGPKeySummary]
 
@@ -126,10 +132,9 @@ struct PGPKeySummary: Sendable, Equatable {
     let created: Date?
     let expires: Date?
     let validity: PGPKeyValidity
-    /// Some subkey signs under the outbound policy (DEC-097): the library's
-    /// own verdict (`can_sign_outbound`), false where it says nothing.
-    /// Whether the secret half is protected as the library requires is
-    /// only known when it signs.
+    /// The key signs under the outbound policy (DEC-097, DEC-230): the
+    /// library's own verdict (`can_sign_outbound`) for some subkey or the
+    /// primary key, false where it says nothing.
     var canSignOutbound = false
     /// Some subkey takes encrypted mail under the outbound policy
     /// (`can_encrypt_outbound`).
@@ -141,6 +146,11 @@ struct PGPKeySummary: Sendable, Equatable {
     var algorithms: [String] = []
     /// The primary key's OpenPGP version (4, 6), as the library states it.
     var version: Int?
+    /// A key that may sign whose secret half is not protected as the
+    /// library requires (`signing_usability` is `needs_reprotection`): one
+    /// made elsewhere, e.g. by GnuPG. It signs only once re-protected
+    /// (`reprotectSecretKey`).
+    var needsReprotection = false
 }
 
 /// A key's standing when the engine looked at it.
@@ -221,6 +231,11 @@ extension OpenPGPEngine {
     /// Engines that never read a key just made (test stand-ins) refuse.
     func readSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {
         throw PGPEngineError.unavailable
+    }
+
+    /// Engines without re-protection (test stand-ins, no library) refuse.
+    func reprotectSecretKey(_ data: Data, passphrase: Data) async throws -> Data {
+        throw PGPOutboundError.unavailable
     }
 }
 
