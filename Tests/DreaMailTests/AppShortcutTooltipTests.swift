@@ -98,7 +98,12 @@ final class AppShortcutTooltipTests: XCTestCase {
         XCTAssertTrue(ui.contains(#"sidebarHidden ? "Show Sidebar" : "Hide Sidebar""#))
         XCTAssertTrue(ui.contains(#"Image(systemName: "sidebar.left")"#))
         XCTAssertTrue(ui.contains(".frame(width: 36, height: 36)"), "44 pt wide in the toolbar, as the Calendar button")
-        XCTAssertTrue(ui.contains("withAnimation { sidebarHidden.toggle() }"))
+        // Not animated, here, for ←/→ or in the View menu: the sidebar shows
+        // and hides at once (DEC-231). A UI test cannot see a slide.
+        let app = try sourceFiles().first { $0.name == "DreaMailApp.swift" }!.text
+        XCTAssertTrue(ui.contains("            sidebarHidden.toggle()\n"))
+        XCTAssertTrue(app.contains("                    sidebarHidden.toggle()\n"))
+        XCTAssertNil((ui + app).range(of: #"withAnimation[^{\n]*\{\s*sidebarHidden"#, options: .regularExpression))
         // On the sidebar column (Apple's documented place) and on each split.
         let splits = ui.components(separatedBy: "NavigationSplitView(columnVisibility:").count - 1
         let columns = ui.components(separatedBy: "{\n                sidebarColumn\n").count - 1

@@ -374,9 +374,10 @@ struct DreaMailApp: App {
             }
             CommandGroup(after: .sidebar) {
                 // ⌃⌘S writes `sidebarHidden` itself, like ←/→, so the menu,
-                // the keys and the split view never disagree.
+                // the keys and the split view never disagree. Not animated:
+                // the sidebar shows and hides at once (DEC-231).
                 Button(sidebarHidden ? "Show Sidebar" : "Hide Sidebar") {
-                    withAnimation { sidebarHidden.toggle() }
+                    sidebarHidden.toggle()
                 }
                 .appShortcut(.sidebar)
                 Divider()
