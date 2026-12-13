@@ -67,6 +67,37 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertTrue(q.isEmpty, "then it tucks back")
     }
 
+    /// Owner's report on 0.12.0: a click meant for one pill must not act on
+    /// the pill that takes its place (a click after Copy code trashed the
+    /// next mail). Buttons act only for their own pill, and a pill that
+    /// replaced another waits out the double-click interval.
+    func testAPillThatReplacedAnotherIgnoresClicksMeantForIt() {
+        var q = NotchQueue()
+        XCTAssertFalse(q.accepts("p1", now: t0, armDelay: 0.5), "nothing on screen")
+        q.push(pill(1), now: t0)
+        q.push(pill(2), now: t0)
+        XCTAssertTrue(q.accepts("p1", now: t0, armDelay: 0.5), "first on an empty notch: at once")
+        XCTAssertFalse(q.accepts("p2", now: t0, armDelay: 0.5), "a waiting pill's buttons never act")
+        q.dismiss(now: t0.addingTimeInterval(1))
+        XCTAssertFalse(q.accepts("p1", now: t0.addingTimeInterval(1.1), armDelay: 0.5), "gone")
+        XCTAssertFalse(q.accepts("p2", now: t0.addingTimeInterval(1.4), armDelay: 0.5),
+                       "the rest of the click meant for p1")
+        XCTAssertTrue(q.accepts("p2", now: t0.addingTimeInterval(1.5), armDelay: 0.5))
+        var copied = pill(2)
+        copied.codeCopied = true
+        q.push(copied, now: t0.addingTimeInterval(1.5))
+        XCTAssertTrue(q.accepts("p2", now: t0.addingTimeInterval(1.5), armDelay: 0.5),
+                      "an update in place is the same pill")
+        // The last pill closes, and new mail arrives right under the click.
+        q.dismiss(now: t0.addingTimeInterval(2))
+        q.push(pill(3), now: t0.addingTimeInterval(2.1))
+        XCTAssertFalse(q.accepts("p3", now: t0.addingTimeInterval(2.2), armDelay: 0.5),
+                       "armed from when the notch emptied")
+        XCTAssertTrue(q.accepts("p3", now: t0.addingTimeInterval(2.5), armDelay: 0.5))
+        XCTAssertFalse(q.accepts("p3", clickCount: 2, now: t0.addingTimeInterval(60), armDelay: 0.5),
+                       "the second click of a double click never acts, however late it is handled")
+    }
+
     func testHoverKeepsItOpenAndRestartsTheTime() {
         var q = NotchQueue()
         q.push(pill(1), now: t0)
@@ -130,12 +161,18 @@ final class NotchNotificationsTests: XCTestCase {
         accountId: "you@example.com", threadId: "you@example.com:t1",
         sender: "Ada Lovelace", subject: "Quarterly numbers", code: nil)
 
+    /// DEC-228: the account by its label, never the raw address, and the
+    /// account's avatar rather than the sender's.
     func testGenericAccountsShowNewMailAndTheAccountOnly() {
-        let p = NotchPill.mail(item, preview: "the merger closes Friday", detailed: false, salt: salt)
+        let p = NotchPill.mail(item, preview: "the merger closes Friday", detailed: false,
+                               accountTitle: "Personal", salt: salt)
         XCTAssertEqual(p.title, "New mail")
-        XCTAssertEqual(p.detail, "you@example.com")
+        XCTAssertEqual(p.detail, "")
+        XCTAssertEqual(p.accountTitle, "Personal")
         XCTAssertFalse(p.canReply)
-        for secret in ["Ada", "Quarterly", "merger"] {
+        XCTAssertFalse(p.showsSender)
+        XCTAssertEqual(p.accessibilityLabel, "New mail, Personal")
+        for secret in ["Ada", "Quarterly", "merger", "you@example.com"] {
             XCTAssertFalse(p.accessibilityLabel.contains(secret), secret)
         }
         XCTAssertEqual(p.id, NotificationContent.threadIdentifiers(
@@ -143,19 +180,47 @@ final class NotchNotificationsTests: XCTestCase {
             "same identifier as the notification, so the actions and withdrawals match")
     }
 
-    func testDetailedAccountsShowSenderSubjectAndPreview() {
-        let p = NotchPill.mail(item, preview: "the merger closes Friday", detailed: true, salt: salt)
+    func testDetailedAccountsShowSenderSubjectPreviewAndTheAccount() {
+        let p = NotchPill.mail(item, preview: "the merger closes Friday", detailed: true,
+                               accountTitle: "Personal", salt: salt)
         XCTAssertEqual(p.title, "Ada Lovelace")
         XCTAssertEqual(p.detail, "Quarterly numbers\nthe merger closes Friday")
+        XCTAssertEqual(p.accountTitle, "Personal")
         XCTAssertTrue(p.canReply)
+        XCTAssertTrue(p.showsSender)
+        XCTAssertEqual(p.accessibilityLabel,
+                       "Ada Lovelace, Personal, Quarterly numbers, the merger closes Friday")
     }
 
     func testTheCodeShowsForEveryAccount() {
         var coded = item
         coded.code = "482193"
-        XCTAssertEqual(NotchPill.mail(coded, preview: "", detailed: false, salt: salt).code, "482193")
-        XCTAssertTrue(NotchPill.mail(coded, preview: "", detailed: false, salt: salt)
-            .accessibilityLabel.contains("4 8 2 1 9 3"), "read digit by digit")
+        let p = NotchPill.mail(coded, preview: "", detailed: false, accountTitle: "Personal", salt: salt)
+        XCTAssertEqual(p.code, "482193")
+        XCTAssertTrue(p.accessibilityLabel.contains("4 8 2 1 9 3"), "read digit by digit")
+    }
+
+    /// "Send test notification": invented text under the account's own
+    /// privacy setting, and an id that matches no notification or thread.
+    func testTheSampleFollowsTheAccountsPrivacyAndNamesNoMail() {
+        let generic = NotchPill.sample(accountId: "you@example.com", accountTitle: "Personal",
+                                       detailed: false)
+        XCTAssertEqual(generic.title, "New mail")
+        XCTAssertEqual(generic.detail, "")
+        XCTAssertFalse(generic.canReply)
+        let detailed = NotchPill.sample(accountId: "you@example.com", accountTitle: "Personal",
+                                        detailed: true)
+        XCTAssertEqual(detailed.title, NotchPill.sampleItem.sender)
+        XCTAssertTrue(detailed.detail.hasPrefix(NotchPill.sampleItem.subject))
+        for pill in [generic, detailed] {
+            XCTAssertTrue(pill.isSample)
+            XCTAssertEqual(pill.id, "sample")
+            XCTAssertEqual(pill.threadId, "")
+            XCTAssertEqual(pill.accountTitle, "Personal")
+            XCTAssertNil(NotificationActions.target(of: pill.id, accounts: ["you@example.com"],
+                                                    threadIds: { _ in ["you@example.com:t1"] },
+                                                    salt: salt))
+        }
     }
 
     // MARK: Geometry

@@ -56,6 +56,65 @@ final class NotchPanelUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { !open.exists }, "the pill closes")
     }
 
+    /// Owner's report on 0.12.0: copying the code from the pill moved mail
+    /// to Trash. Reproduced on 0.12.0: with another pill waiting, Copy code
+    /// closed the pill, the next one took its place at once, and a second
+    /// click on the code row 0.4 s later landed on that pill's Delete. Now
+    /// Copy keeps the pill ("Code copied") and the same second click does
+    /// nothing: the code is on the clipboard, both mails stay in the Inbox.
+    func testCopyCodeThenASecondClickTrashesNothing() {
+        NSPasteboard.general.clearContents()
+        let app = launch(notch: "t1,t2", code: "Your sign-in code is 482193",
+                         arguments: ["-autoCopyCodes", "NO"])
+        let t1 = element(app, "threadRow.you@example.com:t1")
+        let t2 = element(app, "threadRow.you@example.com:t2")
+        XCTAssertTrue(t1.appears(timeout: 10) && t2.exists, "demo inbox should load")
+        let copy = element(app, "notch.copyCode")
+        XCTAssertTrue(copy.appears(timeout: 10), "the pill offers the code")
+        let pill = element(app, "notch.pill")
+        let p = pill.frame, c = copy.frame
+        // On the code row, left of Copy: where the next pill's Delete was.
+        let spot = pill.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: c.minX - p.minX + 90, dy: c.minY - p.minY + 10))
+        copy.click()
+        XCTAssertTrue(UITestWait.until(5) { NSPasteboard.general.string(forType: .string) == "482193" },
+                      "the code is copied")
+        XCTAssertTrue(UITestWait.until(3) { copy.label.hasPrefix("Code copied") },
+                      "the pill stays and says so: \(copy.label)")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        spot.click()
+        // Longer than a trash takes to leave the list.
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        XCTAssertTrue(t1.exists, "the mail with the code is still in the Inbox")
+        XCTAssertTrue(t2.exists, "the next mail is still in the Inbox")
+    }
+
+    /// DEC-228: "Send test notification" shows a sample pill in the notch
+    /// style, with the demo account's generic text; its actions only close
+    /// it and touch no mail.
+    func testTestNotificationShowsASamplePillThatTouchesNoMail() {
+        let app = launch(notch: "")
+        let t1 = element(app, "threadRow.you@example.com:t1")
+        XCTAssertTrue(t1.appears(timeout: 10), "demo inbox should load")
+        app.typeKey(",", modifierFlags: .command)
+        let settings = app.windows.matching(NSPredicate(format: "title CONTAINS 'Settings'")).firstMatch
+        XCTAssertTrue(settings.appears(timeout: 5))
+        let pane = element(app, "settings.pane.appearance")
+        XCTAssertTrue(pane.appears(timeout: 5))
+        pane.click()
+        let button = element(app, "settings.testNotification")
+        XCTAssertTrue(button.appears(timeout: 5), "the button is there")
+        button.click()
+
+        let open = element(app, "notch.pill.open")
+        XCTAssertTrue(open.appears(timeout: 10), "the sample pill shows")
+        XCTAssertTrue(open.label.hasPrefix("New mail"), "generic account: \(open.label)")
+        XCTAssertFalse(open.label.contains("Alex"), "no sender for a generic account")
+        element(app, "notch.archive").click()
+        XCTAssertTrue(UITestWait.until(5) { !open.exists }, "Archive closes the sample")
+        XCTAssertTrue(t1.exists, "no mail was archived")
+    }
+
     /// With sender and subject on, the pill names the sender and has a reply
     /// field; Esc in the field closes the pill.
     func testDetailedPillHasReplyAndEscClosesIt() {
