@@ -187,6 +187,12 @@ struct ThreadDetailToolbar: ViewModifier {
                           ? "Unstar (\(store.keyBindings.displayKey(for: .toggleStar)))"
                           : "Star (\(store.keyBindings.displayKey(for: .toggleStar)))")
                     .disabled(store.isPartlyTrashedRow(thread))
+                    // Gmail's "Add to Tasks", before Labels as in its toolbar.
+                    Button { store.addToReminders([thread]) } label: {
+                        Label(AddToReminders.title, systemImage: AddToReminders.symbol)
+                    }
+                    .help("\(AddToReminders.title) (⇧T)")
+                    .accessibilityIdentifier("toolbar.addToReminders")
                     Button { store.openLabelPicker() } label: {
                         Label("Label", systemImage: ThreadRowMenuItem.labelAs.symbol)
                     }
@@ -329,6 +335,11 @@ private struct MoreMenuContent: View {
             }
             .disabled(store.isPartlyTrashedRow(thread))
             Button {
+                store.mailboxOverlay = .reminderDate([thread])
+            } label: {
+                Label(AddToReminders.menuTitle, systemImage: AddToReminders.symbol)
+            }
+            Button {
                 store.toggleMuteTargets(thread)
             } label: {
                 Label(thread.isMuted ? "Unmute" : "Mute",
@@ -413,6 +424,15 @@ private struct MoreMenuContent: View {
         // macOS menus draw a Label's icon only with this.
         .labelStyle(.titleAndIcon)
     }
+}
+
+/// "Add to Reminders" in the toolbar and in both More menus (DEC-224).
+enum AddToReminders {
+    static let title = "Add to Reminders"
+    static let symbol = "checklist"
+    /// The More menus' item opens the due-date picker. A plain button, not a
+    /// submenu: macOS draws no icon on a submenu row of an NSHostingMenu.
+    static let menuTitle = "Add to Reminders…"
 }
 
 extension ThreadDetailToolbar {
