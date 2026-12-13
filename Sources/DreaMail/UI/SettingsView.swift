@@ -1376,6 +1376,7 @@ struct AppearanceSettings: View {
     @AppStorage("badgeScope") private var badgeScopeRaw = MailStore.BadgeScope.all.rawValue
     @AppStorage(NotchDisplays.storageKey) private var notchDisplaysRaw = NotchDisplays.builtIn.rawValue
     @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
+    @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
     @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = false
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
     @AppStorage("vipAlwaysPins") private var vipAlwaysPins = true
@@ -1750,6 +1751,17 @@ struct AppearanceSettings: View {
                     Text("Dock badge")
                 } footer: {
                     Text("What the red unread count on the app icon covers. Focused inbox follows the account picked in the sidebar (all accounts when unified). Capped at 999+.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Show in menu bar", isOn: $showMenuBarExtra)
+                        .accessibilityIdentifier("settings.showMenuBarExtra")
+                        .onChange(of: showMenuBarExtra) { store.refreshMenuBar() }
+                } header: {
+                    Text("Menu bar")
+                } footer: {
+                    Text("An icon in the menu bar with the Dock badge's unread count, the latest unread conversations, the latest sign-in code and Check for Mail, also while no DreaMail window is open. Accounts that do not show sender and subject in notifications show only “New mail” and the account.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
