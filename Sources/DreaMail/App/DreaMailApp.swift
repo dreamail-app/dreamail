@@ -115,6 +115,18 @@ enum AboutPanel {
         credits.addAttribute(.link, value: URL(string: "https://github.com/ronboger/mishmail")!,
                              range: upstream)
 
+        // The three support buttons in a row under the credit, each a link.
+        credits.append(NSAttributedString(string: "\n\n"))
+        for (index, link) in SupportLink.allCases.enumerated() {
+            let attachment = NSTextAttachment()
+            attachment.image = link.nsImage(height: 20)
+            let button = NSMutableAttributedString(attachment: attachment)
+            button.addAttributes([.link: link.url, .toolTip: link.label],
+                                 range: NSRange(location: 0, length: button.length))
+            if index > 0 { credits.append(NSAttributedString(string: " ")) }
+            credits.append(button)
+        }
+
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         credits.addAttribute(.paragraphStyle, value: paragraph,
