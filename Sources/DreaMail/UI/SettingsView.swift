@@ -1265,28 +1265,7 @@ private struct SnippetEditor: View {
 struct GeneralSettings: View {
     /// Lazy: don't hit LaunchServices on every view construction.
     @State private var isDefaultMailApp = false
-    @State private var settingDefaultMail = false
-    @State private var defaultMailError: String?
     @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = false
-
-    /// Debug builds use a separate bundle id + sandbox; claiming mailto: only
-    /// affects this build (not the installed Release app in /Applications).
-    private var isDebugBundle: Bool {
-        UITestIdentity.isDevelopmentBundle(Bundle.main.bundleIdentifier)
-    }
-
-    private var defaultMailFooter: String {
-        var parts = [
-            "When set, clicking a mailto: link in a browser or another app opens compose here (To, Cc, Bcc, subject, and body when the link includes them).",
-            "Opening .eml files is not supported yet.",
-            "There is no in-app “unset”; change it in Apple Mail → Settings → General → Default email reader."
-        ]
-        if isDebugBundle {
-            parts.append(
-                "This is the Debug build — it claims mailto for itself only, from its build folder; a clean/rebuild can leave links pointing at a stale path. Use the installed Release app for a durable default.")
-        }
-        return parts.joined(separator: " ")
-    }
 
     var body: some View {
         PaneScaffold(title: "General") {
@@ -1297,42 +1276,16 @@ struct GeneralSettings: View {
                               systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.secondary)
                     } else {
-                        HStack {
-                            Button {
-                                settingDefaultMail = true
-                                defaultMailError = nil
-                                DefaultMailClient.makeDefault { error in
-                                    Task { @MainActor in
-                                        settingDefaultMail = false
-                                        if let error {
-                                            defaultMailError = error.localizedDescription
-                                        }
-                                        isDefaultMailApp = DefaultMailClient.isDefault
-                                    }
-                                }
-                            } label: {
-                                if settingDefaultMail {
-                                    HStack(spacing: 6) {
-                                        ProgressView().controlSize(.small)
-                                        Text("Setting…")
-                                    }
-                                } else {
-                                    Text("Make \(DefaultMailClient.appDisplayName) your default email app")
-                                }
-                            }
-                            .disabled(settingDefaultMail)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(DefaultMailClient.howToMakeDefault)
                             Spacer()
-                        }
-                        if let defaultMailError {
-                            Text(defaultMailError)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.red)
+                            Button("Open Mail") { DefaultMailClient.openMail() }
                         }
                     }
                 } header: {
                     Text("Default email app")
                 } footer: {
-                    Text(defaultMailFooter)
+                    Text("When \(DefaultMailClient.appDisplayName) is the default, email links in browsers and other apps open a new message here.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
