@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import UserNotifications
 
@@ -103,6 +104,32 @@ enum NotificationActions {
         case .copyCode: return .copyCode
         case nil: return nil
         }
+    }
+
+    /// Settings ▸ General ▸ "Copy sign-in codes as they arrive" (DEC-222),
+    /// off by default.
+    static let autoCopyKey = "autoCopyCodes"
+
+    /// With the setting on, the code of the newest item that holds one
+    /// (`items` come newest first), marked `codeCopied` so its alert says
+    /// so. Nil, and nothing marked, when off or no item has a code. Only
+    /// new mail reaches here: first syncs and backlog never do
+    /// (`NewMailNotifications.fresh`).
+    static func autoCopy(_ items: inout [NotificationContent.MailItem], enabled: Bool) -> String? {
+        guard enabled, let i = items.firstIndex(where: { $0.code != nil }) else { return nil }
+        items[i].codeCopied = true
+        return items[i].code
+    }
+
+    /// On the pasteboard marked concealed and transient, so clipboard
+    /// managers that honour the nspasteboard.org markers do not keep it.
+    /// This Mac only: Universal Clipboard does not carry it to other devices.
+    /// Never cleared later (#455).
+    static func copyConcealed(_ code: String, to board: NSPasteboard = .general) {
+        board.prepareForNewContents(with: .currentHostOnly)
+        board.setString(code, forType: .string)
+        board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
     }
 
     /// The account and conversation a per-thread notification is about,
