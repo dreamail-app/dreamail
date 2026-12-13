@@ -2,15 +2,16 @@ import Foundation
 import GRDB
 
 /// What the optional menu bar icon shows (#456, DEC-223): the Dock badge's
-/// count, the latest unread conversations the badge counts, and the latest
-/// sign-in code. Privacy as for notifications (DEC-014, DEC-056): an account
-/// without "Show sender and subject in notifications" shows "New mail" and
-/// the account only, and its code is offered without showing the digits.
+/// count, the latest unread conversations the badge counts grouped by
+/// account (DEC-227), and the latest sign-in code. Privacy as for
+/// notifications (DEC-014, DEC-056): an account without "Show sender and
+/// subject in notifications" shows its header and "New mail" only, and its
+/// code is offered without showing the digits.
 enum MenuBarContent {
     /// UserDefaults key of Settings ▸ General ▸ "Show in menu bar"; off by default.
     static let storageKey = "showMenuBarExtra"
-    /// Unread conversations listed.
-    static let messageLimit = 5
+    /// Unread conversations listed under each account.
+    static let perAccountLimit = 3
     /// How long after its mail arrived a code is still offered.
     static let codeWindow: TimeInterval = 10 * 60
     /// Longest subject shown, so a long one cannot widen the menu past the screen.
@@ -21,6 +22,16 @@ enum MenuBarContent {
         var title: String
     }
 
+    /// One account with unread mail: its header (as on the account rail)
+    /// and its newest unread conversations.
+    struct Section: Equatable, Identifiable {
+        var id: String  // account id
+        var title: String
+        var colorHex: String?
+        var count: Int
+        var items: [Item]
+    }
+
     struct Code: Equatable {
         var value: String
         var title: String
@@ -29,45 +40,64 @@ enum MenuBarContent {
     struct Snapshot: Equatable {
         /// The Dock badge's count; nil until its first recount.
         var count: Int?
-        var items: [Item] = []
+        var sections: [Section] = []
         var code: Code?
     }
 
-    /// `unread`: what the Dock badge counts, newest first. `recent`: Inbox
-    /// threads of every account, newest first.
-    static func snapshot(count: Int?, unread: [MailThread], recent: [MailThread],
+    /// `unread`: what the Dock badge counts, newest first; `counts`: its
+    /// count per account. `accounts`, in rail order, gives the section
+    /// order, titles and colours. `recent`: Inbox threads of every account,
+    /// newest first.
+    static func snapshot(count: Int?, unread: [MailThread], counts: [String: Int],
+                         accounts: [Account], recent: [MailThread],
                          detailAccounts: Set<String>, now: Date = Date()) -> Snapshot {
-        Snapshot(
-            count: count,
-            items: unread.prefix(messageLimit).map {
-                item($0, detailed: detailAccounts.contains($0.accountId))
-            },
-            code: code(in: recent, detailAccounts: detailAccounts, now: now))
+        let byAccount = Dictionary(grouping: unread, by: \.accountId)
+        let sections = accounts.compactMap { account -> Section? in
+            guard let threads = byAccount[account.id], let newest = threads.first,
+                  let n = counts[account.id], n > 0 else { return nil }
+            let items = detailAccounts.contains(account.id)
+                ? threads.prefix(perAccountLimit).map { item($0, detailed: true) }
+                : [item(newest, detailed: false)]
+            return Section(id: account.id, title: AccountLabelColor.title(account),
+                           colorHex: account.labelColor, count: n, items: items)
+        }
+        return Snapshot(count: count, sections: sections,
+                        code: code(in: recent, detailAccounts: detailAccounts, now: now))
     }
 
     /// The rows `snapshot` takes. `unread`: the Dock badge's own predicate
-    /// and scope (`SidebarCounts.inboxUnreadSQL`), newest first; `recent`:
-    /// Inbox mail of every account that arrived within `codeWindow`.
+    /// and scope (`SidebarCounts.inboxUnreadSQL`), newest first, the newest
+    /// `perAccountLimit` of each account; `counts`: the same predicate per
+    /// account, in the same scope; `recent`: Inbox mail of every account
+    /// that arrived within `codeWindow`.
     static func fetch(_ db: Database, badgeAccount: String?, hideCategories: Set<String>,
                       categoryRowsOff: Set<String>, now: Date = Date())
-        throws -> (unread: [MailThread], recent: [MailThread], details: Set<String>) {
+        throws -> (unread: [MailThread], counts: [String: Int], recent: [MailThread],
+                   details: Set<String>) {
         let predicate = SidebarCounts.inboxUnreadSQL(hideSQL: SidebarCounts.inboxHideSQL(
             hide: hideCategories, exempt: categoryRowsOff))
         var arguments: [any DatabaseValueConvertible] = [now]
         if let badgeAccount { arguments.append(badgeAccount) }
         let unread = try MailThread.fetchAll(db, sql: """
-            SELECT * FROM thread WHERE (\(predicate))\(badgeAccount == nil ? "" : " AND accountId = ?")
-            ORDER BY lastDate DESC LIMIT \(messageLimit)
+            SELECT * FROM (SELECT *, ROW_NUMBER() OVER (
+                PARTITION BY accountId ORDER BY lastDate DESC) AS accountRank
+                FROM thread WHERE (\(predicate))\(badgeAccount == nil ? "" : " AND accountId = ?"))
+            WHERE accountRank <= \(perAccountLimit) ORDER BY lastDate DESC
             """, arguments: StatementArguments(arguments))
+        var counts = try SidebarCounts.fetchUnreadByAccount(
+            db: db, now: now, hideCategories: hideCategories, categoryRowsOff: categoryRowsOff)
+        if let badgeAccount { counts = counts.filter { $0.key == badgeAccount } }
         let recent = try MailThread.fetchAll(db, sql: """
             SELECT * FROM thread WHERE inInbox = 1 AND inTrash = 0 AND inSpam = 0
             AND lastDate >= ? ORDER BY lastDate DESC LIMIT 10
             """, arguments: [now.addingTimeInterval(-codeWindow)])
-        return (unread, recent, NotificationContent.detailAccounts(db))
+        return (unread, counts, recent, NotificationContent.detailAccounts(db))
     }
 
+    /// A generic account's row says only "New mail": its section header
+    /// already names the account.
     static func item(_ thread: MailThread, detailed: Bool) -> Item {
-        guard detailed else { return Item(id: thread.id, title: "New mail — \(thread.accountId)") }
+        guard detailed else { return Item(id: thread.id, title: "New mail") }
         let subject = thread.subject.isEmpty ? "(no subject)" : thread.subject
         let short = subject.count > subjectLimit ? String(subject.prefix(subjectLimit)) + "…" : subject
         return Item(id: thread.id, title: "\(thread.fromDisplay) — \(short)")
@@ -83,5 +113,30 @@ enum MenuBarContent {
             return Code(value: value, title: shown ? "Copy code \(value)" : "Copy code")
         }
         return nil
+    }
+}
+
+/// The Dock icon's menu (DEC-227): every account in rail order, with its
+/// colour and, when the Dock badge counts it, its unread count. It shows no
+/// sender or subject, so a generic account has nothing to hide.
+enum DockMenuContent {
+    struct Row: Equatable {
+        var id: String
+        var title: String
+        var colorHex: String?
+        /// nil when 0 or outside the Dock badge's scope.
+        var count: Int?
+    }
+
+    /// `unread`: per-account counts with the Dock badge's predicate
+    /// (`SidebarCounts.fetchUnreadByAccount`); `badgeAccount`: its scope,
+    /// nil = every account.
+    static func rows(accounts: [Account], unread: [String: Int], badgeAccount: String?) -> [Row] {
+        accounts.map { account in
+            let inScope = badgeAccount == nil || badgeAccount == account.id
+            let n = unread[account.id] ?? 0
+            return Row(id: account.id, title: AccountLabelColor.title(account),
+                       colorHex: account.labelColor, count: inScope && n > 0 ? n : nil)
+        }
     }
 }

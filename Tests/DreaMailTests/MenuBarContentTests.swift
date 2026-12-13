@@ -18,17 +18,39 @@ final class MenuBarContentTests: XCTestCase {
             messageCount: 1, hasAttachment: false, reminderAt: nil)
     }
 
-    func testGenericAccountShowsNoSenderOrSubject() {
+    private func account(_ id: String, label: String, color: String? = nil) -> Account {
+        Account(id: id, displayName: label, historyId: nil, lastSyncAt: nil,
+                senderName: "", labelColor: color)
+    }
+
+    /// DEC-227: one section per account with unread mail, in rail order;
+    /// a generic account shows "New mail" once, never sender or subject.
+    func testSectionsPerAccountAndGenericAccountShowsNoSenderOrSubject() {
+        let accounts = [account("a@example.com", label: "Work", color: "#ff0000"),
+                        account("b@example.com", label: "Home"),
+                        account("c@example.com", label: "Old")]
+        let unread = [thread("t1", account: "b@example.com", minutesAgo: 1),
+                      thread("t2", minutesAgo: 2), thread("t3", minutesAgo: 3)]
         let snap = MenuBarContent.snapshot(
-            count: 2,
-            unread: [thread("t1"), thread("t2", account: "b@example.com")],
-            recent: [], detailAccounts: ["b@example.com"], now: now)
-        XCTAssertEqual(snap.items.map(\.title), [
-            "New mail — a@example.com",
-            "Dana Okafor — Quarterly figures",
-        ])
-        XCTAssertFalse(snap.items[0].title.contains("Dana"))
-        XCTAssertFalse(snap.items[0].title.contains("Quarterly"))
+            count: 9, unread: unread,
+            counts: ["a@example.com": 7, "b@example.com": 2],
+            accounts: accounts, recent: [], detailAccounts: ["b@example.com"], now: now)
+        XCTAssertEqual(snap.sections.map(\.id), ["a@example.com", "b@example.com"],
+                       "rail order; an account without unread mail is left out")
+        XCTAssertEqual(snap.sections[0].title, "Work")
+        XCTAssertEqual(snap.sections[0].colorHex, "#ff0000")
+        XCTAssertEqual(snap.sections[0].count, 7, "the count is the badge's, not the list's")
+        XCTAssertEqual(snap.sections[0].items, [.init(id: "a@example.com:t2", title: "New mail")])
+        XCTAssertEqual(snap.sections[1].items.map(\.title), ["Dana Okafor — Quarterly figures"])
+        XCTAssertEqual(snap.count, 9)
+    }
+
+    func testSingleScopeIsOneSection() {
+        let accounts = [account("a@example.com", label: "Work"), account("b@example.com", label: "Home")]
+        let snap = MenuBarContent.snapshot(
+            count: 1, unread: [thread("t1")], counts: ["a@example.com": 1],
+            accounts: accounts, recent: [], detailAccounts: [], now: now)
+        XCTAssertEqual(snap.sections.map(\.id), ["a@example.com"])
     }
 
     func testCodeOfferedForEveryAccountButDigitsOnlyWithDetails() {
@@ -44,11 +66,13 @@ final class MenuBarContentTests: XCTestCase {
     }
 
     func testListsAtMostTheLimitAndTruncatesLongSubjects() {
-        let many = (0..<8).map { thread("t\($0)") }
-        let snap = MenuBarContent.snapshot(count: 8, unread: many, recent: [],
-                                           detailAccounts: [], now: now)
-        XCTAssertEqual(snap.items.count, MenuBarContent.messageLimit)
-        XCTAssertEqual(snap.count, 8, "the count is the badge's, not the list's")
+        let many = (0..<8).map { thread("t\($0)", minutesAgo: Double($0)) }
+        let snap = MenuBarContent.snapshot(
+            count: 8, unread: many, counts: ["a@example.com": 8],
+            accounts: [account("a@example.com", label: "Work")], recent: [],
+            detailAccounts: ["a@example.com"], now: now)
+        XCTAssertEqual(snap.sections.first?.items.map(\.id),
+                       ["a@example.com:t0", "a@example.com:t1", "a@example.com:t2"])
         let long = MenuBarContent.item(thread("t9", subject: String(repeating: "x", count: 200)),
                                        detailed: true)
         XCTAssertTrue(long.title.hasSuffix("…"))
@@ -69,6 +93,8 @@ final class MenuBarContentTests: XCTestCase {
             try thread("t3", labels: "INBOX").insert(db)       // read
             try thread("t4", labels: "UNREAD").insert(db)      // archived
             try thread("t5", account: "b@example.com").insert(db)
+            try thread("t6", minutesAgo: 90).insert(db)
+            try thread("t7", minutesAgo: 120).insert(db)       // 4th of a: counted, not listed
         }
         for scope in [nil, "a@example.com"] as [String?] {
             let (badge, rows) = try q.read { db in
@@ -77,10 +103,44 @@ final class MenuBarContentTests: XCTestCase {
                  try MenuBarContent.fetch(db, badgeAccount: scope, hideCategories: [],
                                           categoryRowsOff: [], now: now))
             }
-            XCTAssertEqual(rows.unread.count, badge, "scope \(scope ?? "all")")
-            XCTAssertEqual(rows.unread.first?.id, "a@example.com:t2", "newest first")
+            let label = "scope \(scope ?? "all")"
+            XCTAssertEqual(rows.counts.values.reduce(0, +), badge, label)
+            XCTAssertEqual(rows.counts["a@example.com"], 4, label)
+            XCTAssertEqual(rows.counts["b@example.com"], scope == nil ? 1 : nil, label)
+            XCTAssertEqual(rows.unread.filter { $0.accountId == "a@example.com" }.map(\.id),
+                           ["a@example.com:t2", "a@example.com:t1", "a@example.com:t6"],
+                           "newest first, at most the limit per account")
+            XCTAssertEqual(rows.unread.contains { $0.accountId == "b@example.com" }, scope == nil,
+                           label)
             XCTAssertEqual(rows.recent.map(\.id), ["a@example.com:t2"],
                            "only mail inside the code window")
         }
+    }
+
+    /// DEC-227: the Dock menu lists every account; a count only where the
+    /// Dock badge counts it.
+    func testDockMenuRows() {
+        let accounts = [account("a@example.com", label: "Work", color: "#00ff00"),
+                        account("b@example.com", label: "")]
+        let all = DockMenuContent.rows(accounts: accounts,
+                                       unread: ["a@example.com": 3, "b@example.com": 2],
+                                       badgeAccount: nil)
+        XCTAssertEqual(all, [
+            .init(id: "a@example.com", title: "Work", colorHex: "#00ff00", count: 3),
+            .init(id: "b@example.com", title: "b@example.com", colorHex: nil, count: 2),
+        ])
+        let one = DockMenuContent.rows(accounts: accounts, unread: ["b@example.com": 2],
+                                       badgeAccount: "b@example.com")
+        XCTAssertEqual(one.map(\.count), [nil, 2], "none for 0 or outside the badge's scope")
+        let other = DockMenuContent.rows(accounts: accounts, unread: ["b@example.com": 2],
+                                         badgeAccount: "a@example.com")
+        XCTAssertEqual(other.map(\.count), [nil, nil])
+    }
+
+    /// Menus tint template images like their text: the dot must keep its colour.
+    func testAccountDotIsNotATemplate() {
+        let dot = AccountLabelColor.dotImage(hex: "#ff0000", accountId: "a@example.com")
+        XCTAssertFalse(dot.isTemplate)
+        XCTAssertEqual(dot.size, NSSize(width: 10, height: 10))
     }
 }
