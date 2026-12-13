@@ -636,6 +636,8 @@ final class MailStore {
     var labelMenu = LabelMenuState()
     enum MailboxOverlay {
         case commands, labels, snoozeThread(MailThread), snoozeChecked
+        /// "Add to Reminders ▸ Pick date & time…" for these conversations.
+        case reminderDate([MailThread])
     }
     var mailboxOverlay: MailboxOverlay?
     /// The filter editor opened from a list row's menu ("Filter messages like this").
@@ -647,6 +649,10 @@ final class MailStore {
         return nil
     }
     var snoozingChecked: Bool { if case .snoozeChecked = mailboxOverlay { return true }; return false }
+    var reminderDateTargets: [MailThread]? {
+        if case .reminderDate(let threads) = mailboxOverlay { return threads }
+        return nil
+    }
     /// Draft message pending the "Delete this draft?" alert (per-message so
     /// multi-draft threads discard the card that was clicked, not always the newest).
     var confirmingDraftDelete: Message?
@@ -703,6 +709,21 @@ final class MailStore {
         guard AIFeatures.isEnabled, selectedThread != nil else { return }
         showAskAI = true
         askAIControllerCreatingIfNeeded().handleSelectedThread()
+    }
+
+    /// Add to Reminders (DEC-224): EventKit, created on first use so a
+    /// launch that never adds a reminder never touches Reminders; the demo
+    /// inbox keeps its reminders in memory and never asks for access.
+    @ObservationIgnored
+    private var eventKitReminders: EventKitReminderStore?
+    @ObservationIgnored
+    let demoReminders = InMemoryReminderStore()
+    var reminderStore: ReminderStore {
+        if demoMode { return demoReminders }
+        if let eventKitReminders { return eventKitReminders }
+        let created = EventKitReminderStore()
+        eventKitReminders = created
+        return created
     }
 
     var unreadCounts: [String: Int] = [:]   // sidebar badges
@@ -3105,8 +3126,20 @@ struct ComposeRequest: Identifiable {
         return PerfMetrics.measure(.searchContacts, meta: "qLen=\(q.count)") {
             ContactSuggestions.suggestions(
                 saved: people.saved, mined: accountId.map { contactsByAccount[$0] ?? [] } ?? contacts,
-                other: people.other, matching: q, excluding: ownEmailAddresses,
+                other: people.other, matching: q,
+                own: ownSuggestionContacts(accountId: accountId),
                 accountId: accountId, limit: 6)
+        }
+    }
+
+    /// The user's own addresses as completion candidates (Gmail suggests your
+    /// other addresses). The mined lists leave them out; their weight is the
+    /// mail the account exchanged with them, From excluded (`ContactMiner.merge`).
+    private func ownSuggestionContacts(accountId: String?) -> [Contact] {
+        let maps = accountId.map { [contactWeights[$0] ?? [:]] } ?? Array(contactWeights.values)
+        return ownEmailAddresses.map { email in
+            Contact(name: ownDisplayNames[email] ?? "", email: email,
+                    weight: maps.reduce(0) { $0 + ($1[email]?.weight ?? 0) })
         }
     }
 

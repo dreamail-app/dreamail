@@ -47,3 +47,12 @@ enum GmailRefreshKey {
         shiftOnly && key.count == 1 && key.lowercased() == "n"
     }
 }
+
+/// Gmail's Shift+T, "Add conversation to Tasks": DreaMail adds it to Apple's
+/// Reminders (DEC-224). Fixed, consulted before the single-key registry
+/// like the chords above (which would lowercase it to `t`).
+enum GmailAddToTasksKey {
+    static func matches(key: String, shiftOnly: Bool) -> Bool {
+        shiftOnly && key.count == 1 && key.lowercased() == "t"
+    }
+}

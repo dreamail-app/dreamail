@@ -191,6 +191,21 @@ final class TokenAddressEditingTests: XCTestCase {
         XCTAssertFalse(TokenAddressEditing.shouldCommitOnSeparator(""))
     }
 
+    // MARK: - shouldCommitOnSpace (typing a space)
+
+    func testSpaceCommitsOnlyAfterOneCompleteAddress() {
+        XCTAssertTrue(TokenAddressEditing.shouldCommitOnSpace("a@x.com "))
+        XCTAssertTrue(TokenAddressEditing.shouldCommitOnSpace("Ann <a@x.com> "))
+        XCTAssertFalse(TokenAddressEditing.shouldCommitOnSpace("a@x.com"))
+        XCTAssertFalse(TokenAddressEditing.shouldCommitOnSpace("Mario "))
+        XCTAssertFalse(TokenAddressEditing.shouldCommitOnSpace("Mario Rossi "))
+        XCTAssertFalse(TokenAddressEditing.shouldCommitOnSpace("a@x "))
+        XCTAssertFalse(TokenAddressEditing.shouldCommitOnSpace("a@ "))
+        XCTAssertFalse(TokenAddressEditing.shouldCommitOnSpace("\"Boger, Ron\" <r@x.com> "))
+        XCTAssertFalse(TokenAddressEditing.shouldCommitOnSpace(" "))
+        XCTAssertFalse(TokenAddressEditing.shouldCommitOnSpace(""))
+    }
+
     // MARK: - persistSnapshot (draft save)
 
     /// A silent autosave fires on a 1.5 s timer while the user may still be
