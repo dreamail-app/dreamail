@@ -16,5 +16,9 @@
 	<true/>
 	<key>com.apple.security.print</key>
 	<true/>
+	<!-- Add to Reminders (DEC-224): EventKit's reminders sit behind the
+	     sandbox's Calendars entitlement; there is no separate one. -->
+	<key>com.apple.security.personal-information.calendars</key>
+	<true/>
 </dict>
 </plist>

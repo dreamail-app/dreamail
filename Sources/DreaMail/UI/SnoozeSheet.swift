@@ -220,3 +220,31 @@ struct SnoozeSheet: View {
         }
     }
 }
+
+/// More ▸ "Add to Reminders…": the snooze picker's presets and typed dates
+/// as the reminder's due time, or "No date" (nil), as Gmail's Tasks panel
+/// (DEC-224).
+struct ReminderDateSheet: View {
+    let pick: (Date?) -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.clear.contentShape(Rectangle())
+                .ignoresSafeArea()
+                .onTapGesture(perform: cancel)
+
+            DatePickSheet(
+                placeholder: "Remind me when? — try \"tomorrow 9am\", \"fri 3pm\"",
+                presets: SnoozePresets.presets().map { .init(title: $0.title, date: $0.date) },
+                clearOption: ("No date", "add without a due date"),
+                minDate: Date(),
+                onCancel: cancel,
+                pick: pick
+            )
+            .background(Color.mailContent, in: RoundedRectangle(cornerRadius: PMRadius.lg))
+            .pmCardElevation(cornerRadius: PMRadius.lg, intense: true)
+            .padding(.top, 120)
+        }
+    }
+}

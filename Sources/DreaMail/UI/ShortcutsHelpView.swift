@@ -31,6 +31,7 @@ struct ShortcutsHelpView: View {
             ("⇧I", "Mark as read"),
             ("⇧U", "Mark as unread"),
             ("⇧N", "Refresh (sync all accounts)"),
+            ("⇧T", "Add to Reminders"),
             ("⌘↩", "Focus conversation full-app (Send while composing)"),
             (AppShortcut.sendAndArchive.glyphs, "Send and archive (reply, when shown in Settings → General)"),
             ("⇧⌘↩", "Compose side by side with the conversation"),

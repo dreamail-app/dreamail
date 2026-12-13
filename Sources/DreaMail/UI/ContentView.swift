@@ -722,6 +722,14 @@ struct ContentView: View {
                     },
                     cancel: { store.dismissSnoozePicker() }
                 )
+            } else if let threads = store.reminderDateTargets {
+                ReminderDateSheet(
+                    pick: { date in
+                        store.dismissReminderDatePicker()
+                        store.addToReminders(threads, due: date)
+                    },
+                    cancel: { store.dismissReminderDatePicker() }
+                )
             }
         }
         // Non-modal error banner (a background sync hiccup shouldn't interrupt
@@ -1477,7 +1485,8 @@ private extension ContentView {
             // The snooze overlay runs its own monitor (↑/↓/Return/Esc while
             // typing a date) — everything must pass through untouched. Same
             // for the bulk variant opened over a multi-select.
-            if store.snoozingThread != nil || store.snoozingChecked { return event }
+            if store.snoozingThread != nil || store.snoozingChecked
+                || store.reminderDateTargets != nil { return event }
             // The Calendar panel's keys: Escape while its popover is up,
             // Return and Space on its selected event (the last click there).
             if store.calendarPanelOwnsKey(event) { return event }
@@ -2047,6 +2056,12 @@ private extension ContentView {
             if let chord = GmailMarkReadKeys.chord(key: chars, shiftOnly: shiftOnly) {
                 if !event.isARepeat {
                     store.applyGmailMarkReadChord(chord)
+                }
+                return nil
+            }
+            if GmailAddToTasksKey.matches(key: chars, shiftOnly: shiftOnly) {
+                if !event.isARepeat {
+                    store.addToReminders(store.reminderTargets)
                 }
                 return nil
             }
