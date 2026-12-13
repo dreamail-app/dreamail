@@ -170,6 +170,18 @@ final class UpdateCheckerTests: XCTestCase {
         }
     }
 
+    @MainActor func testMenuAlertFollowsTheOutcome() {
+        let alert = { UpdateChecker.alert(for: $0, version: "1.2.3") }
+        XCTAssertEqual(alert(.upToDate)?.title, "DreaMail is up to date")
+        XCTAssertEqual(alert(.upToDate)?.message, "You have version 1.2.3.")
+        XCTAssertEqual(alert(.failed("HTTP 500"))?.title, "Couldn't check for updates")
+        XCTAssertEqual(alert(.failed("HTTP 500"))?.message, "HTTP 500")
+        XCTAssertEqual(alert(.disabled("No channel"))?.title, "Updates are off")
+        XCTAssertEqual(alert(.disabled("No channel"))?.message, "No channel")
+        XCTAssertNil(alert(.updateFound), "the sidebar button answers")
+        XCTAssertNil(alert(.skipped), "nothing ran")
+    }
+
     private static func builtAppIfPresent() -> URL? {
         let repo = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

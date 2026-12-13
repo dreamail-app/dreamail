@@ -470,8 +470,10 @@ struct ContentView: View {
             Image(systemName: "sidebar.left")
                 .font(.system(size: 17, weight: .regular))
                 .frame(width: 36, height: 36)
-                // Sidebar closed, dark: the glyph sat on the band's edge. An
-                // offset moves only the glyph; the toolbar's layout stays.
+                // Sidebar closed, dark: the glyph's ink began at 104 pt, across
+                // the band's 106 pt edge (rail + icon strip). 8 pt puts it at
+                // 112, 6 pt clear (SidebarToggleUITests measures it). An offset
+                // moves only the glyph; the toolbar's layout stays.
                 .offset(x: sidebarHidden ? Self.closedToggleNudge : 0)
                 .padding(.horizontal, Self.sidebarToggleInset)
                 .padding(.vertical, 8)
@@ -483,7 +485,7 @@ struct ContentView: View {
         .help(label, shortcut: .sidebar)
     }
 
-    private static let closedToggleNudge: CGFloat = 6
+    private static let closedToggleNudge: CGFloat = 8
 
     private static var sidebarToggleInset: CGFloat {
         if #available(macOS 27.2, *) { return 4 }
