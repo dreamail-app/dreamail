@@ -28,21 +28,41 @@ struct ListScrollToTop: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        func scrollToTop() {
-            guard let root = window?.contentView else { return }
+        private var typeSelectOff = false
+
+        /// Gmail has no type-to-select: a letter the shortcuts do not use
+        /// does nothing, and never jumps to the sender starting with it.
+        override func layout() {
+            super.layout()
+            guard !typeSelectOff, let table = findTable() else { return }
+            table.allowsTypeSelect = false
+            typeSelectOff = true
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            typeSelectOff = false
+        }
+
+        private func findTable() -> NSTableView? {
+            guard let root = window?.contentView else { return nil }
             let mine = convert(bounds, to: nil)
-            var found: NSScrollView?
+            var found: NSTableView?
             func walk(_ view: NSView) {
                 guard found == nil else { return }
                 if let table = view as? NSTableView, let scroll = table.enclosingScrollView {
                     let frame = scroll.convert(scroll.bounds, to: nil)
-                    if mine.contains(CGPoint(x: frame.midX, y: frame.midY)) { found = scroll }
+                    if mine.contains(CGPoint(x: frame.midX, y: frame.midY)) { found = table }
                     return
                 }
                 view.subviews.forEach(walk)
             }
             walk(root)
-            guard let scroll = found else { return }
+            return found
+        }
+
+        func scrollToTop() {
+            guard let scroll = findTable()?.enclosingScrollView else { return }
             let clip = scroll.contentView
             // The topmost origin the clip view allows, content insets included.
             let top = clip.constrainBoundsRect(NSRect(
