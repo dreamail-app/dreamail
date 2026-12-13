@@ -173,11 +173,11 @@ final class NotchCenter {
         let click = NSApp.currentEvent.flatMap {
             [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0 : nil
         }
-        if let click, click.clickCount > 1 { return false }
         let clicked = click.map {
             Date(timeIntervalSinceNow: $0.timestamp - ProcessInfo.processInfo.systemUptime)
         } ?? Date()
-        return queue.accepts(pillId, now: clicked, armDelay: NSEvent.doubleClickInterval)
+        return queue.accepts(pillId, clickCount: click?.clickCount ?? 1, now: clicked,
+                             armDelay: NSEvent.doubleClickInterval)
     }
 
     /// The same handler as a notification's action, for the pill whose

@@ -94,6 +94,8 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertFalse(q.accepts("p3", now: t0.addingTimeInterval(2.2), armDelay: 0.5),
                        "armed from when the notch emptied")
         XCTAssertTrue(q.accepts("p3", now: t0.addingTimeInterval(2.5), armDelay: 0.5))
+        XCTAssertFalse(q.accepts("p3", clickCount: 2, now: t0.addingTimeInterval(60), armDelay: 0.5),
+                       "the second click of a double click never acts, however late it is handled")
     }
 
     func testHoverKeepsItOpenAndRestartsTheTime() {

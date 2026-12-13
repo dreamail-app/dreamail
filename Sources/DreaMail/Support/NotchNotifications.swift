@@ -171,8 +171,10 @@ struct NotchQueue: Equatable {
     /// for that one:
     /// its Delete can sit where the previous pill's button was (owner's
     /// report on 0.12.0: a click after Copy code trashed the next mail).
-    func accepts(_ id: String, now: Date, armDelay: TimeInterval) -> Bool {
-        guard current?.id == id, let shownAt else { return false }
+    /// The second click of a double click (`clickCount` > 1) never acts:
+    /// the first one already did. `now`: when the user clicked.
+    func accepts(_ id: String, clickCount: Int = 1, now: Date, armDelay: TimeInterval) -> Bool {
+        guard clickCount <= 1, current?.id == id, let shownAt else { return false }
         return now.timeIntervalSince(shownAt) >= armDelay
     }
     /// Pills after the current one, for the "+N" count.
