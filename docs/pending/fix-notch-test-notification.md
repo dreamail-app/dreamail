@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/notch-test-notification` | — | Unito (livello basso rischio; review ponytail full): "Show on" dello stile Notch offre "Built-in display", "Main display" (lo schermo con la barra dei menu, nuovo predefinito) e "All displays" (DEC-235). Segnalazione del proprietario sulla 0.12.2: "Send test notification" non mostrava nulla perché "Built-in display" mandava la pillola allo schermo del MacBook, aperto ma non in uso, mentre lui lo intendeva come lo schermo con il Dock. Senza schermo integrato "Built-in display" non ha più schermi: la posta nuova usa le notifiche di macOS e Settings lo dice. Una sincronizzazione non chiude più la pillola di prova. |
+| — | `fix/notch-test-notification` | — | Unito (livello basso rischio; review ponytail full): "Show on" dello stile Notch offre "Built-in display", "Main display" (lo schermo con la barra dei menu, nuovo predefinito) e "All displays" (DEC-235). Segnalazione del proprietario sulla 0.12.2: "Send test notification" non mostrava nulla perché "Built-in display" mandava la pillola allo schermo del MacBook, aperto ma non in uso, mentre lui lo intendeva come lo schermo con il Dock. Senza schermo integrato "Built-in display" non ha più schermi: la posta nuova usa le notifiche di macOS e Settings lo dice. Una sincronizzazione non chiude più la pillola di prova. Un pannello del notch mostrato di nuovo si misura dopo che SwiftUI ha disegnato la nuova pillola (`layoutSubtreeIfNeeded` prima di `fittingSize`): prima prendeva l'altezza del contenuto vuoto e cresceva verso l'alto, fuori dallo schermo. |
 
 ## docs/piano-sviluppo.md: Prove
 
@@ -14,7 +14,8 @@
   display with the menu bar, and follows it when you move the menu bar.
   "Built-in display" means the Mac's own screen, as before; with the lid
   closed it has no display, so new mail uses macOS notifications and
-  Settings says so. A sync no longer closes the test pill.
+  Settings says so. A sync no longer closes the test pill, and a pill shown
+  after an earlier one no longer opens above the top of the screen.
 
 ## docs/registro-decisioni.md: Decisioni
 

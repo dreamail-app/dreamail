@@ -115,6 +115,37 @@ final class NotchPanelUITests: XCTestCase {
         XCTAssertTrue(t1.exists, "no mail was archived")
     }
 
+    /// Owner's report on 0.12.2: "Send test notification" showed nothing.
+    /// Only the first pill after launch showed: a panel shown again was
+    /// sized for its empty content before SwiftUI drew the new pill, then
+    /// grew upwards off the top of the screen. A second test pill, after the
+    /// first one closed, must be on screen.
+    func testASecondTestNotificationShowsOnScreen() {
+        let app = launch(notch: "")
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t1").appears(timeout: 10),
+                      "demo inbox should load")
+        app.typeKey(",", modifierFlags: .command)
+        let pane = element(app, "settings.pane.appearance")
+        XCTAssertTrue(pane.appears(timeout: 5))
+        pane.click()
+        let button = element(app, "settings.testNotification")
+        XCTAssertTrue(button.appears(timeout: 5), "the button is there")
+        let open = element(app, "notch.pill.open")
+        let pill = element(app, "notch.pill")
+        for round in 1...2 {
+            button.click()
+            XCTAssertTrue(open.appears(timeout: 10), "round \(round): the sample pill shows")
+            XCTAssertTrue(pill.staysInPlace(), "round \(round): the pill settles")
+            // XCUITest frames start at the main screen's top, y downwards.
+            XCTAssertGreaterThanOrEqual(pill.frame.minY, -1, "round \(round): on screen: \(pill.frame)")
+            XCTAssertGreaterThan(pill.frame.height, 20, "round \(round): \(pill.frame)")
+            element(app, "notch.archive").click()
+            XCTAssertTrue(UITestWait.until(5) { !open.exists }, "round \(round): the pill closes")
+            // Past the panel's tuck-back delay, so the next pill reuses a hidden panel.
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+    }
+
     /// With sender and subject on, the pill names the sender and has a reply
     /// field; Esc in the field closes the pill.
     func testDetailedPillHasReplyAndEscClosesIt() {
