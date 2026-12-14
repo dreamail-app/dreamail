@@ -2552,7 +2552,7 @@ struct ThreadRow: View, Equatable {
         if showMarkers {
             let on = thread.isImportant
             Button(action: onToggleImportant) {
-                ImportanceMarkerShape(filled: on, color: on ? .blue : inked(.secondary, emphasis: 0.8),
+                ImportanceMarkerShape(filled: on, color: on ? .blue : inked(Color.secondary.opacity(0.55), emphasis: 0.7),
                                       level: level)
                     .frame(width: 17 * fontScale, height: 16 * fontScale)
                     .contentShape(Rectangle())
@@ -2565,7 +2565,7 @@ struct ThreadRow: View, Equatable {
         } else if showIndicators {
             Group {
                 if level != .none {
-                    ImportanceMarkerShape(filled: false, color: inked(.secondary, emphasis: 0.8), level: level)
+                    ImportanceMarkerShape(filled: false, color: inked(Color.secondary.opacity(0.55), emphasis: 0.7), level: level)
                 } else {
                     Color.clear
                 }

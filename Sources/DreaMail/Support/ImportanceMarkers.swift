@@ -191,7 +191,8 @@ struct ImportanceMarkerShape: View {
                 Outline(level: level).fill(color)
                     .overlay(Outline(level: level).stroke(color, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round)))
             } else {
-                Outline(level: level).stroke(color, style: StrokeStyle(lineWidth: 1.4, lineJoin: .round))
+                // As thin as the row's select circle (SF "circle" at 14 pt).
+                Outline(level: level).stroke(color, style: StrokeStyle(lineWidth: 1.1, lineJoin: .round))
             }
         }
         .accessibilityHidden(true)
