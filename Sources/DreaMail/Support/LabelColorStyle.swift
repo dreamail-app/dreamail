@@ -152,7 +152,7 @@ struct LabelPillStyle: Equatable, Sendable {
     /// On the selection highlight a chip also needs this WCAG ratio:
     /// CIE76 overstates differences between saturated blues (#285bac on the
     /// dark highlight #0058D0 is 23.8 apart but 1.04:1, same lightness and
-    /// hue). The owner's "no outline" is about normal rows.
+    /// hue). `LabelPill` draws no outline on the selected row (DEC-244).
     static let minimumSelectionContrast = 1.5
 
     static func minimumEdgeDifference(_ shape: Shape) -> Double {

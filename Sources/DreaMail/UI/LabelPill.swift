@@ -80,7 +80,8 @@ struct LabelPill<Trailing: View>: View {
             .frame(minHeight: minHeight)
             .background(Color(style.fill), in: shape)
             .overlay {
-                if style.needsBorder {
+                // No outline on the selected row (owner, DEC-244), as Gmail.
+                if style.needsBorder, surface != .selection {
                     shape.strokeBorder(Color(style.border), lineWidth: 1)
                 }
             }
