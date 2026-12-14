@@ -148,9 +148,6 @@ struct ImportanceMarkerShape: View {
     let filled: Bool
     let color: Color
     var level: PersonalLevel = .none
-    /// Drawn round the marker on a selected row, so its colour stays
-    /// recognisable on the selection fill (nil elsewhere).
-    var halo: Color?
 
     struct Outline: Shape {
         let level: PersonalLevel
@@ -195,11 +192,6 @@ struct ImportanceMarkerShape: View {
                     .overlay(Outline(level: level).stroke(color, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round)))
             } else {
                 Outline(level: level).stroke(color, style: StrokeStyle(lineWidth: 1.4, lineJoin: .round))
-            }
-        }
-        .background {
-            if let halo {
-                Outline(level: level).stroke(halo, style: StrokeStyle(lineWidth: 3.4, lineJoin: .round))
             }
         }
         .accessibilityHidden(true)

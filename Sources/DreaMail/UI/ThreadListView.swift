@@ -2524,19 +2524,12 @@ struct ThreadRow: View, Equatable {
     }
 
     // Gmail keeps the blue marker and the yellow star on the open row: their
-    // colour stays, and on the selection fill they get a thin ring in the
-    // selection ink (4.5:1 on that fill), so they stay recognisable.
+    // colour stays, with no outline.
     private var starButton: some View {
         Button(action: onStar) {
             Image(systemName: thread.isStarred ? "star.fill" : "star")
                 .font(.system(size: 14 * fontScale))
                 .foregroundStyle(thread.isStarred ? .yellow : inked(.secondary, emphasis: 0.8))
-                .background {
-                    if thread.isStarred, let ink {
-                        Image(systemName: "star.fill").font(.system(size: 14 * fontScale))
-                            .foregroundStyle(ink).scaleEffect(1.3)
-                    }
-                }
                 .frame(width: 16 * fontScale, height: 16 * fontScale)
                 .contentShape(Rectangle())
         }
@@ -2560,7 +2553,7 @@ struct ThreadRow: View, Equatable {
             let on = thread.isImportant
             Button(action: onToggleImportant) {
                 ImportanceMarkerShape(filled: on, color: on ? .blue : inked(.secondary, emphasis: 0.8),
-                                      level: level, halo: on ? ink : nil)
+                                      level: level)
                     .frame(width: 17 * fontScale, height: 16 * fontScale)
                     .contentShape(Rectangle())
             }
