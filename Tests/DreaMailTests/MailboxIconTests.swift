@@ -80,8 +80,7 @@ final class MailboxIconTests: XCTestCase {
     // MARK: - Colour that carries information stays
 
     /// Gmail shows a starred conversation's star in yellow in the list.
-    /// It stays yellow on the selected row too, as in Gmail; there it gets a
-    /// ring in the selection ink, so it cannot vanish into a yellow accent.
+    /// It stays yellow on the selected row too, as in Gmail, with no outline.
     func testStarredThreadRowKeepsItsYellowStar() throws {
         // Compared with whitespace collapsed, so re-indenting the row does
         // not break the guard.
@@ -93,8 +92,7 @@ final class MailboxIconTests: XCTestCase {
             Image(systemName: thread.isStarred ? "star.fill" : "star")
                 .font(.system(size: 14 * fontScale))
                 .foregroundStyle(thread.isStarred ? .yellow : inked(.secondary, emphasis: 0.8))
-                .background {
-                    if thread.isStarred, let ink {
+                .frame(width: 16 * fontScale, height: 16 * fontScale)
             """)))
         XCTAssertTrue(squash(text).contains(squash("""
             SelectionInk.color(selected: model.isFocused, prominence: prominence, accent: accent)
