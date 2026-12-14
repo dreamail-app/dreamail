@@ -89,11 +89,36 @@ final class NotchCenter {
     }
 
     /// Whether new mail goes to the notch now: the style is on, a display
-    /// is attached, and macOS lets DreaMail show alerts. Focus is
-    /// not readable through public API: the notch shows during Focus.
+    /// is attached, the user is not presenting, and macOS lets DreaMail show
+    /// alerts. Focus is not readable without a provisioning profile (DEC-236):
+    /// the notch shows during Focus.
     static func takesNewMail() async -> Bool {
-        guard NotificationStyle.current() == .notch, !targets().isEmpty else { return false }
+        guard NotificationStyle.current() == .notch, !targets().isEmpty, !presenting() else { return false }
         return await Notifier.authorization() == .allowed(alerts: true)
+    }
+
+    /// Read once per new mail, no polling. Only owner PID, layer and bounds:
+    /// window names need Screen Recording and are not read.
+    private static func presenting() -> Bool {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return false }
+        let displays = ids.prefix(Int(count))
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                              kCGNullWindowID) as? [[String: Any]] ?? []
+        let windows = info.compactMap { entry -> NotchQuiet.Window? in
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+                  let layer = entry[kCGWindowLayer as String] as? Int,
+                  let raw = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary) else { return nil }
+            return NotchQuiet.Window(pid: pid, layer: layer, bounds: bounds)
+        }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        return NotchQuiet.presenting(
+            mirrored: displays.contains { CGDisplayIsInMirrorSet($0) != 0 },
+            displays: displays.map { CGDisplayBounds($0) }, windows: windows,
+            frontmostPid: front == ProcessInfo.processInfo.processIdentifier ? nil : front,
+            shieldLayer: Int(CGShieldingWindowLevel()))
     }
 
     // MARK: Queue
