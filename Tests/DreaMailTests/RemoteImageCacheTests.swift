@@ -408,12 +408,13 @@ final class RemoteImageCacheTests: XCTestCase {
         let none = await repository.warmCachedRemoteBodies(
             threadId: "\(me):t1", revision: revision, fontScale: 1, allowedMessageIds: [])
         XCTAssertTrue(none.isEmpty)
-        // Allowed but incomplete: nothing either; the pre-render skips it.
+        // Allowed but incomplete: nothing either; the pre-render paints the
+        // stored body blocked, which the open shows until its images load.
         let incomplete = await repository.warmCachedRemoteBodies(
             threadId: "\(me):t1", revision: revision, fontScale: 1, allowedMessageIds: [message.id])
         XCTAssertTrue(incomplete.isEmpty)
-        XCTAssertNil(RemoteImageRendering.prerender(opensWithRemoteImages: true, remoteBody: nil),
-                     "an open that loads live images cannot claim a blocked paint")
+        XCTAssertEqual(RemoteImageRendering.prerender(opensWithRemoteImages: true, remoteBody: nil),
+                       .base(allowRemoteImages: false))
         XCTAssertEqual(RemoteImageRendering.prerender(opensWithRemoteImages: false, remoteBody: nil),
                        .base(allowRemoteImages: false))
         XCTAssertEqual(sender.requests.count, before, "no request from the prefetch")
@@ -441,7 +442,10 @@ final class RemoteImageCacheTests: XCTestCase {
         XCTAssertEqual(candidate?.contentID, message.id + ":full:rimg")
         var live = body
         live.needsNetwork = true
-        XCTAssertNil(RemoteImageRendering.prerender(opensWithRemoteImages: true, remoteBody: live))
+        XCTAssertEqual(RemoteImageRendering.prerender(opensWithRemoteImages: true, remoteBody: live),
+                       .remote(live), "painted blocked: what is not cached waits for the open")
+        XCTAssertEqual(RemoteImageRendering.prerender(opensWithRemoteImages: false, remoteBody: body),
+                       .base(allowRemoteImages: false), "not allowed: never the cached images")
         await store.shutDown()
         try close(pool)
     }

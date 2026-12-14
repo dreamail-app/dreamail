@@ -50,10 +50,30 @@ enum HTMLBodyDocument {
     /// upgraded by that CSP's `upgrade-insecure-requests`. Tracking pixels
     /// leave the document in the same pass (`TrackingPixels`, unless turned
     /// off). The blocked variant loads no remote image, so it is not scanned.
+    /// `<link>` elements leave both variants (`removingLinkElements`), after
+    /// that pass so no tag can form where a pixel was taken out. DNS
+    /// prefetching is turned off ahead of the markup, which cannot turn it
+    /// back on: a link's host is looked up only when it is clicked.
     static func trustedWrapper(html: String, cspMeta: String, styleCSS: String) -> String {
         let styleTag = "<style>\n\(styleCSS)\n</style>"
-        let body = HTMLBodyCSP.allowsRemoteImages(cspMeta)
-            ? RemoteImageHTML.upgradingInsecureImageURLs(in: html) : html
-        return "<html><head>\(cspMeta)\(styleTag)</head><body>\(body)</body></html>"
+        let body = removingLinkElements(HTMLBodyCSP.allowsRemoteImages(cspMeta)
+            ? RemoteImageHTML.upgradingInsecureImageURLs(in: html) : html)
+        return "<html><head>\(cspMeta)\(noDNSPrefetch)\(styleTag)</head><body>\(body)</body></html>"
+    }
+
+    static let noDNSPrefetch = "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">"
+
+    /// The markup without `<link>` tags. WebKit opens a connection for
+    /// `rel=preconnect` whatever the CSP and the content rules say, so a
+    /// sender would learn that a message was shown with its images blocked,
+    /// or pre-rendered unopened. A message has no other use for `<link>`: the
+    /// CSP refuses its style sheets, icons and preloads (Gmail drops them
+    /// too). Replaced by a space, so no tag can form across a removed one;
+    /// an unclosed one runs to the end, as it would close on the wrapper's
+    /// `</body>`.
+    static func removingLinkElements(_ html: String) -> String {
+        guard html.range(of: "<link", options: .caseInsensitive) != nil else { return html }
+        return html.replacingOccurrences(of: #"<link\b[^>]*>?"#, with: " ",
+                                         options: [.regularExpression, .caseInsensitive])
     }
 }

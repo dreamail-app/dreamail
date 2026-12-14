@@ -7,10 +7,11 @@ import WebKit
 /// After the open thread's body settles, previous/next newest-message HTML is
 /// loaded into parked views (JS-off, remote images always blocked — see
 /// `HTMLBodyPrerenderPolicy`). Up/down navigation can then claim a painted
-/// view instead of starting a cold `loadHTMLString`. An open that loads
-/// remote images live uses a different pool key and will not reuse a blocked
-/// pre-render; one whose images all come from the encrypted cache
-/// (`RemoteImageRendering`) loads blocked and does.
+/// view instead of starting a cold `loadHTMLString`. An open whose images all
+/// come from the encrypted cache (`RemoteImageRendering`) loads blocked and
+/// claims the view as is; one that loads images live shows the blocked paint
+/// at once and loads the allowed document behind it
+/// (`HTMLBodyView.Coordinator.mount`).
 ///
 /// Cancelled when the user navigates before work starts or completes. Oversized
 /// bodies (`HTMLBodyRenderPolicy.requiresExplicitLoad`) are skipped.
@@ -54,9 +55,8 @@ enum HTMLBodyNeighborPrerender {
     /// pixels for mail the user never opened. `opensWithRemoteImages` (the
     /// caller's image decision for that message) picks the document the open
     /// would show: for a message whose open loads remote images, the body
-    /// with all its cacheable images from the encrypted cache, never one
-    /// that needs the network (skipped: its blocked paint could never be
-    /// claimed).
+    /// with its cacheable images from the encrypted cache when there is one;
+    /// what is not cached stays blocked until the open.
     static func schedule(
         openedThreadId: String,
         displayOrder: [String],
@@ -94,14 +94,13 @@ enum HTMLBodyNeighborPrerender {
                 // with the inlined HTML (content id suffixed ":cid"), so
                 // paint that one or the open could never claim this view.
                 let inlined = payload.cidInlineByMessageId[message.id]
-                // Remote images: a body whose cacheable images are all in the
-                // encrypted cache is painted with them inlined, under the
-                // blocked CSP: the document its open shows
+                // Remote images: always painted under the blocked CSP, with
+                // the cached images inlined when the open would show them
                 // (`RemoteImageRendering.prerender`). An open that loads
-                // images live is skipped, as before.
-                guard let plan = RemoteImageRendering.prerender(
+                // images live shows this paint first, then loads them.
+                let plan = RemoteImageRendering.prerender(
                     opensWithRemoteImages: opensWithRemoteImages(threadId, message),
-                    remoteBody: payload.remoteInlineByMessageId[message.id]) else { continue }
+                    remoteBody: payload.remoteInlineByMessageId[message.id])
                 let selected: HTMLBodyPrerenderSelection.Candidate?
                 if case .remote(let body) = plan {
                     // Gated on the pre-inline sizes in its prep, as the card.
@@ -146,8 +145,6 @@ enum HTMLBodyNeighborPrerender {
         let css = HTMLBodyDarkMode.injectedCSS(fontScale: key.fontScale)
         let document = HTMLBodyDocument.assemble(
             html: candidate.html, cspMeta: csp, styleCSS: css)
-        let fallback = HTMLBodyDocument.trustedWrapper(
-            html: candidate.html, cspMeta: csp, styleCSS: css)
 
         let painted: Bool = await withCheckedContinuation { continuation in
             let loader = PrerenderNavigationLoader { success in
@@ -171,7 +168,7 @@ enum HTMLBodyNeighborPrerender {
             webView.navigationDelegate = loader
             loader.load(
                 document: document,
-                trustedFallback: fallback,
+                trustedFallback: document,  // `assemble` is the trusted wrapper
                 allowRemoteImages: key.allowRemoteImages,
                 in: webView)
         }

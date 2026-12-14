@@ -86,31 +86,9 @@ struct HTMLBodyView: NSViewRepresentable {
             allowRemoteImages: allowRemoteImages,
             fontScale: fontScale)
         context.coordinator.loadedKey = key
-
-        if let ready = HTMLWebViewPool.claimPrerendered(for: key) {
-            context.coordinator.attach(
-                ready, in: container, alreadyPainted: true, fade: false)
-            context.coordinator.beginRender(
-                byteCount: html.utf8.count,
-                variant: contentID.hasSuffix(":authored") ? "authored" : "full",
-                prerenderHit: true)
-            context.coordinator.acceptsHeightReports = true
-            context.coordinator.installLayoutAndMeasure(ready)
-            context.coordinator.loadDidEnd()
-        } else {
-            let webView = HTMLWebViewPool.dequeue()
-            context.coordinator.attach(
-                webView, in: container, alreadyPainted: false, fade: false)
-            context.coordinator.beginRender(
-                byteCount: html.utf8.count,
-                variant: contentID.hasSuffix(":authored") ? "authored" : "full",
-                prerenderHit: false)
-            context.coordinator.loadDocument(
-                html: html, preassembled: preassembledDocument,
-                documents: documents, authored: documentIsAuthored,
-                allowRemoteImages: allowRemoteImages,
-                fontScale: fontScale, in: webView)
-        }
+        context.coordinator.mount(
+            key: key, html: html, preassembled: preassembledDocument,
+            documents: documents, authored: documentIsAuthored, in: container)
         return container
     }
 
@@ -222,6 +200,59 @@ struct HTMLBodyView: NSViewRepresentable {
         /// The render timeout must not reveal a pooled view while its
         /// document is still being built: that view may hold foreign DOM.
         private var pendingAssemblyGeneration: Int?
+
+        /// The first document of a new body (`loadedKey`, `container` set):
+        /// a parked pre-render when one matches, else a fresh load.
+        ///
+        /// Pre-renders are always painted blocked (no request for mail the
+        /// user has not opened). An open that loads images live shows that
+        /// paint at once and loads its own document behind it: `swap` keeps
+        /// the painted view on screen until the new one has a height, so
+        /// only the images change. The load ends with the allowed document,
+        /// so the background image fetch waits for it (`loadDidEnd`).
+        func mount(key: HTMLBodyLoadKey, html: String, preassembled: String?,
+                   documents: MessageHTMLDocuments?, authored: Bool, in container: NSView) {
+            let variant = key.contentID.hasSuffix(":authored") ? "authored" : "full"
+            let blockedKey = HTMLBodyLoadKey(contentID: key.contentID, allowRemoteImages: false,
+                                             fontScale: key.fontScale)
+            if let ready = HTMLWebViewPool.claimPrerendered(for: key)
+                ?? (key.allowRemoteImages ? HTMLWebViewPool.claimPrerendered(for: blockedKey) : nil) {
+                attach(ready, in: container, alreadyPainted: true, fade: false)
+                beginRender(byteCount: html.utf8.count, variant: variant, prerenderHit: true)
+                guard key.allowRemoteImages else {
+                    acceptsHeightReports = true
+                    installLayoutAndMeasure(ready)
+                    loadDidEnd()
+                    return
+                }
+                // A height kept from an open with the images stays until the
+                // allowed document reports: the blocked paint never resizes
+                // the card first unless it agrees.
+                let cached = HTMLBodyHeightCacheStore.height(
+                    contentID: key.contentID, fontScale: key.fontScale,
+                    width: HTMLBodyHeightCacheStore.lastLayoutWidth)
+                ready.evaluateJavaScript(HTMLBodyLayout.installLayoutAndMeasureJS) { [weak self] result, _ in
+                    guard let self, self.loadedKey == key, self.current === ready,
+                          self.incoming == nil else { return }
+                    let measured = HTMLBodyLayout.measuredHeight(fromScriptResult: result)
+                    let agrees = cached.map { kept in measured.map { abs($0 - kept) <= 1 } ?? false }
+                    if agrees ?? true {
+                        self.acceptsHeightReports = true
+                        self.applyMeasuredHeight(result, from: ready)
+                    }
+                    self.swap(to: HTMLWebViewPool.dequeue(), alreadyPainted: false, html: html,
+                              preassembled: preassembled, documents: documents, authored: authored,
+                              allowRemoteImages: true, fontScale: key.fontScale)
+                }
+            } else {
+                let webView = HTMLWebViewPool.dequeue()
+                attach(webView, in: container, alreadyPainted: false, fade: false)
+                beginRender(byteCount: html.utf8.count, variant: variant, prerenderHit: false)
+                loadDocument(html: html, preassembled: preassembled, documents: documents,
+                             authored: authored, allowRemoteImages: key.allowRemoteImages,
+                             fontScale: key.fontScale, in: webView)
+            }
+        }
 
         func attach(_ webView: PassthroughWebView, in container: NSView,
                     alreadyPainted: Bool, fade: Bool) {

@@ -106,7 +106,10 @@ final class RemoteImageOpenLatencyTests: XCTestCase {
         private(set) var accepted = 0
 
         init() throws {
-            listener = try NWListener(using: .tcp, on: .any)
+            // Loopback only: a connection from the network never counts.
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+            listener = try NWListener(using: parameters)
             listener.newConnectionHandler = { [weak self] connection in
                 DispatchQueue.main.async {
                     self?.accepted += 1
@@ -178,6 +181,74 @@ final class RemoteImageOpenLatencyTests: XCTestCase {
         XCTAssertEqual(finished, [key], "the bound ends a load that never ends, once")
         XCTAssertNotNil(HTMLBodyHeightCacheStore.height(contentID: contentID, fontScale: 1, width: nil),
                         "cached once the load counts as ended")
+    }
+
+    /// The neighbour pre-render of a mail whose open loads images (policy
+    /// Always) paints it with no request of any kind (image, CSS background,
+    /// font, preconnect, also unclosed, DNS prefetch) to its host. The open shows that
+    /// paint at once; only then does the web view ask the host, and the
+    /// allowed document replaces the paint once it has a height.
+    func testPrerenderOfAMailThatLoadsImagesMakesNoRequestBeforeTheOpen() async throws {
+        let host = try SilentTLSHost()
+        let port = try await host.start()
+        defer { host.stop() }
+        let origin = "https://127.0.0.1:\(port)"
+        let html = "<link rel=\"preconnect\" href=\"\(origin)\"><link rel=\"dns-prefetch\" href=\"\(origin)\">"
+            + "<style>@font-face{font-family:probe;src:url(\(origin)/f.woff)}p{font-family:probe}</style>"
+            + "<p style=\"background-image:url(\(origin)/bg.png)\">Weekly digest</p>"
+            + "<img src=\"\(origin)/logo.png\" width=\"600\" height=\"300\"><p>Tail</p>"
+            + "<link rel=preconnect href=\(origin)/unclosed"
+        let id = "prerender-\(UUID().uuidString)"
+        let message = Message(
+            id: id, accountId: "me@example.com", gmailId: id, threadId: "next",
+            fromHeader: "News <news@example.com>", toHeader: "me@example.com", ccHeader: "",
+            subject: "Digest", date: Date(), snippet: "", bodyText: "News", bodyHTML: html,
+            messageIdHeader: "<\(id)@example.com>", referencesHeader: "", labelIds: "INBOX",
+            isUnread: false, hasAttachment: false)
+        let payload = ThreadDetailPayload(messages: [message], attachmentsByMessageId: [:],
+                                          bodyPrepByMessageId: [:])
+        HTMLBodyNeighborPrerender.schedule(
+            openedThreadId: "open", displayOrder: ["open", "next"], fontScale: 1,
+            loadPayload: { _ in payload }, opensWithRemoteImages: { _, _ in true })
+        defer {
+            HTMLBodyNeighborPrerender.cancel()
+            HTMLWebViewPool.discardAllPrerenders()
+        }
+        let key = HTMLBodyLoadKey(contentID: id + ":full", allowRemoteImages: true, fontScale: 1)
+        let blocked = HTMLBodyLoadKey(contentID: key.contentID, allowRemoteImages: false, fontScale: 1)
+        try await wait { HTMLWebViewPool.hasPrerendered(for: blocked) }
+        XCTAssertTrue(HTMLWebViewPool.hasPrerendered(for: blocked), "painted although its open loads images")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(host.accepted, 0, "no request before the open")
+
+        // At the width the pre-render measured, so its height agrees.
+        let width = HTMLBodyHeightCacheStore.lastLayoutWidth ?? 720
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: width + 60, height: 900),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 120))
+        window.contentView?.addSubview(container)
+        var heights: [CGFloat] = []
+        var finished: [HTMLBodyLoadKey] = []
+        let coordinator = HTMLBodyView.Coordinator()
+        coordinator.container = container
+        coordinator.contentID = key.contentID
+        coordinator.loadedKey = key
+        coordinator.setHeight = { heights.append($0) }
+        coordinator.onLoadFinished = { finished.append($0) }
+        defer { coordinator.dismantle() }
+
+        coordinator.mount(key: key, html: html, preassembled: nil, documents: nil,
+                          authored: false, in: container)
+        let painted = try XCTUnwrap(coordinator.current)
+        XCTAssertFalse(HTMLWebViewPool.hasPrerendered(for: blocked), "the open claimed the paint")
+        XCTAssertEqual(painted.alphaValue, 1, "on screen at once")
+        try await wait { !heights.isEmpty }
+        XCTAssertFalse(heights.isEmpty, "the paint has its height before any image")
+        XCTAssertTrue(finished.isEmpty, "the background fetch waits for the allowed document")
+        try await wait { host.accepted > 0 && coordinator.current !== painted }
+        XCTAssertGreaterThan(host.accepted, 0, "the open loads the images")
+        XCTAssertNotIdentical(coordinator.current, painted, "the allowed document replaced the paint")
+        XCTAssertEqual(coordinator.current?.alphaValue, 1)
     }
 
     /// An image host that answers only when told to (never, for a dead

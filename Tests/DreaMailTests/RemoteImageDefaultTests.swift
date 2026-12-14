@@ -197,37 +197,22 @@ final class RemoteImageDefaultTests: XCTestCase {
         XCTAssertFalse(HTMLBodyPrerenderPolicy.allowRemoteImages)
     }
 
-    /// A neighbour is painted only when its open would render the blocked
-    /// variant; otherwise the paint could never be claimed. Built from the
-    /// same decision as the card, with no opt-ins.
+    /// A neighbour with no cached images is painted under every policy,
+    /// always blocked: an open that loads images shows that paint first,
+    /// then loads them (no request before the open).
     func testNeighborPrerenderSelection() {
         let vips: Set<String> = ["vip@x.com"]
-        struct Row {
-            let policy: RemoteImagePolicy
-            var from = "a@x.com"
-            var labels = "INBOX"
-            var auth: Bool? = nil
-            var threadInSpam = false
-            let paints: Bool
-        }
-        let rows: [Row] = [
-            Row(policy: .always, paints: false),
-            Row(policy: .always, labels: "SPAM", paints: true),
-            Row(policy: .always, threadInSpam: true, paints: true),
-            Row(policy: .ask, paints: true),
-            Row(policy: .vip, from: "VIP <vip@x.com>", auth: true, paints: false),
-            Row(policy: .vip, from: "VIP <vip@x.com>", auth: nil, paints: true),
-            Row(policy: .vip, auth: true, paints: true),
+        let rows: [(RemoteImagePolicy, String, Bool?)] = [
+            (.always, "a@x.com", nil), (.ask, "a@x.com", nil),
+            (.vip, "VIP <vip@x.com>", true), (.vip, "a@x.com", true),
         ]
         for (i, row) in rows.enumerated() {
             let opens = RemoteImagePolicy.autoLoads(
-                policy: row.policy, fromHeader: row.from, messageLabelIds: row.labels,
-                senderAuthenticated: row.auth, threadInSpam: row.threadInSpam,
+                policy: row.0, fromHeader: row.1, messageLabelIds: "INBOX",
+                senderAuthenticated: row.2, threadInSpam: false,
                 vipEmails: vips, messageOptIn: false, threadOptIn: false)
-            // A body with no cacheable remote image: painted only when its
-            // open is blocked (`RemoteImageRendering.prerender`).
-            XCTAssertEqual(RemoteImageRendering.prerender(
-                opensWithRemoteImages: opens, remoteBody: nil) != nil, row.paints, "row \(i)")
+            XCTAssertEqual(RemoteImageRendering.prerender(opensWithRemoteImages: opens, remoteBody: nil),
+                           .base(allowRemoteImages: false), "row \(i)")
         }
     }
 

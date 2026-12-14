@@ -12,7 +12,7 @@ final class HTMLBodyDocumentTests: XCTestCase {
         let css = "/* mish */"
         let out = HTMLBodyDocument.assemble(html: html, cspMeta: csp, styleCSS: css)
         XCTAssertTrue(out.hasPrefix("<html><head>\(csp)"), file: file, line: line)
-        let bodyOpen = "<head>\(csp)<style>\n\(css)\n</style></head><body>"
+        let bodyOpen = "<head>\(csp)\(HTMLBodyDocument.noDNSPrefetch)<style>\n\(css)\n</style></head><body>"
         XCTAssertTrue(out.hasPrefix("<html>" + bodyOpen), file: file, line: line)
         XCTAssertTrue(out.hasSuffix("</body></html>"), file: file, line: line)
         if !html.isEmpty {
@@ -31,6 +31,35 @@ final class HTMLBodyDocumentTests: XCTestCase {
         XCTAssertTrue(out.contains("<body><p>Hello Ron</p></body></html>"))
         // Must not claim a second outer wrap when already assembled.
         XCTAssertEqual(out.components(separatedBy: "<html>").count - 1, 1)
+    }
+
+    /// `rel=preconnect` connects whatever the CSP says: no `<link>` reaches
+    /// WebKit, in either variant, and none can form again around a removed one.
+    func testLinkElementsNeverReachTheDocument() throws {
+        let cases = [
+            "<link rel=\"preconnect\" href=\"https://t.example.com\"><p>Hi</p>",
+            "<LINK REL=PRECONNECT HREF=https://t.example.com><p>Hi</p>",
+            "<link/rel=preconnect/href=https://t.example.com><p>Hi</p>",
+            "<link\nrel=dns-prefetch\nhref=//t.example.com><p>Hi</p>",
+            "<li<link>nk rel=preconnect href=https://t.example.com><p>Hi</p>",
+            // Unclosed: the wrapper's `</body>` would close it.
+            "<p>Hi</p><link rel=preconnect href=https://t.example.com",
+            "<p>Hi</p><link rel=preconnect href=\"https://t.example.com/\"",
+        ]
+        for html in cases {
+            for allow in [false, true] {
+                let out = HTMLBodyDocument.assemble(
+                    html: html, cspMeta: HTMLBodyCSP.metaTag(allowRemoteImages: allow), styleCSS: "")
+                XCTAssertNil(out.range(of: "<link", options: .caseInsensitive), html)
+                XCTAssertTrue(out.contains("<p>Hi</p>"), html)
+            }
+        }
+        let plain = "<p>No links, a <linked> word stays.</p>"
+        XCTAssertEqual(HTMLBodyDocument.removingLinkElements(plain), plain)
+        // DNS prefetching is off before any markup, which cannot turn it on.
+        let out = HTMLBodyDocument.assemble(html: plain, cspMeta: csp, styleCSS: "")
+        let head = try XCTUnwrap(out.range(of: "<body>")).lowerBound
+        XCTAssertTrue(out[..<head].contains(HTMLBodyDocument.noDNSPrefetch))
     }
 
     func testAssembleWrapsCompleteDocument() {
