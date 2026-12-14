@@ -15,6 +15,7 @@ final class NotchPanelUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST_WINDOW_WIDTH"] = "1024"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         app.launchEnvironment["DREAMAIL_UI_TEST_NOTCH_SCREEN"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_NOTCH"] = notch
@@ -42,6 +43,12 @@ final class NotchPanelUITests: XCTestCase {
     /// It must show the mail's own account and open the conversation.
     func testPillOpensTheMailInItsOwnAccount() {
         let app = launch(notch: "t1")
+        // Evidence for a CI failure: the test's own window, kept either way.
+        addTeardownBlock {
+            let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+            shot.lifetime = .keepAlways
+            self.add(shot)
+        }
         let t1 = element(app, "threadRow.you@example.com:t1")
         XCTAssertTrue(t1.appears(timeout: 10), "demo inbox should load")
         let zoe = element(app, "accountRail.account.zoe@example.com")
@@ -52,13 +59,20 @@ final class NotchPanelUITests: XCTestCase {
         let open = element(app, "notch.pill.open")
         XCTAssertTrue(open.appears(timeout: 10), "the pill shows")
         open.click()
-        XCTAssertTrue(UITestWait.until(10) { t1.exists }, "the mail's own account is in view")
+        // At 1024 pt the open conversation covers the list and the rail, so
+        // the proof is the conversation itself: zoe has no mail.
+        let subject = element(app, "threadSubject")
+        XCTAssertTrue(subject.appears(timeout: 15), "a conversation is open")
         XCTAssertTrue(UITestWait.until(5) {
+            ((subject.value as? String) ?? subject.label).contains("Design review")
+        }, "it is the mail from the pill: \(subject.label)")
+        // Back to the list: it is the mail's own account's Inbox, not zoe's
+        // with the mail pinned in (what the bug showed).
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until(10) {
             self.element(app, "accountRail.account.you@example.com").isSelected
                 && self.element(app, "threadRow.you@example.com:t3").exists
-        }, "the rail is on the mail's account, not zoe with t1 pinned in")
-        XCTAssertTrue(element(app, "messageHeaderDate").appears(timeout: 10),
-                      "the conversation is open")
+        }, "the list is the mail's own account's Inbox")
     }
 
     func testPillShowsGenericTextAndArchivesThroughTheStore() {
