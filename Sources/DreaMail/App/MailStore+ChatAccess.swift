@@ -34,8 +34,8 @@ extension MailStore {
 
     /// Starts Chat's polling (§9.2), once, with the mail polling: it reads
     /// the panel's state, the app's and the connection's at each tick.
-    /// Opening Chat, the app becoming active and waking the Mac poll at
-    /// once.
+    /// Opening Chat, the app becoming active, waking the Mac and coming
+    /// back online poll at once.
     func startChatSync() {
         guard chatUIEnabled else { return }
         // Created now, not at the first poll: its scheduled messages' timer.
@@ -58,6 +58,13 @@ extension MailStore {
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { _ in
             Task { @MainActor in ChatIntegration.shared.pollNow(); ChatShell.shared.markSeen() }
+        })
+        // A window shown or covered (the display asleep too): the open
+        // conversation's 3 s reads stop or start then, not at the next due time.
+        activityObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in ChatIntegration.shared.wakeSync() }
         })
         activityObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main

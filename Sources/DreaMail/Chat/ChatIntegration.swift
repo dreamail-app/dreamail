@@ -117,6 +117,9 @@ final class ChatIntegration {
     /// `ChatShell`).
     @ObservationIgnored var onRefusal: (@MainActor (String) -> Void)?
     @ObservationIgnored var pollRequested = false
+    /// The polling loop's sleep, ended early by `wakeSync`.
+    @ObservationIgnored var syncWake: CheckedContinuation<Void, Never>?
+    @ObservationIgnored var syncWakeRequested = false
     /// Attachment downloads in flight (`maxMediaReads`).
     @ObservationIgnored var mediaReads = 0
     @ObservationIgnored var avatarsLoaded = false
@@ -193,6 +196,8 @@ final class ChatIntegration {
             return true
         }
         await refresh(accountId: accountId)
+        // The loop sleeps while no account is connected: it polls from now on.
+        wakeSync()
         return true
     }
 
@@ -305,6 +310,16 @@ final class ChatIntegration {
         if !avatarsLoaded { await loadAvatars() }
     }
 
+    /// The open conversation read again after its 3 s tick; the list (heavy:
+    /// every space's newest and unread messages) only when it changed.
+    func reloadOpen() async {
+        guard deps.enabled, let open = openKey else { return }
+        let list = try? await deps.database().read {
+            try ChatStore.messages($0, accountId: open.accountId, space: open.space)
+        }
+        if list == nil || messages[open.accountId + "|" + open.space] != list { await reload() }
+    }
+
     /// The stored photos into `avatars`: at the first reload, then after a
     /// refresh stores one.
     func loadAvatars() async {
@@ -312,6 +327,14 @@ final class ChatIntegration {
               let stored = try? await deps.database().read({ try ChatStore.avatarImages($0) }) else { return }
         avatarsLoaded = true
         avatars = stored.compactMapValues { NSImage(data: $0) }
+    }
+
+    /// Drops from `avatars` the photos no longer stored, without decoding
+    /// the others again.
+    func dropRemovedAvatars() async {
+        guard let kept = try? await deps.database().read({ try ChatStore.avatarKeys($0) }) else { return }
+        let shown = avatars.filter { kept.contains($0.key) }
+        if shown.count != avatars.count { avatars = shown }
     }
 
     /// Settings' line: "29 conversations, 2 unread", from the cache the

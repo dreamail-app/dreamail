@@ -37,6 +37,16 @@ enum ChatPolling {
         return lowPower ? openConversationLowPower : openConversation
     }
 
+    /// When the loop next has work: the purge, and online the list and the
+    /// open conversation (`openPeriod`: one open on screen). Nil without a
+    /// connected account: the loop waits for `wakeSync`.
+    static func nextWake(list: Date, open: Date, purge: Date, connected: Bool, offline: Bool,
+                         openPeriod: TimeInterval?) -> Date? {
+        guard connected else { return nil }
+        guard !offline else { return purge }
+        return min(purge, list, openPeriod == nil ? .distantFuture : open)
+    }
+
     /// `interval` ±25 % (`fraction` in −1…1, random in the app), as
     /// Calendar does: Google asks clients to vary their schedules.
     static func jittered(_ interval: TimeInterval, fraction: Double) -> TimeInterval {
@@ -117,12 +127,38 @@ extension ChatIntegration {
         let task = syncTask
         task?.cancel()
         syncTask = nil
+        wakeSync()
         return task
     }
 
-    /// Opening Chat, the app becoming active, waking the Mac: the next
-    /// tick polls the list (§9.2).
-    func pollNow() { pollRequested = true }
+    /// Opening Chat, the app becoming active, waking the Mac, back online:
+    /// the list is polled at once (§9.2).
+    func pollNow() {
+        pollRequested = true
+        wakeSync()
+    }
+
+    /// The loop reads the app's state again now (a window shown or covered,
+    /// a conversation opened, an account connected), not at its next due time.
+    func wakeSync() {
+        syncWakeRequested = true
+        syncWake?.resume()
+        syncWake = nil
+    }
+
+    /// Sleeps until `due` (nil: until woken) or the next `wakeSync`.
+    private func sleepSync(until due: Date?) async {
+        guard !syncWakeRequested, !Task.isCancelled else { return }
+        let timer = due.map { due in
+            let seconds = max(due.timeIntervalSince(now()), 0)
+            return Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                if !Task.isCancelled { self?.wakeSync() }
+            }
+        }
+        await withCheckedContinuation { syncWake = $0 }
+        timer?.cancel()
+    }
 
     private func runSync(context: @MainActor () -> ChatPollContext) async {
         var nextList = Date.distantPast
@@ -132,6 +168,7 @@ extension ChatIntegration {
         // disconnecting keep `connected` up to date after that.
         var loaded = Set<String>()
         while !Task.isCancelled {
+            syncWakeRequested = false
             let ctx = context()
             for id in ctx.accountIds where !loaded.contains(id) {
                 load(accountId: id)
@@ -150,6 +187,8 @@ extension ChatIntegration {
                 pollRequested = false
                 nextList = .distantPast
             }
+            let openPeriod = ChatPolling.openInterval(panelShown: ctx.panelShown, appActive: ctx.appActive,
+                                                      lowPower: ctx.lowPower)
             if !ctx.offline {
                 if now() >= nextList {
                     for id in ctx.accountIds where connected.contains(id) {
@@ -162,10 +201,7 @@ extension ChatIntegration {
                                                                              fraction: .random(in: -1...1)))
                     nextOpen = now().addingTimeInterval(ctx.lowPower ? ChatPolling.openConversationLowPower
                                                                      : ChatPolling.openConversation)
-                } else if let open = ctx.openSpace,
-                          let period = ChatPolling.openInterval(panelShown: ctx.panelShown, appActive: ctx.appActive,
-                                                                lowPower: ctx.lowPower),
-                          now() >= nextOpen {
+                } else if let open = ctx.openSpace, let period = openPeriod, now() >= nextOpen {
                     await refreshOpen(open)
                     let after = context()
                     if after.openSpace == open, after.panelShown, after.appActive {
@@ -174,18 +210,27 @@ extension ChatIntegration {
                     nextOpen = now().addingTimeInterval(period)
                 }
             }
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            // No 1 s tick: the main actor stays asleep between due times.
+            await sleepSync(until: ChatPolling.nextWake(
+                list: nextList, open: nextOpen, purge: nextPurge, connected: !connected.isEmpty,
+                offline: ctx.offline, openPeriod: ctx.openSpace == nil ? nil : openPeriod))
         }
     }
 
-    /// The retention rules (§9.3), then the views read the cache again.
+    /// The retention rules (§9.3), then the views read the cache again,
+    /// only when something went (and at the first purge, which fills them).
     func purge() async {
         guard deps.enabled else { return }
         let at = now()
-        try? await deps.database().write { try ChatStore.purge($0, now: at) }
+        let removed = (try? await deps.database().write { db in
+            let before = db.totalChangesCount
+            try ChatStore.purge(db, now: at)
+            return db.totalChangesCount != before
+        }) ?? true
+        guard removed || !avatarsLoaded else { return }
         await reload()
         // Photos of people the purge removed leave memory too.
-        await loadAvatars()
+        if removed { await dropRemovedAvatars() }
     }
 
     /// One list poll of one account.
@@ -213,7 +258,8 @@ extension ChatIntegration {
             let listed = try await client.spaces()
             guard isCurrent(accountId, started) else { return }
             let moved = try await db.write { try ChatStore.saveSpaces($0, accountId: accountId, spaces: listed) }
-            await reload()
+            // New activity shows at once; otherwise the reload at the end is enough.
+            if !moved.isEmpty { await reload() }
             let (rows, cached) = try await db.read { db in
                 try (ChatSpaceRecord.filter(Column("accountId") == accountId).fetchAll(db),
                      Set(String.fetchAll(db, sql: """
@@ -263,6 +309,8 @@ extension ChatIntegration {
     func open(_ key: ChatSpaceItem.Key) async {
         openKey = (key.accountId, key.space)
         await reload()
+        // Its 3 s reads start now, not at the loop's next due time.
+        wakeSync()
         guard status(for: key.accountId) == .connected, !isPaused(key.accountId) else { return }
         await read(key, pageSize: ChatClient.cacheWindow)
     }
@@ -292,7 +340,9 @@ extension ChatIntegration {
         } catch {
             if isCurrent(accountId, started) { await noteFailure(error, accountId: accountId) }
         }
-        if isCurrent(accountId, started) { await reload() }
+        guard isCurrent(accountId, started) else { return }
+        // The 3 s tick (no read state) reads the heavy list again only when the conversation changed.
+        if readState { await reload() } else { await reloadOpen() }
     }
 
     /// One space: read state, members (DMs and group chats, and a

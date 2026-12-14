@@ -350,12 +350,15 @@ enum ChatStore {
         }
     }
 
-    /// The photos due a refresh, never-fetched first.
-    static func dueAvatars(_ db: Database, accountId: String, now: Date) throws -> [ChatAvatarRecord] {
-        try ChatAvatarRecord.filter(Column("accountId") == accountId)
-            .order(Column("fetchedAt")).fetchAll(db)
-            .filter { AccountPhotoPolicy.isDue(fetchedAt: $0.fetchedAt, failed: $0.lastAttemptFailed,
-                                               hasImage: $0.imageData != nil, now: now) }
+    /// The photos due a refresh, never-fetched first; without the images.
+    static func dueAvatars(_ db: Database, accountId: String, now: Date) throws -> [(userName: String, url: String)] {
+        try Row.fetchAll(db, sql: """
+            SELECT userName, url, fetchedAt, lastAttemptFailed, imageData IS NOT NULL AS hasImage
+            FROM googleChatAvatar WHERE accountId = ? ORDER BY fetchedAt
+            """, arguments: [accountId])
+            .filter { AccountPhotoPolicy.isDue(fetchedAt: $0["fetchedAt"], failed: $0["lastAttemptFailed"],
+                                               hasImage: $0["hasImage"], now: now) }
+            .map { ($0["userName"], $0["url"]) }
     }
 
     /// One attempt's result, kept only while the row still has the URL
@@ -373,6 +376,13 @@ enum ChatStore {
                 WHERE accountId = ? AND userName = ? AND url = ?
                 """, arguments: [at, accountId, userName, url])
         }
+    }
+
+    /// The keys of `avatarImages`, without the images.
+    static func avatarKeys(_ db: Database) throws -> Set<String> {
+        Set(try String.fetchAll(db, sql: """
+            SELECT accountId || '|' || userName FROM googleChatAvatar WHERE imageData IS NOT NULL
+            """))
     }
 
     /// Stored photos by "account|users/{id}".
@@ -524,14 +534,15 @@ enum ChatStore {
             let old = existing[name]
             let lastActive = space.lastActiveTime.flatMap(ChatClient.parseTime)
             if old == nil || old?.lastActive != lastActive { moved.insert(name) }
-            try ChatSpaceRecord(
+            let record = ChatSpaceRecord(
                 accountId: accountId, name: name, kind: space.spaceType ?? "SPACE",
                 displayName: ChatText.line(space.displayName ?? ""),
                 lastActive: lastActive, lastRead: old?.lastRead,
                 historyOff: space.spaceHistoryState == "HISTORY_OFF", botDm: space.singleUserBotDm == true,
                 memberCount: space.membershipCount?.joinedDirectHumanUserCount,
-                reconciledAt: old?.reconciledAt, membersAt: old?.membersAt
-            ).save(db)
+                reconciledAt: old?.reconciledAt, membersAt: old?.membersAt)
+            // Only rows that differ, compared as stored: the list is read every 30 s and mostly unchanged.
+            if try old?.databaseDictionary != record.databaseDictionary { try record.save(db) }
         }
         return moved
     }
