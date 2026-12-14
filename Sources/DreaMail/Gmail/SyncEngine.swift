@@ -132,7 +132,12 @@ actor SyncEngine {
         }
         guard let account else { return .none }
 
-        try await syncLabels()
+        // The label list once per `idleWriteInterval`, or when history names
+        // a label not stored (below): labels rarely change between passes.
+        let labelsDue = labelsSyncedAt.map {
+            Date().timeIntervalSince($0) >= Self.idleWriteInterval
+        } ?? true
+        if labelsDue { try await syncLabels() }
 
         let windowKey = "backfill.window.\(accountId)"
 
@@ -150,11 +155,18 @@ actor SyncEngine {
             // No first sync runs while nothing is kept: a later window
             // starts a fresh one.
             UserDefaults.standard.removeObject(forKey: Self.firstSyncHistoryKey(accountId: accountId))
+            let now = Date()
+            let stamp = Self.persistsLastSync(previous: lastSyncPersistedAt, now: now, changed: false)
             try await db.write { [accountId] db in
                 try db.execute(
-                    sql: "UPDATE account SET historyId = NULL, lastSyncAt = ? WHERE id = ?",
-                    arguments: [Date(), accountId])
+                    sql: "UPDATE account SET historyId = NULL WHERE id = ? AND historyId IS NOT NULL",
+                    arguments: [accountId])
+                if stamp {
+                    try db.execute(sql: "UPDATE account SET lastSyncAt = ? WHERE id = ?",
+                                   arguments: [now, accountId])
+                }
             }
+            if stamp { lastSyncPersistedAt = now }
             return drainContentChange()
         }
 
@@ -165,6 +177,7 @@ actor SyncEngine {
             do {
                 let latest = try await incrementalSync(since: historyId, progress: progress)
                 try await commitHistoryId(latest)
+                if !labelsDue, try await historyNamesUnknownLabel() { try await syncLabels() }
             } catch GmailError.historyExpired {
                 windowListedThisPass = true
                 let latest = try await fullBackfill(
@@ -260,8 +273,42 @@ actor SyncEngine {
             }
         }
 
-        try await commitAccountState(lastSyncAt: Date())
+        let now = Date()
+        if Self.persistsLastSync(previous: lastSyncPersistedAt, now: now,
+                                 changed: contentFullyRebuilt || !touchedThreadIds.isEmpty) {
+            try await commitAccountState(lastSyncAt: now)
+            lastSyncPersistedAt = now
+        }
         return drainContentChange()
+    }
+
+    /// How often an idle pass reads the label list and stores `lastSyncAt`.
+    /// Between those, a pass that finds nothing new writes nothing, so the
+    /// log stays empty and the periodic checkpoint has nothing to do. The
+    /// app shows the time of each completed pass from memory.
+    static let idleWriteInterval: TimeInterval = 10 * 60
+    private var labelsSyncedAt: Date?
+    private var lastSyncPersistedAt: Date?
+    /// Label ids the last history read added or removed.
+    private var historyLabelIds = Set<String>()
+
+    /// `lastSyncAt` is stored when the pass changed mail (the database is
+    /// written anyway) or once per `idleWriteInterval`. Pure — tested.
+    static func persistsLastSync(previous: Date?, now: Date, changed: Bool) -> Bool {
+        guard !changed, let previous else { return true }
+        return now.timeIntervalSince(previous) >= idleWriteInterval
+    }
+
+    /// A label the history read named that the label table does not hold
+    /// (created in Gmail since the last label read).
+    private func historyNamesUnknownLabel() async throws -> Bool {
+        guard !historyLabelIds.isEmpty else { return false }
+        let named = historyLabelIds
+        let stored = try await db.read { [accountId] db in
+            try String.fetchSet(db, sql: "SELECT gmailLabelId FROM label WHERE accountId = ?",
+                                arguments: [accountId])
+        }
+        return !named.isSubset(of: stored)
     }
 
     /// UserDefaults key for the one-shot PGP/MIME structural-part repair.
@@ -420,6 +467,7 @@ actor SyncEngine {
         try await db.write { [accountId] db in
             try Self.applyLabels(db, accountId: accountId, labels: labels, readInFull: fullReads)
         }
+        labelsSyncedAt = now
     }
 
     /// How long a label read in full without a color is trusted.
@@ -497,6 +545,9 @@ actor SyncEngine {
                             pendingColors: PendingLabelColorEdits = .shared,
                             defaults: UserDefaults = .standard,
                             now: Date = Date()) throws {
+        // One read for every stored row, not one per listed label.
+        let stored = try LabelRow.filter(Column("accountId") == accountId).fetchAll(db)
+        let storedById = Dictionary(stored.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for l in labels {
             let id = "\(accountId):\(l.id)"
             let fetched = GmailLabelColorEdit.colors(of: l)
@@ -505,7 +556,7 @@ actor SyncEngine {
             // A local color pick and order are local customizations — a
             // resync must never wipe them. Gmail's own colors are mirrored
             // as they are now, so a color changed in Gmail shows here too.
-            let existing = try LabelRow.fetchOne(db, key: id)
+            let existing = storedById[id]
             let preset: String?
             let presetReadInFull: Bool
             let listSaysNothing = GmailLabelColorPreset.shortName(l.colorPreset) == nil
@@ -535,7 +586,6 @@ actor SyncEngine {
         // Compared in memory, not with `NOT IN (…)`: the fetched list can
         // exceed what one statement binds.
         let fetched = Set(labels.map(\.id))
-        let stored = try LabelRow.filter(Column("accountId") == accountId).fetchAll(db)
         let goneRows = stored.filter { !fetched.contains($0.gmailLabelId) }
         for chunk in sqlChunks(goneRows.map(\.id)) {
             try db.execute(
@@ -1627,6 +1677,8 @@ actor SyncEngine {
         // A rejected page id must not take the checkpoint back past the
         // slices committed below: the last record read is a valid id too.
         if let last = items.last?.id, Self.acceptsHistoryId(last, over: latest) { latest = last }
+        historyLabelIds = Set(items.flatMap { ($0.labelsAdded ?? []) + ($0.labelsRemoved ?? []) }
+            .flatMap { $0.labelIds ?? [] })
 
         // Commit after every slice: a rate limit later in the run then costs
         // one slice, not the whole range, and the next pass resumes from
@@ -1669,11 +1721,12 @@ actor SyncEngine {
         return new >= old
     }
 
-    /// Durable progress marker for a partially completed catch-up.
+    /// Durable progress marker for a partially completed catch-up. An
+    /// unchanged id (an idle pass) writes nothing.
     private func commitHistoryId(_ id: String) async throws {
         try await db.write { [accountId] db in
-            try db.execute(sql: "UPDATE account SET historyId = ? WHERE id = ?",
-                           arguments: [id, accountId])
+            try db.execute(sql: "UPDATE account SET historyId = ? WHERE id = ? AND historyId IS NOT ?",
+                           arguments: [id, accountId, id])
         }
     }
 
@@ -1749,9 +1802,22 @@ actor SyncEngine {
             let (patchedKeys, missing) = try await db.write { db -> (Set<String>, [String]) in
                 var keys = Set<String>()
                 var missing: [String] = []
+                // One read per chunk of the cached rows' labels (not the whole
+                // row once per message), one prepared UPDATE, and no write for
+                // a row whose labels end up as they were.
+                var cached: [String: (labelIds: String, threadId: String)] = [:]
+                for chunk in Self.sqlChunks(opsSnapshot.keys.map { "\(account):\($0)" }) {
+                    let rows = try Row.fetchAll(
+                        db,
+                        sql: "SELECT id, labelIds, threadId FROM message WHERE id IN (\(Self.placeholders(chunk.count)))",
+                        arguments: StatementArguments(Array(chunk)))
+                    for row in rows { cached[row["id"]] = (row["labelIds"], row["threadId"]) }
+                }
+                let update = try db.cachedStatement(
+                    sql: "UPDATE message SET labelIds = ?, isUnread = ? WHERE id = ?")
                 for (gmailId, ops) in opsSnapshot {
                     let key = "\(account):\(gmailId)"
-                    guard let msg = try Message.fetchOne(db, key: key) else {
+                    guard let msg = cached[key] else {
                         missing.append(gmailId)
                         continue
                     }
@@ -1760,11 +1826,12 @@ actor SyncEngine {
                         labelIds = Self.applyLabelDelta(labelIds: labelIds,
                                                         add: op.add, remove: op.remove)
                     }
-                    let isUnread = labelIds.split(separator: " ").contains("UNREAD")
-                    try db.execute(
-                        sql: "UPDATE message SET labelIds = ?, isUnread = ? WHERE id = ?",
-                        arguments: [labelIds, isUnread, msg.id])
+                    // Re-derived even when unchanged: the thread row may hold
+                    // a local edit that Gmail's labels settle.
                     keys.insert(msg.threadId)
+                    guard labelIds != msg.labelIds else { continue }
+                    let isUnread = labelIds.split(separator: " ").contains("UNREAD")
+                    try update.execute(arguments: [labelIds, isUnread, key])
                 }
                 return (keys, missing)
             }

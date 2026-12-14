@@ -616,6 +616,7 @@ extension MailStore {
             syncHealth.setUndownloaded(account: id, count: missing)
         }
         guard let error else {
+            passCompletedAt[id] = Date()
             // Only a change republishes: this runs on every pass.
             if syncHealth.failedAccounts.contains(id) { syncHealth.recordSuccess(account: id) }
             lastSyncError[id] = nil

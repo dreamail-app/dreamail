@@ -113,9 +113,8 @@ final class MenuBarContentTests: XCTestCase {
                                           categoryRowsOff: [], now: now))
             }
             let label = "scope \(scope ?? "all")"
-            XCTAssertEqual(rows.counts.values.reduce(0, +), badge, label)
-            XCTAssertEqual(rows.counts["a@example.com"], 4, label)
-            XCTAssertEqual(rows.counts["b@example.com"], scope == nil ? 1 : nil, label)
+            XCTAssertEqual(rows.unread.count, scope == nil ? 4 : 3, label)
+            XCTAssertLessThanOrEqual(rows.unread.count, badge, label)
             XCTAssertEqual(rows.unread.filter { $0.accountId == "a@example.com" }.map(\.id),
                            ["a@example.com:t2", "a@example.com:t1", "a@example.com:t6"],
                            "newest first, at most the limit per account")

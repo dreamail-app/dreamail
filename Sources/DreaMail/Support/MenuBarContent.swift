@@ -69,31 +69,30 @@ enum MenuBarContent {
 
     /// The rows `snapshot` takes. `unread`: the Dock badge's own predicate
     /// and scope (`SidebarCounts.inboxUnreadSQL`), newest first, the newest
-    /// `perAccountLimit` of each account; `counts`: the same predicate per
-    /// account, in the same scope; `recent`: Inbox mail of every account
-    /// that arrived within `codeWindow`.
+    /// `perAccountLimit` of each account; `recent`: Inbox mail of every
+    /// account that arrived within `codeWindow`. The per-account counts are
+    /// the caller's (`MailStore.accountUnread`, same predicate), not read again.
     static func fetch(_ db: Database, badgeAccount: String?, hideCategories: Set<String>,
                       categoryRowsOff: Set<String>, now: Date = Date())
-        throws -> (unread: [MailThread], counts: [String: Int], recent: [MailThread],
-                   details: Set<String>) {
+        throws -> (unread: [MailThread], recent: [MailThread], details: Set<String>) {
         let predicate = SidebarCounts.inboxUnreadSQL(hideSQL: SidebarCounts.inboxHideSQL(
             hide: hideCategories, exempt: categoryRowsOff))
         var arguments: [any DatabaseValueConvertible] = [now]
         if let badgeAccount { arguments.append(badgeAccount) }
+        // Ranks ids only, then reads the few whole rows it keeps: the window
+        // sorts every unread Inbox thread, and whole rows made that sort wide.
         let unread = try MailThread.fetchAll(db, sql: """
-            SELECT * FROM (SELECT *, ROW_NUMBER() OVER (
+            SELECT thread.* FROM thread JOIN (SELECT id, ROW_NUMBER() OVER (
                 PARTITION BY accountId ORDER BY lastDate DESC) AS accountRank
                 FROM thread WHERE (\(predicate))\(badgeAccount == nil ? "" : " AND accountId = ?"))
-            WHERE accountRank <= \(perAccountLimit) ORDER BY lastDate DESC
+                AS ranked ON ranked.id = thread.id
+            WHERE ranked.accountRank <= \(perAccountLimit) ORDER BY thread.lastDate DESC
             """, arguments: StatementArguments(arguments))
-        var counts = try SidebarCounts.fetchUnreadByAccount(
-            db: db, now: now, hideCategories: hideCategories, categoryRowsOff: categoryRowsOff)
-        if let badgeAccount { counts = counts.filter { $0.key == badgeAccount } }
         let recent = try MailThread.fetchAll(db, sql: """
             SELECT * FROM thread WHERE inInbox = 1 AND inTrash = 0 AND inSpam = 0
             AND lastDate >= ? ORDER BY lastDate DESC LIMIT 10
             """, arguments: [now.addingTimeInterval(-codeWindow)])
-        return (unread, counts, recent, NotificationContent.detailAccounts(db))
+        return (unread, recent, NotificationContent.detailAccounts(db))
     }
 
     /// A generic account's row says only "New mail": its section header
