@@ -36,6 +36,21 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertNil(InlineSuggestions.requestPrefix(text: text, caretUTF16: end + 5))
     }
 
+    /// Owner's report 2026-12-14: after "Ciao,\n- F" the model narrated
+    /// its reasoning. A signed-off mail is not continued (as in Gmail).
+    func testNoRequestAfterASignOffOrInTheSignature() {
+        func prefix(_ text: String) -> String? {
+            InlineSuggestions.requestPrefix(text: text, caretUTF16: (text as NSString).length)
+        }
+        XCTAssertNil(prefix("Cari,\n… fate pure.\nCiao,\n- F"))
+        XCTAssertNil(prefix("Hi Anna,\n\nSee you Monday.\n\nBest regards,\nFabio Calefato"))
+        XCTAssertNil(prefix("Thanks for the update\n\n-- \nFabio"))
+        // Mid-sentence, and "Ciao," as the opening line: ask.
+        XCTAssertNotNil(prefix("Cari,\nvi scrivo per"))
+        XCTAssertNotNil(prefix("Ciao,\nvolevo chiederti"))
+        XCTAssertNotNil(prefix("Ciao,\nfate pure.\nGrazie,\nci vediamo domani alle dieci"))
+    }
+
     func testPrefixIsCappedBeforeTheCaret() {
         let long = String(repeating: "word ", count: 1_000) + "ending"
         let prefix = InlineSuggestions.requestPrefix(text: long, caretUTF16: (long as NSString).length)
@@ -52,6 +67,21 @@ final class InlineSuggestionsTests: XCTestCase {
         let long = InlineSuggestions.cleaned(String(repeating: "lorem ", count: 60))
         XCTAssertLessThanOrEqual(long.count, InlineSuggestions.maxSuggestionLength)
         XCTAssertFalse(long.hasSuffix(" "))
+    }
+
+    /// Text about the task is not a continuation: nothing is shown.
+    func testCleanedDropsCommentaryAndReasoning() {
+        let draft = "Cari,\n… fate pure.\nCiao,\n- F"
+        let leaked = #"Qui si può fare comunque il lavoro richiesto? Il draft termina con "- F" dopo "Ciao,", quindi il caret"#
+        XCTAssertEqual(InlineSuggestions.cleaned(leaked, prefix: draft), "")
+        XCTAssertEqual(InlineSuggestions.cleaned(#"La bozza finisce con "fate pure.""#, prefix: draft), "")
+        XCTAssertEqual(InlineSuggestions.cleaned("Sure, here is a continuation:"), "")
+        XCTAssertEqual(InlineSuggestions.cleaned("<think>The user wants more</think> a domani"), " a domani")
+        XCTAssertEqual(InlineSuggestions.cleaned("<think>The user is writing"), "")
+        // Real continuations stay, lowercase openers included.
+        XCTAssertEqual(InlineSuggestions.cleaned(" sure it works", prefix: "I'm"), " sure it works")
+        XCTAssertEqual(InlineSuggestions.cleaned(" per la riunione di domani", prefix: draft),
+                       " per la riunione di domani")
     }
 
     /// Model output is untrusted: no bidi overrides, zero-width or control

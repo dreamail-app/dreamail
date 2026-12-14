@@ -63,7 +63,35 @@ enum InlineSuggestions {
         let line = ns.substring(with: NSRange(location: lineStart, length: caretUTF16 - lineStart))
         guard !line.trimmingCharacters(in: .whitespaces).hasPrefix(">") else { return nil }
         guard head.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 else { return nil }
+        // A signed-off mail has nothing to continue (as in Gmail).
+        guard ComposeSignature.lastDelimiter(in: head) == nil, !endsWithSignOff(head) else { return nil }
         return String(head.suffix(prefixLimit))
+    }
+
+    /// Closing lines, compared lowercased without trailing punctuation.
+    static let closings: Set<String> = [
+        "ciao", "grazie", "grazie mille", "grazie ancora", "saluti", "cari saluti",
+        "un saluto", "un caro saluto", "cordiali saluti", "distinti saluti", "cordialmente",
+        "a presto", "a dopo", "un abbraccio", "baci", "buona giornata", "buona serata",
+        "best", "best regards", "kind regards", "regards", "warm regards", "best wishes",
+        "thanks", "thank you", "many thanks", "thanks again", "cheers", "sincerely",
+        "yours sincerely", "yours", "all the best", "talk soon", "take care", "love",
+    ]
+
+    /// True when the text ends with a closing line ("Ciao,", "Best,") and at
+    /// most two short name lines after it ("- F"). A closing on the first
+    /// line is a greeting ("Ciao,\nvolevo…"), not a sign-off.
+    static func endsWithSignOff(_ head: String) -> Bool {
+        let lines = head.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        for back in 1...3 where back < lines.count {
+            let name = lines[(lines.count - back)...]
+            guard name.allSatisfy({ $0.split(separator: " ").count <= 3 }) else { return false }
+            let line = lines[lines.count - back - 1].lowercased()
+                .trimmingCharacters(in: CharacterSet(charactersIn: ",.!;: "))
+            if closings.contains(line) { return lines.count - back - 1 > 0 }
+        }
+        return false
     }
 
     /// Greeting completion keeps priority over a writing suggestion.
@@ -75,20 +103,43 @@ enum InlineSuggestions {
     /// zero-width or bidi characters), at most `maxSuggestionLength`
     /// characters cut at a word. A leading space is kept: it separates the
     /// suggestion from the word before the caret.
-    static func cleaned(_ raw: String) -> String {
+    static func cleaned(_ raw: String, prefix: String = "") -> String {
+        var raw = raw
+        // A reasoning model's inline thoughts; cut short (no end tag): nothing.
+        if raw.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<think") {
+            guard let end = raw.range(of: "</think>") else { return "" }
+            raw = String(raw[end.upperBound...])
+        }
         let lines = raw.replacingOccurrences(of: "\r", with: "")
             .drop(while: { $0 == "\n" })
             .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         let first = String(lines.first ?? "")
         // The limit only bounds the work; the cut at a word follows.
         var text = ChatText.line(first, limit: maxSuggestionLength * 4)
-        guard !text.isEmpty else { return "" }
+        guard !text.isEmpty, !isCommentary(text, prefix: prefix) else { return "" }
         if text.count > maxSuggestionLength {
             let cut = text.prefix(maxSuggestionLength)
             text = cut.lastIndex(of: " ").map { String(cut[..<$0]) } ?? String(cut)
         }
         return (first.first?.isWhitespace == true ? " " : "") + text
     }
+
+    /// Text about the task rather than more of the email: it names the
+    /// caret or the user, opens like an answer to a request, or quotes the
+    /// draft back. The prompt allows an empty answer, so this stays short.
+    static func isCommentary(_ text: String, prefix: String) -> Bool {
+        // Openers stay case-sensitive: " sure" continues "I'm".
+        let meta = #"(?i)\b(caret|cursor|cursore|the user|l'utente|smart compose)\b"#
+            + #"|^(?-i:Sure|Certainly|Okay|Here is|Here's|Certo|Ecco)\b"#
+        if text.trimmingCharacters(in: .whitespaces).range(of: meta, options: .regularExpression) != nil {
+            return true
+        }
+        return quotedSpan.matches(in: text, range: NSRange(text.startIndex..., in: text)).contains {
+            Range($0.range(at: 1), in: text).map { prefix.contains(text[$0]) } ?? false
+        }
+    }
+
+    private static let quotedSpan = try! NSRegularExpression(pattern: #"["“«]([^"”»]{2,80})["”»]"#)
 
     static func context(subject: String, recipients: [String], original: Message?,
                         ownerSamples: [String]) -> InlineSuggestionContext {
@@ -183,7 +234,7 @@ final class InlineSuggestionController {
             if let until = self.pausedUntil, self.now() < until { return }
             guard let request = await prompt(prefix), !Task.isCancelled else { return }
             do {
-                let text = InlineSuggestions.cleaned(try await self.fetch(request))
+                let text = InlineSuggestions.cleaned(try await self.fetch(request), prefix: prefix)
                 guard !Task.isCancelled else { return }
                 self.remember(prefix, text)
                 self.suggestion = text
