@@ -156,7 +156,7 @@ final class KeyBindings: ObservableObject {
     @Published private(set) var overrides: [ShortcutCommand: String]
 
     private let store: UserDefaults
-    static let defaultsKey = "keyBindings"
+    nonisolated static let defaultsKey = "keyBindings"
 
     init(defaults: UserDefaults = .standard) {
         store = defaults

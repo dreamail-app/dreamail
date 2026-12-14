@@ -429,7 +429,7 @@ enum SettingsBackup {
             try row.insert(db)
         }
         for view in plan.savedViews {
-            var row = view
+            let row = view
             try row.insert(db)
         }
         for s in plan.signatures {
