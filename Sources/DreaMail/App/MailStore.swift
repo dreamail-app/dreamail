@@ -1679,13 +1679,12 @@ struct ComposeRequest: Identifiable {
             // open its thread over a newer one nor post a stale notice.
             guard let self, !self.isShuttingDown,
                   generation == self.deepLinkGeneration else { return }
-            NSApp.activate(ignoringOtherApps: true)
             guard let thread else {
                 self.showNotice("That Gmail conversation isn't available in DreaMail yet")
                 self.lastDeepLinkThreadId = nil
                 return
             }
-            self.openThread(thread)
+            self.openFromOutside(thread)
             self.lastDeepLinkThreadId = thread.id
         }
     }
@@ -2000,12 +1999,41 @@ struct ComposeRequest: Identifiable {
         reloadThreads()
     }
 
+    /// Opens a conversation picked outside the window (notification, notch
+    /// pill, menu bar, Gmail link), as Gmail does: the window comes forward
+    /// on the conversation in its own account's Inbox. `openThread` alone
+    /// pins the row into whatever list is on screen, which is another
+    /// account's, so nothing opened. "All accounts" already holds it.
+    func openFromOutside(_ thread: MailThread) {
+        MainWindow.show()
+        let otherAccount = activeAccountId.map { $0 != thread.accountId } ?? false
+        guard otherAccount || !threads.contains(where: { $0.id == thread.id })
+        else { return openThread(thread) }
+        if otherAccount {
+            // One reload, for the final scope and view; a `/` search would
+            // make it return results instead of the Inbox.
+            searchText = ""
+            committedSearch = ""
+            selectedView = .inbox
+            setActiveAccount(thread.accountId, keepView: true)
+        } else {
+            goTo(.inbox)
+        }
+        // Opened by the reload that lands for the new scope: selecting now
+        // would be cleared by ContentView's selectedView onChange.
+        pendingThreadRestore = ThreadRestore(threadId: thread.id, view: selectedView,
+                                             account: activeAccountId, pin: thread)
+    }
+
     /// Selection to bring back after an account switch: applied by the first
     /// reload that lands for that scope and view, found or not.
     private struct ThreadRestore {
         let threadId: String
         let view: MailboxView
         let account: String?
+        /// Pinned into the list when the reload does not hold it (archived,
+        /// another folder, past the list window): an outside open never fails.
+        var pin: MailThread?
     }
     @ObservationIgnored private var pendingThreadRestore: ThreadRestore?
     /// One-shot request for the list to scroll this row into view.
@@ -2019,8 +2047,11 @@ struct ComposeRequest: Identifiable {
         // Any reload that lands ends the wait, so a stale one never fires later.
         pendingThreadRestore = nil
         guard restore.view == selectedView, restore.account == activeAccountId,
-              selectedThreadId == nil, list.contains(where: { $0.id == restore.threadId })
-        else { return }
+              selectedThreadId == nil else { return }
+        guard list.contains(where: { $0.id == restore.threadId }) else {
+            if let pin = restore.pin { openThread(pin) }
+            return
+        }
         selectThread(restore.threadId, intent: .explicitOpen)
         scrollToThreadId = restore.threadId
     }
