@@ -466,6 +466,47 @@ final class DockBadgeTests: XCTestCase {
         XCTAssertEqual(state.unread(for: b), 0)
     }
 
+    /// A list reload passes its per-account counts to `SidebarCounts.fetch`,
+    /// which sums the inbox count and the badge from them: the same numbers
+    /// as counting again, in every focus and scope, with two fewer queries.
+    func testSidebarCountsFromPerAccountCountsMatchARecount() throws {
+        let q = try makeDB()
+        let later = Date().addingTimeInterval(3600)
+        try q.write { db in
+            try self.insert(db, "a1", account: self.a)
+            try self.insert(db, "a2", account: self.a, labels: "INBOX UNREAD CATEGORY_PROMOTIONS")
+            try self.insert(db, "a3", account: self.a) { $0.snoozeUntil = later }
+            try self.insert(db, "b1", account: self.b)
+            try self.insert(db, "b2", account: self.b, labels: "UNREAD")
+        }
+        let now = Date()
+        for hide in [[], ["CATEGORY_PROMOTIONS"]] as [Set<String>] {
+            for (focused, badgeAccount) in [(nil, nil), (a, a), (a, nil), (nil, b), (b, a)] as [(String?, String?)] {
+                var statements = (plain: 0, summed: 0)
+                let (plain, summed) = try q.read { db in
+                    db.trace { _ in statements.plain += 1 }
+                    let plain = try SidebarCounts.fetch(
+                        db: db, activeAccount: focused, badgeAccount: badgeAccount, now: now,
+                        hideCategories: hide)
+                    let perAccount = try SidebarCounts.fetchUnreadByAccount(
+                        db: db, now: now, hideCategories: hide)
+                    db.trace { _ in statements.summed += 1 }
+                    let summed = try SidebarCounts.fetch(
+                        db: db, activeAccount: focused, badgeAccount: badgeAccount, now: now,
+                        hideCategories: hide, unreadByAccount: perAccount)
+                    db.trace(options: [], nil)
+                    return (plain, summed)
+                }
+                let label = "focus \(focused ?? "all"), badge \(badgeAccount ?? "all"), hide \(hide)"
+                XCTAssertEqual(summed.counts, plain.counts, label)
+                XCTAssertEqual(summed.badge, plain.badge, label)
+                // `plain` also counts the per-account read (1 statement).
+                XCTAssertEqual(statements.plain - 1 - statements.summed,
+                               focused == badgeAccount ? 1 : 2, label)
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     /// Applies `action` to one counted thread (after `start`) and checks
