@@ -14,6 +14,7 @@ final class NotchPanelUITests: XCTestCase {
         app.launchArguments += arguments
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         app.launchEnvironment["DREAMAIL_UI_TEST_NOTCH_SCREEN"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_NOTCH"] = notch
@@ -34,6 +35,30 @@ final class NotchPanelUITests: XCTestCase {
 
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    /// Owner's report on 0.12.2: with another account in view, a click on
+    /// the pill brought DreaMail forward on that account and opened nothing.
+    /// It must show the mail's own account and open the conversation.
+    func testPillOpensTheMailInItsOwnAccount() {
+        let app = launch(notch: "t1")
+        let t1 = element(app, "threadRow.you@example.com:t1")
+        XCTAssertTrue(t1.appears(timeout: 10), "demo inbox should load")
+        let zoe = element(app, "accountRail.account.zoe@example.com")
+        XCTAssertTrue(zoe.appears(timeout: 5), "the rail lists the second account")
+        zoe.click()
+        XCTAssertTrue(UITestWait.until(5) { !t1.exists }, "the other account is in view")
+
+        let open = element(app, "notch.pill.open")
+        XCTAssertTrue(open.appears(timeout: 10), "the pill shows")
+        open.click()
+        XCTAssertTrue(UITestWait.until(10) { t1.exists }, "the mail's own account is in view")
+        XCTAssertTrue(UITestWait.until(5) {
+            self.element(app, "accountRail.account.you@example.com").isSelected
+                && self.element(app, "threadRow.you@example.com:t3").exists
+        }, "the rail is on the mail's account, not zoe with t1 pinned in")
+        XCTAssertTrue(element(app, "messageHeaderDate").appears(timeout: 10),
+                      "the conversation is open")
     }
 
     func testPillShowsGenericTextAndArchivesThroughTheStore() {
