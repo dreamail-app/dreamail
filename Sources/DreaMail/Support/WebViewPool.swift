@@ -22,6 +22,21 @@ final class PassthroughWebView: WKWebView {
     /// never scrolls internally), so responsive scrolling is safe to restore.
     override class var isCompatibleWithResponsiveScrolling: Bool { true }
 
+    /// The reading pane sizes the view to the whole body and scrolls it in
+    /// an outer scroll view, so WebKit would back the full height with
+    /// graphics tiles (about 130 MB for a long newsletter). Clipped to the
+    /// visible rect, it keeps tiles only for the part on screen and near it.
+    /// WebKit SPI, set through KVC like `drawsBackground`; skipped if absent.
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        if responds(to: NSSelectorFromString("_setClipsToVisibleRect:")) {
+            setValue(true, forKey: "clipsToVisibleRect")
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
     override func scrollWheel(with event: NSEvent) {
         nextResponder?.scrollWheel(with: event)
     }

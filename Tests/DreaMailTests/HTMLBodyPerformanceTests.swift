@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 
 final class HTMLBodyPerformanceTests: XCTestCase {
@@ -279,5 +280,17 @@ final class HTMLBodyPerformanceTests: XCTestCase {
         let candidate = HTMLBodyPrerenderSelection.candidate(
             messageId: "m3", bodyHTML: html, cidInlined: true)
         XCTAssertEqual(candidate?.contentID, "m3:full:cid")
+    }
+
+    /// A tall body keeps graphics tiles only for its visible part (WebKit
+    /// SPI): if a WebKit update drops the setting, this fails instead of
+    /// memory growing again without notice.
+    @MainActor
+    func testPooledWebViewClipsTilesToVisibleRect() {
+        let view = PassthroughWebView(frame: .zero, configuration: HTMLWebViewPool.makeConfiguration())
+        guard view.responds(to: NSSelectorFromString("_clipsToVisibleRect")) else {
+            return XCTFail("WebKit no longer has _clipsToVisibleRect")
+        }
+        XCTAssertEqual(view.value(forKey: "clipsToVisibleRect") as? Bool, true)
     }
 }
