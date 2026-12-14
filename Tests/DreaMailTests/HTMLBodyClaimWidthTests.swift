@@ -4,9 +4,9 @@ import XCTest
 
 /// A neighbour pre-render is painted at one width and claimed into a card
 /// the pane then sizes to another. The body must end up laid out at the
-/// card's width with the height of that layout: an Outlook-style mail once
-/// kept the wider paint layout, cut at the right edge, with a short height
-/// and both scroll bars, until the pane was resized.
+/// card's width with the height of that layout. Guards the claim path; the
+/// stale WebKit width behind the cut text and both scroll bars was inferred,
+/// not reproduced, so this may pass without `relayoutIfStale`.
 @MainActor
 final class HTMLBodyClaimWidthTests: XCTestCase {
     func testClaimedPaintLaysOutAndMeasuresAtTheCardWidth() async throws {

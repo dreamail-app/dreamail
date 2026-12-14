@@ -333,6 +333,8 @@ struct HTMLBodyView: NSViewRepresentable {
             settledNotified = false
 
             if alreadyPainted {
+                // Painted at another width: the container's own width may not change.
+                scheduleWidthCheck()
                 acceptsHeightReports = true
                 installLayoutAndMeasure(next)
                 revealIncoming(animated: true)
@@ -614,8 +616,9 @@ struct HTMLBodyView: NSViewRepresentable {
         /// old, wider layout and the body showed both scroll bars.
         private func relayoutIfStale() {
             for view in [current, incoming].compactMap({ $0 }) {
-                view.evaluateJavaScript("window.innerWidth") { [weak view] result, _ in
-                    guard let view, let inner = result as? NSNumber,
+                view.evaluateJavaScript("window.innerWidth") { [weak self, weak view] result, _ in
+                    guard let self, let view, view === self.current || view === self.incoming,
+                          let inner = result as? NSNumber,
                           abs(CGFloat(truncating: inner) - view.frame.width) > 1 else { return }
                     // WebKit skips a size equal to the last one it was given.
                     let size = view.frame.size
