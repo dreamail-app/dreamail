@@ -28,8 +28,11 @@ extension MailStore {
             // Details only where the loaded account still allows them, as for notifications.
             let details = read.details.intersection(
                 self.accounts.filter(\.notificationDetails).map(\.id))
+            // The avatar badges' counts: the Dock badge's predicate per account.
+            let counts = account.map { a in self.accountUnread.filter { $0.key == a } }
+                ?? self.accountUnread
             let snapshot = MenuBarContent.snapshot(count: count, unread: read.unread,
-                                                   counts: read.counts, accounts: self.accounts,
+                                                   counts: counts, accounts: self.accounts,
                                                    recent: read.recent,
                                                    detailAccounts: details, now: now)
             if snapshot != self.menuBar { self.menuBar = snapshot }

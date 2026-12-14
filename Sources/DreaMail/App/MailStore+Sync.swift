@@ -223,6 +223,7 @@ extension MailStore {
         // reload tail below would be recomputing the same answers.
         var anyThreadsChanged = false
 
+        if interactive { for (_, engine) in pairs { await engine.readLabelsNextPass() } }
         await withTaskGroup(of: (String, Error?, ThreadContentChange).self) { group in
             for (id, engine) in pairs {
                 group.addTask {
@@ -616,6 +617,7 @@ extension MailStore {
             syncHealth.setUndownloaded(account: id, count: missing)
         }
         guard let error else {
+            passCompletedAt[id] = Date()
             // Only a change republishes: this runs on every pass.
             if syncHealth.failedAccounts.contains(id) { syncHealth.recordSuccess(account: id) }
             lastSyncError[id] = nil

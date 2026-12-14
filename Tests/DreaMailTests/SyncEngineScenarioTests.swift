@@ -292,6 +292,92 @@ final class SyncEngineScenarioTests: XCTestCase {
         XCTAssertTrue(try labelIds(ids.last!)?.contains("STARRED") == true)
     }
 
+    // MARK: - Idle passes
+
+    private func labelListReads() -> Int {
+        SyncStubProtocol.state.requests.filter { $0.path.hasSuffix("/labels") }.count
+    }
+
+    private func totalChanges() throws -> Int {
+        try dbQueue.read { $0.totalChangesCount }
+    }
+
+    private func scalar(_ sql: String) throws -> String? {
+        try dbQueue.read { try String.fetchOne($0, sql: sql) }
+    }
+
+    private func execute(_ sql: String) throws {
+        try dbQueue.write { try $0.execute(sql: sql) }
+    }
+
+    /// A pass that finds nothing new writes nothing: the history id is the
+    /// same, `lastSyncAt` is not due, the label list is not read again. An
+    /// idle database keeps its log empty, so no checkpoint runs for it.
+    func testIdlePassWritesNothingAndSkipsTheLabelList() async throws {
+        try seed(historyId: "100")
+        SyncStubProtocol.state.route("GET /history", .json(#"{"historyId":"100"}"#))
+        let engine = engine()
+        _ = try await engine.syncNow()
+        XCTAssertNotNil(try scalar("SELECT lastSyncAt FROM account"), "the first pass stores lastSyncAt")
+        let before = try totalChanges()
+        for _ in 0..<3 { _ = try await engine.syncNow() }
+        XCTAssertEqual(try totalChanges() - before, 0, "idle passes write no row")
+        XCTAssertEqual(labelListReads(), 1, "the label list once per interval")
+        XCTAssertEqual(try storedHistoryId(), "100")
+    }
+
+    /// History naming a label the table does not hold (made in Gmail since)
+    /// reads the label list at once; a known label does not.
+    func testHistoryWithAnUnknownLabelReadsTheLabelList() async throws {
+        try seed(historyId: "100")
+        let stub = SyncStubProtocol.state
+        stub.route("GET /history",
+                   .json(#"{"historyId":"100"}"#),
+                   .json(#"{"historyId":"102","history":[{"id":"101","labelsAdded":[{"message":{"id":"m1","threadId":"t-m1"},"labelIds":["INBOX"]}]}]}"#),
+                   .json(#"{"historyId":"104","history":[{"id":"103","labelsAdded":[{"message":{"id":"m1","threadId":"t-m1"},"labelIds":["Label_9"]}]}]}"#),
+                   .json(#"{"historyId":"106","history":[{"id":"105","messagesAdded":[{"message":{"id":"m1","threadId":"t-m1","labelIds":["Label_7"]}}]}]}"#))
+        stub.route("GET /messages/m1", .json("""
+            {"id":"m1","threadId":"t-m1","labelIds":["INBOX","Label_7"],"internalDate":"1700000000000",
+             "payload":{"mimeType":"text/plain","headers":[{"name":"Subject","value":"Example"}]}}
+            """))
+        let engine = engine()
+        _ = try await engine.syncNow()
+        _ = try await engine.syncNow()
+        XCTAssertEqual(labelListReads(), 1, "a known label: no label read")
+        _ = try await engine.syncNow()
+        XCTAssertEqual(labelListReads(), 2, "an unknown label: the list is read")
+        XCTAssertEqual(try labelIds("m1"), "INBOX Label_9")
+        XCTAssertEqual(try storedHistoryId(), "104")
+        _ = try await engine.syncNow()
+        XCTAssertEqual(labelListReads(), 3, "new mail with an unknown label: the list is read")
+        XCTAssertEqual(try storedHistoryId(), "106")
+    }
+
+    func testLastSyncAtIsStoredOnChangeOrOncePerInterval() {
+        let t0 = Date()
+        XCTAssertTrue(SyncEngine.persistsLastSync(previous: nil, now: t0, changed: false))
+        XCTAssertFalse(SyncEngine.persistsLastSync(previous: t0, now: t0 + 60, changed: false))
+        XCTAssertTrue(SyncEngine.persistsLastSync(previous: t0, now: t0 + 60, changed: true))
+        XCTAssertTrue(SyncEngine.persistsLastSync(
+            previous: t0, now: t0 + SyncEngine.idleWriteInterval, changed: false))
+    }
+
+    /// A history label change that leaves a message's labels as they are
+    /// writes no message row.
+    func testNoOpLabelChangeWritesNoMessageRow() async throws {
+        try seed(historyId: "100")
+        SyncStubProtocol.state.route("GET /history",
+            .json(#"{"historyId":"102","history":[{"id":"101","labelsAdded":[{"message":{"id":"m1","threadId":"t-m1"},"labelIds":["INBOX"]}]}]}"#))
+        try execute("""
+            CREATE TEMP TABLE hits(n);
+            CREATE TEMP TRIGGER count_message_updates AFTER UPDATE OF labelIds ON message
+            BEGIN INSERT INTO hits VALUES (1); END
+            """)
+        _ = try await engine().syncNow()
+        XCTAssertEqual(try scalar("SELECT COUNT(*) FROM hits"), "0")
+        XCTAssertEqual(try storedHistoryId(), "102")
+    }
+
     // MARK: - A8 for every listing (shared guard)
 
     func testPageTokensStopOnAnyRepeat() throws {

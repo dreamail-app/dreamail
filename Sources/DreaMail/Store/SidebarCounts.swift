@@ -181,13 +181,18 @@ enum SidebarCounts {
     /// `hideCategories` is the inbox category-hide set (typically from
     /// `FilterChips` for the inbox view; empty by default). A category drops
     /// out of the Inbox count only when it is hidden.
+    ///
+    /// `unreadByAccount`: `fetchUnreadByAccount` with the same `now`, hide
+    /// and off sets, when the caller has it. The inbox count and the badge
+    /// are then summed from it instead of counted again.
     static func fetch(
         db: Database,
         activeAccount: String?,
         badgeAccount: String?,
         now: Date = Date(),
         hideCategories: Set<String> = [],
-        categoryRowsOff: Set<String> = []
+        categoryRowsOff: Set<String> = [],
+        unreadByAccount: [String: Int]? = nil
     ) throws -> (counts: [String: Int], badge: Int) {
         let hideSQL = inboxHideSQL(hide: hideCategories, exempt: categoryRowsOff)
         // Not actively snoozed — same gate as inbox list `notSnoozed`. A reply
@@ -195,9 +200,14 @@ enum SidebarCounts {
         // inflating the badge with nothing visible under is:unread.
         let awake = notActivelySnoozedSQL
         // Every unread conversation the Inbox lists (matches memberships).
-        let inbox = try count(db, account: activeAccount,
-                              where: inboxUnreadSQL(hideSQL: hideSQL),
-                              arguments: [now])
+        func inboxUnread(_ account: String?) throws -> Int {
+            if let unreadByAccount {
+                return account.map { unreadByAccount[$0] ?? 0 } ?? unreadByAccount.values.reduce(0, +)
+            }
+            return try count(db, account: account, where: inboxUnreadSQL(hideSQL: hideSQL),
+                             arguments: [now])
+        }
+        let inbox = try inboxUnread(activeAccount)
         // The all-accounts Promotions and Social rows count the accounts that
         // show them (`CategoryRows`); one account's own count is unchanged.
         let off = activeAccount == nil ? categoryRowsOff.sorted() : []
@@ -237,9 +247,7 @@ enum SidebarCounts {
         if badgeAccount == activeAccount {
             badge = inbox
         } else {
-            badge = try count(db, account: badgeAccount,
-                              where: inboxUnreadSQL(hideSQL: hideSQL),
-                              arguments: [now])
+            badge = try inboxUnread(badgeAccount)
         }
 
         var counts = [

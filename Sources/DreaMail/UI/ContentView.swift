@@ -2789,6 +2789,7 @@ struct SearchResultsPanel: View {
         .pmCardElevation(cornerRadius: PMRadius.md + 2, intense: true)
         .onAppear {
             store.searchHighlight = 0
+            store.startLaunchContactsMine()  // top senders show with an empty query
             refreshThreadPreview()
         }
         .onDisappear {
