@@ -5,13 +5,16 @@ import Foundation
 /// One stylesheet for all mail (not a plain-vs-designed branch):
 /// 1. Force light text over our dark chrome — beats Outlook/Word inline black.
 /// 2. Force dark text only where the *effective* background is light (white
-///    sig cards, cream panels, full-bleed white transactional mail).
+///    cards, cream panels, full-bleed white transactional mail).
 /// 3. Force light text again where a nested section paints a dark fill
 ///    (Google welcome mail: white wrapper + black body sections + blue CTAs).
 /// 4. Strip light fills on pure `display:inline` nodes (Word / Google Docs
 ///    highlighter spans). Inline light backgrounds paint per-line fragment
 ///    boxes — black text on white strips over dark chrome — instead of real
 ///    designed cards. Transparentize them so body force-light text wins.
+///    Light fills inside a Gmail signature block are cleared the same way:
+///    they are copy-paste leftovers, so the signature follows the dark pane
+///    as in the Gmail apps instead of showing a white block.
 /// 5. Colored CTA buttons (mid-tone opaque fills on anchors, e.g. green
 ///    `background` + authored `color:#fff`) stamp `keepAuthoredClass` so
 ///    forced link blues do not wash out white-on-color labels.
@@ -43,6 +46,10 @@ enum HTMLBodyDarkMode {
     /// JS also strips any `display:inline` light fill (including from classes).
     static let inlineHighlighterTags = "span, font, mark, b, i, u, em, strong, a"
 
+    /// Gmail's signature block (`ComposeSignature.htmlBlock`). Light fills in it
+    /// are stripped like highlighters, whatever their display.
+    static let signatureSelector = ".gmail_signature, [data-smartmail=\"gmail_signature\"]"
+
     /// Relative luminance above this (sRGB 0–1) counts as a light surface.
     /// ~0.72 is mid-cream; pure white is 1.0, `#faf8f5` is ~0.97.
     static let luminanceThreshold = 0.72
@@ -69,6 +76,7 @@ enum HTMLBodyDarkMode {
         let strip = stripInlineBgClass
         let keep = keepAuthoredClass
         let inlineTags = inlineHighlighterTags
+        let sig = ":where(\(signatureSelector))"
         // Keep-authored CTAs and their descendants must match no force-color
         // rule — !important stylesheet colors beat inline `color:#fff`.
         let notKeep = ":not(:is(a.\(keep), a.\(keep) *))"
@@ -95,6 +103,7 @@ enum HTMLBodyDarkMode {
              attribute CSS cannot see computed display, and !important strip
              would permanently hide the fill from JS rescue. */
           :is(\(inlineTags)):is(\(light)):not([style*="inline-block" i]):not([style*="inline-flex" i]),
+          \(sig):is(\(light)), \(sig) :is(\(light)),
           .\(strip) {
             background-color: transparent !important;
             background-image: none !important;
@@ -103,7 +112,7 @@ enum HTMLBodyDarkMode {
              this stays (0,1,0) and JS .mm-fg-on-dark / .mm-fg-on-light win by
              source order — load-bearing for Google-welcome dark-on-dark when a
              light bgcolor attr is overridden by a dark computed fill. */
-          :is(\(light)):not(:where(\(inlineTags)))\(notKeep) {
+          :is(\(light)):not(:where(\(inlineTags))):not(\(sig), \(sig) *)\(notKeep) {
             color: #222 !important;
           }
           /* JS effective-bg classes: every node stamped from nearest opaque fill. */
@@ -169,7 +178,8 @@ enum HTMLBodyDarkMode {
     /// Light fills on pure `display:inline` nodes are stripped (class
     /// `stripInlineBgClass`) and treated as transparent: they paint as
     /// per-line highlighter fragments, not designed cards. `inline-block`
-    /// CTAs/pills keep their fill.
+    /// CTAs/pills keep their fill. Inside `signatureSelector` every light
+    /// fill is stripped, block or inline.
     ///
     /// Anchors that own (or nest under an opaque fill *inside the anchor*) a
     /// mid-tone designed color get `keepAuthoredClass` so white-on-green CTAs
@@ -185,6 +195,7 @@ enum HTMLBodyDarkMode {
         let lum = luminanceThreshold
         let darkLum = darkLuminanceThreshold
         let alpha = alphaFloor
+        let sig = signatureSelector
         return """
         (function(){
           var ON_LIGHT='\(onLight)';
@@ -194,6 +205,7 @@ enum HTMLBodyDarkMode {
           var LUM=\(lum);
           var DARK_LUM=\(darkLum);
           var AMIN=\(alpha);
+          var SIG='\(sig)';
           function parseBg(bg){
             if(!bg||bg==='transparent') return null;
             var m=bg.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/i);
@@ -239,9 +251,10 @@ enum HTMLBodyDarkMode {
             }catch(e){}
             return false;
           }
-          function walk(el, inherited){
+          function walk(el, inherited, inSig){
             var own=null;
             var cs=null;
+            try{ inSig=inSig||el.matches(SIG); }catch(e){}
             try{
               /* Drop prior stamps so getComputedStyle sees the authored fill
                  before we decide whether to strip again. */
@@ -249,7 +262,7 @@ enum HTMLBodyDarkMode {
               cs=getComputedStyle(el);
               own=parseBg(cs.backgroundColor);
             }catch(e){}
-            if(own && isLight(own) && isInlinePaint(el, cs)){
+            if(own && isLight(own) && (inSig || isInlinePaint(el, cs))){
               try{ el.classList.add(STRIP); }catch(e){}
               own=null;
             }
@@ -260,13 +273,13 @@ enum HTMLBodyDarkMode {
             }catch(e){}
             var next=own||inherited;
             var kids=el.children;
-            for(var i=0;i<kids.length;i++) walk(kids[i], next);
+            for(var i=0;i<kids.length;i++) walk(kids[i], next, inSig);
             /* After kids so descendant fills are measurable; only A gets KEEP. */
             if((el.tagName||'').toUpperCase()==='A' && designedFillInAnchor(el)){
               try{ el.classList.add(KEEP); }catch(e){}
             }
           }
-          if(document.documentElement) walk(document.documentElement, null);
+          if(document.documentElement) walk(document.documentElement, null, false);
         })();
         """
     }
