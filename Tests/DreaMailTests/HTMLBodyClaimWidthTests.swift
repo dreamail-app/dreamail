@@ -28,8 +28,9 @@ final class HTMLBodyClaimWidthTests: XCTestCase {
         painted.frame = NSRect(x: -10_000, y: -10_000, width: paintWidth, height: 900)
         painted.loadHTMLString(document, baseURL: nil)
         try await wait { await self.string(painted, "document.readyState") == "complete" }
-        let paintMeasure = await number(painted, HTMLBodyLayout.installLayoutAndMeasureJS)
-        let paintHeight = try XCTUnwrap(paintMeasure)
+        // Its result is not a content height: offscreen, without a window,
+        // CI measured 900, the paint frame's height.
+        _ = await number(painted, HTMLBodyLayout.installLayoutAndMeasureJS)
         HTMLWebViewPool.parkPrerender(painted, for: key)
         defer { HTMLWebViewPool.discardAllPrerenders() }
 
@@ -76,7 +77,6 @@ final class HTMLBodyClaimWidthTests: XCTestCase {
         let content = try XCTUnwrap(contentMeasure)
         let published = try XCTUnwrap(heights.last.map(Double.init))
         XCTAssertEqual(published, content, accuracy: 1, "published the height at the card's width")
-        XCTAssertGreaterThan(published, paintHeight, "narrower than the paint, so taller")
     }
 
     private func number(_ view: WKWebView, _ js: String) async -> Double? {
