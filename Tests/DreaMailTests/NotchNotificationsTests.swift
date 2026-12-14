@@ -298,4 +298,29 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertFalse(NotchSend.undo(pillUndoId: id, window: nil), "already sent")
         XCTAssertEqual(undone, 1)
     }
+
+    // MARK: Quiet while presenting (DEC-236)
+
+    func testPresentingSendsNewMailToMacOS() {
+        let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        func presenting(_ windows: [NotchQuiet.Window], mirrored: Bool = false,
+                        front: pid_t? = 42) -> Bool {
+            NotchQuiet.presenting(mirrored: mirrored, displays: [display], windows: windows,
+                                  frontmostPid: front, shieldLayer: 1_000_000)
+        }
+        let slideshow = NotchQuiet.Window(pid: 42, layer: 101, bounds: display)
+        XCTAssertFalse(presenting([]))
+        XCTAssertTrue(presenting([], mirrored: true), "mirrored display")
+        XCTAssertTrue(presenting([slideshow]), "frontmost app covers the display above normal")
+        XCTAssertFalse(presenting([NotchQuiet.Window(pid: 42, layer: 0, bounds: display)]),
+                       "a full-screen Space is not presenting")
+        XCTAssertFalse(presenting([NotchQuiet.Window(pid: 7, layer: 20, bounds: display)]),
+                       "the Dock's full-display window is not the frontmost app's")
+        XCTAssertFalse(presenting([slideshow], front: nil), "DreaMail itself in front")
+        var small = slideshow
+        small.bounds = CGRect(x: 0, y: 0, width: 800, height: 600)
+        XCTAssertFalse(presenting([small]), "a floating window that leaves part of the display")
+        XCTAssertTrue(presenting([NotchQuiet.Window(pid: 7, layer: 1_000_000, bounds: display)]),
+                      "a captured display's shield, whoever owns it")
+    }
 }

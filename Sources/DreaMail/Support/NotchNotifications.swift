@@ -323,3 +323,28 @@ enum NotchSend {
         return true
     }
 }
+
+/// While the user presents, new mail skips the pill and goes to macOS
+/// notifications, which apply the user's own rules (DEC-236). Focus and
+/// screen sharing are not readable here: see DEC-236.
+enum NotchQuiet {
+    /// An on-screen window as the window server lists it, without its name.
+    struct Window {
+        var pid: pid_t
+        var layer: Int
+        var bounds: CGRect
+    }
+
+    /// Presenting: a display is mirrored, or a window covers a whole display
+    /// above the normal level and belongs to the frontmost app (a slideshow)
+    /// or sits at the captured-display shield level. A full-screen app in its
+    /// own Space stays at the normal level: macOS still shows banners there.
+    /// `frontmostPid` is nil when DreaMail itself is in front.
+    static func presenting(mirrored: Bool, displays: [CGRect], windows: [Window],
+                           frontmostPid: pid_t?, shieldLayer: Int) -> Bool {
+        mirrored || windows.contains { window in
+            (window.layer >= shieldLayer || (window.layer > 0 && window.pid == frontmostPid))
+                && displays.contains { window.bounds.contains($0) }
+        }
+    }
+}
