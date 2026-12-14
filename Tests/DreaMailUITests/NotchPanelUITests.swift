@@ -144,7 +144,7 @@ final class NotchPanelUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(10) { panels.count == 0 }, "both pills close together")
     }
 
-    /// The default, "Built-in display": the second display gets nothing.
+    /// "Built-in display": the second display gets nothing.
     func testBuiltInDisplayOnlyShowsOnePill() {
         let app = launch(notch: "t1", displays: "builtIn")
         XCTAssertTrue(element(app, "notch.pill.open").appears(timeout: 10))

@@ -19,26 +19,53 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertEqual(NotificationStyle.current(defaults), .system)
     }
 
-    func testShowOnDefaultsToBuiltInAndChoosesDisplays() throws {
+    /// DEC-235: Main display by default; the values stored before (DEC-218)
+    /// keep their meaning, anything else is Main.
+    func testShowOnDefaultsToMainAndKeepsStoredChoices() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "NotchTests.\(UUID().uuidString)"))
+        XCTAssertEqual(NotchDisplays.current(defaults), .main, "nothing stored")
+        defaults.set("builtIn", forKey: NotchDisplays.storageKey)
         XCTAssertEqual(NotchDisplays.current(defaults), .builtIn)
         defaults.set("all", forKey: NotchDisplays.storageKey)
         XCTAssertEqual(NotchDisplays.current(defaults), .all)
+        defaults.set("main", forKey: NotchDisplays.storageKey)
+        XCTAssertEqual(NotchDisplays.current(defaults), .main)
         defaults.set("future", forKey: NotchDisplays.storageKey)
-        XCTAssertEqual(NotchDisplays.current(defaults), .builtIn)
+        XCTAssertEqual(NotchDisplays.current(defaults), .main, "unknown value")
+        XCTAssertEqual(NotchDisplays.allCases.map(\.title),
+                       ["Built-in display", "Main display", "All displays"])
+    }
 
-        let builtIn = (id: 1, isBuiltIn: true, isMain: true)
-        let external = (id: 2, isBuiltIn: false, isMain: false)
-        XCTAssertEqual(NotchDisplays.choose(.builtIn, from: [builtIn]), [1])
-        XCTAssertEqual(NotchDisplays.choose(.all, from: [builtIn]), [1])
-        XCTAssertEqual(NotchDisplays.choose(.builtIn, from: [builtIn, external]), [1])
-        XCTAssertEqual(NotchDisplays.choose(.all, from: [builtIn, external]), [1, 2])
-        // Lid closed: only external displays; the main one stands in.
+    /// The owner's set-up: the MacBook screen open beside an external
+    /// display that has the menu bar.
+    func testShowOnChoosesTheDisplays() {
+        let builtIn = (id: 1, isBuiltIn: true, isMain: false)
         let mainExternal = (id: 2, isBuiltIn: false, isMain: true)
         let otherExternal = (id: 3, isBuiltIn: false, isMain: false)
-        XCTAssertEqual(NotchDisplays.choose(.builtIn, from: [otherExternal, mainExternal]), [2])
-        XCTAssertEqual(NotchDisplays.choose(.all, from: [otherExternal, mainExternal]), [3, 2])
-        XCTAssertEqual(NotchDisplays.choose(.builtIn, from: []), [])
+        let screens = [builtIn, mainExternal, otherExternal]
+        XCTAssertEqual(NotchDisplays.choose(.builtIn, from: screens), [1])
+        XCTAssertEqual(NotchDisplays.choose(.main, from: screens), [2], "the one with the menu bar")
+        XCTAssertEqual(NotchDisplays.choose(.all, from: screens), [1, 2, 3])
+
+        let laptopOnly = (id: 1, isBuiltIn: true, isMain: true)
+        for mode in NotchDisplays.allCases {
+            XCTAssertEqual(NotchDisplays.choose(mode, from: [laptopOnly]), [1], "\(mode)")
+        }
+    }
+
+    /// Only Built-in can be empty while a display is attached: lid closed,
+    /// or a Mac without a built-in screen. New mail then goes to macOS
+    /// notifications (`NotchCenter.takesNewMail`).
+    func testBuiltInIsEmptyWithoutABuiltInScreen() {
+        let mainExternal = (id: 2, isBuiltIn: false, isMain: true)
+        let otherExternal = (id: 3, isBuiltIn: false, isMain: false)
+        let lidClosed = [otherExternal, mainExternal]
+        XCTAssertEqual(NotchDisplays.choose(.builtIn, from: lidClosed), [])
+        XCTAssertEqual(NotchDisplays.choose(.main, from: lidClosed), [2])
+        XCTAssertEqual(NotchDisplays.choose(.all, from: lidClosed), [3, 2])
+        for mode in NotchDisplays.allCases {
+            XCTAssertEqual(NotchDisplays.choose(mode, from: []), [], "no display: \(mode)")
+        }
     }
 
     func testPillBelowTheMenuBarOnADisplayWithoutANotch() {
