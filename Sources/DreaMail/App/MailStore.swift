@@ -6161,7 +6161,7 @@ struct ComposeRequest: Identifiable {
     /// only (`SignatureSyncPolicy`). Written only by `MailStore+Signatures`.
     var signatureSync: [String: SignatureSyncState] = [:]
 
-    private func reloadSnippets() {
+    func reloadSnippets() {
         allSnippets = (try? db.read { try Snippet.order(Column("name")).fetchAll($0) }) ?? []
     }
 

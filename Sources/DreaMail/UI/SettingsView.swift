@@ -1270,6 +1270,11 @@ struct GeneralSettings: View {
     /// Lazy: don't hit LaunchServices on every view construction.
     @State private var isDefaultMailApp = false
     @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = false
+    @Environment(MailStore.self) private var store
+    @State private var choosingImport = false
+    /// The checked file waiting for "Import" in the confirmation.
+    @State private var pendingImport: SettingsBackup.Plan?
+    @State private var backupStatus: String?
 
     var body: some View {
         PaneScaffold(title: "General") {
@@ -1310,14 +1315,83 @@ struct GeneralSettings: View {
                     Text("Send & Archive sends your reply and archives the conversation.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                // Gmail keeps settings in the Google account and has no such
+                // file; DreaMail keeps many on this Mac (DEC-243).
+                Section {
+                    HStack {
+                        Button("Export settings…", action: exportSettings)
+                            .accessibilityIdentifier("settings.exportSettings")
+                        Button("Import settings…") { choosingImport = true }
+                            .accessibilityIdentifier("settings.importSettings")
+                        Spacer()
+                        if let backupStatus {
+                            Text(backupStatus).font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.settingsFileStatus")
+                        }
+                    }
+                } header: {
+                    Text("Settings file")
+                } footer: {
+                    Text("Moves preferences, snippets, saved views and signatures to another Mac. No accounts or keys.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             .formStyle(.grouped)
+        }
+        .fileImporter(isPresented: $choosingImport, allowedContentTypes: [SettingsBackup.contentType]) { result in
+            guard case .success(let url) = result else { return }
+            do {
+                let plan = try store.planSettingsImport(from: url)
+                if plan.isEmpty {
+                    backupStatus = "Nothing to change: this file matches your settings."
+                } else {
+                    pendingImport = plan
+                }
+            } catch {
+                backupStatus = (error as? LocalizedError)?.errorDescription
+                    ?? SettingsBackup.ImportError.notASettingsFile.errorDescription
+            }
+        }
+        .confirmationDialog("Import these settings?",
+                            isPresented: Binding(get: { pendingImport != nil },
+                                                 set: { if !$0 { pendingImport = nil } }),
+                            presenting: pendingImport) { plan in
+            Button("Import") {
+                pendingImport = nil
+                do {
+                    try store.applySettingsImport(plan)
+                    backupStatus = "Settings imported."
+                } catch {
+                    backupStatus = "The settings couldn’t be imported. Nothing was changed."
+                }
+            }
+            .accessibilityIdentifier("settings.importSettings.confirm")
+            Button("Cancel", role: .cancel) { pendingImport = nil }
+        } message: { plan in
+            Text(plan.summary.joined(separator: "\n"))
         }
         .onAppear { isDefaultMailApp = DefaultMailClient.isDefault }
         // Re-check after changing the default in Apple Mail (or another app).
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.didBecomeActiveNotification)) { _ in
             isDefaultMailApp = DefaultMailClient.isDefault
+        }
+    }
+
+    private func exportSettings() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "DreaMail settings.\(SettingsBackup.fileExtension)"
+        panel.allowedContentTypes = [SettingsBackup.contentType]
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            try store.exportSettings().write(to: url, options: .atomic)
+            backupStatus = "Settings exported."
+        } catch {
+            backupStatus = "That file couldn’t be saved. Choose another place or name."
         }
     }
 }
