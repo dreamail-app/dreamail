@@ -58,9 +58,10 @@ jobs:
   integrate:
     name: Integrate and check for regressions
     runs-on: ubuntu-24.04
-    # CI with the UI shards takes about 25 minutes: up to twice, plus main's
-    # run after the merge, which this job only starts.
-    timeout-minutes: 90
+    # CI with the UI shards takes about 45 minutes (7 macOS jobs on 5
+    # runners): up to twice, plus main's run after the merge, which this job
+    # only starts.
+    timeout-minutes: 120
     permissions:
       contents: write       # push the branch, merge
       pull-requests: write  # open and merge the pull request
