@@ -6,14 +6,16 @@ import UniformTypeIdentifiers
 /// `.dreamail-settings` JSON file with DreaMail's own preferences, on the
 /// allow-list below, plus the local snippets, saved views and signatures.
 /// Never in it: tokens, the Google client secret, AI provider keys and
-/// endpoints, OpenPGP keys, mail, caches or any other table. The import
+/// endpoints, encryption keys, mail, caches or any other table. The import
 /// reads and checks the whole file before it writes anything.
 enum SettingsBackup {
     static let fileExtension = "dreamail-settings"
     static let format = "dreamail-settings"
     static let version = 1
-    /// JSON under DreaMail's own extension, so the panels offer only these.
-    static let contentType = UTType(filenameExtension: fileExtension, conformingTo: .json) ?? .json
+    /// The type macOS gives a file with this extension, so the panels offer
+    /// only these. Not `conformingTo: .json`: that is another dynamic type,
+    /// and the open panel would grey the files out.
+    static let contentType = UTType(filenameExtension: fileExtension) ?? .json
     /// A real file is well under 1 MB; anything larger is refused unread.
     static let maxFileSize = 8 << 20
     static let maxEntries = 2_000
@@ -84,7 +86,7 @@ enum SettingsBackup {
         p[AITriage.autoClassifyKey] = .bool
         p[AITriage.suggestRepliesKey] = .bool
         p[InlineSuggestions.settingKey] = .bool
-        p[AIWritingPreferences.storageKey] = .string(maxLength: 10_000)
+        p[AIWritingPreferences.storageKey] = .string(maxLength: AIWritingPreferences.characterLimit)
         p[ThreadSummaryPolicy.autoSummarizeKey] = .bool
         p[AskAIModelMenu.floorKey] = short
         // Layout
@@ -97,6 +99,15 @@ enum SettingsBackup {
         p[CalendarPanelLayout.widthKey] = width
         return p
     }()
+
+    /// Preferences the confirmation always names, in words.
+    static let notable: [String: String] = [
+        TrackingPixels.defaultsKey: "tracking-pixel blocking",
+        RemoteImagePolicy.defaultsKey: "when images from the web load",
+        NotificationActions.autoCopyKey: "automatic copying of codes",
+        KeyBindings.defaultsKey: "keyboard shortcuts",
+        AIWritingPreferences.storageKey: "AI writing instructions",
+    ]
 
     /// One preference value as written in the file.
     enum Value: Codable, Equatable {
@@ -283,11 +294,17 @@ enum SettingsBackup {
         /// The lines the confirmation shows.
         var summary: [String] {
             var lines: [String] = []
-            if !preferences.isEmpty {
-                let keys = preferences.keys.sorted()
+            // Named on their own line, never hidden in "and N more": a file
+            // from someone else could weaken privacy or remap keys.
+            let notable = preferences.keys.compactMap { SettingsBackup.notable[$0] }.sorted()
+            if !notable.isEmpty {
+                lines.append("Changes " + ListFormatter.localizedString(byJoining: notable) + ".")
+            }
+            let keys = preferences.keys.filter { SettingsBackup.notable[$0] == nil }.sorted()
+            if !keys.isEmpty {
                 let shown = keys.prefix(8).joined(separator: ", ")
                 let more = keys.count > 8 ? " and \(keys.count - 8) more" : ""
-                lines.append("Changes \(count(keys.count, "setting")): \(shown)\(more).")
+                lines.append("\(notable.isEmpty ? "Changes" : "Also changes") \(count(keys.count, "setting")): \(shown)\(more).")
             }
             let added = [(snippets.count, "snippet"), (savedViews.count, "saved view"),
                          (signatures.count, "signature")]
@@ -419,7 +436,10 @@ enum SettingsBackup {
             let row = try SignatureStore.insert(db, accountId: s.account, name: s.name,
                                                 body: s.body, html: s.html)
             guard let id = row.id else { continue }
-            for d in s.defaults {
+            // A default already chosen on this Mac stays.
+            for d in s.defaults where try SignatureDefaultRecord.filter(
+                Column("accountId") == s.account && Column("sendAsEmail") == d.address.lowercased()
+                    && Column("use") == d.use.rawValue).fetchCount(db) == 0 {
                 try SignatureStore.setDefault(db, accountId: s.account, email: d.address,
                                               use: d.use, choice: .signature(id))
             }

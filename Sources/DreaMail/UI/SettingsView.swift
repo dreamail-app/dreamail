@@ -1343,7 +1343,9 @@ struct GeneralSettings: View {
             do {
                 let plan = try store.planSettingsImport(from: url)
                 if plan.isEmpty {
-                    backupStatus = "Nothing to change: this file matches your settings."
+                    backupStatus = plan.signaturesWithoutAccount > 0
+                        ? plan.summary.first
+                        : "Nothing to change: this file matches your settings."
                 } else {
                     pendingImport = plan
                 }

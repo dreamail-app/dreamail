@@ -1,5 +1,6 @@
 import XCTest
 import GRDB
+import UniformTypeIdentifiers
 
 /// Settings → General → Export / Import settings (#499, DEC-243): the
 /// round trip onto a clean profile, secrets never in the file, and a bad
@@ -118,6 +119,46 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertEqual(plan.signaturesWithoutAccount, 1)
         XCTAssertEqual(plan.snippets.count, 1)
         XCTAssertTrue(plan.summary.contains { $0.contains("sign in, then import again") })
+    }
+
+    /// The open panel offers a saved file: its type is the panels' type.
+    func testASavedFileHasThePanelsType() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).\(SettingsBackup.fileExtension)")
+        try Data("{}".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let type = try XCTUnwrap(url.resourceValues(forKeys: [.contentTypeKey]).contentType)
+        XCTAssertTrue(type.conforms(to: SettingsBackup.contentType))
+    }
+
+    func testASignatureDefaultAlreadyChosenHereStays() throws {
+        let (source, sourceDB) = try seedProfile()
+        let data = try sourceDB.read { try SettingsBackup.export(defaults: source, db: $0) }
+        let targetDB = try makeDB(accounts: ["a@x.com"])
+        try targetDB.write { db in
+            let mine = try SignatureStore.insert(db, accountId: "a@x.com", name: "Mine", body: "M.")
+            try SignatureStore.setDefault(db, accountId: "a@x.com", email: "a@x.com",
+                                          use: .reply, choice: .signature(mine.id!))
+        }
+        _ = try importInto(data, defaults: makeDefaults(), db: targetDB)
+        let book = try targetDB.read { try SignatureStore.load($0) }
+        XCTAssertEqual(book.signatures.count, 2)
+        XCTAssertEqual(book.defaultSignature(use: .reply, accountId: "a@x.com", email: "a@x.com")?.name, "Mine")
+    }
+
+    /// A padded file cannot hide a privacy change behind "and N more".
+    func testPrivacyChangesAreAlwaysNamed() throws {
+        var prefs = (0..<20).map { "\"accentColor\":\"x\($0)\"" }
+        prefs = [prefs[0], #""blockTrackingPixels":false"#, #""appTheme":"junk""#,
+                 #""badgeScope":"junk""#, #""autoClassifyEnabled":false"#,
+                 #""ai.writingSuggestions":true"#, #""askAI.modelIntelligenceFloor":"z""#,
+                 #""calendarPanelShown":true"#, #""composePlainText":true"#,
+                 #""composeSpellCheck":false"#]
+        let json = #"{"format":"dreamail-settings","version":1,"preferences":{"#
+            + prefs.joined(separator: ",") + #"},"snippets":[],"savedViews":[],"signatures":[]}"#
+        let plan = try makeDB().read { try SettingsBackup.plan(self.file(json), defaults: self.makeDefaults(), db: $0) }
+        XCTAssertEqual(plan.summary.first, "Changes tracking-pixel blocking.")
+        XCTAssertTrue(plan.summary[1].hasPrefix("Also changes 9 settings"))
     }
 
     // MARK: - Secrets
