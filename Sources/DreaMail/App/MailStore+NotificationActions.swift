@@ -44,8 +44,7 @@ extension MailStore {
     private func perform(_ action: NotificationActions.Action, on thread: MailThread) {
         switch action {
         case .open:
-            NSApp.activate(ignoringOtherApps: true)
-            openThread(thread)
+            openFromOutside(thread)
         case .archive:
             archive(thread)
         case .trash:
