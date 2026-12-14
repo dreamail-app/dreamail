@@ -329,11 +329,13 @@ struct RPGPOutboundReply: Decodable {
         }
     }
 
-    /// The plan, only if it is what was asked: SEIPD v2 with AES-GCM, and
-    /// exactly the sender and the recipients requested, each once. Anything
-    /// else (a recipient dropped or added, the sender missing) is refused.
+    /// The plan, only if it is what was asked: SEIPD v2 with AES-GCM or
+    /// SEIPD v1 without AEAD (DEC-234), and exactly the sender and the
+    /// recipients requested, each once. Anything else (another pairing, a
+    /// recipient dropped or added, the sender missing) is refused.
     func checkedPlan(for request: PGPEncryptionRequest) throws -> PGPEncryptionPlan {
-        guard let plan, plan.seipdVersion == 2, plan.aead == "gcm",
+        guard let plan,
+              (plan.seipdVersion, plan.aead) == (2, "gcm") || (plan.seipdVersion, plan.aead) == (1, "none"),
               let cipher = PGPEncryptionPlan.Cipher(rawValue: plan.cipher) else {
             throw PGPOutboundError.malformed
         }
@@ -345,7 +347,7 @@ struct RPGPOutboundReply: Decodable {
         guard Set(keys) == Set([request.sender] + request.recipients), Set(keys).count == keys.count else {
             throw PGPOutboundError.malformed
         }
-        return PGPEncryptionPlan(cipher: cipher, recipients: recipients)
+        return PGPEncryptionPlan(cipher: cipher, recipients: recipients, seipdVersion: plan.seipdVersion)
     }
 
     /// An encrypted message: armor, the plan asked for, and with `signed`

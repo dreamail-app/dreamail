@@ -478,9 +478,11 @@ final class RPGPEngineTests: XCTestCase {
         return store
     }
 
-    private func planJSON(_ fingerprints: [String], cipher: String = "aes256", seipd: Int = 2) -> String {
+    private func planJSON(_ fingerprints: [String], cipher: String = "aes256", seipd: Int = 2,
+                          aead: String? = nil) -> String {
         let recipients = fingerprints.map { #"{"fingerprint":"\#($0)","encryption_key_fingerprint":"\#($0)EE"}"# }
-        return #"{"policy_version":1,"cipher":"\#(cipher)","aead":"gcm","seipd_version":\#(seipd),"recipients":[\#(recipients.joined(separator: ","))]}"#
+        let aead = aead ?? (seipd == 2 ? "gcm" : "none")
+        return #"{"policy_version":1,"cipher":"\#(cipher)","aead":"\#(aead)","seipd_version":\#(seipd),"recipients":[\#(recipients.joined(separator: ","))]}"#
     }
 
     private func json(_ data: Data?) -> NSDictionary? {
@@ -490,7 +492,7 @@ final class RPGPEngineTests: XCTestCase {
     func testCapabilitiesDecode() async throws {
         let (engine, canned) = engine(#"""
             {"ok":true,"capabilities":{"schema_version":1,"policy_version":1,
-             "profiles":["modern","nist_curves","future"],"default_profile":"modern","key_version":6,
+             "profiles":["modern","nist_curves","v4_compatible","future"],"default_profile":"modern","key_version":6,
              "hash":"sha256","ciphers":["aes256","aes128"],"aead":"gcm","seipd_version":2,"compression":false,
              "default_expiry_secs":63072000,"max_recipients":32,"max_key_input":1048576,
              "max_payload":33554432,"max_signed_payload":50331648,
@@ -501,7 +503,7 @@ final class RPGPEngineTests: XCTestCase {
             """#)
         let capabilities = try await engine.capabilities()
         XCTAssertEqual(capabilities, PGPCapabilities(
-            policyVersion: 1, profiles: [.modern, .nistCurves],
+            policyVersion: 1, profiles: [.modern, .nistCurves, .v4Compatible],
             operations: ["generate_key", "sign_detached", "plan_encryption", "encrypt", "sign_encrypt"],
             maxRecipients: 32, maxPayloadBytes: 32 * 1024 * 1024, maxSignedPayloadBytes: 48 * 1024 * 1024,
             defaultExpirySeconds: 63_072_000,
@@ -669,6 +671,19 @@ final class RPGPEngineTests: XCTestCase {
                                                       "recipient_fingerprints": ["AAAA0000"]])
     }
 
+    /// A key without SEIPD v2 (GnuPG's) makes the whole message SEIPD v1
+    /// with an MDC (DEC-234): accepted, and the plan says so.
+    func testASEIPDv1PlanIsAcceptedAndReported() async throws {
+        let (engine, _) = engine(#"{"ok":true,"plan":\#(planJSON(["AAAA0000", "BBBB1111"], seipd: 1))}"#,
+                                 data: messageArmor, store: outboundStore())
+        let request = PGPEncryptionRequest(sender: alice, recipients: [bob])
+        let plan = try await engine.planEncryption(request)
+        XCTAssertEqual(plan.seipdVersion, 1)
+        XCTAssertEqual(plan.cipher, .aes256)
+        let message = try await engine.encrypt(Data("entity".utf8), request)
+        XCTAssertEqual(message.plan.seipdVersion, 1)
+    }
+
     /// A plan that is not exactly what was asked, or an output that is not
     /// an armored message, is refused: nothing is handed on to be sent.
     func testAnAnswerOtherThanTheRequestIsRefused() async {
@@ -676,7 +691,9 @@ final class RPGPEngineTests: XCTestCase {
         let plans = [planJSON(["BBBB1111"]), planJSON(["AAAA0000", "BBBB1111", "CCCC2222"]),
                      planJSON(["AAAA0000", "BBBB1111", "BBBB1111"]), planJSON(["AAAA0000"]),
                      planJSON(["AAAA0000", "BBBB1111"], cipher: "aes192"),
-                     planJSON(["AAAA0000", "BBBB1111"], seipd: 1),
+                     planJSON(["AAAA0000", "BBBB1111"], seipd: 1, aead: "gcm"),
+                     planJSON(["AAAA0000", "BBBB1111"], seipd: 2, aead: "none"),
+                     planJSON(["AAAA0000", "BBBB1111"], seipd: 3),
                      planJSON(["AAAA0000", "BBBB1111"]).replacingOccurrences(of: "gcm", with: "ocb")]
         for plan in plans {
             let (engine, _) = engine(#"{"ok":true,"hash":"sha256","plan":\#(plan)}"#, data: messageArmor,
