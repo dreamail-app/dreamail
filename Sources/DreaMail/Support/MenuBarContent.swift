@@ -14,8 +14,10 @@ enum MenuBarContent {
     static let perAccountLimit = 3
     /// How long after its mail arrived a code is still offered.
     static let codeWindow: TimeInterval = 10 * 60
-    /// Longest subject shown, so a long one cannot widen the menu past the screen.
-    static let subjectLimit = 60
+    /// Longest "sender — subject" line, so long mail cannot widen the menu;
+    /// the sender takes at most `senderLimit` of it.
+    static let lineLimit = 60
+    static let senderLimit = 25
 
     struct Item: Equatable, Identifiable {
         var id: String  // thread id
@@ -99,8 +101,12 @@ enum MenuBarContent {
     static func item(_ thread: MailThread, detailed: Bool) -> Item {
         guard detailed else { return Item(id: thread.id, title: "New mail") }
         let subject = thread.subject.isEmpty ? "(no subject)" : thread.subject
-        let short = subject.count > subjectLimit ? String(subject.prefix(subjectLimit)) + "…" : subject
-        return Item(id: thread.id, title: "\(thread.fromDisplay) — \(short)")
+        let sender = cut(thread.fromDisplay, senderLimit)
+        return Item(id: thread.id, title: "\(sender) — \(cut(subject, lineLimit - sender.count - 3))")
+    }
+
+    private static func cut(_ text: String, _ limit: Int) -> String {
+        text.count > limit ? String(text.prefix(limit)) + "…" : text
     }
 
     /// The newest code of mail that arrived within `codeWindow`.
