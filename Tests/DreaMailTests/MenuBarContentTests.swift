@@ -45,6 +45,15 @@ final class MenuBarContentTests: XCTestCase {
         XCTAssertEqual(snap.count, 9)
     }
 
+    func testLongSenderAndSubjectAreCut() {
+        var long = thread("t1", minutesAgo: 1)
+        long.fromDisplay = "Professor Siaw-Teng ST Liaw, Executive Guest Editor"
+        long.subject = String(repeating: "Special Issue ", count: 10)
+        let title = MenuBarContent.item(long, detailed: true).title
+        XCTAssertTrue(title.hasPrefix("Professor Siaw-Teng ST Li… — Special Issue"), title)
+        XCTAssertLessThanOrEqual(title.count, MenuBarContent.lineLimit + 2, "two ellipses at most")
+    }
+
     func testSingleScopeIsOneSection() {
         let accounts = [account("a@example.com", label: "Work"), account("b@example.com", label: "Home")]
         let snap = MenuBarContent.snapshot(
