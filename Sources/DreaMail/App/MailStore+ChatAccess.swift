@@ -59,6 +59,13 @@ extension MailStore {
         ) { _ in
             Task { @MainActor in ChatIntegration.shared.pollNow(); ChatShell.shared.markSeen() }
         })
+        // A window shown or covered (the display asleep too): the open
+        // conversation's 3 s reads stop or start then, not at the next due time.
+        activityObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in ChatIntegration.shared.wakeSync() }
+        })
         activityObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { _ in
