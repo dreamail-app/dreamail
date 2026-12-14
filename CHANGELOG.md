@@ -7,6 +7,26 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-14
+
+- **Less memory for long emails.** A long newsletter on screen kept its
+  whole length as graphics in memory, about 150 MB for a typical one; now
+  only the part on screen and near it is kept, about 30 MB. Scrolling,
+  link hover, Find and printing work as before.
+
+- **Faster ↓/↑ with remote images set to Always.** The previous and next
+  conversations are now prepared ahead with this setting too, with their
+  images blocked, so moving through the list shows the email at once; its
+  images then load in place, as before, and only once you open it. No
+  request of any kind goes out for a message you have not opened: `<link>`
+  tags in a message are dropped too, since WebKit opened a connection for a
+  `preconnect` link even with images blocked, and DNS prefetching of links
+  is turned off.
+
+- **The sidebar shows and hides at once.** The sidebar button, ⌃⌘S and
+  ←/→ now open and close the sidebar instantly, as in Gmail, instead of
+  sliding it, which stuttered.
+
 ## [0.12.1] - 2026-12-13
 
 - **Shorter Settings explanations.** The text under the options in Settings is cut to a line or two; warnings about privacy, data removal and permissions stay.
