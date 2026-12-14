@@ -45,7 +45,7 @@ DreaMail updates itself from this repository's
 [GitHub releases](https://github.com/dreamail-app/dreamail/releases). It checks
 about once a day; when a new version is out, an **Update app** button appears
 at the bottom of the sidebar. You can also check now in **Settings →
-Updates → Check for Updates**.
+Updates → Check for Updates** or in the **DreaMail** menu.
 
 The update is downloaded, checked (SHA-256 checksum, code signature and the
 same publisher as the app you run), installed over the old app, and
@@ -131,10 +131,15 @@ whole window for one conversation. Light and dark, as your Mac is.
 
 - Several accounts, together in one inbox or one at a time
 - Gmail's keyboard shortcuts and a command palette (⌘K)
-- Full-text search, also offline
+- Full-text search, also offline, with Gmail's search operators and
+  suggestions as you type
 - Filters you can see: combine categories, labels, unread or archived in one
   row above the list, and save the result as a view
-- Snooze and reminders
+- Snooze and reminders; **Add to Reminders** (⇧T) turns a conversation into
+  a reminder in Apple's Reminders, as Gmail's Add to Tasks
+- New mail where you want it: macOS notifications or a pill from the notch,
+  with Archive, Delete, Mark as read, Reply and Copy code; an optional
+  menu bar icon; unread mail per account in the Dock menu
 - React to a message with an emoji, as in Gmail
 
 ![DreaMail composer](docs/screenshots/compose.png)
@@ -143,6 +148,10 @@ whole window for one conversation. Light and dark, as your Mac is.
 
 - Undo send and scheduled send
 - Snippets with variables, signatures, attachments
+- Insert files using Google Drive, as links or attachments; add received
+  attachments to Drive
+- Help me schedule: suggest meeting times from your Google Calendar
+- Forward as attachment, with the original headers intact
 - Drafts that stay in sync with Gmail
 
 ### AI assistant, with the model you choose
@@ -196,7 +205,8 @@ library written in Rust. Your private keys stay in the macOS Keychain.
 - **Sign and encrypt** from the composer, with a default per account.
   Standard PGP/MIME that other OpenPGP apps read.
 - **Your keys:** generate a key (a backup is required) or import yours and
-  your contacts' public keys. Export your public key to share it.
+  your contacts' public keys. A secret key made by GnuPG can be imported to
+  sign mail. Export your public key to share it.
 - **Signatures that still verify:** Gmail's API rewrites messages on
   delivery, which breaks signatures. So signed and encrypted mail goes out
   through Gmail's own SMTP server, untouched.
@@ -219,6 +229,14 @@ DreaMail server, no analytics, no trackers.
   under macOS's safety checks.
 - **Remote images** load when you open a message, as in Gmail. To ask each
   time instead, choose **Settings → Appearance → Load remote images**.
+- **Tracking pixels blocked:** tiny or hidden images and known
+  open-tracking addresses are removed before a message is shown and never
+  fetched, whatever the remote image setting. On by default; to turn it
+  off, choose **Settings → Appearance → Block tracking pixels**.
+- **Warnings, as in Gmail:** a link whose text shows one site but goes to
+  another asks before it opens, and a message that looks like it
+  impersonates its sender shows a "Be careful with this message" banner.
+  Decided on your Mac, with no network.
 
 Read the [privacy policy](https://dreamail.app/privacy.html), and
 [SECURITY.md](SECURITY.md) to report a vulnerability.
@@ -286,7 +304,8 @@ are off unless you turn them on in `Config/Local.xcconfig` (see
 DreaMail is free and open source, with no ads and no tracking. If it is
 useful to you, you can [sponsor it on GitHub](https://github.com/sponsors/bateman),
 [support it on Patreon](https://patreon.com/DreaMail) or
-[buy me a coffee](https://buymeacoffee.com/bateman).
+[buy me a coffee](https://buymeacoffee.com/bateman). The same links are in
+About and in **Settings → Support**.
 
 <p>
   <a href="https://github.com/sponsors/bateman"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/support/sponsor-github-dark.png"><img src="docs/support/sponsor-github-light.png" alt="Sponsor on GitHub" height="40"></picture></a>
