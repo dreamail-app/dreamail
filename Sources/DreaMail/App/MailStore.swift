@@ -100,6 +100,10 @@ final class MailStore {
     /// fail — republishing the sidebar, account rail, Accounts settings,
     /// and FilterBar on every tick forever.
     private(set) var lastSyncByAccount: [String: Date] = [:]
+    /// When each account's latest pass completed, this session. The engine
+    /// stores `lastSyncAt` only now and then (`SyncEngine.idleWriteInterval`),
+    /// so the newer of the two is shown.
+    @ObservationIgnored var passCompletedAt: [String: Date] = [:]
     /// Which accounts' latest pass failed (`SyncHealth`); "last synced"
     /// above only moves on a pass that completed.
     var syncHealth = SyncHealth()
@@ -1585,6 +1589,7 @@ struct ComposeRequest: Identifiable {
     func openCompose(_ request: ComposeRequest,
                      readingPaneHidden: Bool? = nil) {
         guard composeMayBeReplaced(by: request.id) else { return }
+        startLaunchContactsMine()  // recipient names and greetings need them
         var req = request
         let paneHidden = readingPaneHidden ?? readingPaneHiddenForCompose
         req.presentation = ComposePlacement.preferred(
@@ -2543,10 +2548,12 @@ struct ComposeRequest: Identifiable {
         } else if isMCPEnabled, !isShuttingDown {
             startMCPServer()
         }
-        // Contacts first: recipient autocomplete is the first deferred
-        // surface a user reaches (`c`, type a name), and the mine runs on a
-        // pool reader, so nothing below waits on it.
-        rebuildContacts()
+        // The launch mine reads every message's headers: it waits until the
+        // first sync and paint are done, or until a suggestion is asked for.
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.contactsLaunchDelay)
+            self?.startLaunchContactsMine()
+        }
         loadPeopleContacts()
         // Before the baseline, so a reaction already in the cache does not
         // notify as new mail.
@@ -2699,6 +2706,16 @@ struct ComposeRequest: Identifiable {
     @ObservationIgnored
     private var contactsRankGeneration = 0
     private static let contactsHighWaterKey = "contacts.highWaterRowId"
+    /// The launch mine (a full scan: the map is in memory only) waits this
+    /// long, or until the first `contactSuggestions` call.
+    static let contactsLaunchDelay: Duration = .seconds(20)
+    @ObservationIgnored private var contactsLaunchMinePending = true
+
+    func startLaunchContactsMine() {
+        guard contactsLaunchMinePending else { return }
+        contactsLaunchMinePending = false
+        rebuildContacts()
+    }
 
     /// Every address we consider "me" for reply recipient filtering: linked
     /// account primaries plus send-as aliases (so replying to own mail as an
@@ -2863,7 +2880,8 @@ struct ComposeRequest: Identifiable {
     /// arriving after launch, or an account being added, only re-rank — they
     /// no longer force a second full scan.
     func rebuildContacts(forceFull: Bool = false) {
-        guard !isShuttingDown else { return }
+        // The pending launch mine is full: it covers this call too.
+        guard !isShuttingDown, !contactsLaunchMinePending else { return }
         let full = forceFull
             || contactWeights.isEmpty
             || UserDefaults.standard.integer(forKey: Self.contactsHighWaterKey) == 0
@@ -3149,6 +3167,11 @@ struct ComposeRequest: Identifiable {
     func contactSuggestions(for query: String, accountId: String? = nil) -> [Contact] {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard q.count >= 1 else { return [] }
+        // First demand starts the deferred launch mine; a task, as this can
+        // be reached from a view's body.
+        if contactsLaunchMinePending {
+            Task { @MainActor [weak self] in self?.startLaunchContactsMine() }
+        }
         // Main-thread filter of the in-memory contacts list — if `search.contacts`
         // shows up in perf logs while typing `/`, this is the jank source (not FTS).
         // Call only from onChange / explicit refresh, never from a SwiftUI
@@ -3400,7 +3423,7 @@ struct ComposeRequest: Identifiable {
         let nextAccounts: [Account] = order.compactMap { id in
             guard var account = byId[id] else { return nil }
             if let at = account.lastSyncAt {
-                nextSync[id] = at
+                nextSync[id] = max(at, passCompletedAt[id] ?? at)
             }
             account.lastSyncAt = nil
             return account
@@ -3659,12 +3682,14 @@ struct ComposeRequest: Identifiable {
                 }
                 let fetched = try PerfMetrics.measure(.reloadCounts) {
                     () throws -> (counts: [String: Int], badge: Int, accountUnread: [String: Int]) in
-                    let sidebar = try MailStore.fetchSidebarCounts(
-                        db: db, activeAccount: activeAccount, badgeAccount: badgeAccount,
-                        hideCategories: inboxHideCategories, categoryRowsOff: categoryOff)
+                    let now = Date()
                     let perAccount = try SidebarCounts.fetchUnreadByAccount(
-                        db: db, hideCategories: inboxHideCategories,
+                        db: db, now: now, hideCategories: inboxHideCategories,
                         categoryRowsOff: categoryOff)
+                    let sidebar = try MailStore.fetchSidebarCounts(
+                        db: db, activeAccount: activeAccount, badgeAccount: badgeAccount, now: now,
+                        hideCategories: inboxHideCategories, categoryRowsOff: categoryOff,
+                        unreadByAccount: perAccount)
                     return (sidebar.counts, sidebar.badge, perAccount)
                 }
                 let (counts, badge, accountUnread) = fetched
@@ -4422,12 +4447,15 @@ struct ComposeRequest: Identifiable {
         let pool = db
         Task { [weak self] in
             guard let read = try? await pool.read({ db in
-                (try MailStore.fetchSidebarCounts(db: db, activeAccount: activeAccount,
-                                                  badgeAccount: badgeAccount,
-                                                  hideCategories: hideCategories,
-                                                  categoryRowsOff: categoryOff),
-                 try SidebarCounts.fetchUnreadByAccount(db: db, hideCategories: hideCategories,
-                                                        categoryRowsOff: categoryOff))
+                let now = Date()
+                let perAccount = try SidebarCounts.fetchUnreadByAccount(
+                    db: db, now: now, hideCategories: hideCategories, categoryRowsOff: categoryOff)
+                return (try MailStore.fetchSidebarCounts(db: db, activeAccount: activeAccount,
+                                                         badgeAccount: badgeAccount, now: now,
+                                                         hideCategories: hideCategories,
+                                                         categoryRowsOff: categoryOff,
+                                                         unreadByAccount: perAccount),
+                        perAccount)
             }) else { return }
             let result = read.0
             guard let self, !self.isShuttingDown,
@@ -4501,10 +4529,15 @@ struct ComposeRequest: Identifiable {
         dockBadge.ticket(account: account)
     }
 
-    /// A database recount. Painted even when unchanged: a repaint is the
-    /// only retry if an earlier one was lost.
+    /// A database recount. The Dock is painted only when the count changed
+    /// (each paint is a call to the notification server); a lost paint is
+    /// retried on app activation and the permission answer
+    /// (`repaintDockBadge`). The menu bar is read again either way: its list
+    /// can change at the same count.
     func applyDockBadgeRecount(_ count: Int, ticket: DockBadge.Counter.Ticket) {
+        let painted = dockBadge.count
         guard dockBadge.applyRecount(count, ticket: ticket) else { return }
+        guard dockBadge.count != painted else { return refreshMenuBar() }
         repaintDockBadge()
     }
 
@@ -4539,12 +4572,14 @@ struct ComposeRequest: Identifiable {
         badgeAccount: String?,
         now: Date = Date(),
         hideCategories: Set<String> = [],
-        categoryRowsOff: Set<String> = []
+        categoryRowsOff: Set<String> = [],
+        unreadByAccount: [String: Int]? = nil
     ) throws -> (counts: [String: Int], badge: Int) {
         try SidebarCounts.fetch(db: db, activeAccount: activeAccount,
                                 badgeAccount: badgeAccount, now: now,
                                 hideCategories: hideCategories,
-                                categoryRowsOff: categoryRowsOff)
+                                categoryRowsOff: categoryRowsOff,
+                                unreadByAccount: unreadByAccount)
     }
 
     /// Inbox category hide used for the Inbox unread / dock badge.
