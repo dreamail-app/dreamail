@@ -16,8 +16,8 @@ enum PGPRecipientState: Sendable, Equatable {
     case severalKeys
     case expired
     case revoked
-    /// A key in an older format, or one that does not take SEIPD v2 with
-    /// AES-GCM (DEC-097).
+    /// A key outside the outbound policy (e.g. RSA under 3072 bits, DSA)
+    /// or with no cipher in common (DEC-097, DEC-234).
     case unsupported
     /// Not known just now (the keys could not be read): never ready.
     case unchecked
@@ -37,7 +37,7 @@ enum PGPRecipientState: Sendable, Equatable {
         case .severalKeys: return "Several keys: remove the ones you don’t use"
         case .expired: return "Key expired"
         case .revoked: return "Key revoked"
-        case .unsupported: return "Key in a format DreaMail can't encrypt to"
+        case .unsupported: return "Key type DreaMail can’t encrypt to"
         case .unchecked: return "Couldn't check the key"
         }
     }

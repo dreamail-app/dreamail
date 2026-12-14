@@ -204,15 +204,18 @@ library written in Rust. Your private keys stay in the macOS Keychain.
   verified and shown with a badge, and with a seal in the message list.
 - **Sign and encrypt** from the composer, with a default per account.
   Standard PGP/MIME that other OpenPGP apps read.
-- **Your keys:** generate a key (a backup is required) or import yours and
-  your contacts' public keys. A secret key made by GnuPG can be imported to
-  sign mail. Export your public key to share it.
+- **Your keys:** generate a key, v6 or v4 for GnuPG users (a backup is
+  required), or import yours and your contacts' public keys. A secret key
+  made by GnuPG can be imported to sign mail. Export your public key to
+  share it.
 - **Signatures that still verify:** Gmail's API rewrites messages on
   delivery, which breaks signatures. So signed and encrypted mail goes out
   through Gmail's own SMTP server, untouched.
-- **Modern cryptography only:** Ed25519 and P-256 signing keys and the
-  current encryption format (SEIPD v2). Old, weak algorithms are refused.
-  Encrypted drafts are kept only on your Mac.
+- **No weak cryptography:** Ed25519 and P-256 signing keys; encryption in
+  the current format (SEIPD v2), or in SEIPD v1 with integrity protection
+  when a recipient's key (e.g. GnuPG's) does not take it. RSA keys under
+  3072 bits and other old algorithms are refused. Encrypted drafts are kept
+  only on your Mac.
 
 ### Private by construction
 

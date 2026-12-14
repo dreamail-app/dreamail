@@ -50,6 +50,22 @@ final class PGPOutboundNoticeTests: XCTestCase {
         XCTAssertNil(PGPOutboundNotice.text(for: key("CC", secret: true, validity: .expired), canEncrypt: false))
     }
 
+    /// A refused key names the rule its primary algorithm breaks, not "an
+    /// older format" (DEC-234: v4 keys are fine).
+    func testWordingNamesTheReason() {
+        func text(_ algorithms: [String], secret: Bool = false) -> String? {
+            var refused = key("DD", secret: secret)
+            refused.algorithms = algorithms
+            return PGPOutboundNotice.text(for: refused, canEncrypt: false)
+        }
+        XCTAssertTrue(text(["RSA"])?.contains("RSA keys need 3072 bits or more") == true)
+        XCTAssertTrue(text(["RSA"], secret: true)?.contains("RSA keys need 3072 bits or more") == true)
+        XCTAssertTrue(text(["DSA"])?.contains("DSA and ElGamal") == true)
+        XCTAssertTrue(text(["ECDSA"])?.contains("an algorithm DreaMail doesn’t support") == true)
+        XCTAssertTrue(text([])?.contains("an algorithm DreaMail doesn’t support") == true)
+        XCTAssertFalse(text(["RSA"])?.contains("older format") ?? true)
+    }
+
     func testImportNoticesFollowTheLibrariesFlags() async throws {
         let center = try makeCenter()
         let notices = await center.outboundNotices(for: [
