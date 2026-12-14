@@ -204,7 +204,7 @@ enum PGPOutboundNotice {
         let cannotSign = key.hasSecretKey && !key.canSignOutbound
         switch (cannotSign, !canEncrypt) {
         case (true, true):
-            return "This key can decrypt mail, but DreaMail can’t sign or encrypt with it: \(reason(key)). Generate a new key to send protected mail."
+            return "This key can decrypt mail, but DreaMail can’t sign with it (it needs an Ed25519 or P-256 signing key) or encrypt with it: \(reason(key)). Generate a new key to send protected mail."
         case (true, false):
             return "DreaMail can’t sign with this key: it needs an Ed25519 or P-256 signing subkey. Generate a new key to sign mail."
         case (false, true):
@@ -217,13 +217,14 @@ enum PGPOutboundNotice {
     }
 
     /// Why encryption is refused, from the primary key's algorithm. The
-    /// library states no RSA key size, so the RSA rule is named rather
-    /// than this key's size.
+    /// library names neither the RSA key size nor refused subkeys, so the
+    /// rules are named rather than a cause this key may not have.
     private static func reason(_ key: PGPKeySummary) -> String {
         switch key.algorithms.first {
-        case "RSA"?, "RSAEncrypt"?, "RSASign"?: return "RSA keys need 3072 bits or more"
+        case "RSA"?, "RSAEncrypt"?, "RSASign"?:
+            return "RSA keys need 3072 bits or more and an encryption subkey that hasn’t expired"
         case "DSA"?, "Elgamal"?, "ElgamalEncrypt"?: return "DSA and ElGamal keys aren’t supported"
-        default: return "its encryption key uses an algorithm DreaMail doesn’t support"
+        default: return "it has no encryption subkey DreaMail can use (expired, or of a type it doesn’t support)"
         }
     }
 }

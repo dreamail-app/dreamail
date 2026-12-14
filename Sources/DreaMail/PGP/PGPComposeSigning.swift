@@ -164,9 +164,13 @@ enum PGPComposeSigning {
             return "Your key can’t sign: it has expired. \(notSent)"
         case .keyRevoked?:
             return "Your key can’t sign: it was revoked. \(notSent)"
-        case .noSigningKey?, .policyViolation?:
+        case .noSigningKey?:
             return "DreaMail can’t sign with this key: it needs an Ed25519 or P-256 signing key. "
                 + "Generate a new key in Settings › OpenPGP to send signed mail. \(notSent)"
+        case .policyViolation?:
+            // Also a secret key not protected as the library requires.
+            return "DreaMail can’t sign with this key. Import it again with “Import your secret key…”, "
+                + "or generate a new key in Settings › OpenPGP. \(notSent)"
         case .noSecretKey?, .invalidOptions?, .recipientKeyNotAccepted?:
             return "There’s no OpenPGP key to sign with for this address. \(notSent)"
         case .keysUnavailable?:

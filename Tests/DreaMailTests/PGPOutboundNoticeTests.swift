@@ -33,7 +33,8 @@ final class PGPOutboundNoticeTests: XCTestCase {
 
     func testWording() {
         let own = key("AA", secret: true)
-        XCTAssertTrue(PGPOutboundNotice.text(for: own, canEncrypt: false)?.contains("can’t sign or encrypt") == true)
+        XCTAssertTrue(PGPOutboundNotice.text(for: own, canEncrypt: false)?
+            .contains("can’t sign with it (it needs an Ed25519 or P-256 signing key) or encrypt") == true)
         XCTAssertTrue(PGPOutboundNotice.text(for: own, canEncrypt: true)?.contains("can’t sign") == true)
         let signsOnly = key("AA", secret: true, signs: true)
         XCTAssertTrue(PGPOutboundNotice.text(for: signsOnly, canEncrypt: false)?.contains("can’t encrypt") == true)
@@ -61,8 +62,8 @@ final class PGPOutboundNoticeTests: XCTestCase {
         XCTAssertTrue(text(["RSA"])?.contains("RSA keys need 3072 bits or more") == true)
         XCTAssertTrue(text(["RSA"], secret: true)?.contains("RSA keys need 3072 bits or more") == true)
         XCTAssertTrue(text(["DSA"])?.contains("DSA and ElGamal") == true)
-        XCTAssertTrue(text(["ECDSA"])?.contains("an algorithm DreaMail doesn’t support") == true)
-        XCTAssertTrue(text([])?.contains("an algorithm DreaMail doesn’t support") == true)
+        XCTAssertTrue(text(["ECDSA"])?.contains("no encryption subkey DreaMail can use") == true)
+        XCTAssertTrue(text([])?.contains("no encryption subkey DreaMail can use") == true)
         XCTAssertFalse(text(["RSA"])?.contains("older format") ?? true)
     }
 
