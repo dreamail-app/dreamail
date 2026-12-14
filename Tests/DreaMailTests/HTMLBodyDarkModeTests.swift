@@ -1,3 +1,5 @@
+import AppKit
+import WebKit
 import XCTest
 
 final class HTMLBodyDarkModeTests: XCTestCase {
@@ -33,7 +35,7 @@ final class HTMLBodyDarkModeTests: XCTestCase {
 
     func testLightSurfacesForceDarkText() {
         let css = HTMLBodyDarkMode.injectedCSS(fontScale: 1)
-        // White bgcolor panels get dark text (signature cards).
+        // White bgcolor panels get dark text (designed cards).
         XCTAssertTrue(css.contains("[bgcolor=\"#ffffff\" i]"))
         XCTAssertTrue(css.contains("color: #222 !important"))
         // Light hex first-nibble coverage for cream newsletters.
@@ -335,6 +337,73 @@ final class HTMLBodyDarkModeTests: XCTestCase {
         XCTAssertTrue(css.contains("color: #222 !important"))
         XCTAssertTrue(HTMLBodyDarkMode.isLightBackground(r: 255, g: 255, b: 255))
         XCTAssertFalse(HTMLBodyDarkMode.isDesignedColorBackground(r: 255, g: 255, b: 255))
+    }
+
+    // MARK: - In WebKit, dark appearance, the reading pane's configuration
+
+    /// `id: "background|color"` computed for each id in `ids`, once the
+    /// contrast script has stamped the page.
+    @MainActor
+    private func darkStyles(_ html: String, ids: [String]) async throws -> [String: String] {
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 700, height: 900),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 400),
+                                configuration: HTMLWebViewPool.makeConfiguration())
+        webView.appearance = NSAppearance(named: .darkAqua)
+        window.contentView?.addSubview(webView)
+        defer { webView.removeFromSuperview() }
+        webView.loadHTMLString(HTMLBodyDocument.assemble(
+            html: html, cspMeta: HTMLBodyCSP.metaTag(allowRemoteImages: false),
+            styleCSS: HTMLBodyDarkMode.injectedCSS(fontScale: 1)), baseURL: nil)
+        let js = "document.body && document.body.classList.length ? JSON.stringify(\(ids).reduce(function(o,id){"
+            + "var c=getComputedStyle(document.getElementById(id));"
+            + "o[id]=c.backgroundColor+'|'+c.color;return o;},{})) : null"
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline {
+            let json = await withCheckedContinuation { (done: CheckedContinuation<Any?, Never>) in
+                webView.evaluateJavaScript(js) { result, _ in done.resume(returning: result) }
+            }
+            if let json = json as? String, let data = json.data(using: .utf8),
+               let styles = try JSONSerialization.jsonObject(with: data) as? [String: String] {
+                return styles
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTFail("the contrast script never stamped the page")
+        return [:]
+    }
+
+    /// A Gmail signature pasted with white fills (owner, 2026-12-14) follows
+    /// the dark pane: no white block, light text, light-blue links.
+    @MainActor
+    func testGmailSignatureWhiteFillFollowsDarkPane() async throws {
+        let styles = try await darkStyles("""
+            <div dir="ltr">Thanks,</div>
+            <div class="gmail_signature" data-smartmail="gmail_signature">-- <br>
+            <div id="wrap" dir="ltr" style="background-color:rgb(255,255,255)">
+            <table id="table" bgcolor="#ffffff"><tr><td id="cell" style="color:rgb(34,34,34)">
+            Alex Rivera<br>Professor, Example University<br>
+            <a id="link" href="https://example.com" style="color:rgb(17,85,204)">example.com</a>
+            </td></tr></table></div></div>
+            """, ids: ["wrap", "table", "cell", "link"])
+        let transparent = "rgba(0, 0, 0, 0)"
+        XCTAssertEqual(styles["wrap"], "\(transparent)|rgb(230, 230, 230)")
+        XCTAssertEqual(styles["table"], "\(transparent)|rgb(230, 230, 230)")
+        XCTAssertEqual(styles["cell"], "\(transparent)|rgb(230, 230, 230)")
+        XCTAssertEqual(styles["link"], "\(transparent)|rgb(108, 178, 255)")
+    }
+
+    /// A designed white card outside a signature keeps its fill and dark text.
+    @MainActor
+    func testWhiteCardOutsideSignatureKeepsItsFill() async throws {
+        let styles = try await darkStyles("""
+            <table id="card" bgcolor="#ffffff"><tr><td id="text">Receipt</td></tr></table>
+            <div id="block" style="background-color:#ffffff"><p id="para">Order shipped</p></div>
+            """, ids: ["card", "text", "block", "para"])
+        XCTAssertEqual(styles["card"], "rgb(255, 255, 255)|rgb(34, 34, 34)")
+        XCTAssertEqual(styles["text"], "rgba(0, 0, 0, 0)|rgb(34, 34, 34)")
+        XCTAssertEqual(styles["block"], "rgb(255, 255, 255)|rgb(34, 34, 34)")
+        XCTAssertEqual(styles["para"], "rgba(0, 0, 0, 0)|rgb(34, 34, 34)")
     }
 
 }

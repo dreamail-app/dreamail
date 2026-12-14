@@ -13,6 +13,7 @@ enum SignaturePreviewDocument {
             + "body{margin:0;padding:6px 8px;background:transparent;color:#222;"
             + "font:13px Arial,Helvetica,sans-serif}a{color:#1155cc}"
         return "<!doctype html><html><head><meta charset=\"utf-8\">\(csp)"
-            + "<style>\(style)</style></head><body>\(html)</body></html>"
+            // The class gives the signature the reading pane's dark rule for it.
+            + "<style>\(style)</style></head><body><div class=\"gmail_signature\">\(html)</div></body></html>"
     }
 }
