@@ -55,7 +55,7 @@ struct HTMLBodyView: NSViewRepresentable {
     private static let swapFadeDuration: TimeInterval = 0.08
 
     func makeNSView(context: Context) -> NSView {
-        let container = NSView(frame: .zero)
+        let container = HTMLBodyContainerView(frame: .zero)
         container.wantsLayer = true
         context.coordinator.container = container
         context.coordinator.contentID = contentID
@@ -200,6 +200,8 @@ struct HTMLBodyView: NSViewRepresentable {
         /// The render timeout must not reveal a pooled view while its
         /// document is still being built: that view may hold foreign DOM.
         private var pendingAssemblyGeneration: Int?
+        /// Pending `relayoutIfStale`, rescheduled by every width change.
+        private var widthCheck: DispatchWorkItem?
 
         /// The first document of a new body (`loadedKey`, `container` set):
         /// a parked pre-render when one matches, else a fresh load.
@@ -212,6 +214,9 @@ struct HTMLBodyView: NSViewRepresentable {
         /// so the background image fetch waits for it (`loadDidEnd`).
         func mount(key: HTMLBodyLoadKey, html: String, preassembled: String?,
                    documents: MessageHTMLDocuments?, authored: Bool, in container: NSView) {
+            (container as? HTMLBodyContainerView)?.onWidthChange = { [weak self] in
+                self?.scheduleWidthCheck()
+            }
             let variant = key.contentID.hasSuffix(":authored") ? "authored" : "full"
             let blockedKey = HTMLBodyLoadKey(contentID: key.contentID, allowRemoteImages: false,
                                              fontScale: key.fontScale)
@@ -259,6 +264,12 @@ struct HTMLBodyView: NSViewRepresentable {
             webView.navigationDelegate = self
             webView.installHeightHandler(self)
             webView.setValue(false, forKey: "drawsBackground")
+            // A painted view keeps its size until the pane sizes the new
+            // container: collapsed to 0x0 first, it could stay laid out at
+            // the width it was painted at (`relayoutIfStale`).
+            if alreadyPainted, container.bounds.isEmpty {
+                container.setFrameSize(webView.frame.size)
+            }
             webView.frame = container.bounds
             webView.autoresizingMask = [.width, .height]
             // Stolen pre-renders still paint foreign DOM until their own load
@@ -322,6 +333,8 @@ struct HTMLBodyView: NSViewRepresentable {
             settledNotified = false
 
             if alreadyPainted {
+                // Painted at another width: the container's own width may not change.
+                scheduleWidthCheck()
                 acceptsHeightReports = true
                 installLayoutAndMeasure(next)
                 revealIncoming(animated: true)
@@ -477,6 +490,8 @@ struct HTMLBodyView: NSViewRepresentable {
         /// Drop height callbacks and recycle live views when the representable
         /// leaves the hierarchy.
         func dismantle() {
+            widthCheck?.cancel()
+            widthCheck = nil
             swapGeneration &+= 1
             assembleGeneration &+= 1
             loadToken = UUID()
@@ -583,6 +598,34 @@ struct HTMLBodyView: NSViewRepresentable {
             guard !contentID.isEmpty, let key = loadedKey, width > 0 else { return }
             HTMLBodyHeightCacheStore.store(
                 height, contentID: contentID, fontScale: key.fontScale, width: width)
+        }
+
+        /// The container took a new width: once it settles, check that
+        /// WebKit laid the body out at it.
+        private func scheduleWidthCheck() {
+            widthCheck?.cancel()
+            let check = DispatchWorkItem { [weak self] in self?.relayoutIfStale() }
+            widthCheck = check
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: check)
+        }
+
+        /// A view whose page still has another viewport width than its frame
+        /// (a pre-render painted at another width) gets its size sent to
+        /// WebKit again. The relayout fires the page's ResizeObserver, which
+        /// reports the height at the new width. Without it the text kept the
+        /// old, wider layout and the body showed both scroll bars.
+        private func relayoutIfStale() {
+            for view in [current, incoming].compactMap({ $0 }) {
+                view.evaluateJavaScript("window.innerWidth") { [weak self, weak view] result, _ in
+                    guard let self, let view, view === self.current || view === self.incoming,
+                          let inner = result as? NSNumber,
+                          abs(CGFloat(truncating: inner) - view.frame.width) > 1 else { return }
+                    // WebKit skips a size equal to the last one it was given.
+                    let size = view.frame.size
+                    view.setFrameSize(NSSize(width: size.width + 1, height: size.height))
+                    view.setFrameSize(size)
+                }
+            }
         }
 
         func installLayoutAndMeasure(_ webView: WKWebView) {
@@ -784,5 +827,17 @@ struct HTMLBodyView: NSViewRepresentable {
                 decisionHandler(.cancel)
             }
         }
+    }
+}
+
+/// The body's container. Reports width changes (pane resize, sidebar,
+/// first layout of a claimed pre-render) to the coordinator.
+final class HTMLBodyContainerView: NSView {
+    var onWidthChange: (() -> Void)?
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        if widthChanged { onWidthChange?() }
     }
 }
