@@ -322,6 +322,10 @@ final class NotchPanel: NSPanel {
     }
 
     func place(_ target: NotchCenter.Target) {
+        // SwiftUI shows a new pill on its next pass: measured before it, a
+        // panel shown again is sized for its last (empty) content, then grows
+        // upwards off the top of the screen.
+        hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
         setFrame(NotchGeometry.pillFrame(notch: target.notch, screenFrame: target.screenFrame,
                                          size: CGSize(width: max(size.width, NotchPillView.width),
