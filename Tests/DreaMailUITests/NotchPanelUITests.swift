@@ -53,6 +53,10 @@ final class NotchPanelUITests: XCTestCase {
         XCTAssertTrue(open.appears(timeout: 10), "the pill shows")
         open.click()
         XCTAssertTrue(UITestWait.until(10) { t1.exists }, "the mail's own account is in view")
+        XCTAssertTrue(UITestWait.until(5) {
+            self.element(app, "accountRail.account.you@example.com").isSelected
+                && self.element(app, "threadRow.you@example.com:t3").exists
+        }, "the rail is on the mail's account, not zoe with t1 pinned in")
         XCTAssertTrue(element(app, "messageHeaderDate").appears(timeout: 10),
                       "the conversation is open")
     }

@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/notification-open-account` | — | Unito (livello basso rischio; review ponytail full): un clic su una pillola del notch, su una notifica di macOS, su una riga della barra dei menu o su un link Gmail apre la conversazione nel suo account, come Gmail. Segnalazione del proprietario sulla 0.12.2: con un altro account in vista DreaMail veniva avanti ma mostrava quell'account e non apriva nulla, perché `openThread` appuntava la riga nella lista dell'account in vista senza cambiare ambito. Ora `openFromOutside` porta avanti la finestra, passa all'account della posta (resta su "All accounts" se è in vista), va alla Inbox se la conversazione non è nella vista e la apre con il ripristino della selezione dopo il caricamento. Prova UI `testPillOpensTheMailInItsOwnAccount`. |
+| — | `fix/notification-open-account` | — | Unito (livello basso rischio; review ponytail full): un clic su una pillola del notch, su una notifica di macOS, su una riga della barra dei menu o su un link Gmail apre la conversazione nel suo account, come Gmail. Segnalazione del proprietario sulla 0.12.2: con un altro account in vista DreaMail veniva avanti ma mostrava quell'account e non apriva nulla, perché `openThread` appuntava la riga nella lista dell'account in vista senza cambiare ambito. Ora `openFromOutside` porta avanti la finestra, passa all'account della posta (resta su "All accounts" se è in vista), va alla Inbox se la conversazione non è nella vista e la apre dopo il caricamento; se la lista non la contiene (archiviata, altra cartella) la appunta. Prova UI `testPillOpensTheMailInItsOwnAccount`. |
 
 ## docs/piano-sviluppo.md: Prove
 

@@ -31,10 +31,7 @@ struct MenuBarMenu: View {
                 }
                 .badge(section.count)
                 ForEach(section.items) { item in
-                    Button(item.title) {
-                        MainWindow.show(openWindow)
-                        store.openFromMenuBar(threadId: item.id)
-                    }
+                    Button(item.title) { store.openFromMenuBar(threadId: item.id) }
                 }
                 Divider()
             }
