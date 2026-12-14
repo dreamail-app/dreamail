@@ -37,13 +37,25 @@ enum PGPKeyProfile: String, Sendable, Equatable, Codable {
     case modern
     /// ECDSA and ECDH on P-256.
     case nistCurves = "nist_curves"
+    /// GnuPG's v4 layout: an Ed25519 signing primary key and a Cv25519
+    /// encryption subkey, SEIPD v1 only (DEC-234).
+    case v4Compatible = "v4_compatible"
 
     /// The choice in "Generate key…".
     var title: String {
         switch self {
         case .modern: return "Ed25519 / X25519 (recommended)"
         case .nistCurves: return "NIST P-256"
+        case .v4Compatible: return "Ed25519 / Cv25519"
         }
+    }
+
+    /// The OpenPGP version of the keys this profile makes.
+    var keyVersion: Int { self == .v4Compatible ? 4 : 6 }
+
+    /// The "Version" choice in "Generate key…".
+    static func versionTitle(_ version: Int) -> String {
+        version == 6 ? "v6 (recommended)" : "v\(version) (for GnuPG users)"
     }
 
     /// What "Generate key…" starts on: the library's default where it
@@ -124,10 +136,13 @@ struct PGPEncryptionPlan: Sendable, Equatable {
         let encryptionKey: PGPKeyReference
     }
 
-    /// AES in GCM mode, in a SEIPD v2 packet: nothing else is accepted.
+    /// AES in GCM mode in a SEIPD v2 packet or, when some key does not
+    /// take SEIPD v2 (DEC-234), AES with an MDC in a SEIPD v1 packet.
     let cipher: Cipher
     /// Every recipient and the sender, once each.
     let recipients: [Recipient]
+    /// 2 or 1, for the whole message.
+    var seipdVersion = 2
 }
 
 struct PGPEncryptedMessage: Sendable, Equatable {
@@ -163,7 +178,7 @@ enum PGPOutboundError: Error, Sendable, Equatable {
     case passphraseRequired
     /// No stored certificate for a recipient (or the sender).
     case recipientKeyNotAccepted
-    /// A recipient's key does not take SEIPD v2 with AES-GCM.
+    /// The keys have no cipher in common that the policy allows.
     case noCommonAlgorithm
     case randomnessUnavailable
     case tooLarge
@@ -174,9 +189,8 @@ enum PGPOutboundError: Error, Sendable, Equatable {
     case internalFailure
 }
 
-/// The notice for a key DreaMail cannot sign with or encrypt to (DEC-097:
-/// only modern algorithms; typical GnuPG keys do not qualify). The verdicts
-/// are the library's; this only words them.
+/// The notice for a key DreaMail cannot sign with or encrypt to (DEC-097,
+/// DEC-230, DEC-234). The verdicts are the library's; this only words them.
 enum PGPOutboundNotice {
     /// Nil when there is nothing to say: the key is not valid (its own
     /// state is shown instead), or it works. Signing matters only for the
@@ -190,15 +204,27 @@ enum PGPOutboundNotice {
         let cannotSign = key.hasSecretKey && !key.canSignOutbound
         switch (cannotSign, !canEncrypt) {
         case (true, true):
-            return "This key can decrypt mail, but DreaMail can’t sign or encrypt with it: it uses an older format. Generate a new key to send protected mail."
+            return "This key can decrypt mail, but DreaMail can’t sign with it (it needs an Ed25519 or P-256 signing key) or encrypt with it: \(reason(key)). Generate a new key to send protected mail."
         case (true, false):
             return "DreaMail can’t sign with this key: it needs an Ed25519 or P-256 signing subkey. Generate a new key to sign mail."
         case (false, true):
             return key.hasSecretKey
-                ? "DreaMail can’t encrypt mail to this key, so nobody using DreaMail can send you encrypted mail with it: it uses an older format."
-                : "DreaMail can’t send encrypted mail to this key: it uses an older format. You can still check its signatures."
+                ? "DreaMail can’t encrypt mail to this key, so nobody using DreaMail can send you encrypted mail with it: \(reason(key))."
+                : "DreaMail can’t send encrypted mail to this key: \(reason(key)). You can still check its signatures."
         case (false, false):
             return nil
+        }
+    }
+
+    /// Why encryption is refused, from the primary key's algorithm. The
+    /// library names neither the RSA key size nor refused subkeys, so the
+    /// rules are named rather than a cause this key may not have.
+    private static func reason(_ key: PGPKeySummary) -> String {
+        switch key.algorithms.first {
+        case "RSA"?, "RSAEncrypt"?, "RSASign"?:
+            return "RSA keys need 3072 bits or more and an encryption subkey that hasn’t expired"
+        case "DSA"?, "Elgamal"?, "ElgamalEncrypt"?: return "DSA and ElGamal keys aren’t supported"
+        default: return "it has no encryption subkey DreaMail can use (expired, or of a type it doesn’t support)"
         }
     }
 }

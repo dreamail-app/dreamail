@@ -32,14 +32,20 @@ release ships them is the owner's decision at distribution time.
 |---|---|
 | Package | `DreaMailRPGP`, the project's own OpenPGP engine over rPGP |
 | Upstream | <https://github.com/dreamail-app/dreamail-openpgp> |
-| Release | `v0.3.4` |
-| Commit (`revision:` in `project.yml`) | `9559bf7e6a0145cb8d2fc2c7bfcbef7f3f2f2af8` |
-| Binary | `DreaMailRPGP.xcframework.zip` from the `v0.3.4` GitHub release, a static library declared as a SwiftPM `binaryTarget`; built twice by the library's Release workflow and published only if both builds are identical |
-| Binary SHA-256 (declared in `Package.swift` at that commit) | `978136e91f4e34614d82b0540f09628e93f9941455948a7deb0e694e1ef721c9` |
-| Recorded | 13 December 2026 |
+| Release | `v0.4.0` |
+| Commit (`revision:` in `project.yml`) | `a24ffc82bf1d07196ab2d1579c4a30b69e8e7fd8` |
+| Binary | `DreaMailRPGP.xcframework.zip` from the `v0.4.0` GitHub release, a static library declared as a SwiftPM `binaryTarget`; built twice by the library's Release workflow and published only if both builds are identical |
+| Binary SHA-256 (declared in `Package.swift` at that commit) | `4be4d61720035a7160d69af1f8fb68570ff7d4a1c9384077ebfe21de475a9fa5` |
+| Recorded | 14 December 2026 |
 | Contents | rPGP (`pgp` =0.21.1, MIT OR Apache-2.0) and 145 crates in all, listed with their licences in the library's `THIRD_PARTY_LICENSES.md`, which ships in the app. `cx448` has no licence text; its algorithms are refused by policy but the code is compiled in |
 | Accepted advisories (DEC-051) | RUSTSEC-2023-0071 (`rsa`, Marvin), RUSTSEC-2026-0387 (`crypto-bigint`), RUSTSEC-2026-0620 (`curve25519-dalek` AVX-512, nightly-only: not affected) |
 | Linked when | always, also with `DREAMAIL_PGP` off (DEC-060); with the switch off no code path reaches it |
+
+Recorded for `v0.4.0`: the checksum in `Package.swift` at the commit, the
+release's `.sha256` asset and the SHA-256 of the downloaded zip all matched
+(14 December 2026, Integrate dreamail-openpgp workflow). The previous pin,
+`v0.3.4`, was commit `9559bf7e6a0145cb8d2fc2c7bfcbef7f3f2f2af8`, checksum
+`978136e91f4e34614d82b0540f09628e93f9941455948a7deb0e694e1ef721c9`.
 
 Recorded for `v0.3.4`: the checksum in `Package.swift` at the commit, the
 release's `.sha256` asset and the SHA-256 of the downloaded zip all matched

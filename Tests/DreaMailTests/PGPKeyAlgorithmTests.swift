@@ -27,11 +27,21 @@ final class PGPKeyAlgorithmTests: XCTestCase {
     func testKeyTypeChoices() {
         XCTAssertEqual(PGPKeyProfile.modern.title, "Ed25519 / X25519 (recommended)")
         XCTAssertEqual(PGPKeyProfile.nistCurves.title, "NIST P-256")
+        XCTAssertEqual(PGPKeyProfile.v4Compatible.title, "Ed25519 / Cv25519")
         XCTAssertEqual(PGPKeyProfile.initialChoice(in: [.nistCurves, .modern]), .modern)
+        XCTAssertEqual(PGPKeyProfile.initialChoice(in: [.v4Compatible, .nistCurves, .modern]), .modern,
+                       "v6 stays the default when v4 is offered")
         XCTAssertEqual(PGPKeyProfile.initialChoice(in: [.nistCurves]), .nistCurves)
         XCTAssertNil(PGPKeyProfile.initialChoice(in: []))
         // The library's names for the profiles, as sent in the options.
         XCTAssertEqual(PGPKeyProfile.modern.rawValue, "modern")
         XCTAssertEqual(PGPKeyProfile.nistCurves.rawValue, "nist_curves")
+        XCTAssertEqual(PGPKeyProfile.v4Compatible.rawValue, "v4_compatible")
+    }
+
+    func testVersionChoices() {
+        XCTAssertEqual([PGPKeyProfile.modern, .nistCurves, .v4Compatible].map(\.keyVersion), [6, 6, 4])
+        XCTAssertEqual(PGPKeyProfile.versionTitle(6), "v6 (recommended)")
+        XCTAssertEqual(PGPKeyProfile.versionTitle(4), "v4 (for GnuPG users)")
     }
 }

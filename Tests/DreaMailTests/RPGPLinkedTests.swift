@@ -82,15 +82,28 @@ final class RPGPLinkedTests: XCTestCase {
 
         private func newKey(_ userID: String, passphrase: String, gnupgAEAD: Bool) throws -> String {
             try run(unlock(passphrase) + ["--quick-gen-key", userID, "ed25519", "sign,cert", "never"])
-            let listing = String(decoding: try run(["--with-colons", "--list-keys", userID]), as: UTF8.self)
-            let fingerprint = try XCTUnwrap(listing.split(separator: "\n")
-                .first { $0.hasPrefix("fpr:") }?.split(separator: ":", omittingEmptySubsequences: false)[9])
-            try run(unlock(passphrase) + ["--quick-add-key", String(fingerprint), "cv25519", "encr", "never"])
+            let fingerprint = try self.fingerprint(userID)
+            try run(unlock(passphrase) + ["--quick-add-key", fingerprint, "cv25519", "encr", "never"])
             if !gnupgAEAD {
-                try run(unlock(passphrase) + ["--command-fd", "0", "--edit-key", String(fingerprint)],
+                try run(unlock(passphrase) + ["--command-fd", "0", "--edit-key", fingerprint],
                         input: Data("setpref AES256 AES128 SHA256 ZLIB\ny\nsave\n".utf8))
             }
-            return String(fingerprint)
+            return fingerprint
+        }
+
+        /// GnuPG's RSA layout: an RSA [SC] primary key and an RSA
+        /// encryption subkey of `bits`, without a passphrase.
+        func makeRSAKey(_ userID: String, bits: Int) throws -> String {
+            try run(unlock("") + ["--quick-gen-key", userID, "rsa\(bits)", "sign,cert", "never"])
+            let fingerprint = try self.fingerprint(userID)
+            try run(unlock("") + ["--quick-add-key", fingerprint, "rsa\(bits)", "encr", "never"])
+            return fingerprint
+        }
+
+        func fingerprint(_ userID: String) throws -> String {
+            let listing = String(decoding: try run(["--with-colons", "--list-keys", userID]), as: UTF8.self)
+            return String(try XCTUnwrap(listing.split(separator: "\n")
+                .first { $0.hasPrefix("fpr:") }?.split(separator: ":", omittingEmptySubsequences: false)[9]))
         }
 
         func publicKey(_ fpr: String) throws -> Data { try run(["--armor", "--export", fpr]) }
@@ -324,23 +337,37 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     /// The library's own verdict on what DreaMail can do outbound: GnuPG's
-    /// RSA keys do not qualify, nor do its EdDSALegacy keys before the v4
-    /// signing release; a key the library makes does.
+    /// Ed25519 key signs (DEC-230) and takes encrypted mail, as does an
+    /// RSA-3072 key; RSA-2048 does not, and RSA never signs (DEC-234). The
+    /// key list's dry run agrees, in SEIPD v1, and the notice names the
+    /// RSA rule. A key the library makes qualifies.
     func testOutboundVerdictsOfGnuPGAndGeneratedKeys() async throws {
         let (engine, _, _, _) = try makeEngine()
         let legacy = try await gnupg.makeKey("Alice Example <alice@example.org>")
-        try gnupg.run(["--pinentry-mode", "loopback", "--passphrase", "",
-                       "--quick-gen-key", "Rita RSA <rita@example.org>", "rsa2048", "sign,cert", "never"])
-        let listing = String(decoding: try gnupg.run(["--with-colons", "--list-keys", "rita@example.org"]),
-                             as: UTF8.self)
-        let rsa = try XCTUnwrap(listing.split(separator: "\n").first { $0.hasPrefix("fpr:") }?
-            .split(separator: ":", omittingEmptySubsequences: false)[9])
+        let rsa2048 = try gnupg.makeRSAKey("Rita RSA <rita@example.org>", bits: 2048)
+        let rsa3072 = try gnupg.makeRSAKey("Rob RSA <rob@example.org>", bits: 3072)
 
-        // GnuPG's Ed25519 key signs from the v4 signing release (DEC-230).
-        for (fingerprint, signs) in [(legacy, signsWithGnuPGKeys), (String(rsa), false)] {
+        for (fingerprint, signs, encrypts) in [(legacy, signsWithGnuPGKeys, true), (rsa2048, false, false),
+                                               (rsa3072, false, true)] {
             let keys = try await engine.inspectKeys(try gnupg.publicKey(fingerprint))
+            XCTAssertEqual(keys.map(\.version), [4], fingerprint)
             XCTAssertEqual(keys.map(\.canSignOutbound), [signs], fingerprint)
-            XCTAssertEqual(keys.map(\.canEncryptOutbound), [false], fingerprint)
+            XCTAssertEqual(keys.map(\.canEncryptOutbound), [encrypts], fingerprint)
+            _ = try await engine.importKeys(try gnupg.publicKey(fingerprint))
+            let toItself = PGPEncryptionRequest(sender: PGPKeyReference(fingerprint: fingerprint), recipients: [])
+            if encrypts {
+                let plan = try await engine.planEncryption(toItself)
+                XCTAssertEqual(plan.seipdVersion, 1, "GnuPG keys don't take SEIPD v2: \(fingerprint)")
+            } else {
+                do {
+                    _ = try await engine.planEncryption(toItself)
+                    XCTFail("RSA-2048 must not be encrypted to")
+                } catch {
+                    XCTAssertEqual(PGPRecipientState.from(planError: error), .unsupported, "\(error)")
+                }
+                let notice = try XCTUnwrap(PGPOutboundNotice.text(for: try XCTUnwrap(keys.first), canEncrypt: false))
+                XCTAssertTrue(notice.contains("RSA keys need 3072 bits or more"), notice)
+            }
         }
 
         let made = try await engine.generateKey(PGPKeyGenerationRequest(userID: "Bob <bob@example.org>"),
@@ -388,9 +415,10 @@ final class RPGPLinkedTests: XCTestCase {
     /// A key made by the library and imported into `engine`'s store, as a
     /// secret key from a file is. No retry: the library's v6 keys are not
     /// hit by rpgp#901, so any failure here is real.
-    private func generatedKey(_ userID: String, passphrase: Data,
+    private func generatedKey(_ userID: String, profile: PGPKeyProfile = .modern, passphrase: Data,
                               into engine: RPGPEngine) async throws -> PGPGeneratedKey {
-        let key = try await engine.generateKey(PGPKeyGenerationRequest(userID: userID), passphrase: passphrase)
+        let key = try await engine.generateKey(PGPKeyGenerationRequest(userID: userID, profile: profile),
+                                               passphrase: passphrase)
         let imported = try await engine.importSecretKeys(key.secretKey)
         XCTAssertEqual(imported.map(\.key), [key.summary.key])
         return key
@@ -443,13 +471,14 @@ final class RPGPLinkedTests: XCTestCase {
         XCTAssertEqual(afterRestored, .revoked)
     }
 
-    /// Each key type the library offers makes a v6 key whose algorithms
-    /// the summary states, at generation and when the certificate is read.
-    /// Keys are made at run time; nothing is stored.
+    /// Each key type the library offers makes a key of the version and
+    /// algorithms the summary states, at generation and when the
+    /// certificate is read. Keys are made at run time; nothing is stored.
     func testEachProfileMakesTheKeyTypeItNames() async throws {
         let (engine, _, _, _) = try makeEngine()
         let expected: [PGPKeyProfile: String] = [.modern: "Ed25519 / X25519 · v6",
-                                                  .nistCurves: "ECDSA / ECDH · v6"]
+                                                  .nistCurves: "ECDSA / ECDH · v6",
+                                                  .v4Compatible: "EdDSALegacy / ECDH · v4"]
         let offered = try await engine.capabilities().profiles
         XCTAssertEqual(Set(offered), Set(expected.keys))
         for profile in offered {
@@ -463,13 +492,93 @@ final class RPGPLinkedTests: XCTestCase {
         }
     }
 
+    /// DEC-234: from a generated v4 key, DreaMail signs and encrypts to
+    /// GnuPG's default Ed25519 key and to an RSA-3072 key in SEIPD v1, and
+    /// GnuPG, with the v4 public key imported, decrypts and verifies it.
+    func testGnuPGReadsWhatAGeneratedV4KeySendsToGnuPGKeys() async throws {
+        let (engine, _, passphrases, _) = try makeEngine()
+        let sender = try await generatedKey("Sender <sender@example.org>", profile: .v4Compatible,
+                                            passphrase: alicePassphrase, into: engine)
+        XCTAssertEqual(sender.summary.version, 4)
+        passphrases.set(alicePassphrase, accountId: account)
+        try gnupg.run(["--import"], input: sender.publicKey)
+        let ed25519 = try await gnupg.makeKey("Ed <ed@example.org>")
+        let rsa3072 = try gnupg.makeRSAKey("Rob RSA <rob@example.org>", bits: 3072)
+        let body = Data("Content-Type: text/plain\r\n\r\nTo GnuPG\r\n".utf8)
+        for recipient in [ed25519, rsa3072] {
+            _ = try await engine.importKeys(try gnupg.publicKey(recipient))
+            let request = PGPEncryptionRequest(sender: sender.summary.key,
+                                               recipients: [PGPKeyReference(fingerprint: recipient)])
+            let message = try await engine.signEncrypt(body, request)
+            XCTAssertEqual(message.plan.seipdVersion, 1, recipient)
+            let out = gnupg.home.appendingPathComponent("out-\(recipient)")
+            let status = String(decoding: try gnupg.run(["--pinentry-mode", "loopback", "--passphrase", "",
+                                                         "--status-fd", "1", "--output", out.path, "--decrypt"],
+                                                        input: message.armored), as: UTF8.self)
+            XCTAssertTrue(status.contains("[GNUPG:] GOODSIG "), status)
+            XCTAssertEqual(try Data(contentsOf: out), body, recipient)
+        }
+    }
+
+    /// A generated v4 public key imports into GnuPG, which encrypts and
+    /// signs to it; DreaMail decrypts and the signature verifies (DEC-234).
+    func testGnuPGWritesToAGeneratedV4Key() async throws {
+        let (engine, _, passphrases, _) = try makeEngine()
+        let bob = try await generatedKey("Bob <bob@example.org>", profile: .v4Compatible,
+                                         passphrase: bobPassphrase, into: engine)
+        passphrases.set(bobPassphrase, accountId: account)
+        try gnupg.run(["--import"], input: bob.publicKey)
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>")
+        _ = try await engine.importKeys(try gnupg.publicKey(alice))
+        let body = Data("Content-Type: text/plain\r\n\r\nFrom GnuPG\r\n".utf8)
+        let message = try gnupg.encrypt(body, to: bob.summary.key.fingerprint, signedBy: alice)
+
+        let decrypted = try await engine.decrypt(message)
+        XCTAssertEqual(decrypted.plaintext, body)
+        guard decrypted.signatures.count == 1, case .good(let signer) = decrypted.signatures.first else {
+            return XCTFail("\(decrypted.signatures)")
+        }
+        XCTAssertEqual(signer.key.fingerprint, alice)
+    }
+
+    /// One v4 key among v6 ones makes the whole message SEIPD v1, and every
+    /// recipient, v4 or v6, the sender included, reads it (DEC-234).
+    func testMixedV4AndV6RecipientsShareOneSEIPDv1Message() async throws {
+        let (aliceEngine, _, alicePassphrases, _) = try makeEngine()
+        let (bobEngine, _, bobPassphrases, _) = try makeEngine()
+        let (carolEngine, _, carolPassphrases, _) = try makeEngine()
+        let alice = try await generatedKey("Alice Example <alice@example.org>", passphrase: alicePassphrase,
+                                           into: aliceEngine)
+        let bob = try await generatedKey("Bob <bob@example.org>", profile: .v4Compatible,
+                                         passphrase: bobPassphrase, into: bobEngine)
+        let carol = try await generatedKey("Carol <carol@example.org>", passphrase: bobPassphrase, into: carolEngine)
+        _ = try await aliceEngine.importKeys(bob.publicKey)
+        _ = try await aliceEngine.importKeys(carol.publicKey)
+        alicePassphrases.set(alicePassphrase, accountId: account)
+        bobPassphrases.set(bobPassphrase, accountId: account)
+        carolPassphrases.set(bobPassphrase, accountId: account)
+
+        let toCarol = PGPEncryptionRequest(sender: alice.summary.key, recipients: [carol.summary.key])
+        let v6Only = try await aliceEngine.planEncryption(toCarol)
+        XCTAssertEqual(v6Only.seipdVersion, 2, "v6 keys alone keep SEIPD v2")
+        let request = PGPEncryptionRequest(sender: alice.summary.key, recipients: [bob.summary.key, carol.summary.key])
+        let body = Data("Content-Type: text/plain\r\n\r\nTo all\r\n".utf8)
+        let message = try await aliceEngine.encrypt(body, request)
+        XCTAssertEqual(message.plan.seipdVersion, 1)
+        XCTAssertEqual(message.plan.cipher, .aes256)
+        for engine in [aliceEngine, bobEngine, carolEngine] {
+            let plain = try await engine.decrypt(message.armored)
+            XCTAssertEqual(plain.plaintext, body)
+        }
+    }
+
     func testAGeneratedKeySignsAndItsSignatureVerifies() async throws {
         let (engine, secrets, passphrases, q) = try makeEngine()
         let capabilities = try await engine.capabilities()
         XCTAssertEqual(capabilities.policyVersion, 1)
         XCTAssertTrue(capabilities.operations.isSuperset(of: [
             "generate_key", "sign_detached", "plan_encryption", "encrypt", "sign_encrypt"]))
-        XCTAssertEqual(capabilities.profiles, [.modern, .nistCurves])
+        XCTAssertEqual(capabilities.profiles, [.modern, .nistCurves, .v4Compatible])
         XCTAssertTrue(capabilities.defaults.encryptToSelf)
 
         let alice = try await generatedKey("Alice Example <alice@example.org>", passphrase: alicePassphrase,
@@ -786,16 +895,13 @@ final class RPGPLinkedTests: XCTestCase {
         await assertOutbound(.recipientKeyNotAccepted) { _ = try await engine.encrypt(body, toStranger) }
         await assertOutbound(.noSecretKey) { _ = try await engine.signDetached(body, signer: stranger) }
 
-        // A GnuPG 2.4 key (v4, legacy EdDSA and Curve25519) is not encrypted
-        // to (DEC-097): its whole certificate was refused before the v4
-        // signing release (DEC-230); from it, for its lack of SEIPD v2.
-        // Its public half only: no GnuPG secret key is read.
-        let carol = try await gnupg.makeKey("Carol <carol@example.org>")
-        _ = try await engine.importKeys(try gnupg.publicKey(carol))
-        let toCarol = PGPEncryptionRequest(sender: alice.summary.key, recipients: [PGPKeyReference(fingerprint: carol)])
-        let refusal: PGPOutboundError = signsWithGnuPGKeys ? .noCommonAlgorithm : .policyViolation
-        await assertOutbound(refusal) { _ = try await engine.planEncryption(toCarol) }
-        await assertOutbound(refusal) { _ = try await engine.encrypt(body, toCarol) }
+        // A GnuPG RSA-2048 key is not encrypted to (DEC-234: RSA needs 3072
+        // bits). Its public half only: no GnuPG secret key is read.
+        let rita = try gnupg.makeRSAKey("Rita RSA <rita@example.org>", bits: 2048)
+        _ = try await engine.importKeys(try gnupg.publicKey(rita))
+        let toRita = PGPEncryptionRequest(sender: alice.summary.key, recipients: [PGPKeyReference(fingerprint: rita)])
+        await assertOutbound(.policyViolation) { _ = try await engine.planEncryption(toRita) }
+        await assertOutbound(.policyViolation) { _ = try await engine.encrypt(body, toRita) }
 
         // The revocation certificate, imported later, stops the key for
         // signing and for encryption to self.
@@ -939,7 +1045,7 @@ final class RPGPLinkedTests: XCTestCase {
         XCTAssertEqual(listed.map(\.hasSecretKey), [true])
         XCTAssertEqual(listed.map(\.needsReprotection), [false], "the stored copy is re-protected")
         XCTAssertEqual(listed.map(\.canSignOutbound), [signs])
-        XCTAssertEqual(listed.map(\.canEncryptOutbound), [false], "encryption is unchanged (DEC-097)")
+        XCTAssertEqual(listed.map(\.canEncryptOutbound), [true], "GnuPG's Cv25519 subkey takes mail (DEC-234)")
 
         let signer = await center.signingKey(accountId: account, address: alias)
         guard signs else {

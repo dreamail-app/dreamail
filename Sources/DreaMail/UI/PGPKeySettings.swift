@@ -266,6 +266,11 @@ struct PGPKeySettings: View {
                         .textSelection(.enabled)
                 }
                 Spacer()
+                if let version = key.version {
+                    Text("v\(version)").font(.system(size: 11)).foregroundStyle(.secondary)
+                        .help("OpenPGP version \(version) key")
+                        .accessibilityLabel("OpenPGP version \(version)")
+                }
                 if key.hasSecretKey {
                     Text("Your key").font(.system(size: 11)).foregroundStyle(.secondary)
                 }
@@ -724,17 +729,30 @@ private struct PGPKeyGenerationSheet: View {
             }
             TextField("Name", text: $name)
                 .accessibilityIdentifier("settings.openPGP.generate.name")
-            // Only what the library says it can make.
-            if let profiles, profiles.count > 1 {
+            // Only what the library says it can make: first the version,
+            // then the key types of that version.
+            let versions = Array(Set((profiles ?? []).map(\.keyVersion))).sorted(by: >)
+            if versions.count > 1 {
+                Picker("Version", selection: version) {
+                    ForEach(versions, id: \.self) { Text(PGPKeyProfile.versionTitle($0)).tag($0) }
+                }
+                .accessibilityIdentifier("settings.openPGP.generate.version")
+            }
+            let types = (profiles ?? []).filter { $0.keyVersion == profile.keyVersion }
+            if types.count > 1 {
                 Picker("Key type", selection: $profile) {
-                    ForEach(profiles, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(types, id: \.self) { Text($0.title).tag($0) }
                 }
                 .accessibilityIdentifier("settings.openPGP.generate.profile")
-            } else if let only = profiles?.first {
+            } else if let only = types.first {
                 LabeledContent("Key type", value: only.title)
             } else if profiles != nil {
                 Text("DreaMail can’t make keys right now. Try again later.")
                     .font(.system(size: 11)).foregroundStyle(.orange)
+            }
+            if profile.keyVersion == 4 {
+                Text("GnuPG can’t import this secret key; share its public key with GnuPG users.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             SecureField("Passphrase", text: $passphrase)
                 .accessibilityIdentifier("settings.openPGP.generate.passphrase")
@@ -763,6 +781,13 @@ private struct PGPKeyGenerationSheet: View {
                     .accessibilityIdentifier("settings.openPGP.generate.start")
             }
         }
+    }
+
+    /// Choosing a version picks that version's first key type.
+    private var version: Binding<Int> {
+        Binding(get: { profile.keyVersion }, set: { chosen in
+            profile = PGPKeyProfile.initialChoice(in: (profiles ?? []).filter { $0.keyVersion == chosen }) ?? profile
+        })
     }
 
     private func offers(_ profile: PGPKeyProfile) -> Bool {

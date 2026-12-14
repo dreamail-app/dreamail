@@ -33,7 +33,8 @@ final class PGPOutboundNoticeTests: XCTestCase {
 
     func testWording() {
         let own = key("AA", secret: true)
-        XCTAssertTrue(PGPOutboundNotice.text(for: own, canEncrypt: false)?.contains("can’t sign or encrypt") == true)
+        XCTAssertTrue(PGPOutboundNotice.text(for: own, canEncrypt: false)?
+            .contains("can’t sign with it (it needs an Ed25519 or P-256 signing key) or encrypt") == true)
         XCTAssertTrue(PGPOutboundNotice.text(for: own, canEncrypt: true)?.contains("can’t sign") == true)
         let signsOnly = key("AA", secret: true, signs: true)
         XCTAssertTrue(PGPOutboundNotice.text(for: signsOnly, canEncrypt: false)?.contains("can’t encrypt") == true)
@@ -48,6 +49,22 @@ final class PGPOutboundNoticeTests: XCTestCase {
         XCTAssertNil(PGPOutboundNotice.text(for: theirs, canEncrypt: true))
         // An expired or revoked key shows its own state instead.
         XCTAssertNil(PGPOutboundNotice.text(for: key("CC", secret: true, validity: .expired), canEncrypt: false))
+    }
+
+    /// A refused key names the rule its primary algorithm breaks, not "an
+    /// older format" (DEC-234: v4 keys are fine).
+    func testWordingNamesTheReason() {
+        func text(_ algorithms: [String], secret: Bool = false) -> String? {
+            var refused = key("DD", secret: secret)
+            refused.algorithms = algorithms
+            return PGPOutboundNotice.text(for: refused, canEncrypt: false)
+        }
+        XCTAssertTrue(text(["RSA"])?.contains("RSA keys need 3072 bits or more") == true)
+        XCTAssertTrue(text(["RSA"], secret: true)?.contains("RSA keys need 3072 bits or more") == true)
+        XCTAssertTrue(text(["DSA"])?.contains("DSA and ElGamal") == true)
+        XCTAssertTrue(text(["ECDSA"])?.contains("no encryption subkey DreaMail can use") == true)
+        XCTAssertTrue(text([])?.contains("no encryption subkey DreaMail can use") == true)
+        XCTAssertFalse(text(["RSA"])?.contains("older format") ?? true)
     }
 
     func testImportNoticesFollowTheLibrariesFlags() async throws {
