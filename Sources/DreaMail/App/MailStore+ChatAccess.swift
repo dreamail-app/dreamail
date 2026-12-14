@@ -34,8 +34,8 @@ extension MailStore {
 
     /// Starts Chat's polling (§9.2), once, with the mail polling: it reads
     /// the panel's state, the app's and the connection's at each tick.
-    /// Opening Chat, the app becoming active, waking the Mac and coming
-    /// back online poll at once.
+    /// Opening Chat, the app becoming active and waking the Mac poll at
+    /// once.
     func startChatSync() {
         guard chatUIEnabled else { return }
         // Created now, not at the first poll: its scheduled messages' timer.

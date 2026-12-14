@@ -406,7 +406,7 @@ final class ChatSyncTests: XCTestCase {
 
     /// The loop sleeps until its earliest due time, never on a 1 s
     /// tick: the purge, and online the list and an open conversation's
-    /// read; without a connected account, until woken.
+    /// read; without a connected account, the purge alone.
     func testNextWake() {
         let t = Self.clock
         let list = t.addingTimeInterval(30), open = t.addingTimeInterval(3), purge = t.addingTimeInterval(3600)
@@ -417,13 +417,14 @@ final class ChatSyncTests: XCTestCase {
         XCTAssertEqual(wake(), open, "a conversation open on screen: its 3 s read")
         XCTAssertEqual(wake(openPeriod: nil), list, "none open: the list")
         XCTAssertEqual(wake(offline: true), purge, "offline: the purge only, until back online")
-        XCTAssertNil(wake(connected: false), "no connected account: until woken")
+        XCTAssertEqual(wake(connected: false), purge, "no connected account: the hourly purge only")
         XCTAssertEqual(ChatPolling.nextWake(list: purge.addingTimeInterval(1), open: open, purge: purge,
                                             connected: true, offline: false, openPeriod: nil), purge)
     }
 
     /// Without a connected account the loop runs one round, then sleeps
-    /// until woken: no tick a second. Stopping it ends the sleep.
+    /// until woken or the hourly purge: no tick a second. Stopping it ends
+    /// the sleep.
     func testTheLoopSleepsWithoutAConnectedAccount() async throws {
         let h = try Harness()
         h.keychain.value = .notFound
@@ -438,6 +439,23 @@ final class ChatSyncTests: XCTestCase {
         h.chat.pollNow()
         try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertEqual(rounds, 2, "woken by pollNow")
+        await h.chat.stopSync()?.value
+    }
+
+    /// A wake during a round (before the loop sleeps) is not lost: one more
+    /// round follows, then it sleeps.
+    func testAWakeDuringARoundIsNotLost() async throws {
+        let h = try Harness()
+        h.keychain.value = .notFound
+        var rounds = 0
+        h.chat.startSync {
+            rounds += 1
+            if rounds == 1 { h.chat.wakeSync() }
+            return ChatPollContext(accountIds: [Self.account], panelShown: false, openSpace: nil, appActive: true,
+                                   lowPower: false, offline: false)
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(rounds, 2)
         await h.chat.stopSync()?.value
     }
 

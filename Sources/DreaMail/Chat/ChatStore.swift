@@ -378,13 +378,6 @@ enum ChatStore {
         }
     }
 
-    /// The keys of `avatarImages`, without the images.
-    static func avatarKeys(_ db: Database) throws -> Set<String> {
-        Set(try String.fetchAll(db, sql: """
-            SELECT accountId || '|' || userName FROM googleChatAvatar WHERE imageData IS NOT NULL
-            """))
-    }
-
     /// Stored photos by "account|users/{id}".
     static func avatarImages(_ db: Database) throws -> [String: Data] {
         var out: [String: Data] = [:]

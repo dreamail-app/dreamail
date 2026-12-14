@@ -505,10 +505,10 @@ final class MailStore {
     /// the "Offline" sync control and routes edits/drafts/sends into the
     /// offline queues instead of the error banner.
     var isOffline = false {
-        // Back online: the older-mail footer may try Gmail again, once; Chat polls at once.
+        // Back online: the older-mail footer may try Gmail again, once; Chat polls if due.
         didSet {
             if !isOffline, olderMail.phase == .offline { olderMail.phase = .idle }
-            if oldValue, !isOffline, chatUIEnabled { ChatIntegration.shared.pollNow() }
+            if oldValue, !isOffline, chatUIEnabled { ChatIntegration.shared.wakeSync() }
         }
     }
     /// Drafts saved while offline (the Outbox). Uploaded on reconnect.

@@ -38,12 +38,11 @@ enum ChatPolling {
     }
 
     /// When the loop next has work: the purge, and online the list and the
-    /// open conversation (`openPeriod`: one open on screen). Nil without a
-    /// connected account: the loop waits for `wakeSync`.
+    /// open conversation (`openPeriod`: one open on screen). Without a
+    /// connected account or offline, the purge alone (hourly), until `wakeSync`.
     static func nextWake(list: Date, open: Date, purge: Date, connected: Bool, offline: Bool,
-                         openPeriod: TimeInterval?) -> Date? {
-        guard connected else { return nil }
-        guard !offline else { return purge }
+                         openPeriod: TimeInterval?) -> Date {
+        guard connected, !offline else { return purge }
         return min(purge, list, openPeriod == nil ? .distantFuture : open)
     }
 
@@ -131,33 +130,32 @@ extension ChatIntegration {
         return task
     }
 
-    /// Opening Chat, the app becoming active, waking the Mac, back online:
-    /// the list is polled at once (§9.2).
+    /// Opening Chat, the app becoming active, waking the Mac: the list is
+    /// polled at once (§9.2).
     func pollNow() {
         pollRequested = true
         wakeSync()
     }
 
     /// The loop reads the app's state again now (a window shown or covered,
-    /// a conversation opened, an account connected), not at its next due time.
+    /// a conversation opened, an account connected, back online), not at its
+    /// next due time.
     func wakeSync() {
         syncWakeRequested = true
         syncWake?.resume()
         syncWake = nil
     }
 
-    /// Sleeps until `due` (nil: until woken) or the next `wakeSync`.
-    private func sleepSync(until due: Date?) async {
+    /// Sleeps until `due` or the next `wakeSync`.
+    private func sleepSync(until due: Date) async {
         guard !syncWakeRequested, !Task.isCancelled else { return }
-        let timer = due.map { due in
-            let seconds = max(due.timeIntervalSince(now()), 0)
-            return Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                if !Task.isCancelled { self?.wakeSync() }
-            }
+        let seconds = min(max(due.timeIntervalSince(now()), 0), ChatPolling.purgeEvery)
+        let timer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if !Task.isCancelled { self?.wakeSync() }
         }
         await withCheckedContinuation { syncWake = $0 }
-        timer?.cancel()
+        timer.cancel()
     }
 
     private func runSync(context: @MainActor () -> ChatPollContext) async {
@@ -230,7 +228,7 @@ extension ChatIntegration {
         guard removed || !avatarsLoaded else { return }
         await reload()
         // Photos of people the purge removed leave memory too.
-        if removed { await dropRemovedAvatars() }
+        if removed { await loadAvatars() }
     }
 
     /// One list poll of one account.
