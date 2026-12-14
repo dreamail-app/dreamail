@@ -334,7 +334,12 @@ final class SyncEngineScenarioTests: XCTestCase {
         stub.route("GET /history",
                    .json(#"{"historyId":"100"}"#),
                    .json(#"{"historyId":"102","history":[{"id":"101","labelsAdded":[{"message":{"id":"m1","threadId":"t-m1"},"labelIds":["INBOX"]}]}]}"#),
-                   .json(#"{"historyId":"104","history":[{"id":"103","labelsAdded":[{"message":{"id":"m1","threadId":"t-m1"},"labelIds":["Label_9"]}]}]}"#))
+                   .json(#"{"historyId":"104","history":[{"id":"103","labelsAdded":[{"message":{"id":"m1","threadId":"t-m1"},"labelIds":["Label_9"]}]}]}"#),
+                   .json(#"{"historyId":"106","history":[{"id":"105","messagesAdded":[{"message":{"id":"m1","threadId":"t-m1","labelIds":["Label_7"]}}]}]}"#))
+        stub.route("GET /messages/m1", .json("""
+            {"id":"m1","threadId":"t-m1","labelIds":["INBOX","Label_7"],"internalDate":"1700000000000",
+             "payload":{"mimeType":"text/plain","headers":[{"name":"Subject","value":"Example"}]}}
+            """))
         let engine = engine()
         _ = try await engine.syncNow()
         _ = try await engine.syncNow()
@@ -343,6 +348,9 @@ final class SyncEngineScenarioTests: XCTestCase {
         XCTAssertEqual(labelListReads(), 2, "an unknown label: the list is read")
         XCTAssertEqual(try labelIds("m1"), "INBOX Label_9")
         XCTAssertEqual(try storedHistoryId(), "104")
+        _ = try await engine.syncNow()
+        XCTAssertEqual(labelListReads(), 3, "new mail with an unknown label: the list is read")
+        XCTAssertEqual(try storedHistoryId(), "106")
     }
 
     func testLastSyncAtIsStoredOnChangeOrOncePerInterval() {

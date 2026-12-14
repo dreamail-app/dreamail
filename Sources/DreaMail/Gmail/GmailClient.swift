@@ -8,7 +8,12 @@ struct GProfile: Decodable {
 }
 
 struct GMessageList: Decodable {
-    struct Ref: Decodable { let id: String; let threadId: String }
+    struct Ref: Decodable {
+        let id: String
+        let threadId: String
+        /// Sent in history records (`messagesAdded`), not in listings.
+        var labelIds: [String]?
+    }
     let messages: [Ref]?
     let nextPageToken: String?
 }

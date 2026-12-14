@@ -288,6 +288,10 @@ actor SyncEngine {
     /// app shows the time of each completed pass from memory.
     static let idleWriteInterval: TimeInterval = 10 * 60
     private var labelsSyncedAt: Date?
+
+    /// The next pass reads the label list (a sync the user asked for:
+    /// history does not report a label renamed or deleted in Gmail).
+    func readLabelsNextPass() { labelsSyncedAt = nil }
     private var lastSyncPersistedAt: Date?
     /// Label ids the last history read added or removed.
     private var historyLabelIds = Set<String>()
@@ -1677,8 +1681,15 @@ actor SyncEngine {
         // A rejected page id must not take the checkpoint back past the
         // slices committed below: the last record read is a valid id too.
         if let last = items.last?.id, Self.acceptsHistoryId(last, over: latest) { latest = last }
-        historyLabelIds = Set(items.flatMap { ($0.labelsAdded ?? []) + ($0.labelsRemoved ?? []) }
-            .flatMap { $0.labelIds ?? [] })
+        historyLabelIds = []
+        for item in items {
+            for change in (item.labelsAdded ?? []) + (item.labelsRemoved ?? []) {
+                historyLabelIds.formUnion(change.labelIds ?? [])
+            }
+            for added in item.messagesAdded ?? [] {
+                historyLabelIds.formUnion(added.message.labelIds ?? [])
+            }
+        }
 
         // Commit after every slice: a rate limit later in the run then costs
         // one slice, not the whole range, and the next pass resumes from

@@ -223,6 +223,7 @@ extension MailStore {
         // reload tail below would be recomputing the same answers.
         var anyThreadsChanged = false
 
+        if interactive { for (_, engine) in pairs { await engine.readLabelsNextPass() } }
         await withTaskGroup(of: (String, Error?, ThreadContentChange).self) { group in
             for (id, engine) in pairs {
                 group.addTask {

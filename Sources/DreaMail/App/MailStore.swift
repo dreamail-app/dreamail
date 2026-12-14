@@ -1589,6 +1589,7 @@ struct ComposeRequest: Identifiable {
     func openCompose(_ request: ComposeRequest,
                      readingPaneHidden: Bool? = nil) {
         guard composeMayBeReplaced(by: request.id) else { return }
+        startLaunchContactsMine()  // recipient names and greetings need them
         var req = request
         let paneHidden = readingPaneHidden ?? readingPaneHiddenForCompose
         req.presentation = ComposePlacement.preferred(
