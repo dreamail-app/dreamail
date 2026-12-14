@@ -565,10 +565,10 @@ extension MailStore {
         for id in ids {
             // An account removed meanwhile is not a first sync: nothing of
             // it may be written back (DEC-019).
-            guard let account = accounts.first(where: { $0.id == id }) else { continue }
+            guard accounts.contains(where: { $0.id == id }) else { continue }
             let repairPending = !UserDefaults.standard.bool(
                 forKey: SyncEngine.revivedTrashRepairKey(accountId: id))
-            guard account.historyId == nil || repairPending else { continue }
+            guard firstSyncPendingAccountIds.contains(id) || repairPending else { continue }
             quietNewMailBacklog(accountId: id)
         }
     }
