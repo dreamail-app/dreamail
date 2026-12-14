@@ -57,6 +57,41 @@ final class SettingsAIUITests: XCTestCase {
         shot(app, settings, "AI, MCP")
     }
 
+    /// "How I write" is a field that takes typing: its example is the grey
+    /// prompt, not a label that covers the field (#515).
+    func testHowIWriteTakesTyping() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-NSQuitAlwaysKeepsWindows", "NO"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+
+        app.descendants(matching: .any).matching(identifier: "accountRail.settings").firstMatch.click()
+        let settings = app.windows.matching(NSPredicate(format: "title CONTAINS 'Settings'")).firstMatch
+        XCTAssertTrue(settings.appears(timeout: 5))
+        settings.descendants(matching: .any).matching(identifier: "settings.pane.ai").firstMatch.click()
+
+        let field = settings.textFields.matching(identifier: "settings.aiWritingPreferences").firstMatch
+        XCTAssertTrue(field.appears(timeout: 5))
+        // A label beside it pushed the field to the right half of the row.
+        XCTAssertLessThan(field.frame.minX - settings.frame.minX, settings.frame.width * 0.4,
+                          "the field starts at the row's left edge, with no label beside it")
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText("Short and warm")
+        XCTAssertEqual(field.value as? String, "Short and warm")
+        shot(app, settings, "AI, How I write")
+        // Leave the stored preference empty for the next test.
+        field.typeKey("a", modifierFlags: .command)
+        field.typeKey(.delete, modifierFlags: [])
+    }
+
     /// The Apple on-device row, with Apple Intelligence pinned off
     /// (`DREAMAIL_UI_TEST_APPLE_AI`): the reason and the System Settings button.
     func testAppleOnDeviceRowShowsWhyItCannotRun() {
