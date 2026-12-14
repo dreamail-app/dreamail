@@ -38,6 +38,14 @@ final class LabelPickerState: ObservableObject {
     var session = UUID()
 }
 
+/// The facts the app menu's Message items are enabled from.
+struct MenuFacts: Equatable {
+    var hasSelection = false
+    var hasSingleSelection = false
+    var offersMoveToInbox = false
+    var hasOpenConversation = false
+}
+
 /// List-row focus (highlight), split out of MailStore so holding ↓ / j only
 /// re-renders views that observe this object — not the whole mailbox tree
 /// (sidebar, detail, compose). The expensive reading-pane id stays on
@@ -65,8 +73,9 @@ final class ListFocusState: ObservableObject {
 @MainActor
 @Observable
 final class MailStore {
-    /// Published account rows for views. `lastSyncAt` is deliberately nil here
-    /// (see `lastSyncByAccount`) — never write these values back to the
+    /// Published account rows for views. `lastSyncAt` and `historyId` are
+    /// deliberately nil here (see `lastSyncByAccount`,
+    /// `firstSyncPendingAccountIds`) — never write these values back to the
     /// database; re-fetch inside the write transaction instead.
     var accounts: [Account] = [] { didSet { rebuildOwnDisplayNames() } }
     /// Orders account reloads, so an older snapshot never replaces a newer one.
@@ -104,6 +113,10 @@ final class MailStore {
     /// stores `lastSyncAt` only now and then (`SyncEngine.idleWriteInterval`),
     /// so the newer of the two is shown.
     @ObservationIgnored var passCompletedAt: [String: Date] = [:]
+    /// Accounts whose first sync has not committed (no `historyId` yet).
+    /// Published apart from `accounts` for the same reason: `historyId`
+    /// moves on most syncs, and the rows would republish with it.
+    private(set) var firstSyncPendingAccountIds: Set<String> = []
     /// Which accounts' latest pass failed (`SyncHealth`); "last synced"
     /// above only moves on a pass that completed.
     var syncHealth = SyncHealth()
@@ -200,6 +213,9 @@ final class MailStore {
     /// archive/trash/star/read act on this set when non-empty; the focused
     /// `selectedThreadId` still drives the reading pane.
     var checkedThreadIds: Set<String> = []
+    /// The app menu's enabled states (`currentMenuFacts`); written only
+    /// when a value flips.
+    var menuFacts = MenuFacts()
     /// Anchor for shift-click range select on checkboxes.
     private var lastCheckedThreadId: String?
     /// Sticky anchor for shift+↑/↓ range select. Set on the first shifted
@@ -2720,11 +2736,8 @@ struct ComposeRequest: Identifiable {
     /// Every address we consider "me" for reply recipient filtering: linked
     /// account primaries plus send-as aliases (so replying to own mail as an
     /// alias doesn't put that alias in To).
-    var ownEmailAddresses: Set<String> {
-        ContactMiner.ownAddresses(
-            accountIds: accounts.map(\.id),
-            aliasEmails: sendIdentities.map(\.email))
-    }
+    /// Rebuilt with `ownDisplayNames`: message cards read it on every pass.
+    private(set) var ownEmailAddresses: Set<String> = []
 
     /// Lowercased own address → name recipients should see. Account
     /// `senderName` fills the primary. A send-as display name replaces it
@@ -2742,6 +2755,10 @@ struct ComposeRequest: Identifiable {
         for account in accounts { store(account.id, account.senderName) }
         for identity in sendIdentities { store(identity.email, identity.displayName) }
         if ownDisplayNames != map { ownDisplayNames = map }
+        let own = ContactMiner.ownAddresses(
+            accountIds: accounts.map(\.id),
+            aliasEmails: sendIdentities.map(\.email))
+        if ownEmailAddresses != own { ownEmailAddresses = own }
     }
 
     /// Sender or recipient label. Uses `ownDisplayNames` when the header
@@ -3414,18 +3431,21 @@ struct ComposeRequest: Identifiable {
             UserDefaults.standard.set(order, forKey: Self.accountOrderDefaultsKey)
         }
         let byId = Dictionary(uniqueKeysWithValues: raw.map { ($0.id, $0) })
-        // Strip lastSyncAt from the published rows: it is the one Account
-        // field that changes on every successful sync, and leaving it in
-        // the array views enumerate makes per-tick invalidation unavoidable
-        // no matter what the compare-before-assign guard says. Timestamps
-        // live in lastSyncByAccount instead.
+        // Strip lastSyncAt and historyId from the published rows: they are
+        // the Account fields that change on a successful sync, and leaving
+        // them in the array views enumerate makes per-tick invalidation
+        // unavoidable no matter what the compare-before-assign guard says.
+        // They live in lastSyncByAccount and firstSyncPendingAccountIds.
         var nextSync: [String: Date] = [:]
+        var nextFirstSync: Set<String> = []
         let nextAccounts: [Account] = order.compactMap { id in
             guard var account = byId[id] else { return nil }
             if let at = account.lastSyncAt {
                 nextSync[id] = max(at, passCompletedAt[id] ?? at)
             }
+            if account.historyId == nil { nextFirstSync.insert(id) }
             account.lastSyncAt = nil
+            account.historyId = nil
             return account
         }
         // Each account's labels grouped by family (the organizer's and the
@@ -3457,6 +3477,9 @@ struct ComposeRequest: Identifiable {
         }
         if nextSync != lastSyncByAccount {
             lastSyncByAccount = nextSync
+        }
+        if nextFirstSync != firstSyncPendingAccountIds {
+            firstSyncPendingAccountIds = nextFirstSync
         }
         if nextLabels != labelsByAccount {
             labelsByAccount = nextLabels
@@ -3787,7 +3810,10 @@ struct ComposeRequest: Identifiable {
     /// the *thread* row and leaves cached bodies valid. Scoping invalidation
     /// this way is what lets a warmed neighbour survive the trash/archive that
     /// happens immediately before the user lands on it.
-    private var contentRevisions = ThreadContentRevisions()
+    /// Not observed: `threadContentToken` is the pane's nudge. Observed, it
+    /// made every reader of `warmThreadDetail` (ContentView's root body)
+    /// re-render on each open, prefetch and image resolve.
+    @ObservationIgnored private var contentRevisions = ThreadContentRevisions()
 
     /// Wake-up for the open reading pane: bumped whenever *some* thread's
     /// content changed. The pane compares its own thread's revision before
@@ -4663,7 +4689,8 @@ struct ComposeRequest: Identifiable {
     ///
     /// Sized for the neighbourhood the user is navigating: current, prev,
     /// next, plus the one they just left (a `k` straight back).
-    private var payloadMirror = ThreadDetailMirror(capacity: 4)
+    /// Not observed, as `contentRevisions`: a cache, never a view's trigger.
+    @ObservationIgnored private var payloadMirror = ThreadDetailMirror(capacity: 4)
 
     /// System memory-pressure response (warning or critical), called from
     /// the app delegate's dispatch source alongside the WebView pool drain.

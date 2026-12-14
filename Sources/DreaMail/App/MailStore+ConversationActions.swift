@@ -114,6 +114,18 @@ extension MailStore {
     /// "Move to inbox" in place of "Archive" (app menu, palette).
     var targetsOfferMoveToInbox: Bool { InboxMove.offered(for: actionTargets) }
 
+    /// What the app menu's Message items need, read from the busy state
+    /// (list, focus, checks, open conversation). Stored in `menuFacts`
+    /// only when one flips (`ContentView`'s `MenuFactsObserver`), so the
+    /// menu bar does not rebuild on every open and list change.
+    var currentMenuFacts: MenuFacts {
+        let selected = selectedThread != nil
+        return MenuFacts(hasSelection: selected || !checkedThreadIds.isEmpty,
+                         hasSingleSelection: selected,
+                         offersMoveToInbox: targetsOfferMoveToInbox,
+                         hasOpenConversation: openedThreadId != nil)
+    }
+
     // MARK: - Move to
 
     /// `v` (and the menu and palette): the label picker in "move" mode, over
