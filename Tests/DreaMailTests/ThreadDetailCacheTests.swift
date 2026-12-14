@@ -25,6 +25,34 @@ final class ThreadDetailCacheTests: XCTestCase {
         XCTAssertEqual(cache.value(for: "a"), 2)
     }
 
+    func testLRUEvictsOldestOverByteBudgetButKeepsNewest() {
+        var cache = ThreadDetailLRU<Int>(capacity: 10, byteBudget: 100, cost: { $0 })
+        cache.insert(40, for: "a")
+        cache.insert(40, for: "b")
+        cache.insert(40, for: "c")
+        XCTAssertEqual(cache.order, ["b", "c"], "120 > 100: the oldest leaves")
+        XCTAssertEqual(cache.totalCost, 80)
+        cache.insert(500, for: "d")
+        XCTAssertEqual(cache.order, ["d"], "an entry over budget alone still stays")
+        cache.removeValue(for: "d")
+        XCTAssertEqual(cache.totalCost, 0)
+    }
+
+    /// The budget counts what a cached payload really holds: the prepared
+    /// documents are each about as large as the body they wrap.
+    func testPayloadEstimatedBytesCountsPreparedDocuments() {
+        let html = "<html><body>" + String(repeating: "<p>hello world</p>", count: 2_000)
+            + "</body></html>"
+        let message = fixtureMessage(id: "m", labels: "INBOX", bodyHTML: html)
+        let prep = MessageHTMLPrepBuilder.prep(bodyText: "", bodyHTML: html, fontScale: 1)
+        XCTAssertNotNil(prep.documents)
+        let payload = ThreadDetailPayload(
+            messages: [message], attachmentsByMessageId: [:],
+            bodyPrepByMessageId: ["m": prep])
+        XCTAssertGreaterThan(payload.estimatedBytes, 2 * html.utf8.count)
+        XCTAssertEqual(payload.estimatedBytes, html.utf8.count + prep.estimatedBytes)
+    }
+
     func testDraftSuppressionDropsMessagesAndAttachmentsTogether() {
         let sent = fixtureMessage(id: "sent", labels: "INBOX")
         let draft = fixtureMessage(id: "draft", labels: "DRAFT")

@@ -27,14 +27,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             eventMask: [.warning, .critical],
             queue: .main)
         source.setEventHandler {
-            HTMLWebViewPool.drain()
             // Delivered on the main queue (see `queue:` above).
-            MainActor.assumeIsolated {
-                AppDelegate.store?.releaseMemoryUnderPressure()
-            }
+            MainActor.assumeIsolated { AppDelegate.releaseCaches() }
         }
         source.resume()
         memoryPressureSource = source
+    }
+
+    /// Out of use (another app in front, or hidden): give back what memory
+    /// pressure would, before the system has to ask. Only caches go: the
+    /// open conversation keeps its live view, and the next ↓ / ↑ opens cold
+    /// once, then neighbours warm again.
+    func applicationDidResignActive(_ notification: Notification) { Self.releaseCaches() }
+    func applicationDidHide(_ notification: Notification) { Self.releaseCaches() }
+
+    /// The parked web views (each a WebContent process), the reading-pane
+    /// payloads and SQLite's page caches; then the freed malloc pages.
+    static func releaseCaches() {
+        HTMLWebViewPool.drain()
+        store?.releaseMemoryUnderPressure()
+        MemoryRelief.shared.notePeak()
     }
 
     /// The Dock icon's menu (DEC-227): each account with its colour and the

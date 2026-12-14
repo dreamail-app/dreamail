@@ -152,7 +152,7 @@ struct ThreadDetailView: View {
     @State private var attachmentRecoverAttempted: Set<String> = []
     /// Open message cards (live HTML body renderers). The reading pane keeps
     /// this to one id (`MessageExpandPolicy.single`); side-by-side compose
-    /// opens every sent card so the draft can reference the full thread.
+    /// opens the newest few sent cards so the draft can reference the thread.
     @State private var expandedMessageIds: Set<String> = []
     /// Gmail `;` pressed: every card open until `:` (or another conversation).
     @State private var expandAllActive = false
@@ -1113,7 +1113,7 @@ struct ThreadDetailView: View {
             composingDraftIds: store.composingDraftMessageIds)
     }
 
-    /// Side-by-side opens every sent card; the reading pane stays
+    /// Side-by-side opens the newest sent cards; the reading pane stays
     /// single-active unless Gmail's `;` opened every message.
     private var messageExpandPolicy: MessageExpandPolicy {
         splitMode || expandAllActive ? .multiple : .single
@@ -1517,7 +1517,7 @@ struct ThreadDetailView: View {
         if inlineComposeActive {
             beginInlineComposeScroll(proxy: proxy)
         }
-        // Open the policy's default card set (newest only, or every sent card
+        // Open the policy's default card set (newest only, or the newest few
         // in side-by-side) and hydrate bodies + CID/attachment recovery.
         seedExpandedMessagesIfNeeded()
         for id in expandedMessageIds {

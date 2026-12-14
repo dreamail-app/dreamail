@@ -29,6 +29,15 @@ struct MessageHTMLPrep: Equatable, Sendable {
     /// header's note; 0 with blocking off.
     var trackerCount: Int = 0
 
+    /// UTF-8 bytes of the heads and prepared documents this prep holds.
+    var estimatedBytes: Int {
+        let docs = documents.map {
+            [$0.authoredBlocked, $0.fullBlocked, $0.authoredSource, $0.fullSource]
+                .reduce(0) { $0 + ($1?.utf8.count ?? 0) }
+        } ?? 0
+        return (textHead?.utf8.count ?? 0) + (htmlHead?.utf8.count ?? 0) + docs
+    }
+
     static let empty = MessageHTMLPrep(
         textHead: nil, htmlHead: nil, hasQuotedTrail: false,
         htmlBytes: 0, htmlHeadBytes: 0, documents: nil)
@@ -415,6 +424,19 @@ struct ThreadDetailPayload: Equatable {
     /// `fetchPayload`, so a collapsed message (no body loaded) agrees.
     var inlineShownByMessageId: [String: Set<String>] = [:]
 
+    /// Approximate resident size in UTF-8 bytes: the bodies, their prepared
+    /// heads and documents, and the inlined bodies with theirs.
+    /// shortcut: allowed-image documents assembled after the entry was cached
+    /// are not counted; count them if the budget proves too loose.
+    var estimatedBytes: Int {
+        messages.reduce(0) { $0 + $1.bodyText.utf8.count + ($1.bodyHTML?.utf8.count ?? 0) }
+            + bodyPrepByMessageId.values.reduce(0) { $0 + $1.estimatedBytes }
+            + cidInlineByMessageId.values.reduce(0) { $0 + $1.html.utf8.count + $1.prep.estimatedBytes }
+            + remoteInlineByMessageId.values.reduce(0) {
+                $0 + $1.html.utf8.count + $1.prep.estimatedBytes
+            }
+    }
+
     func suppressingDrafts(_ suppressedIds: Set<String>) -> ThreadDetailPayload {
         guard !suppressedIds.isEmpty else { return self }
         let visible = messages.filter { !suppressedIds.contains($0.id) }
@@ -524,12 +546,21 @@ enum CIDInlineSeed {
 /// behavior is hostless-testable without constructing a DatabasePool.
 struct ThreadDetailLRU<Value> {
     let capacity: Int
+    /// Total `cost` the entries may hold; the newest entry always stays.
+    let byteBudget: Int
+    private let cost: (Value) -> Int
     private(set) var values: [String: Value] = [:]
     private(set) var order: [String] = []
+    private var costs: [String: Int] = [:]
 
-    init(capacity: Int) {
+    init(capacity: Int, byteBudget: Int = .max, cost: @escaping (Value) -> Int = { _ in 0 }) {
         self.capacity = max(1, capacity)
+        self.byteBudget = byteBudget
+        self.cost = cost
     }
+
+    /// Sum of the entries' `cost`.
+    var totalCost: Int { costs.values.reduce(0, +) }
 
     mutating func value(for key: String) -> Value? {
         guard let value = values[key] else { return nil }
@@ -539,20 +570,23 @@ struct ThreadDetailLRU<Value> {
 
     mutating func insert(_ value: Value, for key: String) {
         values[key] = value
+        costs[key] = cost(value)
         touch(key)
-        while order.count > capacity, let evicted = order.first {
-            order.removeFirst()
-            values.removeValue(forKey: evicted)
+        while order.count > capacity || (order.count > 1 && totalCost > byteBudget),
+              let evicted = order.first {
+            removeValue(for: evicted)
         }
     }
 
     mutating func removeValue(for key: String) {
         values.removeValue(forKey: key)
+        costs.removeValue(forKey: key)
         order.removeAll { $0 == key }
     }
 
     mutating func removeAll() {
         values.removeAll(keepingCapacity: true)
+        costs.removeAll(keepingCapacity: true)
         order.removeAll(keepingCapacity: true)
     }
 
@@ -590,7 +624,8 @@ struct ThreadDetailCacheEntry: Equatable {
 /// Off-main reading-pane repository with a bounded, real neighbor cache.
 ///
 /// The previous prefetch path decoded rows and discarded them. This actor
-/// retains ten payloads (current + nearby navigation / re-open) and serializes
+/// retains up to ten payloads within `cacheByteBudget` (current + nearby
+/// navigation / re-open) and serializes
 /// cache ownership without putting SQLCipher reads on MainActor. Quote-trail
 /// scans and HTML document assembly also run here so the main actor only
 /// mounts ready strings into WebKit.
@@ -601,7 +636,12 @@ actor ThreadDetailRepository {
     let inlineImages: InlineImageStore?
     /// Persistent remote images, read by `warmCachedRemoteBodies` only.
     let remoteImages: RemoteImageStore?
-    private var cache = ThreadDetailLRU<ThreadDetailCacheEntry>(capacity: 10)
+    private var cache = ThreadDetailLRU<ThreadDetailCacheEntry>(
+        capacity: 10, byteBudget: ThreadDetailRepository.cacheByteBudget,
+        cost: { $0.payload.estimatedBytes })
+    /// Bytes the cached payloads may hold, prepared documents included: ten
+    /// long newsletter threads would otherwise pin hundreds of megabytes.
+    static let cacheByteBudget = 32 * 1_024 * 1_024
     /// Newest revisions `discardStale` has seen. A read that started before
     /// a change (a delete among them) and finishes after it must not put
     /// its stale payload back in memory. Locals reset with each epoch, so
