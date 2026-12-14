@@ -465,7 +465,7 @@ extension MailStore {
         // Mail read or moved elsewhere (another device, Gmail web) closes
         // its notch pill, as the conversation is no longer new.
         let stillNew = Set(current.filter { $0.isUnread && $0.inInbox && !$0.inTrash }.map(\.id))
-        NotchCenter.shared.remove { $0.kind == .mail && !stillNew.contains($0.threadId) }
+        NotchCenter.shared.remove { $0.kind == .mail && !$0.isSample && !stillNew.contains($0.threadId) }
         let pool = db
         // The blocked check repeats here: a block that lands after the sweep
         // above has no Spam move yet.
