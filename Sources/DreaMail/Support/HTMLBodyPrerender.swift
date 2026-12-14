@@ -106,6 +106,14 @@ enum HTMLBodyNeighborPrerender {
                     // Gated on the pre-inline sizes in its prep, as the card.
                     selected = HTMLBodyPrerenderSelection.candidate(
                         messageId: message.id, remoteBody: body)
+                } else if let html = inlined?.html ?? message.bodyHTML, !html.isEmpty,
+                          let prep = inlined?.prep ?? payload.bodyPrepByMessageId[message.id] {
+                    // The repository's prep, as the card: no quote scan on
+                    // the main actor.
+                    selected = HTMLBodyPrerenderSelection.candidate(html: html, prep: prep) {
+                        RemoteImageRendering.contentID(messageId: message.id, authored: $0,
+                                                       cidInlined: inlined != nil, remoteBody: nil)
+                    }
                 } else {
                     selected = HTMLBodyPrerenderSelection.candidate(
                         messageId: message.id,

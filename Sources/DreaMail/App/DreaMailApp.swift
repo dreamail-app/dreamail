@@ -229,13 +229,11 @@ struct DreaMailApp: App {
         Task { await Ollama.decideEnabledIfNeeded() }
     }
 
-    private var hasMessageSelection: Bool {
-        store.selectedThread != nil || !store.checkedThreadIds.isEmpty
-    }
+    // From `menuFacts`, which changes only when a value flips: reading the
+    // list or the open conversation here rebuilt the menus on every change.
+    private var hasMessageSelection: Bool { store.menuFacts.hasSelection }
 
-    private var hasSingleThreadSelection: Bool {
-        store.selectedThread != nil
-    }
+    private var hasSingleThreadSelection: Bool { store.menuFacts.hasSingleSelection }
 
     var body: some Scene {
         // A fixed id gives the window a stable frame autosave name
@@ -305,7 +303,7 @@ struct DreaMailApp: App {
                 Divider()
                 // Gmail: Move to Inbox in place of Archive when no target
                 // is in the Inbox.
-                if store.targetsOfferMoveToInbox {
+                if store.menuFacts.offersMoveToInbox {
                     Button(InboxMove.title) { store.perform(.moveToInbox) }
                         .disabled(!hasMessageSelection)
                 } else {
@@ -335,13 +333,13 @@ struct DreaMailApp: App {
                     .disabled(!hasMessageSelection)
                 Divider()
                 Button("Next Message") { store.perform(.nextMessage) }
-                    .disabled(store.openedThreadId == nil)
+                    .disabled(!store.menuFacts.hasOpenConversation)
                 Button("Previous Message") { store.perform(.previousMessage) }
-                    .disabled(store.openedThreadId == nil)
+                    .disabled(!store.menuFacts.hasOpenConversation)
                 Button("Expand All Messages") { store.perform(.expandAll) }
-                    .disabled(store.openedThreadId == nil)
+                    .disabled(!store.menuFacts.hasOpenConversation)
                 Button("Collapse All Messages") { store.perform(.collapseAll) }
-                    .disabled(store.openedThreadId == nil)
+                    .disabled(!store.menuFacts.hasOpenConversation)
             }
             CommandMenu("Go") {
                 Button("Inbox") { store.goTo(.inbox) }

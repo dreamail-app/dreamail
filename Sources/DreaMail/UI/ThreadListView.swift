@@ -73,7 +73,7 @@ struct ThreadListView: View {
     /// Only the very first sync shows a spinner. Background passes run every
     /// minute and must not flicker an empty Trash or hide search actions.
     private var isFirstSyncRunning: Bool {
-        !store.syncStatus.isEmpty && store.accounts.contains { $0.historyId == nil }
+        !store.syncStatus.isEmpty && !store.firstSyncPendingAccountIds.isEmpty
     }
 
     @ViewBuilder

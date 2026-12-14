@@ -210,10 +210,17 @@ struct NotchQueue: Equatable {
         if !on, let current { deadline = Self.deadline(for: current, now: now) }
     }
 
+    /// The current pill's time is up. Read-only, so a holder can ask
+    /// without publishing a change (`tick` is a mutation even when idle).
+    func isDue(now: Date) -> Bool {
+        guard current != nil, !held, let deadline else { return false }
+        return now >= deadline
+    }
+
     /// Moves on when the current pill's time is up. True when it changed.
     @discardableResult
     mutating func tick(now: Date) -> Bool {
-        guard current != nil, !held, let deadline, now >= deadline else { return false }
+        guard isDue(now: now) else { return false }
         advance(now: now)
         return true
     }

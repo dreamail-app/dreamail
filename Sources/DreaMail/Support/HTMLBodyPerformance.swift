@@ -253,22 +253,25 @@ enum HTMLBodyPrerenderSelection {
     /// card decides it: from its prep (authored head when there is one),
     /// gated on the pre-inline sizes, with no rescan of the inlined body.
     static func candidate(messageId: String, remoteBody body: RemoteInlinedBody) -> Candidate? {
-        if let head = body.prep.htmlHead {
+        candidate(html: body.html, prep: body.prep) {
+            RemoteImageRendering.contentID(messageId: messageId, authored: $0,
+                                           cidInlined: body.baseIsCIDInlined, remoteBody: body)
+        }
+    }
+
+    /// From a prep built off the main actor (the head and sizes the card
+    /// gates on): no quote scan here. `contentID(authored)`.
+    static func candidate(html: String, prep: MessageHTMLPrep,
+                          contentID: (Bool) -> String) -> Candidate? {
+        if let head = prep.htmlHead {
             guard !HTMLBodyRenderPolicy.requiresExplicitLoad(
-                byteCount: body.prep.htmlHeadBytes, userApproved: false) else { return nil }
-            return Candidate(contentID: RemoteImageRendering.contentID(
-                                 messageId: messageId, authored: true,
-                                 cidInlined: body.baseIsCIDInlined, remoteBody: body),
-                             html: head,
-                             byteCount: body.prep.htmlHeadBytes)
+                byteCount: prep.htmlHeadBytes, userApproved: false) else { return nil }
+            return Candidate(contentID: contentID(true), html: head,
+                             byteCount: prep.htmlHeadBytes)
         }
         guard !HTMLBodyRenderPolicy.requiresExplicitLoad(
-            byteCount: body.prep.htmlBytes, userApproved: false) else { return nil }
-        return Candidate(contentID: RemoteImageRendering.contentID(
-                             messageId: messageId, authored: false,
-                             cidInlined: body.baseIsCIDInlined, remoteBody: body),
-                         html: body.html,
-                         byteCount: body.prep.htmlBytes)
+            byteCount: prep.htmlBytes, userApproved: false) else { return nil }
+        return Candidate(contentID: contentID(false), html: html, byteCount: prep.htmlBytes)
     }
 
     static func candidate(messageId: String, bodyHTML: String?,
