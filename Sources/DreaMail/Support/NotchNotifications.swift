@@ -24,11 +24,13 @@ enum NotificationStyle: String, CaseIterable, Identifiable {
     }
 }
 
-/// "Show on" under the notch style: the built-in display only (default), or
-/// every display. A display without a notch gets the pill dropping from the
-/// top centre, below the menu bar.
+/// "Show on" under the notch style (DEC-235): the built-in display (the
+/// Mac's own screen), the main display (the one with the menu bar; the
+/// default), or every display. A display without a notch gets the pill
+/// dropping from the top centre, below the menu bar. The values stored
+/// before keep their meaning; none stored, or an unknown one, is Main.
 enum NotchDisplays: String, CaseIterable, Identifiable {
-    case builtIn, all
+    case builtIn, main, all
 
     static let storageKey = "notchDisplays"
 
@@ -37,23 +39,25 @@ enum NotchDisplays: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .builtIn: "Built-in display"
+        case .main: "Main display"
         case .all: "All displays"
         }
     }
 
     static func current(_ defaults: UserDefaults = .standard) -> NotchDisplays {
-        NotchDisplays(rawValue: defaults.string(forKey: storageKey) ?? "") ?? .builtIn
+        NotchDisplays(rawValue: defaults.string(forKey: storageKey) ?? "") ?? .main
     }
 
-    /// The ids of the displays that get a pill. Built-in only: the built-in
-    /// display, or the main one when it is off (lid closed), never none while
-    /// a display is attached.
+    /// The ids of the displays that get a pill. Built-in gets none without a
+    /// built-in screen (lid closed, a desktop Mac): new mail then uses macOS
+    /// notifications, and Settings says why.
     static func choose(_ mode: NotchDisplays,
                        from screens: [(id: Int, isBuiltIn: Bool, isMain: Bool)]) -> [Int] {
-        if mode == .all { return screens.map(\.id) }
-        let builtIn = screens.filter(\.isBuiltIn)
-        let chosen = builtIn.isEmpty ? screens.filter(\.isMain) : builtIn
-        return (chosen.isEmpty ? Array(screens.prefix(1)) : chosen).map(\.id)
+        switch mode {
+        case .all: screens.map(\.id)
+        case .builtIn: screens.filter(\.isBuiltIn).map(\.id)
+        case .main: (screens.first(where: \.isMain) ?? screens.first).map { [$0.id] } ?? []
+        }
     }
 }
 

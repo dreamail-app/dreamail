@@ -1331,7 +1331,7 @@ struct AppearanceSettings: View {
     @AppStorage(SidebarDensity.storageKey) private var sidebarDensityRaw =
         SidebarDensity.comfortable.rawValue
     @AppStorage("badgeScope") private var badgeScopeRaw = MailStore.BadgeScope.all.rawValue
-    @AppStorage(NotchDisplays.storageKey) private var notchDisplaysRaw = NotchDisplays.builtIn.rawValue
+    @AppStorage(NotchDisplays.storageKey) private var notchDisplaysRaw = NotchDisplays.main.rawValue
     @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
     @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
     @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = false
@@ -1673,7 +1673,7 @@ struct AppearanceSettings: View {
                     if notificationStyleRaw == NotificationStyle.notch.rawValue {
                         Picker("Show on", selection: $notchDisplaysRaw) {
                             ForEach(NotchDisplays.allCases) { mode in
-                                Text(mode == .builtIn ? "\(mode.title) (default)" : mode.title)
+                                Text(mode == .main ? "\(mode.title) (default)" : mode.title)
                                     .tag(mode.rawValue)
                             }
                         }
@@ -1681,7 +1681,7 @@ struct AppearanceSettings: View {
                     }
                     if notificationStyleRaw == NotificationStyle.notch.rawValue,
                        NotchCenter.targets().isEmpty {
-                        Text("No display is attached now, so new mail uses macOS notifications.")
+                        Text("No built-in display is on now, so new mail uses macOS notifications.")
                             .font(.caption).foregroundStyle(.secondary)
                             .accessibilityIdentifier("settings.notificationStyle.fallback")
                     }
