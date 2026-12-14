@@ -1685,7 +1685,7 @@ struct ComposeRequest: Identifiable {
                 self.lastDeepLinkThreadId = nil
                 return
             }
-            self.openThread(thread)
+            self.openFromOutside(thread)
             self.lastDeepLinkThreadId = thread.id
         }
     }
@@ -2002,12 +2002,12 @@ struct ComposeRequest: Identifiable {
 
     /// Selection to bring back after an account switch: applied by the first
     /// reload that lands for that scope and view, found or not.
-    private struct ThreadRestore {
+    struct ThreadRestore {
         let threadId: String
         let view: MailboxView
         let account: String?
     }
-    @ObservationIgnored private var pendingThreadRestore: ThreadRestore?
+    @ObservationIgnored var pendingThreadRestore: ThreadRestore?
     /// One-shot request for the list to scroll this row into view.
     var scrollToThreadId: String?
 

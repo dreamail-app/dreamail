@@ -51,7 +51,26 @@ extension MailStore {
     func openFromMenuBar(threadId: String) {
         guard let thread = try? db.read({ try MailThread.fetchOne($0, key: threadId) })
         else { return }
-        openThread(thread)
+        openFromOutside(thread)
+    }
+
+    /// Opens a conversation picked outside the window (notification, notch
+    /// pill, menu bar, Gmail link), as Gmail does: the window comes forward
+    /// on the conversation in its own account's Inbox. `openThread` alone
+    /// pins the row into whatever list is on screen, which is another
+    /// account's, so nothing opened. "All accounts" already holds it.
+    func openFromOutside(_ thread: MailThread) {
+        MainWindow.show()
+        let otherAccount = activeAccountId.map { $0 != thread.accountId } ?? false
+        let elsewhere = otherAccount
+            || (selectedView != .inbox && !threads.contains { $0.id == thread.id })
+        guard elsewhere else { return openThread(thread) }
+        if otherAccount { setActiveAccount(thread.accountId, keepView: true) }
+        if selectedView != .inbox { goTo(.inbox) }
+        // Opened by the reload that lands for the new scope: selecting now
+        // would be cleared by ContentView's selectedView onChange.
+        pendingThreadRestore = ThreadRestore(threadId: thread.id, view: .inbox,
+                                             account: activeAccountId)
     }
 
     /// UI tests only: `DREAMAIL_DEMO_MENU_BAR_CODE=1` (with `DREAMAIL_UI_TEST=1`,
