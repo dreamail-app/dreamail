@@ -2403,8 +2403,12 @@ struct AISettings: View {
                 }
 
                 Section {
-                    TextField("E.g. Keep it brief, use a warm tone, sign off with my first name",
-                              text: $writingInstructions, axis: .vertical)
+                    // In a grouped Form a TextField's title is a label beside the
+                    // field: as the title, the example took the row and hid the field.
+                    TextField("How I write", text: $writingInstructions,
+                              prompt: Text("E.g. Keep it brief, use a warm tone, sign off with my first name"),
+                              axis: .vertical)
+                        .labelsHidden()
                         .lineLimit(3...6)
                         .onChange(of: writingInstructions) {
                             let normalized = AIWritingPreferences.normalized(writingInstructions)
