@@ -29,7 +29,10 @@ struct ThreadDetailMirror {
     private var lru: ThreadDetailLRU<Entry>
 
     init(capacity: Int) {
-        lru = ThreadDetailLRU<Entry>(capacity: capacity)
+        // Same budget as the repository: an entry it evicted must not stay here.
+        lru = ThreadDetailLRU<Entry>(capacity: capacity,
+                                     byteBudget: ThreadDetailRepository.cacheByteBudget,
+                                     cost: { $0.payload.estimatedBytes })
     }
 
     /// The mirrored payload, or nil when the caller must go to the repository.

@@ -1143,9 +1143,9 @@ struct ThreadDetailView: View {
 
     /// Seed open cards for the active policy and hydrate each body.
     ///
-    /// Multiple mode always re-applies the full seed: MessageCard's last-card
+    /// Multiple mode always re-applies the seed: MessageCard's last-card
     /// `onAppear` can race and open only the newest id before this runs, which
-    /// would otherwise leave older cards collapsed in side-by-side.
+    /// would otherwise leave the other newest cards collapsed in side-by-side.
     private func seedExpandedMessagesIfNeeded() {
         // Reading pane: keeps a card `init` (or the user) already opened
         // while it is still in the thread, else opens the payload's newest.
