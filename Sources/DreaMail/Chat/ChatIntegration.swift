@@ -105,6 +105,8 @@ final class ChatIntegration {
     @ObservationIgnored var deletedMessages: Set<String> = []
     /// Accounts whose read states were all read since launch (§12).
     @ObservationIgnored var swept: Set<String> = []
+    /// The sound for new messages (DEC-263); set with the polling.
+    @ObservationIgnored var sound = ChatSound(enabled: { false })
     /// Accounts with a list poll running: one at a time per account.
     @ObservationIgnored var refreshing: Set<String> = []
     /// The conversation open in the panel: its messages are kept loaded.

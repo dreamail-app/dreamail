@@ -87,7 +87,7 @@ struct ChatPollContext: Sendable {
 }
 
 extension ChatSpaceItem {
-    struct Key: Equatable, Sendable {
+    struct Key: Hashable, Sendable {
         var accountId: String
         var space: String
     }
@@ -267,6 +267,7 @@ extension ChatIntegration {
             let firstPoll = !swept.contains(accountId)
             let unreadHere = Set(spaces.filter { $0.accountId == accountId && $0.unread }.map(\.name))
             let at = now()
+            var newIncoming: [ChatSpaceItem.Key: Int] = [:]
             let work = rows
                 .filter { !$0.botDm && !ChatSpaceOrder.isNeverUsed($0.lastActive) }
                 .sorted { ($0.lastActive ?? .distantPast) > ($1.lastActive ?? .distantPast) }
@@ -276,12 +277,15 @@ extension ChatIntegration {
                 let readMessages = moved.contains(row.name) || reconcile
                 guard firstPoll || readMessages || unreadHere.contains(row.name) else { continue }
                 guard isCurrent(accountId, started), !Task.isCancelled else { return }
-                try await refreshSpace(client, grant: grant, accountId: accountId, row: row,
-                                       pageSize: readMessages
-                                           ? (reconcile ? ChatClient.cacheWindow : ChatClient.pollWindow) : nil,
-                                       userName: account.userName, started: started)
+                let fresh = try await refreshSpace(
+                    client, grant: grant, accountId: accountId, row: row,
+                    pageSize: readMessages
+                        ? (reconcile ? ChatClient.cacheWindow : ChatClient.pollWindow) : nil,
+                    userName: account.userName, started: started)
+                if fresh > 0 { newIncoming[ChatSpaceItem.Key(accountId: accountId, space: row.name)] = fresh }
             }
             guard isCurrent(accountId, started) else { return }
+            sound.notify(newIncoming: newIncoming, firstSync: firstPoll)
             try await db.write { try ChatStore.markPolled($0, accountId: accountId, at: at) }
             swept.insert(accountId)
             noteSuccess(accountId)
@@ -333,8 +337,13 @@ extension ChatIntegration {
             }
             guard let account = found.0, let row = found.1, isCurrent(accountId, started) else { return }
             let client = ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
-            try await refreshSpace(client, grant: grant, accountId: accountId, row: row, pageSize: pageSize,
-                                   readState: readState, userName: account.userName, started: started)
+            let fresh = try await refreshSpace(client, grant: grant, accountId: accountId, row: row,
+                                               pageSize: pageSize, readState: readState,
+                                               userName: account.userName, started: started)
+            // Only the open conversation's 3 s reads, after the first list poll.
+            if !readState, fresh > 0, swept.contains(accountId) {
+                sound.notify(newIncoming: [key: fresh], firstSync: false)
+            }
         } catch {
             if isCurrent(accountId, started) { await noteFailure(error, accountId: accountId) }
         }
@@ -348,13 +357,14 @@ extension ChatIntegration {
     /// with `pageSize` its newest messages. A 404: the space is gone.
     private func refreshSpace(_ client: ChatClient, grant: ChatGrant, accountId: String, row: ChatSpaceRecord,
                               pageSize: Int?, readState: Bool = true, userName: String?,
-                              started: Int) async throws {
+                              started: Int) async throws -> Int {
         let db = deps.database()
         let space = row.name
+        var fresh = 0
         do {
             if readState, grant.canReadReadState {
                 let read = try await client.readState(space: space).flatMap(ChatClient.parseTime)
-                guard isCurrent(accountId, started) else { return }
+                guard isCurrent(accountId, started) else { return 0 }
                 try await db.write {
                     try ChatStore.saveReadState($0, accountId: accountId, space: space, lastRead: read)
                 }
@@ -366,7 +376,7 @@ extension ChatIntegration {
             if naming || opened, grant.canReadMembers, Self.isDue(row.membersAt, at: now()) {
                 // Only for @mentions: a refusal never keeps the messages from loading.
                 let read = naming ? try await client.members(space: space) : try? await client.members(space: space)
-                guard isCurrent(accountId, started) else { return }
+                guard isCurrent(accountId, started) else { return 0 }
                 if let members = read {
                     let at = now()
                     try await db.write {
@@ -378,21 +388,22 @@ extension ChatIntegration {
                 let change = changes[accountId, default: 0]
                 let list = try await client.messages(space: space, pageSize: pageSize)
                 // An edit or delete meanwhile: this list may show the old text or the deleted row.
-                guard isCurrent(accountId, started), changes[accountId, default: 0] == change else { return }
+                guard isCurrent(accountId, started), changes[accountId, default: 0] == change else { return 0 }
                 let at = now()
-                try await db.write {
+                fresh = try await db.write {
                     try ChatStore.saveMessages($0, accountId: accountId, space: space, messages: list,
                                                pageSize: pageSize, userName: userName, at: at)
                 }
             }
         } catch ChatError.http(let code, _) where code == 404 {
             // Left or deleted: it goes with its messages.
-            guard isCurrent(accountId, started) else { return }
+            guard isCurrent(accountId, started) else { return 0 }
             try await db.write { try ChatStore.deleteSpace($0, accountId: accountId, space: space) }
         } catch let error as ChatError where error.isRefusal {
             // That space only (Google refuses it, not the account: the
             // listing just worked). Its cache stays; the others go on.
         }
+        return fresh
     }
 
     /// Photos fetched per list poll at most.

@@ -99,7 +99,7 @@ final class NotchCenter {
 
     /// Read once per new mail, no polling. Only owner PID, layer and bounds:
     /// window names need Screen Recording and are not read.
-    private static func presenting() -> Bool {
+    static func presenting() -> Bool {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
         var count: UInt32 = 0
         guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return false }
