@@ -1504,9 +1504,19 @@ struct ComposeView: View {
             .zIndex(4)
             Divider()
 
+            if let banner = ExternalRecipients.banner(
+                Array(externalChips(toTokens + ccTokens + bccTokens))) {
+                Label(banner, systemImage: "person.crop.circle.badge.exclamationmark")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                    .accessibilityIdentifier("externalRecipientsBanner")
+            }
             TokenAddressField(label: "To", tokens: $toTokens, draft: $toDraft,
                               unreadable: unreadableRecipients,
                               invalid: Self.invalidChips(toTokens),
+                              external: externalChips(toTokens),
                               accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                               // New mail and forwards start with no recipients,
                               // so typing lands in To. A restored (undone) send
@@ -1540,6 +1550,7 @@ struct ComposeView: View {
                 TokenAddressField(label: "Cc", tokens: $ccTokens, draft: $ccDraft,
                                   unreadable: unreadableRecipients,
                                   invalid: Self.invalidChips(ccTokens),
+                              external: externalChips(ccTokens),
                               accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                                   focusRequest: ccFocusRequest)
                     .environment(\.recipientMove, { moveRecipient($0, from: $1, to: $2) })
@@ -1548,6 +1559,7 @@ struct ComposeView: View {
             if showBcc || !bccTokens.isEmpty {
                 TokenAddressField(label: "Bcc", tokens: $bccTokens, draft: $bccDraft,
                                   invalid: Self.invalidChips(bccTokens),
+                              external: externalChips(bccTokens),
                               accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                                   focusRequest: bccFocusRequest)
                     .environment(\.recipientMove, { moveRecipient($0, from: $1, to: $2) })
@@ -3935,6 +3947,14 @@ struct ComposeView: View {
             self.error = error.localizedDescription
             return nil
         }
+    }
+
+    /// The chips outside the organisation: Workspace accounts only, where the
+    /// From's account has internal domains. Never blocks anything.
+    private func externalChips(_ tokens: [String]) -> Set<String> {
+        guard !fromAccountId.isEmpty,
+              let domains = store.internalDomains(accountId: fromAccountId) else { return [] }
+        return ExternalRecipients.external(tokens, internalDomains: domains)
     }
 
     /// The chips drawn as errors: not an email address (Gmail's red chip).
