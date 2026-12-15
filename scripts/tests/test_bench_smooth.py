@@ -52,18 +52,27 @@ class StatsTests(unittest.TestCase):
 
 
 class RegressionTests(unittest.TestCase):
-    def result(self, p99, share):
-        return {"p99": p99, "dropped_share": share}
+    def result(self, p99, share, refresh=8.33):
+        return {"p99": p99, "dropped_share": share, "refresh_ms": refresh}
 
     def test_ten_percent_is_the_limit(self):
-        old = {"scroll": self.result(20.0, 0.10)}
-        self.assertEqual(bench.regressions(old, {"scroll": self.result(22.0, 0.11)}), [])
-        found = bench.regressions(old, {"scroll": self.result(22.1, 0.10)})
+        old = {"scroll": self.result(80.0, 0.10)}
+        self.assertEqual(bench.regressions(old, {"scroll": self.result(88.0, 0.11)}), [])
+        found = bench.regressions(old, {"scroll": self.result(88.4, 0.10)})
         self.assertEqual(len(found), 1)
         self.assertIn("p99", found[0])
         found = bench.regressions(old, {"scroll": self.result(10.0, 0.111)})
         self.assertEqual(len(found), 1)
         self.assertIn("dropped_share", found[0])
+
+    def test_noise_floors(self):
+        # p99 one refresh step up (16.7 -> 25 ms at 120 Hz) is +50% but within one refresh: not flagged.
+        old = {"scroll": self.result(16.66, 0.0)}
+        self.assertEqual(bench.regressions(old, {"scroll": self.result(24.5, 0.0)}), [])
+        self.assertEqual(len(bench.regressions(old, {"scroll": self.result(25.5, 0.0)})), 1)
+        # From no drop, one drop in 1,000 frames is under 0.5 points; one in 100 is over.
+        self.assertEqual(bench.regressions(old, {"scroll": self.result(16.66, 0.001)}), [])
+        self.assertEqual(len(bench.regressions(old, {"scroll": self.result(16.66, 0.01)})), 1)
 
     def test_better_or_missing(self):
         old = {"a": self.result(20.0, 0.1), "b": self.result(20.0, 0.0)}
@@ -71,6 +80,11 @@ class RegressionTests(unittest.TestCase):
         # A scenario that no longer runs is reported, not passed over.
         self.assertEqual(bench.regressions(old, {"a": self.result(5.0, 0.0)}), ["b: measured in REF only"])
 
+    def test_both_trees_get_every_switch_of_the_xcconfig(self):
+        xcconfig = (Path(__file__).resolve().parents[2] / "Config" / "Signing.xcconfig").read_text()
+        defined = {line.split("=")[0].strip() for line in xcconfig.splitlines()
+                   if line.startswith("DREAMAIL_") and "=" in line}
+        self.assertEqual(defined, {switch.split("=")[0] for switch in bench.SWITCHES})
 
 if __name__ == "__main__":
     unittest.main()

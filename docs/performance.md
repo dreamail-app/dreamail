@@ -50,10 +50,13 @@ startup or memory. There is no CI threshold: the runners are shared.
 ## Smoothness
 
     make bench-smooth                    # this tree: p50, p99, dropped frames
-    make bench-smooth-compare REF=main   # REF and this tree, back to back
+    git fetch origin
+    make bench-smooth-compare REF=origin/main   # REF and this tree, back to back
 
 `scripts/bench-smooth.py` builds the UI-test app (Debug configuration with
-`-O`; Calendar, Chat and AI on) and runs `SmoothnessBenchUITests`
+`-O`; every `DREAMAIL_*` switch set on the command line, the same for both
+trees: Calendar, Chat, AI and OpenPGP on, no update channel; the git-ignored
+`Config/Local.xcconfig` changes nothing) and runs `SmoothnessBenchUITests`
 (`Tests/DreaMailUITests/Bench/`, never run by CI). XCUITest takes over the
 desktop: run it alone, with the display awake. Scenarios on the demo inbox:
 
@@ -68,11 +71,15 @@ The app (`FrameIntervalRecorder`, UI-test build with
 display-link callbacks; the test reads them through accessibility. p50 and
 p99 are nearest-rank percentiles; a dropped frame is an interval longer
 than 1.5 × the refresh interval. `compare` fails when p99 or the share of
-dropped intervals is more than 10% worse than REF's (DEC-260).
+dropped intervals is more than 10% worse than REF's, and worse by at least
+one refresh interval (p99) or 0.5 percentage points (share) (DEC-260).
+`--this-first` (`python3 scripts/bench-smooth.py compare --this-first REF`)
+runs this tree before REF, to check that the order does not decide.
 
-The measured blocks issue no element queries: each one walks the app's
-accessibility tree on its main thread (over 1 s with a panel open) and
-would be counted as the app's own stalls.
+The measured blocks avoid element queries beyond the window that anchors
+the scroll and drag coordinates: a query walks the app's accessibility tree
+on its main thread (over 1 s with a panel open) and would be counted as the
+app's own stalls.
 
 ### Samples
 
@@ -88,7 +95,8 @@ code, back to back):
 | window resize | 3,959 / 3,948 | 8.33 ms | 8.33 / 8.33 ms | 0.7% / 0.8% |
 | panels open/close | 1,576 / 1,576 | 8.33 ms | 236 / 238 ms | 3.1% / 3.5% |
 
-On this load the 10% rule flags identical code: p99 is quantized to whole
-refreshes (2 → 3 frames is +40%), and a few dropped frames move the share by
-more than 10%. Read a failure as "look", and repeat it on a quiet machine
-before calling it a regression.
+These samples predate the noise floors: with the bare 10% rule, identical
+code failed on three metrics. With the floors, the panels (+0.4 points) and
+the HTML message (0.2% both) pass; list scroll p99 (+9.3 ms, more than one
+refresh) still fails. Read a failure as "look", and repeat it on a quiet
+machine before calling it a regression.

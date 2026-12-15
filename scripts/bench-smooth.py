@@ -19,11 +19,16 @@ Metrics, per scenario:
 - dropped: intervals longer than 1.5 x the display's refresh interval
   (one long interval counts once, however many refreshes it spans).
 Regression (compare): p99, or the share of dropped intervals, more than 10%
-worse than REF's. The share, not the count: a run's length varies.
+worse than REF's. The share, not the count: a run's length varies. Noise
+floors: p99 must also be worse by at least one refresh interval (it moves in
+whole refreshes), and the share by at least 0.5 percentage points (from a
+REF with no drop, one drop is not a regression).
 
 The build is the Debug configuration (the recorder is compiled out of
-Release) with Swift optimisation on (-O), and with Calendar, Chat and AI
-built in, the same for both trees. Each tree gets its own DerivedData under
+Release) with Swift optimisation on (-O). Every DREAMAIL_* switch of
+Config/Signing.xcconfig is set on the command line (SWITCHES), so the
+git-ignored Config/Local.xcconfig, present only in this tree, changes
+nothing: Calendar, Chat, AI and OpenPGP on, no update channel. Each tree gets its own DerivedData under
 build/bench-smooth.noindex.
 """
 import argparse
@@ -42,6 +47,11 @@ BENCH_SOURCE = Path("Tests/DreaMailUITests/Bench/SmoothnessBenchUITests.swift")
 UI_TEST_BUNDLE_ID = "io.github.bateman.DreaMail.uitest"
 DROP_FACTOR = 1.5
 WORSE = 1.10
+SHARE_FLOOR = 0.005
+# Every DREAMAIL_* setting of Config/Signing.xcconfig, the same for both trees.
+SWITCHES = ["DREAMAIL_CALENDAR=YES", "DREAMAIL_CHAT=YES", "DREAMAIL_AI_FEATURES=YES",
+            "DREAMAIL_PGP=YES", "DREAMAIL_UPDATE_CHANNEL=", "DREAMAIL_BUILD_NUMBER=0",
+            "DREAMAIL_COMMIT=", "DREAMAIL_COMMIT_DATE="]
 LINE = re.compile(r"BENCH-SMOOTH (\{.*\})")
 
 
@@ -74,12 +84,15 @@ def parse(log):
 
 
 def regressions(old, new):
-    """Messages for each metric more than 10% worse in `new` than in `old`."""
+    """Messages for each metric more than 10% worse in `new` than in `old`,
+    and worse by more than its noise floor."""
     found = []
     for name in sorted(old.keys() & new.keys()):
-        for metric in ("p99", "dropped_share"):
-            if new[name][metric] > old[name][metric] * WORSE:
-                found.append(f"{name}: {metric} {old[name][metric]:.3f} -> {new[name][metric]:.3f}")
+        floors = {"p99": new[name]["refresh_ms"], "dropped_share": SHARE_FLOOR}
+        for metric, floor in floors.items():
+            before, after = old[name][metric], new[name][metric]
+            if after > before * WORSE and after - before >= floor:
+                found.append(f"{name}: {metric} {before:.3f} -> {after:.3f}")
     for name in sorted(old.keys() - new.keys()):
         found.append(f"{name}: measured in REF only")
     return found
@@ -100,8 +113,7 @@ def xcodebuild(action, src, dd, extra=()):
            f"-only-testing:{BENCH_CLASS}", *extra,
            f"DREAMAIL_DEBUG_BUNDLE_ID={UI_TEST_BUNDLE_ID}",
            "CODE_SIGN_STYLE=Manual", "CODE_SIGN_IDENTITY=-", "DEVELOPMENT_TEAM=",
-           "SWIFT_OPTIMIZATION_LEVEL=-O",
-           "DREAMAIL_CALENDAR=YES", "DREAMAIL_CHAT=YES", "DREAMAIL_AI_FEATURES=YES"]
+           "SWIFT_OPTIMIZATION_LEVEL=-O", *SWITCHES]
     return subprocess.run(cmd, cwd=src, capture_output=True, text=True)
 
 
@@ -129,7 +141,8 @@ def measure(src, dd, label):
 
 
 def gen(src):
-    subprocess.run(["make", "gen"], cwd=src, check=True, capture_output=True)
+    if subprocess.run(["make", "gen"], cwd=src).returncode != 0:
+        raise SystemExit(f"make gen failed in {src}")
 
 
 def run(_args):
@@ -143,15 +156,22 @@ def compare(args):
         raise SystemExit(f"not a branch or sha: {args.ref}")
     with tempfile.TemporaryDirectory(prefix="bench-smooth-") as tmp:
         ref_src = Path(tmp) / "ref"
-        subprocess.run(["git", "worktree", "add", "--detach", str(ref_src), args.ref],
-                       cwd=REPO, check=True, capture_output=True)
+        # git's own message ("invalid reference") reaches the terminal.
+        if subprocess.run(["git", "worktree", "add", "--detach", str(ref_src), args.ref],
+                          cwd=REPO).returncode != 0:
+            raise SystemExit(f"cannot check out {args.ref}")
         try:
             if not (ref_src / BENCH_SOURCE).exists():
                 raise SystemExit(f"{args.ref} predates the benchmark ({BENCH_SOURCE} is missing)")
             gen(ref_src)
             ref_dd, this_dd = build(ref_src, "ref"), build(REPO, "this")
-            old = measure(ref_src, ref_dd, "ref")
-            new = measure(REPO, this_dd, "this")
+            # --this-first swaps the order, to see whether running second costs.
+            if args.this_first:
+                new = measure(REPO, this_dd, "this")
+                old = measure(ref_src, ref_dd, "ref")
+            else:
+                old = measure(ref_src, ref_dd, "ref")
+                new = measure(REPO, this_dd, "this")
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", str(ref_src)],
                            cwd=REPO, capture_output=True)
@@ -171,6 +191,7 @@ def main(argv):
     sub.add_parser("run").set_defaults(func=run)
     cmp = sub.add_parser("compare")
     cmp.add_argument("ref")
+    cmp.add_argument("--this-first", action="store_true", help="run this tree before REF")
     cmp.set_defaults(func=compare)
     args = parser.parse_args(argv)
     return args.func(args)

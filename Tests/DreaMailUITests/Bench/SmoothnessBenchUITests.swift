@@ -53,10 +53,15 @@ final class SmoothnessBenchUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    /// The recorder's value: refresh interval and every interval so far, in ms.
-    private func intervals(_ app: XCUIApplication) -> (refresh: Double, all: [Double]) {
+    private func recorder(_ app: XCUIApplication) -> XCUIElement {
         let recorder = element(app, "benchFrameIntervals")
         XCTAssertTrue(recorder.appears(timeout: 5), "the frame recorder is in the window")
+        return recorder
+    }
+
+    /// The recorder's value: refresh interval and every interval so far, in ms.
+    /// One query: the value alone, so no earlier query's stall is read with it.
+    private func intervals(_ recorder: XCUIElement) -> (refresh: Double, all: [Double]) {
         let parts = (recorder.value as? String ?? "").split(separator: ";", omittingEmptySubsequences: false)
         let refresh = parts.first.flatMap { Double($0) } ?? 0
         let all = parts.count > 1 ? parts[1].split(separator: ",").compactMap { Double($0) } : []
@@ -65,9 +70,10 @@ final class SmoothnessBenchUITests: XCTestCase {
 
     /// Runs `body` and prints the intervals the app measured during it.
     private func measure(_ name: String, _ app: XCUIApplication, _ body: () -> Void) {
-        let before = intervals(app).all.count
+        let recorder = recorder(app)
+        let before = intervals(recorder).all.count
         body()
-        let (refresh, all) = intervals(app)
+        let (refresh, all) = intervals(recorder)
         // One more: the first interval after the read spans the rest of that query.
         let during = Array(all.dropFirst(before + 1))
         XCTAssertFalse(during.isEmpty, "\(name): no frame measured")
