@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-447** Blocchi dell'interfaccia nella Diagnostica (branch `feat/hang-diagnostics`, DEC-261): avviare una build Debug con `DREAMAIL_DEBUG_HANG_SECONDS=5` (e `DREAMAIL_DEMO=1`); dopo circa 2 s la finestra resta bloccata per 5 s. Aprire Impostazioni → Diagnostica (Aggiorna se il rapporto era già aperto): la sezione "Hangs" mostra una riga `HANG duration=5.xs app=… build=… macos=…` con l'ora d'inizio; la stessa riga è nel testo copiato con Copy. Nella riga e nel file `~/Library/Containers/<id dell'app>/Data/Library/Logs/DreaMail/hangs.log` nessun indirizzo, nome, oggetto o percorso con il nome utente. Senza la variabile, o in una build Release, nessun blocco forzato.
+- ☐ **C-447** Blocchi dell'interfaccia nella Diagnostica (branch `feat/hang-diagnostics`, DEC-261): avviare una build Debug con `DREAMAIL_DEBUG_HANG_SECONDS=5` (e `DREAMAIL_DEMO=1`); dopo circa 2 s la finestra resta bloccata per 5 s. Aprire Impostazioni → Diagnostica (Aggiorna se il rapporto era già aperto): la sezione "Hangs" mostra una riga `HANG duration=5.xs app=… build=… macos=…` con l'ora d'inizio; la stessa riga è nel testo copiato con Copy. Nella riga e nel file `~/Library/Containers/<id dell'app>/Data/Library/Logs/DreaMail/hangs.log` nessun indirizzo, nome, oggetto o percorso con il nome utente. Senza la variabile, o in una build Release, nessun blocco forzato. Poi, senza la variabile: tenere aperto un menu della barra dei menu per 10 s; ridimensionare la finestra trascinandone l'angolo per 5 s; in Impostazioni → Diagnostica premere Save… e lasciare aperto il pannello per 10 s, poi Annulla. Dopo ognuno, Refresh: nessuna nuova riga `HANG` (attendere non è un blocco).
 
 ## CHANGELOG.md: Unreleased
 

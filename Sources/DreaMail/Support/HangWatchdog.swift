@@ -7,11 +7,11 @@ import os
 ///
 /// An observer on the main run loop stamps when the main thread wakes up
 /// and when it goes back to waiting, in uptime (which stops while the Mac
-/// sleeps): one run-loop pass of `threshold` or more is a hang, measured
+/// sleeps): one run-loop pass of `HangLog.threshold` or more is a hang, measured
 /// exactly. Waiting itself never counts, so App Nap delaying a wake-up is
 /// not a hang. A watchdog thread checks once a second while the main
 /// thread is busy, and blocks while it waits: no wake-up of its own when
-/// the app is idle. Past `threshold` it writes a record with
+/// the app is idle. Past the threshold it writes a record with
 /// `duration=unfinished` (a hang that ends in Force Quit still leaves one),
 /// rewritten with the duration once the main thread goes back to waiting.
 /// No stack: reading the main thread's stack from another thread means
@@ -72,7 +72,7 @@ enum HangWatchdog {
     private static func run(app: HangLog.App) {
         var detector = HangDetector()
         while true {
-            let now = HangDetector.Stamp.now
+            let now = HangStamp.now
             let (busy, finished, idle) = shared.withLock { s in
                 let finished = s.tracker.takeFinished()
                 s.waiting = s.tracker.busySince == nil
@@ -114,14 +114,13 @@ struct HangStamp: Equatable {
 }
 
 /// The main thread's side, kept by the run-loop observer: when the current
-/// pass started, and the finished passes of `threshold` or more.
+/// pass started, and the finished passes of `HangLog.threshold` or more.
 struct MainLoopTracker {
     struct Pass: Equatable {
         var start: HangStamp
         var end: HangStamp
     }
 
-    var threshold: TimeInterval = HangLog.threshold
     private(set) var busySince: HangStamp?
     private var finished: [Pass] = []
 
@@ -129,7 +128,7 @@ struct MainLoopTracker {
 
     mutating func idle(at now: HangStamp) {
         // A few at most between two watchdog checks; bounded all the same.
-        if let start = busySince, now.uptime - start.uptime >= threshold, finished.count < HangLog.keep {
+        if let start = busySince, now.uptime - start.uptime >= HangLog.threshold, finished.count < HangLog.keep {
             finished.append(Pass(start: start, end: now))
         }
         busySince = nil
@@ -144,26 +143,23 @@ struct MainLoopTracker {
 /// The watchdog's decisions, apart from its thread so a test drives it
 /// with a made-up clock.
 struct HangDetector {
-    typealias Stamp = HangStamp
-
     enum Event: Equatable {
         case started(start: Date)
         case ended(start: Date, duration: TimeInterval)
     }
 
-    var threshold: TimeInterval = HangLog.threshold
     /// The busy pass already reported as started, by its start.
     private var reported: TimeInterval?
 
     /// One check: the passes that ended as hangs, and the pass in progress
-    /// once it reaches `threshold`. A process stopped whole (a debugger)
+    /// once it reaches `HangLog.threshold`. A process stopped whole (a debugger)
     /// counts, since uptime runs on; that happens only to developers.
-    mutating func tick(at now: Stamp, busySince: Stamp?,
+    mutating func tick(at now: HangStamp, busySince: HangStamp?,
                        finished: [MainLoopTracker.Pass]) -> [Event] {
         var events = finished.map {
             Event.ended(start: $0.start.wall, duration: $0.end.uptime - $0.start.uptime)
         }
-        if let busySince, busySince.uptime != reported, now.uptime - busySince.uptime >= threshold {
+        if let busySince, busySince.uptime != reported, now.uptime - busySince.uptime >= HangLog.threshold {
             reported = busySince.uptime
             events.append(.started(start: busySince.wall))
         }
