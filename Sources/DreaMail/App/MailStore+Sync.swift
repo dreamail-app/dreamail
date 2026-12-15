@@ -520,6 +520,7 @@ extension MailStore {
                                detailed: detailsNow.contains($0.accountId),
                                accountTitle: accountTitle($0.accountId))
             })
+            if !items.isEmpty { Task { await NotchSound.play() } }
             for id in Set(items.map(\.accountId)) {
                 lastMailNotification[id] = MailNotificationPost(at: postedAt, errorCode: nil)
             }

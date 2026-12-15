@@ -29,14 +29,20 @@ enum Notifier {
     /// `done` gets the system's error code, nil when it took the request.
     static func notify(_ request: NotificationContent.Request,
                        done: (@Sendable (Int?) -> Void)? = nil) {
-        let content = UNMutableNotificationContent()
-        content.title = request.title
-        content.body = request.body
-        if let category = request.category { content.categoryIdentifier = category.rawValue }
+        let content = content(for: request)
         let request = UNNotificationRequest(identifier: request.id, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             done?((error as NSError?)?.code)
         }
+    }
+
+    static func content(for request: NotificationContent.Request) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = request.title
+        content.body = request.body
+        if let category = request.category { content.categoryIdentifier = category.rawValue }
+        if request.sound { content.sound = .default }
+        return content
     }
 
     /// The notch presentation, told of every withdrawal so its pills
@@ -171,7 +177,7 @@ enum Notifier {
 /// in Notification Center, as when it is in the background (DEC-122): the
 /// user's System Settings still decide what appears.
 final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
-    static let foregroundOptions: UNNotificationPresentationOptions = [.banner, .list]
+    static let foregroundOptions: UNNotificationPresentationOptions = [.banner, .list, .sound]
 
     /// Runs a picked action (`MailStore.handleNotification`). Set once the
     /// store exists; an answer that arrives before (an action that launched
@@ -226,5 +232,18 @@ enum NotificationAuthorization: Equatable {
         case .allowed(alerts: true): "allowed"
         case .allowed(alerts: false): "allowed, but alerts are off in System Settings"
         }
+    }
+}
+
+/// The pill's sound (DEC-254): the system alert sound, only when the user
+/// allows sounds for DreaMail in System Settings, as for a notification.
+enum NotchSound {
+    static func play(
+        soundSetting: () async -> UNNotificationSetting = {
+            await UNUserNotificationCenter.current().notificationSettings().soundSetting
+        },
+        beep: () -> Void = { NSSound.beep() }
+    ) async {
+        if await soundSetting() == .enabled { beep() }
     }
 }

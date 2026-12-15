@@ -157,6 +157,8 @@ final class MailNotificationModeTests: XCTestCase {
     func testThePresenterShowsBannersWhileFrontmost() {
         XCTAssertTrue(NotificationPresenter.foregroundOptions.contains(.banner))
         XCTAssertTrue(NotificationPresenter.foregroundOptions.contains(.list))
+        XCTAssertTrue(NotificationPresenter.foregroundOptions.contains(.sound),
+                      "mail posted while DreaMail is frontmost still rings")
     }
 
     // MARK: - Authorization status, as macOS reports it

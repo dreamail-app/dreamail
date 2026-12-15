@@ -1,4 +1,5 @@
 import XCTest
+import UserNotifications
 
 /// F-11: by default a notification names no sender, subject or snippet;
 /// one opt-in setting brings back sender and subject.
@@ -43,6 +44,31 @@ final class NotificationContentTests: XCTestCase {
         XCTAssertFalse(NotificationContent.legacyShowsDetails(defaults: defaults))
         defaults.set(true, forKey: NotificationContent.legacyShowDetailsKey)
         XCTAssertTrue(NotificationContent.legacyShowsDetails(defaults: defaults))
+    }
+
+    // MARK: - Sound (DEC-254)
+
+    func testNewMailCarriesDefaultSoundOnTheFirstRequestOnly() {
+        for detailAccounts: Set<String> in [[], ["a@x.com"]] {
+            let one = NotificationContent.newMail([item()], detailAccounts: detailAccounts)
+            XCTAssertEqual(Notifier.content(for: one[0]).sound, .default)
+            // A batch (3 detailed + a count, or one generic count) rings once.
+            let many = NotificationContent.newMail((1...5).map { item($0) },
+                                                   detailAccounts: detailAccounts)
+            XCTAssertEqual(many.map(\.sound), [true] + Array(repeating: false, count: many.count - 1))
+            XCTAssertEqual(Notifier.content(for: many[0]).sound, .default)
+            if many.count > 1 { XCTAssertNil(Notifier.content(for: many[1]).sound) }
+        }
+        XCTAssertNil(Notifier.content(for: .init(id: "r", title: "t", body: "b")).sound)
+    }
+
+    func testNotchSoundFollowsTheSystemSetting() async {
+        for (setting, rings) in [(UNNotificationSetting.enabled, true), (.disabled, false),
+                                 (.notSupported, false)] {
+            var rang = false
+            await NotchSound.play(soundSetting: { setting }, beep: { rang = true })
+            XCTAssertEqual(rang, rings)
+        }
     }
 
     // MARK: - Default: generic
