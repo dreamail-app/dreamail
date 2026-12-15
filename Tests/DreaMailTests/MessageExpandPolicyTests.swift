@@ -89,6 +89,22 @@ final class MessageExpandPolicyTests: XCTestCase {
         XCTAssertEqual(ids, ["m1", "m2", "m3"])
     }
 
+    /// Side-by-side mounts a web view per open card: a long thread opens
+    /// only its newest cards, as a reading-pane open does.
+    func testInitialExpandedIdsMultipleCapsLongThreadToNewest() {
+        let all = (1...30).map { "m\($0)" }
+        let ids = MessageExpandPolicy.initialExpandedIds(
+            policy: .multiple, nonDraftIds: all, lastNonDraftId: "m30")
+        XCTAssertEqual(ids, Set(all.suffix(ConversationOpenTarget.maxExpanded)))
+        // A specific older card still opens on click.
+        XCTAssertTrue(MessageExpandPolicy.multiple.applyingToggle(id: "m1", currently: ids)
+            .contains("m1"))
+        // Gmail's `;` still opens every message.
+        let state = MessageNavigation.State(expanded: ids, cursor: nil, expandAll: true)
+        XCTAssertEqual(MessageNavigation.apply(.expandAll, to: state, ids: all,
+                                               policy: .multiple).state.expanded, Set(all))
+    }
+
     func testInitialExpandedIdsMultipleEmptyThread() {
         let ids = MessageExpandPolicy.initialExpandedIds(
             policy: .multiple,

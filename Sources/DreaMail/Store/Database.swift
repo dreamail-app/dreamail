@@ -1015,9 +1015,16 @@ final class AppDatabase: @unchecked Sendable {
     /// to `maximumReaderCount` readers (5 by default) — so the ceiling is
     /// ~6× this number, not this number. SQLite grows the cache lazily to the
     /// limit, and a reader serving one list query touches nowhere near that
-    /// many distinct pages, but the bound is what has to be defensible. 32 MB
-    /// is 16× the default and keeps the worst case under 200 MB.
+    /// many distinct pages, but the bound is what has to be defensible. The
+    /// writer keeps 32 MB (16× the default: sync's write transactions walk
+    /// the most pages); each reader gets `readerPageCacheKiB`, so the worst
+    /// case is 32 + 5 × 8 = 72 MB instead of ~190 MB.
     static let pageCacheKiB = 32_768
+
+    /// Page cache of each read-only connection: a reader serves one list or
+    /// detail query at a time, and a page it misses is usually in the OS file
+    /// cache, so the miss costs a decrypt rather than a disk read.
+    static let readerPageCacheKiB = 8_192
 
     /// Opens the pool the app runs on. For `.plaintext` (encryption deferred)
     /// the pool is read-only and migrations are skipped: they would write,
@@ -1064,7 +1071,9 @@ final class AppDatabase: @unchecked Sendable {
             // connections a deferred plaintext cache is read through. A
             // connection setting: it writes nothing, so it is safe read-only.
             try db.execute(sql: "PRAGMA secure_delete = ON")
-            try db.execute(sql: "PRAGMA cache_size = -\(pageCacheKiB)")
+            // GRDB opens a pool's readers with `readonly` set.
+            let cacheKiB = db.configuration.readonly ? readerPageCacheKiB : pageCacheKiB
+            try db.execute(sql: "PRAGMA cache_size = -\(cacheKiB)")
             // Sorts and temp b-trees (ORDER BY over the thread list, FTS
             // ranking) stay in memory instead of spilling to a temp file that
             // SQLCipher would have to encrypt on the way out.

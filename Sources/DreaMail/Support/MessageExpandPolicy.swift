@@ -3,9 +3,10 @@ import Foundation
 /// How many message cards may keep a live body open at once.
 ///
 /// The normal reading pane is single-active so HTML-heavy threads do not
-/// accumulate WKWebViews. Side-by-side compose opens every sent card so the
-/// draft can reference the full conversation (quoted trails still collapse
-/// behind each card's "…" pill).
+/// accumulate WKWebViews. Side-by-side compose opens the newest
+/// `ConversationOpenTarget.maxExpanded` sent cards so the draft can reference
+/// the recent conversation without a web view per message; older cards open
+/// on click (quoted trails still collapse behind each card's "…" pill).
 ///
 /// A conversation with exactly one sent message is shown open under either
 /// policy and cannot be collapsed, as in Gmail on the web: a lone message
@@ -13,7 +14,7 @@ import Foundation
 enum MessageExpandPolicy: Equatable {
     /// At most one sent card expanded (default reading pane).
     case single
-    /// Any number of cards expanded (side-by-side compose).
+    /// Any number of cards expanded (side-by-side compose, Gmail's `;`).
     case multiple
 
     /// Toggle `id` open/closed under this policy. Callers skip the toggle for
@@ -49,7 +50,8 @@ enum MessageExpandPolicy: Equatable {
     /// Default open set when a conversation first paints.
     /// - single: `openIds` when given (a starred conversation,
     ///   `ConversationOpenTarget`), else the newest sent message only
-    /// - multiple: every non-draft message id (drafts use `DraftMessageCard`)
+    /// - multiple: the newest `ConversationOpenTarget.maxExpanded` non-draft
+    ///   ids (drafts use `DraftMessageCard`); each body is a web view
     static func initialExpandedIds(
         policy: MessageExpandPolicy,
         nonDraftIds: [String],
@@ -60,7 +62,7 @@ enum MessageExpandPolicy: Equatable {
         case .single:
             return openIds ?? lastNonDraftId.map { [$0] } ?? []
         case .multiple:
-            return Set(nonDraftIds)
+            return Set(nonDraftIds.suffix(ConversationOpenTarget.maxExpanded))
         }
     }
 
@@ -110,7 +112,8 @@ enum MessageExpandPolicy: Equatable {
         messageThreadIds.allSatisfy { $0 == threadId } ? current : []
     }
 
-    /// Open set once the payload is applied. Side-by-side opens every card.
+    /// Open set once the payload is applied. Side-by-side opens the newest
+    /// cards (`initialExpandedIds`).
     /// The reading pane keeps the cards already open that are still in the
     /// thread (the seeded newest, or one the user opened meanwhile), and
     /// otherwise opens the payload's newest.
@@ -136,7 +139,7 @@ enum MessageExpandPolicy: Equatable {
     /// The card that fills the pane while its body loads: the open card of
     /// the reading pane (with several open, as a starred conversation opens,
     /// only `scrollTargetId`), or the newest card in side-by-side (where
-    /// every card is open and only the newest should claim the viewport).
+    /// several cards are open and only the newest should claim the viewport).
     static func fillsPane(
         id: String,
         policy: MessageExpandPolicy,
