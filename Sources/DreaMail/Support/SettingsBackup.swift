@@ -71,6 +71,7 @@ enum SettingsBackup {
         p[NotchDisplays.storageKey] = short
         p[MenuBarContent.storageKey] = .bool
         p[NotificationActions.autoCopyKey] = .bool
+        p[NotificationActions.deleteAfterCopyKey] = .bool
         // Compose
         p["composePlainText"] = .bool
         p["composeDefaultFullScreen"] = .bool
@@ -105,6 +106,7 @@ enum SettingsBackup {
         TrackingPixels.defaultsKey: "tracking-pixel blocking",
         RemoteImagePolicy.defaultsKey: "when images from the web load",
         NotificationActions.autoCopyKey: "automatic copying of codes",
+        NotificationActions.deleteAfterCopyKey: "deleting code mails after copying",
         KeyBindings.defaultsKey: "keyboard shortcuts",
         AIWritingPreferences.storageKey: "AI writing instructions",
     ]

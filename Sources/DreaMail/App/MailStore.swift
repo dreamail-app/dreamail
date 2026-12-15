@@ -4520,6 +4520,8 @@ struct ComposeRequest: Identifiable {
     var menuBar = MenuBarContent.Snapshot()
     /// Latest `refreshMenuBar` wins over an older read still in flight.
     @ObservationIgnored var menuBarGeneration = 0
+    /// Auto-copied codes whose mail waits to go to Trash (DEC-248), by thread.
+    @ObservationIgnored var codeTrashTasks: [String: Task<Void, Never>] = [:]
 
     /// Epoch and loaded flag of the per-account counts (see
     /// `DockBadge.AccountCounts`). Not observed: it changes on every local

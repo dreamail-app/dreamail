@@ -37,6 +37,8 @@ enum MenuBarContent {
     struct Code: Equatable {
         var value: String
         var title: String
+        /// The thread the code was found in (DEC-248).
+        var threadId: String
     }
 
     struct Snapshot: Equatable {
@@ -115,7 +117,8 @@ enum MenuBarContent {
             guard let value = VerificationCode.find(in: thread.subject + "\n" + thread.snippet)
             else { continue }
             let shown = detailAccounts.contains(thread.accountId)
-            return Code(value: value, title: shown ? "Copy code \(value)" : "Copy code")
+            return Code(value: value, title: shown ? "Copy code \(value)" : "Copy code",
+                        threadId: thread.id)
         }
         return nil
     }

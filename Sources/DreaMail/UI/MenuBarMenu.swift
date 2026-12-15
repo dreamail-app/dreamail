@@ -11,7 +11,10 @@ struct MenuBarMenu: View {
     var body: some View {
         let content = store.menuBar
         if let code = content.code {
-            Button(code.title) { NotificationActions.copyConcealed(code.value) }
+            Button(code.title) {
+                NotificationActions.copyConcealed(code.value)
+                store.trashCodeMail(threadId: code.threadId, code: code.value)
+            }
             Divider()
         }
         if content.sections.isEmpty {

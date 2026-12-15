@@ -66,7 +66,8 @@ final class MenuBarContentTests: XCTestCase {
         let mail = thread("t1", subject: "Sign in", snippet: "Your sign-in code is 482913.",
                           minutesAgo: 2)
         let generic = MenuBarContent.code(in: [mail], detailAccounts: [], now: now)
-        XCTAssertEqual(generic, .init(value: "482913", title: "Copy code"))
+        XCTAssertEqual(generic, .init(value: "482913", title: "Copy code", threadId: mail.id),
+                       "the code names its own thread (DEC-248)")
         let detailed = MenuBarContent.code(in: [mail], detailAccounts: ["a@example.com"], now: now)
         XCTAssertEqual(detailed?.title, "Copy code 482913")
         let old = thread("t2", snippet: "Your sign-in code is 482913.", minutesAgo: 30)
