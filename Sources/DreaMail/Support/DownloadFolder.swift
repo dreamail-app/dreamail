@@ -8,7 +8,6 @@ import Foundation
 enum DownloadFolder {
     static let askKey = "askWhereToSaveAttachments"
     static let bookmarkKey = "downloadFolderBookmark"
-    static let maxFilenameBytes = SafeFilename.maxBytes
 
     /// The user's real Downloads. In the sandbox `.downloadsDirectory` is the
     /// container's link to it; Finder should show the real folder.
@@ -31,33 +30,62 @@ enum DownloadFolder {
 
     struct Resolution: Equatable {
         let folder: URL
-        /// The chosen folder was gone or not writable: its bookmark is
-        /// dropped, so this is true once.
-        let lost: Bool
+        var fallback: Fallback = .none
     }
 
-    /// The folder to save into. A stale bookmark is made again; one that no
-    /// longer resolves, or a folder that is gone or not writable, is dropped
-    /// and Downloads used.
+    enum Fallback: Equatable {
+        case none
+        /// The chosen folder is gone, in the Trash or not writable: its
+        /// bookmark is dropped, so this comes once.
+        case lost
+        /// On a disk or share that is not mounted: this file goes to
+        /// Downloads, the choice stays for when it is back.
+        case unreachable
+    }
+
+    /// The folder to save into. A stale bookmark is made again; a folder
+    /// that is gone, in the Trash or not writable is dropped, and one on an
+    /// unmounted volume kept; both save to Downloads meanwhile.
     static func resolve(defaults: UserDefaults = .standard,
                         resolveBookmark: (Data) throws -> (url: URL, stale: Bool) = DownloadFolder.resolveBookmark,
                         makeBookmark: (URL) throws -> Data = DownloadFolder.makeBookmark,
-                        isWritableFolder: (URL) -> Bool = DownloadFolder.isWritableFolder) -> Resolution {
-        guard let data = defaults.data(forKey: bookmarkKey) else {
-            return Resolution(folder: downloads, lost: false)
+                        isWritableFolder: (URL) -> Bool = DownloadFolder.isWritableFolder,
+                        isOnMissingVolume: (Data) -> Bool = DownloadFolder.isOnMissingVolume) -> Resolution {
+        guard let data = defaults.data(forKey: bookmarkKey) else { return Resolution(folder: downloads) }
+        guard let resolved = try? resolveBookmark(data) else {
+            if isOnMissingVolume(data) { return Resolution(folder: downloads, fallback: .unreachable) }
+            return drop(defaults)
         }
-        guard let resolved = try? resolveBookmark(data) else { return drop(defaults) }
         let url = resolved.url
+        guard !isInTrash(url) else { return drop(defaults) }
         let opened = url.startAccessingSecurityScopedResource()
         defer { if opened { url.stopAccessingSecurityScopedResource() } }
         guard isWritableFolder(url) else { return drop(defaults) }
         if resolved.stale, let fresh = try? makeBookmark(url) { defaults.set(fresh, forKey: bookmarkKey) }
-        return Resolution(folder: url, lost: false)
+        return Resolution(folder: url)
     }
 
     private static func drop(_ defaults: UserDefaults) -> Resolution {
         defaults.removeObject(forKey: bookmarkKey)
-        return Resolution(folder: downloads, lost: true)
+        return Resolution(folder: downloads, fallback: .lost)
+    }
+
+    /// A bookmark follows its folder into the Trash (`~/.Trash`, a
+    /// volume's `.Trashes`), which is writable: that counts as gone.
+    static func isInTrash(_ url: URL) -> Bool {
+        url.standardizedFileURL.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" }
+    }
+
+    /// The bookmark points into `/Volumes/<name>` and that volume is not
+    /// mounted now (an external disk or a share), read from the bookmark
+    /// itself without resolving it.
+    static func isOnMissingVolume(_ data: Data) -> Bool {
+        guard let path = URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: data)?.path else {
+            return false
+        }
+        let parts = URL(fileURLWithPath: path).pathComponents
+        guard parts.count > 2, parts[1] == "Volumes" else { return false }
+        return !FileManager.default.fileExists(atPath: "/Volumes/" + parts[2])
     }
 
     /// Keeps `folder` as the download folder; Downloads itself needs no
@@ -88,7 +116,9 @@ enum DownloadFolder {
 
     static func resolveBookmark(_ data: Data) throws -> (url: URL, stale: Bool) {
         var stale = false
-        let url = try URL(resolvingBookmarkData: data, options: [.withSecurityScope],
+        // Never mount a share or show UI: this runs on the main actor.
+        let url = try URL(resolvingBookmarkData: data,
+                          options: [.withSecurityScope, .withoutUI, .withoutMounting],
                           relativeTo: nil, bookmarkDataIsStale: &stale)
         return (url, stale)
     }
@@ -122,9 +152,7 @@ enum DownloadFolder {
         let safe = SafeFilename.make(filename)
         let first = folder.appendingPathComponent(safe)
         guard exists(first) else { return first }
-        let ns = safe as NSString
-        let ext = ns.pathExtension
-        let stem = ext.isEmpty ? safe : ns.deletingPathExtension
+        let (stem, ext) = split(safe)
         for index in 1...9_999 {
             let candidate = folder.appendingPathComponent(numbered(stem, ext, index))
             if !exists(candidate) { return candidate }
@@ -132,11 +160,22 @@ enum DownloadFolder {
         return folder.appendingPathComponent(numbered(stem + " " + UUID().uuidString, ext, 1))
     }
 
+    /// Name and extension, `.tar.gz`, `.tar.bz2` and `.tar.xz` kept whole
+    /// as Chrome does (`archive (1).tar.gz`).
+    static func split(_ name: String) -> (stem: String, ext: String) {
+        for compound in ["tar.gz", "tar.bz2", "tar.xz"]
+        where name.lowercased().hasSuffix("." + compound) && name.count > compound.count + 1 {
+            return (String(name.dropLast(compound.count + 1)), String(name.suffix(compound.count)))
+        }
+        let ns = name as NSString
+        return ns.pathExtension.isEmpty ? (name, "") : (ns.deletingPathExtension, ns.pathExtension)
+    }
+
     /// `stem (n).ext`, the stem cut so the name stays within 255 bytes.
     private static func numbered(_ stem: String, _ ext: String, _ index: Int) -> String {
         let tail = " (\(index))" + (ext.isEmpty ? "" : "." + ext)
         var cut = stem
-        while !cut.isEmpty, cut.utf8.count + tail.utf8.count > maxFilenameBytes { cut.removeLast() }
+        while !cut.isEmpty, cut.utf8.count + tail.utf8.count > SafeFilename.maxBytes { cut.removeLast() }
         return cut + tail
     }
 }

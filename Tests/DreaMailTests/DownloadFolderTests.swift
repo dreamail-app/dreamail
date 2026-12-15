@@ -78,7 +78,7 @@ final class DownloadFolderTests: XCTestCase {
     func testDefaultsAreDownloadsWithoutAsking() {
         XCTAssertFalse(defaults.bool(forKey: DownloadFolder.askKey))
         XCTAssertEqual(DownloadFolder.resolve(defaults: defaults),
-                       .init(folder: DownloadFolder.downloads, lost: false))
+                       .init(folder: DownloadFolder.downloads))
         XCTAssertEqual(DownloadFolder.downloads.lastPathComponent, "Downloads")
         XCTAssertFalse(DownloadFolder.downloads.path.contains("/Library/Containers/"))
     }
@@ -90,7 +90,7 @@ final class DownloadFolderTests: XCTestCase {
                                             resolveBookmark: { _ in (chosen, false) },
                                             makeBookmark: { _ in XCTFail("not stale"); return Data() },
                                             isWritableFolder: { _ in true })
-        XCTAssertEqual(result, .init(folder: chosen, lost: false))
+        XCTAssertEqual(result, .init(folder: chosen))
         XCTAssertEqual(defaults.data(forKey: DownloadFolder.bookmarkKey), Data([1]))
     }
 
@@ -114,12 +114,59 @@ final class DownloadFolderTests: XCTestCase {
         for resolver in gone {
             defaults.set(Data([1]), forKey: DownloadFolder.bookmarkKey)
             let first = DownloadFolder.resolve(defaults: defaults, resolveBookmark: resolver,
-                                               isWritableFolder: { _ in false })
-            XCTAssertEqual(first, .init(folder: DownloadFolder.downloads, lost: true))
+                                               isWritableFolder: { _ in false },
+                                               isOnMissingVolume: { _ in false })
+            XCTAssertEqual(first, .init(folder: DownloadFolder.downloads, fallback: .lost))
             XCTAssertNil(defaults.data(forKey: DownloadFolder.bookmarkKey))
             // Said once: the next save is a plain one into Downloads.
-            XCTAssertFalse(DownloadFolder.resolve(defaults: defaults, resolveBookmark: resolver).lost)
+            XCTAssertEqual(DownloadFolder.resolve(defaults: defaults, resolveBookmark: resolver).fallback, .none)
         }
+    }
+
+    /// The bookmark follows a folder into the Trash, which is writable:
+    /// downloads must not land there.
+    func testAFolderInTheTrashCountsAsGone() {
+        for path in ["/Users/someone/.Trash/Invoices", "/Volumes/Backup/.Trashes/501/Invoices"] {
+            defaults.set(Data([1]), forKey: DownloadFolder.bookmarkKey)
+            let result = DownloadFolder.resolve(defaults: defaults,
+                                                resolveBookmark: { _ in (URL(fileURLWithPath: path), false) },
+                                                isWritableFolder: { _ in true })
+            XCTAssertEqual(result, .init(folder: DownloadFolder.downloads, fallback: .lost), path)
+            XCTAssertNil(defaults.data(forKey: DownloadFolder.bookmarkKey), path)
+        }
+        XCTAssertFalse(DownloadFolder.isInTrash(URL(fileURLWithPath: "/Users/someone/Trash talk")))
+    }
+
+    /// A disk or share that is not mounted: this download goes to Downloads,
+    /// the choice is kept for when it comes back.
+    func testAnUnmountedFolderKeepsTheChoice() {
+        struct NotMounted: Error {}
+        defaults.set(Data([1]), forKey: DownloadFolder.bookmarkKey)
+        for _ in 0..<2 {
+            let result = DownloadFolder.resolve(defaults: defaults,
+                                                resolveBookmark: { _ in throw NotMounted() },
+                                                isOnMissingVolume: { _ in true })
+            XCTAssertEqual(result, .init(folder: DownloadFolder.downloads, fallback: .unreachable))
+            XCTAssertEqual(defaults.data(forKey: DownloadFolder.bookmarkKey), Data([1]))
+        }
+    }
+
+    /// A real bookmark of a folder under /Volumes whose volume is not
+    /// mounted reads as unreachable; one under the home folder does not.
+    func testTheMissingVolumeIsReadFromTheBookmark() throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let local = try home.bookmarkData()
+        XCTAssertFalse(DownloadFolder.isOnMissingVolume(local))
+        XCTAssertFalse(DownloadFolder.isOnMissingVolume(Data([1])), "unreadable data is not a volume")
+    }
+
+    func testCompoundExtensionsStayWhole() {
+        XCTAssertEqual(name("archive.tar.gz", taken: ["archive.tar.gz"]), "archive (1).tar.gz")
+        XCTAssertEqual(name("logs.TAR.XZ", taken: ["logs.TAR.XZ"]), "logs (1).TAR.XZ")
+        XCTAssertEqual(name("notes.gz", taken: ["notes.gz"]), "notes (1).gz")
     }
 
     func testChoosingDownloadsDropsTheBookmark() throws {

@@ -622,6 +622,10 @@ struct ContentView: View {
                     HStack(spacing: 14) {
                         Text(notice)
                             .font(.system(size: 14, weight: .medium))
+                            // Clickable with a button: a long file name must
+                            // not stretch it over the draft card's buttons.
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                         if let action = store.noticeAction {
                             Button(action.title, action: action.run)
                                 .controlSize(.large)

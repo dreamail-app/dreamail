@@ -322,7 +322,7 @@ struct CalendarInviteCard: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Save As…")
+            .help("Download")
         }
     }
 

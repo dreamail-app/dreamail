@@ -6202,7 +6202,7 @@ struct ComposeRequest: Identifiable {
     }
 
     /// The folder downloads go to. A chosen folder that is gone or no longer
-    /// writable falls back to Downloads; `lost` says so, once.
+    /// writable falls back to Downloads; `fallback` says so.
     func downloadFolder() -> DownloadFolder.Resolution {
         if let test = DownloadFolder.uiTestFolder(environment: ProcessInfo.processInfo.environment,
                                                   bundleIdentifier: Bundle.main.bundleIdentifier) {
@@ -6211,18 +6211,26 @@ struct ComposeRequest: Identifiable {
                 try? FileManager.default.removeItem(at: test)
             }
             try? FileManager.default.createDirectory(at: test, withIntermediateDirectories: true)
-            return DownloadFolder.Resolution(folder: test, lost: false)
+            return DownloadFolder.Resolution(folder: test)
         }
         return DownloadFolder.resolve()
     }
 
-    static let lostDownloadFolderNotice =
-        "The folder for downloads is no longer available. Saving to Downloads."
-    static let lostDownloadFolderSuffix = ": the chosen folder is no longer available"
+    static func fallbackNotice(_ fallback: DownloadFolder.Fallback) -> String? {
+        switch fallback {
+        case .none: return nil
+        case .lost: return "The chosen download folder is no longer available."
+        case .unreachable: return "The chosen download folder isn't connected."
+        }
+    }
 
-    /// At launch: says once that the chosen folder is gone.
+    /// At launch: says once that the chosen folder is gone. An unmounted one
+    /// is said at the download it affects.
     func checkDownloadFolder() {
-        if downloadFolder().lost { showNotice(Self.lostDownloadFolderNotice) }
+        let fallback = downloadFolder().fallback
+        if fallback == .lost, let text = Self.fallbackNotice(fallback) {
+            showNotice(text + " Saving to Downloads.")
+        }
     }
 
     /// Writes sender-named files into the download folder, each under a free
@@ -6250,7 +6258,15 @@ struct ComposeRequest: Identifiable {
         guard let first = saved.first else { return }
         let text = saved.count == 1 ? SavedFileReveal.notice(forFile: first)
             : "Saved \(saved.count) attachments to \(DownloadFolder.displayName(of: folder))"
-        finishSave(of: saved, notice: place.lost ? text + Self.lostDownloadFolderSuffix : text)
+        guard let fallback = Self.fallbackNotice(place.fallback) else {
+            finishSave(of: saved, notice: text)
+            return
+        }
+        finishSave(of: saved, notice: text + ". " + fallback)
+        // With Finder revealing instead of a notice, still say why it's Downloads.
+        if UserDefaults.standard.bool(forKey: SavedFileReveal.settingKey) {
+            showNotice(fallback + " Saved to Downloads.")
+        }
     }
 
     /// Save As… — the user picks the destination via the system save panel,
