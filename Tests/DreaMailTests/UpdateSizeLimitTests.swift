@@ -38,6 +38,41 @@ final class UpdateSizeLimitTests: XCTestCase {
         }
     }
 
+    // MARK: - Download progress
+
+    func testProgressIsAWholePercentReportedOnlyWhenItChanges() {
+        XCTAssertEqual(UpdateChecker.progressUpdate(received: 0, expected: 1_000, last: nil), 0)
+        XCTAssertEqual(UpdateChecker.progressUpdate(received: 129, expected: 1_000, last: 0), 12)
+        XCTAssertNil(UpdateChecker.progressUpdate(received: 125, expected: 1_000, last: 12))
+        XCTAssertEqual(UpdateChecker.progressUpdate(received: 1_000, expected: 1_000, last: 99), 100)
+        // A Content-Length that undercounts never shows more than 100.
+        XCTAssertNil(UpdateChecker.progressUpdate(received: 5_000, expected: 1_000, last: 100))
+        // Unknown length (-1): no percent at all.
+        XCTAssertNil(UpdateChecker.progressUpdate(received: 500, expected: -1, last: nil))
+        XCTAssertNil(UpdateChecker.progressUpdate(received: 500, expected: 0, last: nil))
+    }
+
+    private final class Percents: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [Int] = []
+        func append(_ value: Int) { lock.withLock { values.append(value) } }
+        var all: [Int] { lock.withLock { values } }
+    }
+
+    /// Throttled: one report per new percent, never one per byte.
+    func testSaveReportsEachPercentOnceAndNothingWithoutALength() async throws {
+        let size = (1 << 16) * 10
+        let known = Percents()
+        try await UpdateChecker.save(stream(size), to: scratch.appendingPathComponent("p.zip"),
+                                     expectedLength: Int64(size), onPercent: { known.append($0) })
+        XCTAssertEqual(known.all, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100])
+
+        let unknown = Percents()
+        try await UpdateChecker.save(stream(size), to: scratch.appendingPathComponent("u.zip"),
+                                     onPercent: { unknown.append($0) })
+        XCTAssertEqual(unknown.all, [])
+    }
+
     // MARK: - Archive check before extraction
 
     func testZipTotalsParse() {
