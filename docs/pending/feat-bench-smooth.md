@@ -1,0 +1,13 @@
+# feat/bench-smooth
+
+## docs/piano-sviluppo.md: Stato
+
+| — | `feat/bench-smooth` | — | Unito (livello standard): `make bench-smooth` misura la fluidità sul demo inbox (scorrimento della lista e di un messaggio HTML, ridimensionamento della finestra, apertura e chiusura dei pannelli Calendar e Chat): p50, p99 e frame persi per scenario; `make bench-smooth-compare REF=<branch|sha>` confronta con un'altra versione e fallisce se p99 o i frame persi peggiorano più del 10%. Strumento locale, non in CI (#543, DEC-260). |
+
+## docs/registro-decisioni.md: Decisioni
+
+| DEC-260 | **Benchmark di fluidità: strumento locale, intervalli tra frame misurati nell'app, regola del 10%** | Issue #543. Gli scenari girano sotto XCUITest sul demo inbox (classe `SmoothnessBenchUITests` in `Tests/DreaMailUITests/Bench/`, che nessuno shard di CI esegue: `ui-shards.py` esclude la cartella). La misura è nell'app: nella build di UI test, solo in Debug e solo con `DREAMAIL_UI_TEST=1` e `DREAMAIL_BENCH_FRAMES=1`, un `CADisplayLink` sul run loop principale (modi comuni) registra l'intervallo tra callback consecutive, letto dal test come valore di accessibilità; niente su disco né nel log, assente in Release. `XCTOSSignpostMetric.scrollingAndDecelerationMetric` è dichiarata per macOS ma copre solo lo scorrimento e non dà intervalli né p99: scartata. Metriche per scenario: p50 e p99 (rango più vicino) degli intervalli; frame persi = intervalli più lunghi di 1,5 volte l'intervallo di refresh dello schermo (un intervallo lungo conta una volta). Regressione: p99, o la quota di intervalli persi (non il conteggio, perché la durata di un'esecuzione varia), più del 10% peggiore del riferimento. Build Debug con `-O` e con Calendar, Chat e AI accesi, uguale per i due alberi. Solo locale: il rumore di XCUITest (le sue letture dell'interfaccia passano dal thread principale dell'app) e di una macchina condivisa non regge una soglia in CI. Un riferimento precedente a questa modifica non ha il banco di prova e viene rifiutato. Rumore misurato il 15/12/2026 con circa dieci agenti sulla stessa macchina: lo stesso codice confrontato con sé stesso supera il 10% (p99 dello scorrimento della lista 23,7 → 33,0 ms, perché il p99 va a multipli interi del refresh; quota di frame persi dei pannelli 3,1% → 3,5%), quindi un fallimento va ripetuto su una macchina scarica prima di dirlo regressione. Strumenti: `scripts/bench-smooth.py`, `make bench-smooth`, `make bench-smooth-compare`; metodo e campioni in `docs/performance.md`. |
+
+## docs/registro-decisioni.md: Versioni
+
+| 2026-12-15 | **1.82** | Aggiunta DEC-260: benchmark locale di fluidità (p50, p99, frame persi; regola del 10%). |
