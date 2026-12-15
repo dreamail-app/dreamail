@@ -41,6 +41,13 @@ extension MailStore {
         // Created now, not at the first poll: its scheduled messages' timer.
         _ = ChatShell.shared
         let chat = ChatIntegration.shared
+        chat.sound = ChatSound(
+            viewing: { key in
+                let shell = ChatShell.shared
+                return shell.openSpace == key && (NSApp?.isActive ?? false)
+                    && (shell.panelWindow?.occlusionState.contains(.visible) ?? false)
+            },
+            quiet: { ChatSound.screenLocked() || NotchCenter.presenting() })
         chat.startSync { [weak self] in
             let shell = ChatShell.shared
             return ChatPollContext(
