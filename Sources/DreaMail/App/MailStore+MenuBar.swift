@@ -51,7 +51,7 @@ extension MailStore {
     func openFromMenuBar(threadId: String) {
         guard let thread = try? db.read({ try MailThread.fetchOne($0, key: threadId) })
         else { return }
-        openThread(thread)
+        openFromOutside(thread)
     }
 
     /// UI tests only: `DREAMAIL_DEMO_MENU_BAR_CODE=1` (with `DREAMAIL_UI_TEST=1`,
