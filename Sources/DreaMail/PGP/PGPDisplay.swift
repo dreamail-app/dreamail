@@ -33,6 +33,8 @@ enum PGPBodyDisplay: Sendable, Equatable {
 
 enum PGPBodyNotice: Sendable, Equatable {
     case unavailable, noSecretKey, passphraseRequired, notIntegrityProtected
+    /// The user's own key is under an unsafe protection: what to do about it.
+    case weakKeyProtection
     /// Above the engine's size limit.
     case tooLarge
     /// The engine reported an unsupported or unreadable format (`malformed`
@@ -58,6 +60,8 @@ enum PGPBodyNotice: Sendable, Equatable {
             return "This message is encrypted, and none of your keys can decrypt it."
         case .passphraseRequired:
             return "This message is encrypted. Enter the passphrase of your key to read it."
+        case .weakKeyProtection:
+            return "This message is encrypted, but your secret key uses an old, unsafe protection."
         case .notIntegrityProtected, .tooLarge, .unsupportedFormat:
             return "This message could not be decrypted."
         case .noReadableText:
@@ -73,6 +77,8 @@ enum PGPBodyNotice: Sendable, Equatable {
     var detail: String? {
         switch self {
         case .unavailable, .noSecretKey, .passphraseRequired, .noReadableText, .tooLongToShow, .cannotCheckNow: return nil
+        case .weakKeyProtection:
+            return "Export the key again from GnuPG (or set a new passphrase) and import it again."
         case .notIntegrityProtected:
             return "Integrity check failed or missing: the encrypted data may have been changed, so nothing of it is shown."
         case .tooLarge: return "The encrypted data is larger than the decryption limit."
@@ -229,6 +235,7 @@ enum PGPDisplay {
             case .noSecretKey: return .notice(.noSecretKey)
             case .passphraseRequired: return .notice(.passphraseRequired)
             case .notIntegrityProtected: return .notice(.notIntegrityProtected)
+            case .weakKeyProtection: return .notice(.weakKeyProtection)
             case .malformed, .unsupported: return .notice(.unsupportedFormat)
             case .tooLarge: return .notice(.tooLarge)
             // Never cached as a reading (`PGPCenter.check`); here only for

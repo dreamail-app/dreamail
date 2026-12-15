@@ -7,6 +7,13 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- The OpenPGP library moves to v0.4.1 (rPGP `pgp` 0.22.1);
+  docs/DEPENDENCIES.md has the pin and its checks. A message encrypted to a
+  secret key under an old, unsafe protection (malleable or legacy CFB) is
+  no longer decrypted with it: DreaMail says so and asks you to export the
+  key again from GnuPG (or set a new passphrase) and import it again. Keys
+  exported with `gpg --export-secret-subkeys` still work.
+
 ## [0.12.3] - 2026-12-15
 
 - **Lighter in the background.** When you switch to another app or hide

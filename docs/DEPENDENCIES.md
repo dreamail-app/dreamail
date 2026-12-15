@@ -32,14 +32,23 @@ release ships them is the owner's decision at distribution time.
 |---|---|
 | Package | `DreaMailRPGP`, the project's own OpenPGP engine over rPGP |
 | Upstream | <https://github.com/dreamail-app/dreamail-openpgp> |
-| Release | `v0.4.0` |
-| Commit (`revision:` in `project.yml`) | `a24ffc82bf1d07196ab2d1579c4a30b69e8e7fd8` |
-| Binary | `DreaMailRPGP.xcframework.zip` from the `v0.4.0` GitHub release, a static library declared as a SwiftPM `binaryTarget`; built twice by the library's Release workflow and published only if both builds are identical |
-| Binary SHA-256 (declared in `Package.swift` at that commit) | `4be4d61720035a7160d69af1f8fb68570ff7d4a1c9384077ebfe21de475a9fa5` |
-| Recorded | 14 December 2026 |
-| Contents | rPGP (`pgp` =0.21.1, MIT OR Apache-2.0) and 145 crates in all, listed with their licences in the library's `THIRD_PARTY_LICENSES.md`, which ships in the app. `cx448` has no licence text; its algorithms are refused by policy but the code is compiled in |
+| Release | `v0.4.1` |
+| Commit (`revision:` in `project.yml`) | `462b457d458140e915e43eb1caee2c1dfb2e5fee` |
+| Binary | `DreaMailRPGP.xcframework.zip` from the `v0.4.1` GitHub release, a static library declared as a SwiftPM `binaryTarget`; built twice by the library's Release workflow and published only if both builds are identical |
+| Binary SHA-256 (declared in `Package.swift` at that commit) | `1afec932c380e1763e765152d085d1f882f32b6e3298f7e26b73966268f97b3b` |
+| Recorded | 15 December 2026 |
+| Contents | rPGP (`pgp` =0.22.1, MIT OR Apache-2.0) and 149 crates in all, listed with their licences in the library's `THIRD_PARTY_LICENSES.md`, which ships in the app. `cx448` has no licence text; its algorithms are refused by policy but the code is compiled in |
 | Accepted advisories (DEC-051) | RUSTSEC-2023-0071 (`rsa`, Marvin), RUSTSEC-2026-0387 (`crypto-bigint`), RUSTSEC-2026-0620 (`curve25519-dalek` AVX-512, nightly-only: not affected) |
 | Linked when | always, also with `DREAMAIL_PGP` off (DEC-060); with the switch off no code path reaches it |
+
+Recorded for `v0.4.1`: the checksum in `Package.swift` at the commit, the
+release's `.sha256` asset and the SHA-256 of the downloaded zip all matched
+(15 December 2026). The previous pin, `v0.4.0`, was commit
+`a24ffc82bf1d07196ab2d1579c4a30b69e8e7fd8`, checksum
+`4be4d61720035a7160d69af1f8fb68570ff7d4a1c9384077ebfe21de475a9fa5`.
+Decryption now refuses a key whose addressed component is under malleable
+or legacy CFB (`policy_violation`); DreaMail tells the user to export the
+key again.
 
 Recorded for `v0.4.0`: the checksum in `Package.swift` at the commit, the
 release's `.sha256` asset and the SHA-256 of the downloaded zip all matched
