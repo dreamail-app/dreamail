@@ -700,6 +700,43 @@ docs-collect:
 docs-check:
 	python3 scripts/collect_docs.py --check
 
+# HTML rendering fidelity (#542, DEC-259): a manual tool, not a CI gate.
+# `make fidelity` downloads the templates listed in scripts/fidelity-corpus.txt
+# into build/fidelity/corpus (git-ignored, never committed: each keeps its
+# own licence) and renders them, with the demo inbox's HTML messages, through
+# the reading pane's pipeline (Tests/DreaMailTests/HTMLFidelityTests.swift)
+# into build/fidelity/<HEAD's short sha>/: 700 px wide, light and dark,
+# remote images loaded and blocked. Uncommitted changes render under HEAD's
+# sha. `make fidelity-compare REF=<branch|sha>` also renders REF, in a
+# temporary worktree with this checkout's harness test copied in, pixel-diffs
+# each pair (scripts/fidelity.py) and writes
+# build/fidelity/compare-<ref>-<sha>.html, worst first. WebKit differs
+# between macOS versions: compare renders made on the same Mac. Remote images
+# come from the network, so their variants can differ between two runs.
+FIDELITY = $(CURDIR)/build/fidelity
+FIDELITY_CORPUS = $(FIDELITY)/corpus
+FIDELITY_SHA = $(shell git rev-parse --short HEAD)
+FIDELITY_TEST = Tests/DreaMailTests/HTMLFidelityTests.swift
+.PHONY: fidelity fidelity-compare
+fidelity: gen
+	python3 scripts/fidelity.py fetch scripts/fidelity-corpus.txt "$(FIDELITY_CORPUS)"
+	scripts/fidelity-render.sh "$(CURDIR)" "$(CURDIR)/$(DD)" "$(FIDELITY)/$(FIDELITY_SHA)" "$(FIDELITY_CORPUS)"
+
+fidelity-compare:
+	@test -n "$(REF)" || { echo "usage: make fidelity-compare REF=<branch|sha>"; exit 1; }
+	@git rev-parse --verify --quiet "$(REF)^{commit}" >/dev/null || { echo "Unknown REF: $(REF)"; exit 1; }
+	$(MAKE) --no-print-directory fidelity
+	ref=$$(git rev-parse --short "$(REF)^{commit}"); wt="$(FIDELITY)/worktree-$$ref"; \
+	git worktree remove --force "$$wt" 2>/dev/null; git worktree prune; \
+	git worktree add --detach --quiet "$$wt" "$$ref" || exit 1; \
+	trap 'git worktree remove --force "$$wt"' EXIT; \
+	cp "$(FIDELITY_TEST)" "$$wt/$(FIDELITY_TEST)" || exit 1; \
+	if [ -e Config/Local.xcconfig ]; then cp -P Config/Local.xcconfig "$$wt/Config/"; fi; \
+	(cd "$$wt" && xcodegen generate --quiet) || exit 1; \
+	scripts/fidelity-render.sh "$$wt" "$(FIDELITY)/dd-ref.noindex" "$(FIDELITY)/$$ref" "$(FIDELITY_CORPUS)" || exit 1; \
+	python3 scripts/fidelity.py compare "$(FIDELITY)/$$ref" "$(FIDELITY)/$(FIDELITY_SHA)" \
+		"$(FIDELITY)/compare-$$ref-$(FIDELITY_SHA).html"
+
 # Regenerate the reaction emoji picker's list (DEC-139) from Unicode's
 # emoji-test.txt, downloaded by hand from
 # https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt
