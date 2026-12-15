@@ -693,6 +693,23 @@ class UIShardsTests(TempFiles):
         self.assertEqual(ui_shards.find_classes(root), ["PlainUITests"])
         self.assertEqual(ui_shards.find_classes(root, switch=True, folder="AISwitch"), ["WriteUITests"])
 
+    def test_bench_classes_run_in_no_ci_job(self):
+        root = Path(self._dir.name)
+        (root / "Bench").mkdir()
+        self.write("Plain.swift", "final class PlainUITests: XCTestCase {}\n")
+        self.write("Bench/Smooth.swift", "final class SmoothUITests: XCTestCase {}\n")
+        self.assertEqual(ui_shards.find_classes(root), ["PlainUITests"])
+        self.assertEqual(ui_shards.find_classes(root, switch=True, folder="Bench"), ["SmoothUITests"])
+        # The real sources: the last shard skips the benchmark, the switch jobs never name it.
+        runs = {}
+        for args in (["flags", "1", "1"], ["chat"], ["calendar"]):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(ui_shards.main(args), 0)
+            runs[args[0]] = out.getvalue().split()
+        self.assertIn("-skip-testing:DreaMailUITests/SmoothnessBenchUITests", runs["flags"])
+        self.assertFalse(any("SmoothnessBench" in f for f in runs["chat"] + runs["calendar"]))
+
     def test_the_chat_job_runs_the_ai_classes_too(self):
         out = io.StringIO()
         with redirect_stdout(out):

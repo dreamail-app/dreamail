@@ -24,6 +24,9 @@ Tests/DreaMailUITests/AISwitch/ need DREAMAIL_AI_FEATURES=YES: the Chat job
 builds with that switch on too and runs them with its own, so the two
 switches share one macOS runner.
 
+The classes under Tests/DreaMailUITests/Bench/ are `make bench-smooth`'s
+(DEC-260), a local benchmark: no CI job runs them (the last shard skips them).
+
 Usage:
   ui-shards.py flags SHARD COUNT   xcodebuild arguments for shard SHARD of COUNT
   ui-shards.py check LOG SHARD COUNT
@@ -48,7 +51,9 @@ SWITCH_DIR = "CalendarSwitch"
 CHAT_DIR = "ChatSwitch"
 # Classes that need DREAMAIL_AI_FEATURES=YES live in this folder.
 AI_DIR = "AISwitch"
-SWITCH_DIRS = (SWITCH_DIR, CHAT_DIR, AI_DIR)
+# The local smoothness benchmark (make bench-smooth): never run on CI.
+BENCH_DIR = "Bench"
+SWITCH_DIRS = (SWITCH_DIR, CHAT_DIR, AI_DIR, BENCH_DIR)
 # Run again in the Calendar job, with the panel in the build: the three-pane
 # divider rules (C-100) must hold with the panel's code there.
 CALENDAR_ALSO = ["SplitDividerUITests"]
@@ -176,11 +181,12 @@ def main(argv: list[str]) -> int:
         switch_classes = find_classes(switch=True)
         chat_classes = find_classes(switch=True, folder=CHAT_DIR)
         ai_classes = find_classes(switch=True, folder=AI_DIR)
+        bench_classes = find_classes(switch=True, folder=BENCH_DIR)
         chat_job = sorted(chat_classes + ai_classes)
         if command == "flags" and len(args) == 2:
             index, count = shard_index(*args)
             print(" ".join(flags(split(classes, durations, count), index,
-                                 switch_classes + chat_classes + ai_classes)))
+                                 switch_classes + chat_classes + ai_classes + bench_classes)))
             return 0
         if command == "chat" and not args:
             if not chat_classes:
