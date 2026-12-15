@@ -428,15 +428,15 @@ class NeedsBuildTests(TempFiles):
         consolidation = ["CHANGELOG.md", "docs/piano-sviluppo.md", "docs/registro-decisioni.md",
                          "docs/pending/fix-a.md", "docs/pending/feature-b.md"]
         for paths in (["docs/piano-sviluppo.md"], ["CHANGELOG.md", "CLAUDE.md"], consolidation,
+                      ["README.md"], ["CONTRIBUTING.md", "SECURITY.md", "docs/a.md"],
                       ["reviews/r.md", ".claude/skills/x/SKILL.md", "docs/screenshots/a.png"]):
             with self.subTest(paths=paths):
                 self.assertFalse(needs_build.needs_build(paths))
 
     def test_anything_else_builds(self):
-        # The unit tests read the top-level README, CONTRIBUTING and SECURITY,
-        # and everything under scripts/ and .github/.
-        for paths in ([], ["README.md"], ["CONTRIBUTING.md"], ["SECURITY.md"],
-                      ["scripts/README.md"], [".github/workflows/ci.yml"],
+        # The unit tests read everything under scripts/ and .github/.
+        for paths in ([], ["scripts/README.md"], [".github/workflows/ci.yml"],
+                      ["README.md", "Makefile"], ["sub/README.md"],
                       ["docs/a.md", "Sources/DreaMail/App/MailStore.swift"],
                       ["docsx/a.md"], ["Tests/docs/a.md"], ["sub/CHANGELOG.md"],
                       ["docs/pending/fix-a.md", "Sources/DreaMail/App/MailStore.swift"]):
