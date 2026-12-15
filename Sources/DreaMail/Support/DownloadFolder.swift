@@ -85,7 +85,21 @@ enum DownloadFolder {
         }
         let parts = URL(fileURLWithPath: path).pathComponents
         guard parts.count > 2, parts[1] == "Volumes" else { return false }
-        return !FileManager.default.fileExists(atPath: "/Volumes/" + parts[2])
+        // An unclean unmount can leave an empty `/Volumes/<name>` folder: only
+        // a folder that is its own volume's root is a mounted volume.
+        return !isVolumeRoot(URL(fileURLWithPath: "/Volumes/" + parts[2], isDirectory: true))
+    }
+
+    static func isVolumeRoot(_ folder: URL) -> Bool {
+        let mount = folder.resolvingSymlinksInPath()
+        guard let volume = try? mount.resourceValues(forKeys: [.volumeURLKey]).volume else { return false }
+        return volume.standardizedFileURL.path == mount.standardizedFileURL.path
+    }
+
+    /// The folder's name as the bookmark recorded it, without resolving it.
+    static func bookmarkedName(_ data: Data) -> String? {
+        URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: data)?.path
+            .map { URL(fileURLWithPath: $0).lastPathComponent }
     }
 
     /// Keeps `folder` as the download folder; Downloads itself needs no
@@ -105,8 +119,15 @@ enum DownloadFolder {
         defaults.data(forKey: bookmarkKey).flatMap { try? resolveBookmark($0).url }
     }
 
-    static func displayName(defaults: UserDefaults = .standard) -> String {
-        displayName(of: chosenFolder(defaults: defaults) ?? downloads)
+    /// The chosen folder's name for Settings; one on a disk that is not
+    /// connected keeps its name, marked, since the choice is kept.
+    static func displayName(defaults: UserDefaults = .standard,
+                            resolveBookmark: (Data) throws -> (url: URL, stale: Bool) = DownloadFolder.resolveBookmark,
+                            isOnMissingVolume: (Data) -> Bool = DownloadFolder.isOnMissingVolume) -> String {
+        guard let data = defaults.data(forKey: bookmarkKey) else { return displayName(of: downloads) }
+        if let url = try? resolveBookmark(data).url { return displayName(of: url) }
+        if isOnMissingVolume(data), let name = bookmarkedName(data) { return name + " (not connected)" }
+        return displayName(of: downloads)
     }
 
     /// Finder's name ("Download" on an Italian Mac).
@@ -152,23 +173,12 @@ enum DownloadFolder {
         let safe = SafeFilename.make(filename)
         let first = folder.appendingPathComponent(safe)
         guard exists(first) else { return first }
-        let (stem, ext) = split(safe)
+        let (stem, ext) = SafeFilename.split(safe)
         for index in 1...9_999 {
             let candidate = folder.appendingPathComponent(numbered(stem, ext, index))
             if !exists(candidate) { return candidate }
         }
         return folder.appendingPathComponent(numbered(stem + " " + UUID().uuidString, ext, 1))
-    }
-
-    /// Name and extension, `.tar.gz`, `.tar.bz2` and `.tar.xz` kept whole
-    /// as Chrome does (`archive (1).tar.gz`).
-    static func split(_ name: String) -> (stem: String, ext: String) {
-        for compound in ["tar.gz", "tar.bz2", "tar.xz"]
-        where name.lowercased().hasSuffix("." + compound) && name.count > compound.count + 1 {
-            return (String(name.dropLast(compound.count + 1)), String(name.suffix(compound.count)))
-        }
-        let ns = name as NSString
-        return ns.pathExtension.isEmpty ? (name, "") : (ns.deletingPathExtension, ns.pathExtension)
     }
 
     /// `stem (n).ext`, the stem cut so the name stays within 255 bytes.

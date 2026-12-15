@@ -44,10 +44,21 @@ enum SafeFilename {
     /// Hangul fillers, the halfwidth Hangul filler, the blank Braille pattern.
     private static let invisible: Set<UInt32> = [0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800]
 
+    /// Name and extension, `.tar.gz`, `.tar.bz2` and `.tar.xz` kept whole
+    /// as Chrome does (`archive (1).tar.gz`).
+    static func split(_ name: String) -> (stem: String, ext: String) {
+        for compound in ["tar.gz", "tar.bz2", "tar.xz"]
+        where name.lowercased().hasSuffix("." + compound) && name.count > compound.count + 1 {
+            return (String(name.dropLast(compound.count + 1)), String(name.suffix(compound.count)))
+        }
+        let ns = name as NSString
+        return ns.pathExtension.isEmpty ? (name, "") : (ns.deletingPathExtension, ns.pathExtension)
+    }
+
     /// Cut to `maxBytes`, keeping a short extension.
     private static func truncated(_ name: String) -> String {
         guard name.utf8.count > maxBytes else { return name }
-        let ext = (name as NSString).pathExtension
+        let ext = split(name).ext
         let keep = ext.isEmpty || ext.utf8.count > 16 ? "" : "." + ext
         var stem = keep.isEmpty ? name : String(name.dropLast(keep.count))
         while stem.utf8.count + keep.utf8.count > maxBytes { stem.removeLast() }

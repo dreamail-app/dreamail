@@ -163,6 +163,40 @@ final class DownloadFolderTests: XCTestCase {
         XCTAssertFalse(DownloadFolder.isOnMissingVolume(Data([1])), "unreadable data is not a volume")
     }
 
+    /// The choice is kept while its disk is unplugged, so Settings keeps
+    /// showing it, marked, read from the bookmark data.
+    func testSettingsNamesAnUnpluggedFolder() throws {
+        struct NotMounted: Error {}
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Backup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        defaults.set(try folder.bookmarkData(), forKey: DownloadFolder.bookmarkKey)
+        XCTAssertEqual(DownloadFolder.displayName(defaults: defaults, resolveBookmark: { _ in throw NotMounted() },
+                                                  isOnMissingVolume: { _ in true }),
+                       folder.lastPathComponent + " (not connected)")
+        XCTAssertEqual(DownloadFolder.displayName(defaults: defaults, resolveBookmark: { _ in throw NotMounted() },
+                                                  isOnMissingVolume: { _ in false }),
+                       DownloadFolder.displayName(of: DownloadFolder.downloads))
+    }
+
+    /// An empty folder left in /Volumes after an unclean unmount is not a
+    /// mounted volume.
+    func testOnlyAVolumeRootCountsAsMounted() throws {
+        XCTAssertTrue(DownloadFolder.isVolumeRoot(URL(fileURLWithPath: "/")))
+        let leftover = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: leftover) }
+        XCTAssertFalse(DownloadFolder.isVolumeRoot(leftover))
+    }
+
+    func testALongCompoundNameKeepsItsWholeExtension() {
+        let cut = SafeFilename.make(String(repeating: "b", count: 300) + ".tar.gz")
+        XCTAssertLessThanOrEqual(cut.utf8.count, SafeFilename.maxBytes)
+        XCTAssertTrue(cut.hasSuffix("b.tar.gz"), cut)
+    }
+
     func testCompoundExtensionsStayWhole() {
         XCTAssertEqual(name("archive.tar.gz", taken: ["archive.tar.gz"]), "archive (1).tar.gz")
         XCTAssertEqual(name("logs.TAR.XZ", taken: ["logs.TAR.XZ"]), "logs (1).TAR.XZ")
