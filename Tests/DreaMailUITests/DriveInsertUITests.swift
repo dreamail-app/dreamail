@@ -63,6 +63,12 @@ final class DriveInsertUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { ((body.value as? String) ?? "").contains("Budget 2026") },
                       "the body links the file: \((body.value as? String) ?? "")")
 
+        // A subject first: an empty one asks before the Drive check.
+        let subject = app.textFields.matching(identifier: "composeSubject").firstMatch
+        XCTAssertTrue(subject.appears(timeout: 5))
+        subject.click()
+        subject.typeText("Budget")
+
         // Twice: the second Send waits with the first, it never skips the check.
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
