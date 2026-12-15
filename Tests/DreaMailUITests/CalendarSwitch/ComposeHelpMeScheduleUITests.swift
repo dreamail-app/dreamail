@@ -8,7 +8,7 @@ import XCTest
 /// The window suggests free times of the user's calendar, the Times tab
 /// lists them and removes one, "Propose N times" puts the card in the
 /// body, and the card's "T" turns it into text with a Google Calendar link
-/// per time.
+/// per time, named with the title typed in the window (DEC-252).
 final class ComposeHelpMeScheduleUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -66,7 +66,15 @@ final class ComposeHelpMeScheduleUITests: XCTestCase {
 
         // The window opens with Gmail's suggestion: free times, none past.
         let window = element(app, "helpMeSchedule")
-        XCTAssertTrue(window.appears(timeout: 5), "the Meeting with … window")
+        XCTAssertTrue(window.appears(timeout: 5), "the Help me schedule window")
+        // No recipient, no subject: "Meeting"; the user names the event.
+        let title = element(app, "helpMeSchedule.title")
+        XCTAssertTrue(title.appears(timeout: 5), "the title field")
+        XCTAssertEqual(title.value as? String, "Meeting")
+        title.click()
+        app.typeKey("a", modifierFlags: .command)
+        title.typeText("Budget review")
+        XCTAssertTrue(UITestWait.until(5) { (title.value as? String) == "Budget review" }, "the typed title")
         let propose = element(app, "helpMeSchedule.propose")
         XCTAssertTrue(UITestWait.until(10) { propose.exists && propose.isEnabled }, "times are suggested")
         let times = app.descendants(matching: .any).matching(identifier: "helpMeSchedule.time")
@@ -117,7 +125,7 @@ final class ComposeHelpMeScheduleUITests: XCTestCase {
         toText.click()
         XCTAssertTrue(UITestWait.until(5) { !meeting.exists }, "the card is gone")
         XCTAssertTrue(UITestWait.until(5) {
-            bodyText(app, card).contains("](https://calendar.google.com/calendar/render?action=TEMPLATE")
-        }, "the times are text with their links: \(bodyText(app, card))")
+            bodyText(app, card).contains("](https://calendar.google.com/calendar/render?action=TEMPLATE&text=Budget%20review&")
+        }, "the times are text with their links, named as typed: \(bodyText(app, card))")
     }
 }

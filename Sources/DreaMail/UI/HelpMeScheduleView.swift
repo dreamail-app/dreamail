@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// Gmail's "Meeting with <name>" window (compose "⋮" → Help me schedule,
-/// DEC-188): duration, a guest time zone, the sender's week with the
-/// events of the shown calendars (the side panel's cache), proposed times
-/// added by clicking free time, the Guests and Times tabs, and
-/// "Propose N times".
+/// DEC-188), its title editable (DEC-252): duration, a guest time zone,
+/// the sender's week with the events of the shown calendars (the side
+/// panel's cache), proposed times added by clicking free time, the Guests
+/// and Times tabs, and "Propose N times".
 struct HelpMeScheduleView: View {
     let integration: CalendarIntegration
     let accountId: String
@@ -13,6 +13,8 @@ struct HelpMeScheduleView: View {
     let onCancel: () -> Void
 
     @State private var draft: MeetingProposal
+    /// What a cleared title goes back to.
+    private let fallbackTitle: String
     @State private var weekStart: Date
     @State private var events: [CalendarDayEvent] = []
     @State private var tab = Tab.guests
@@ -38,6 +40,7 @@ struct HelpMeScheduleView: View {
         self.onPropose = onPropose
         self.onCancel = onCancel
         _draft = State(initialValue: proposal)
+        fallbackTitle = proposal.eventTitle
         // The locale's first weekday, as the `calendar` property.
         var calendar = Calendar.current
         calendar.timeZone = proposal.zone
@@ -60,9 +63,12 @@ struct HelpMeScheduleView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text(draft.title)
+                // Google Calendar's "Add title" field, drawn as the heading.
+                TextField("Add title", text: $draft.title)
+                    .textFieldStyle(.plain)
                     .font(.system(size: 22))
                     .lineLimit(1)
+                    .accessibilityIdentifier("helpMeSchedule.title")
                 Spacer()
                 Button(action: onCancel) { Label("Close", systemImage: "xmark") }
                     .labelStyle(.iconOnly)
@@ -84,7 +90,11 @@ struct HelpMeScheduleView: View {
             HStack {
                 Spacer()
                 Button(draft.starts.count == 1 ? "Propose 1 time" : "Propose \(draft.starts.count) times") {
-                    onPropose(draft)
+                    var proposal = draft
+                    if proposal.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        proposal.title = fallbackTitle
+                    }
+                    onPropose(proposal)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)

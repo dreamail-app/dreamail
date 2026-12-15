@@ -4459,8 +4459,16 @@ struct ComposeView: View {
 
     private func openHelpMeSchedule() {
         let (name, email) = meetingOrganizer
-        meetingWindowProposal = meeting ?? MeetingProposal(
+        var proposal = meeting ?? MeetingProposal(
             zone: .current, starts: [], organizerName: name, organizerEmail: email)
+        // DEC-252; a card from before titles keeps its "Meeting with <sender>".
+        if proposal.title.trimmingCharacters(in: .whitespaces).isEmpty {
+            proposal.title = meeting == nil
+                ? MeetingProposal.defaultTitle(to: toTokens + [toDraft].filter { $0.contains("@") },
+                                               subject: subject, organizerEmail: email)
+                : proposal.eventTitle
+        }
+        meetingWindowProposal = proposal
         meetingToolbar = false
         accessory = .meeting
     }
