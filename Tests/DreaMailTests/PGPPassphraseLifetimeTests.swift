@@ -1,9 +1,11 @@
+import AppKit
 import XCTest
 
 /// "Remember passphrase" (DEC-251): a typed passphrase stays in memory for
 /// the lifetime chosen when it was typed, counted from then (a use does not
 /// extend it), 8 hours unless the user picks another; "Until DreaMail quits"
-/// has no time limit.
+/// has no time limit. A lock or sleep clears it only with "Forget when the
+/// Mac locks or sleeps" on.
 final class PGPPassphraseLifetimeTests: XCTestCase {
 
     private final class Clock: @unchecked Sendable {
@@ -87,6 +89,28 @@ final class PGPPassphraseLifetimeTests: XCTestCase {
         XCTAssertNil(passphrases.passphrase(accountId: "a@example.com"))
     }
 
+    /// The center drops what that account decrypted (`PGPCenter.passphraseExpired`).
+    func testAnExpiredReadingPassphraseNamesItsAccount() {
+        let clock = Clock(), later = Later()
+        let expired = Expired()
+        let passphrases = PGPPassphrases(now: { clock.now }, lifetime: { .fiveMinutes },
+                                         after: { later.add($0, $1) })
+        passphrases.onExpire = { expired.add($0) }
+        passphrases.set(Data("pw".utf8), accountId: "a@example.com")
+        passphrases.set(Data("pw".utf8), accountId: "b@example.com")
+        passphrases.forget(accountId: "b@example.com")
+        clock.advance(5 * 60 + 1)
+        later.runAll()
+        XCTAssertEqual(expired.ids, ["a@example.com"], "a forgotten one is not reported as expired")
+    }
+
+    private final class Expired: @unchecked Sendable {
+        private let lock = NSLock()
+        private var all: [String] = []
+        var ids: [String] { lock.withLock { all } }
+        func add(_ id: String) { lock.withLock { all.append(id) } }
+    }
+
     func testUntilQuitSchedulesNoWipe() {
         let clock = Clock(), later = Later()
         let passphrases = PGPPassphrases(now: { clock.now }, lifetime: { .untilQuit },
@@ -112,10 +136,36 @@ final class PGPPassphraseLifetimeTests: XCTestCase {
         XCTAssertNil(signing.take(owner))
     }
 
-    func testOnlyTheDurationTravelsInASettingsFile() {
+    // MARK: - Lock and sleep
+
+    /// Off (the default): a lock or sleep keeps what is remembered, as
+    /// GnuPG does. On: each of them clears it, as before DEC-251.
+    func testLockAndSleepClearOnlyWithTheSwitchOn() throws {
+        let lockAndSleep: Set<Notification.Name> = [
+            NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.sessionDidResignActiveNotification, Notification.Name("com.apple.screenIsLocked"),
+        ]
+        XCTAssertEqual(PGPForgetOnLock.events, lockAndSleep)
+        for event in lockAndSleep {
+            XCTAssertTrue(PGPForgetOnLock.clears(event, switchOn: true), event.rawValue)
+            XCTAssertFalse(PGPForgetOnLock.clears(event, switchOn: false), event.rawValue)
+        }
+        XCTAssertFalse(PGPForgetOnLock.clears(NSWorkspace.didWakeNotification, switchOn: true))
+        let suite = "PGPForgetOnLock-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(PGPForgetOnLock.isOn(defaults), "off by default")
+        defaults.set(true, forKey: PGPForgetOnLock.storageKey)
+        XCTAssertTrue(PGPForgetOnLock.isOn(defaults))
+    }
+
+    func testOnlyTheChoicesTravelInASettingsFile() {
         // SettingsBackup names the key as a literal; this keeps the two in step.
         XCTAssertEqual(SettingsBackup.preferences[PGPPassphraseLifetime.storageKey], .string(maxLength: 200))
         // An imported file that changes it says so in the confirmation.
         XCTAssertEqual(SettingsBackup.notable[PGPPassphraseLifetime.storageKey], "how long passphrases are remembered")
+        XCTAssertEqual(SettingsBackup.preferences[PGPForgetOnLock.storageKey], .bool)
+        XCTAssertEqual(SettingsBackup.notable[PGPForgetOnLock.storageKey],
+                       "forgetting passphrases when the Mac locks or sleeps")
     }
 }

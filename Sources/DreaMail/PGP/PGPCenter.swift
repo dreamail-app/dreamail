@@ -11,7 +11,8 @@ import Observation
 /// What it keeps is in memory only and per session: a message's raw form
 /// and decrypted text are never written anywhere (not the database, the
 /// search index, a log or a notification) and go when the app quits, the
-/// account goes, the keys change, or the screen locks or the Mac sleeps.
+/// account goes, the keys change, on "Forget now", or, with "Forget when the
+/// Mac locks or sleeps" on, when the screen locks or the Mac sleeps.
 @MainActor
 @Observable
 final class PGPCenter {
@@ -189,23 +190,37 @@ final class PGPCenter {
         self.secrets = secrets
         self.defaults = defaults
         self.makeEngine = makeEngine
+        passphrases.onExpire = { [weak self] accountId in
+            Task { @MainActor in self?.passphraseExpired(accountId: accountId) }
+        }
         if enabled { forgetOnLockAndSleep() }
     }
 
+    /// The reading passphrase's time ran out: what it decrypted goes too, and
+    /// open messages ask for it again (DEC-251).
+    func passphraseExpired(accountId: String) {
+        wrongPassphrase.remove(accountId)
+        forgetReadings { $0.accountId == accountId }
+    }
+
     /// Passphrases and decrypted text leave memory when the screen locks or
-    /// the Mac sleeps.
+    /// the Mac sleeps, if the user asked for it (`PGPForgetOnLock`).
     private func forgetOnLockAndSleep() {
-        let forget: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.lockedOrAsleep() }
+        let forget: @Sendable (Notification) -> Void = { [weak self] note in
+            let event = note.name
+            MainActor.assumeIsolated {
+                guard let self, PGPForgetOnLock.clears(event, switchOn: PGPForgetOnLock.isOn(self.defaults))
+                else { return }
+                self.lockedOrAsleep()
+            }
         }
         let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
-                     NSWorkspace.sessionDidResignActiveNotification] {
+        for name in PGPForgetOnLock.events where name != PGPForgetOnLock.screenLocked {
             observers.add(workspace, workspace.addObserver(forName: name, object: nil, queue: .main, using: forget))
         }
         let distributed = DistributedNotificationCenter.default()
         observers.add(distributed, distributed.addObserver(
-            forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: forget))
+            forName: PGPForgetOnLock.screenLocked, object: nil, queue: .main, using: forget))
     }
 
     /// "Forget now" and a new "Remember passphrase" choice in Settings: as
@@ -1024,5 +1039,26 @@ private final class ObserverTokens {
 
     deinit {
         for (center, token) in tokens { center.removeObserver(token) }
+    }
+}
+
+/// "Forget when the Mac locks or sleeps" (Settings → OpenPGP keys, DEC-251).
+/// Off by default, as GnuPG keeps its passphrase cache across a lock: the
+/// passphrases and decrypted text then go only with their time, on quit,
+/// on "Forget now", or with the account or key.
+enum PGPForgetOnLock {
+    static let storageKey = "forgetPassphraseOnLockOrSleep"
+    static let screenLocked = Notification.Name("com.apple.screenIsLocked")
+    /// Mac sleep, display sleep, a switch to another user, screen lock.
+    static let events: Set<Notification.Name> = [
+        NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+        NSWorkspace.sessionDidResignActiveNotification, screenLocked,
+    ]
+
+    static func isOn(_ defaults: UserDefaults) -> Bool { defaults.bool(forKey: storageKey) }
+
+    /// Whether `event` clears the remembered passphrases and decrypted text.
+    static func clears(_ event: Notification.Name, switchOn: Bool) -> Bool {
+        switchOn && events.contains(event)
     }
 }

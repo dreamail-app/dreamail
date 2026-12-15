@@ -188,7 +188,7 @@ struct KeychainPGPSecretKeys: PGPSecretKeyStorage {
 /// How long a typed passphrase stays in memory (Settings → OpenPGP keys,
 /// DEC-251), counted from when it was typed, not from its last use: a real
 /// cap, as GnuPG's `max-cache-ttl`. Whatever the choice, it also goes when
-/// DreaMail quits, the screen locks or the Mac sleeps.
+/// DreaMail quits, and on a lock or sleep if the user asked (`PGPForgetOnLock`).
 enum PGPPassphraseLifetime: String, CaseIterable, Identifiable, Sendable {
     case fiveMinutes, oneHour, fourHours, eightHours, oneDay, untilQuit
 
@@ -244,16 +244,18 @@ enum PGPPassphraseLifetime: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// Runs the wipe of a passphrase nobody uses again once its time is up.
+    /// Wall-clock time: with a lock or sleep no longer clearing it, the time
+    /// the Mac spent asleep must count.
     static let wipeLater: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void = { seconds, work in
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: work)
+        DispatchQueue.global(qos: .utility).asyncAfter(wallDeadline: .now() + seconds, execute: work)
     }
 }
 
 /// Passphrases the user typed to unlock a secret key, per account, held in
 /// memory only: never written to disk, the database, the Keychain or a log.
 /// Each for the lifetime chosen when it was typed (`PGPPassphraseLifetime`);
-/// also gone when DreaMail quits, the screen locks or the Mac sleeps, the
-/// account goes, or one of its keys is deleted.
+/// also gone when DreaMail quits, the account goes, one of its keys is
+/// deleted, and on a lock or sleep if the user asked (`PGPForgetOnLock`).
 final class PGPPassphrases: @unchecked Sendable {
     private struct Entry {
         var passphrase: Data
@@ -266,6 +268,9 @@ final class PGPPassphrases: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private let lifetime: @Sendable () -> PGPPassphraseLifetime
     private let after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
+    /// Told the account whose passphrase's time ran out, so what it decrypted
+    /// goes too (`PGPCenter`). Set once, before any passphrase.
+    var onExpire: (@Sendable (String) -> Void)?
 
     /// `now`, `lifetime` and `after` are for tests.
     init(now: @escaping @Sendable () -> Date = { Date() },
@@ -277,7 +282,7 @@ final class PGPPassphrases: @unchecked Sendable {
         self.after = after
     }
 
-    /// Every passphrase, when the screen locks or the Mac sleeps.
+    /// Every passphrase ("Forget now", a lock or sleep with `PGPForgetOnLock`).
     func forgetAll() {
         lock.lock(); defer { lock.unlock() }
         // Keys copied out first: wiping while the dictionary is being
@@ -334,6 +339,7 @@ final class PGPPassphrases: @unchecked Sendable {
         for id in expired {
             wipe(id)
             byAccount[id] = nil
+            onExpire?(id)
         }
     }
 }

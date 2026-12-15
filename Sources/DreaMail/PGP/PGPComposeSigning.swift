@@ -9,8 +9,8 @@ import Foundation
 /// DEC-251; it was five minutes from last use, DEC-097). Never written to
 /// disk, the database, the Keychain or a log. Apart from the reading
 /// passphrases (`PGPPassphrases`), which follow the same choice. Also gone
-/// when the screen locks or the Mac sleeps, the account goes, or its keys
-/// change.
+/// when the account goes or its keys change, and on a lock or sleep if the
+/// user asked (`PGPForgetOnLock`).
 final class PGPSigningPassphrases: @unchecked Sendable {
     private struct Entry {
         var passphrase: Data

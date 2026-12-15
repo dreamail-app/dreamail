@@ -40,6 +40,7 @@ struct PGPKeySettings: View {
     @State private var composeDefault: PGPComposeDefault = .off
     @AppStorage(PGPPassphraseLifetime.storageKey)
     private var passphraseLifetime = PGPPassphraseLifetime.defaultLifetime
+    @AppStorage(PGPForgetOnLock.storageKey) private var forgetOnLock = false
 
     /// Opens on `accountId` the next time the pane shows.
     static func open(accountId: String) {
@@ -140,7 +141,9 @@ struct PGPKeySettings: View {
                 Button("Forget now") { store.openPGP.forgetPassphrasesNow() }
                     .accessibilityIdentifier("settings.openPGP.forgetPassphrases")
             }
-            Text("For every account, in memory only. Also forgotten when DreaMail quits, the screen locks or the Mac sleeps.")
+            Toggle("Forget when the Mac locks or sleeps", isOn: $forgetOnLock)
+                .accessibilityIdentifier("settings.openPGP.forgetOnLock")
+            Text("For every account, in memory only, with decrypted messages. Always forgotten when DreaMail quits.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
