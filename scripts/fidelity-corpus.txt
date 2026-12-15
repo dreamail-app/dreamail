@@ -1,0 +1,28 @@
+# HTML mail templates for `make fidelity` (scripts/fidelity.py, DEC-259).
+#
+# One template per line: name, sha256 of the file, licence (SPDX), URL.
+# The URL is a raw.githubusercontent.com file pinned to a commit (40 hex
+# digits): a tag or a branch can move, and the sha256 would then refuse it.
+# The templates are downloaded at run time into build/fidelity/corpus/
+# (git-ignored) and never committed: each keeps its own licence, and
+# CC BY-SA is share-alike. This list is data written for DreaMail from the
+# upstream projects:
+#   Cerberus (Ted Goas), MIT: https://github.com/TedGoas/Cerberus
+#   Responsive HTML email template (Lee Munroe), MIT:
+#     https://github.com/leemunroe/responsive-html-email-template
+#   sendwithus templates, Apache-2.0: https://github.com/sendwithus/templates
+#   Mailchimp Email Blueprints, CC BY-SA 3.0:
+#     https://github.com/mailchimp/email-blueprints
+# The demo inbox's HTML messages are rendered too; they come from DemoSeed.
+cerberus-fluid d3f20064bbafebda4962d0327a3a2e27b5089eb9f72d6d5da1c9b4cd9da84173 MIT https://raw.githubusercontent.com/TedGoas/Cerberus/8cdb4f87a01abdbd4c0be28b872349e7314106ac/cerberus-fluid.html
+cerberus-hybrid 2af4a17a37009df389966ee4dbbbae049d25b87cdf1838549ea2d7044ecf5af2 MIT https://raw.githubusercontent.com/TedGoas/Cerberus/8cdb4f87a01abdbd4c0be28b872349e7314106ac/cerberus-hybrid.html
+cerberus-responsive 625a21dfd8d74b514b5b5ab08bf1b571987642ea4bb90fd07f448afafa8b584a MIT https://raw.githubusercontent.com/TedGoas/Cerberus/8cdb4f87a01abdbd4c0be28b872349e7314106ac/cerberus-responsive.html
+leemunroe-email 100b2c4a9f80c3a48f80ade98a6f00084e327d9343c6d0e29a105c7a7644bba9 MIT https://raw.githubusercontent.com/leemunroe/responsive-html-email-template/8268f043c4f6d777ab9d1e4bcafa5c0f7a54817c/email.html
+leemunroe-email-inlined a676f7bc2bfa7b06af00089b11989e5ac062d6ed0c9c9ba9dc9879d222a56f41 MIT https://raw.githubusercontent.com/leemunroe/responsive-html-email-template/8268f043c4f6d777ab9d1e4bcafa5c0f7a54817c/email-inlined.html
+sendwithus-airmail-invoice ed472ef0be1605f71248c4a32b128383168c56d13147f11266cbccae24dcbed1 Apache-2.0 https://raw.githubusercontent.com/sendwithus/templates/f555e49038ed9ac05a39bf7048a73616f69680ac/templates/airmail/invoice.html
+sendwithus-cleave-welcome 227c8889963659f2cf9a9b168c7cacad245b52367b5b904303031b8167acb29d Apache-2.0 https://raw.githubusercontent.com/sendwithus/templates/f555e49038ed9ac05a39bf7048a73616f69680ac/templates/cleave/welcome.html
+sendwithus-go-confirm d508863978c4b9500de035c6150d38e17348f5be397fa3ebae998a8480a235db Apache-2.0 https://raw.githubusercontent.com/sendwithus/templates/f555e49038ed9ac05a39bf7048a73616f69680ac/templates/go/confirm.html
+mailchimp-boxed-2column 9a4490ec97e39bcd20730a635407d3d68d6685487bf1d0e3e56724ea6eae6dbf CC-BY-SA-3.0 https://raw.githubusercontent.com/mailchimp/email-blueprints/4d4daa85a8107baf128b88dd3baaf16137befb8e/responsive-templates/base_boxed_2column_query.html
+mailchimp-boxed-basic 5af64038a9a4db2e5fd6fe776cbe8d65171d8c89a21b8cae893a675f3eb59276 CC-BY-SA-3.0 https://raw.githubusercontent.com/mailchimp/email-blueprints/4d4daa85a8107baf128b88dd3baaf16137befb8e/responsive-templates/base_boxed_basic_query.html
+mailchimp-fancy-1-2-3 28327b052719368af97022cb88693d840309cc76a490a07085cb51e21a32aaec CC-BY-SA-3.0 https://raw.githubusercontent.com/mailchimp/email-blueprints/4d4daa85a8107baf128b88dd3baaf16137befb8e/templates/fancy-1-2-3.html
+mailchimp-modular-patterns 154a45287aebf4f3f2e1936efe19b37191e91e67f3e811f44a45b844ee54c0a0 CC-BY-SA-3.0 https://raw.githubusercontent.com/mailchimp/email-blueprints/4d4daa85a8107baf128b88dd3baaf16137befb8e/modular-template-patterns/modular-template-patterns.html
