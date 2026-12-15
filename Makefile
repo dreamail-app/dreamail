@@ -727,7 +727,7 @@ fidelity-compare:
 	@git rev-parse --verify --quiet "$(REF)^{commit}" >/dev/null || { echo "Unknown REF: $(REF)"; exit 1; }
 	$(MAKE) --no-print-directory fidelity
 	ref=$$(git rev-parse --short "$(REF)^{commit}"); wt="$(FIDELITY)/worktree-$$ref"; \
-	git worktree remove --force "$$wt" 2>/dev/null; git worktree prune; \
+	git worktree remove --force "$$wt" 2>/dev/null; rm -rf "$$wt"; git worktree prune; \
 	git worktree add --detach --quiet "$$wt" "$$ref" || exit 1; \
 	trap 'git worktree remove --force "$$wt"' EXIT; \
 	cp "$(FIDELITY_TEST)" "$$wt/$(FIDELITY_TEST)" || exit 1; \
