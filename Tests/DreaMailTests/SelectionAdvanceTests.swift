@@ -449,4 +449,33 @@ final class SelectionAdvanceTests: XCTestCase {
                            String(describing: event))
         }
     }
+
+    func testSelectAllStateIsTriState() {
+        let order = ["a", "b", "c"]
+        XCTAssertEqual(SelectAllState(order: order, checked: []), .none)
+        XCTAssertEqual(SelectAllState(order: order, checked: ["b"]), .some)
+        XCTAssertEqual(SelectAllState(order: order, checked: ["a", "b", "c"]), .all)
+        // A check on a row no longer loaded does not count.
+        XCTAssertEqual(SelectAllState(order: order, checked: ["gone"]), .none)
+        XCTAssertEqual(SelectAllState(order: order, checked: ["a", "b", "c", "gone"]), .all)
+        XCTAssertEqual(SelectAllState(order: [], checked: []), .none)
+        // Click: clears only when all are checked.
+        XCTAssertTrue(SelectAllState.all.clickClears)
+        XCTAssertFalse(SelectAllState.some.clickClears)
+        XCTAssertFalse(SelectAllState.none.clickClears)
+    }
+
+    func testSelectMenuFiltersMatchGmail() {
+        let state: [String: (isUnread: Bool, isStarred: Bool)] = [
+            "a": (true, false), "b": (false, true), "c": (false, false)]
+        func ids(_ s: ShortcutSequences.Selection) -> [String] {
+            ShortcutSequences.checkedIds(order: ["a", "b", "c"], selection: s) { state[$0] }
+        }
+        XCTAssertEqual(ids(.selectAll), ["a", "b", "c"])
+        XCTAssertEqual(ids(.deselectAll), [])
+        XCTAssertEqual(ids(.read), ["b", "c"])
+        XCTAssertEqual(ids(.unread), ["a"])
+        XCTAssertEqual(ids(.starred), ["b"])
+        XCTAssertEqual(ids(.unstarred), ["a", "c"])
+    }
 }

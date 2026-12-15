@@ -126,6 +126,28 @@ enum SelectionAdvance {
     }
 }
 
+/// The select-all box above the list (Gmail's): empty, checked when every
+/// loaded row is checked, mixed when only some are.
+enum SelectAllState: Equatable {
+    case none, all, some
+
+    init(order: [String], checked: Set<String>) {
+        let n = order.filter(checked.contains).count
+        self = n == 0 ? .none : n == order.count ? .all : .some
+    }
+
+    /// A click clears only when everything is checked (Gmail).
+    var clickClears: Bool { self == .all }
+
+    var accessibilityValue: String {
+        switch self {
+        case .none: return "None selected"
+        case .all: return "All selected"
+        case .some: return "Some selected"
+        }
+    }
+}
+
 /// Shift+↑/↓ range select (Gmail/Finder-style): the anchor is where the
 /// gesture started; each shifted arrow press moves focus and re-derives the
 /// checked range anchor→focus. Reversing direction shrinks the range. Checks
