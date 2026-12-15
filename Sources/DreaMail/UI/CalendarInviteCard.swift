@@ -203,7 +203,7 @@ struct CalendarInviteCard: View {
                 store.quickLookAttachment(attachment, message: message)
             }
             Button("Save As…") {
-                store.saveAttachment(attachment, message: message)
+                store.saveAttachmentAs(attachment, message: message)
             }
         }
     }

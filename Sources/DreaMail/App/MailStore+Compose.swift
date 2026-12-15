@@ -1750,8 +1750,23 @@ extension MailStore {
         deleteDraft(draft)
     }
 
-    /// Download every attachment on a message into a folder the user picks.
+    /// Download all: into the download folder, or a folder the user picks
+    /// when "Ask where to save each file" is on.
     func saveAllAttachments(_ attachments: [AttachmentRow], message: Message) {
+        if !UserDefaults.standard.bool(forKey: DownloadFolder.askKey) {
+            Task {
+                do {
+                    var files: [(name: String, data: Data)] = []
+                    for att in attachments {
+                        files.append((att.filename, try await downloadAttachment(att, message: message)))
+                    }
+                    saveToDownloadFolder(files)
+                } catch {
+                    self.lastError = error.localizedDescription
+                }
+            }
+            return
+        }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -1760,15 +1775,18 @@ extension MailStore {
         guard panel.runModal() == .OK, let dir = panel.url else { return }
         Task {
             do {
+                var saved: [URL] = []
                 for att in attachments {
                     let data = try await downloadAttachment(att, message: message)
-                    let dest = Self.availableAttachmentURL(
-                        in: dir, filename: MessageParser.safeFilename(att.filename))
+                    let dest = DownloadFolder.uniqueURL(in: dir, filename: att.filename)
                     try data.write(to: dest, options: .atomic)
                     AttachmentCache.markQuarantined(dest)
+                    saved.append(dest)
                 }
+                let done = saved
                 await MainActor.run {
-                    finishSave(of: dir, notice: "Saved \(attachments.count) attachments")
+                    finishSave(of: done, notice: "Saved \(attachments.count) attachments to "
+                               + DownloadFolder.displayName(of: dir))
                 }
             } catch {
                 await MainActor.run { self.lastError = error.localizedDescription }
