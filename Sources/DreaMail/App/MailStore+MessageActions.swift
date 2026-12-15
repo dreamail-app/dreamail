@@ -217,7 +217,7 @@ extension MailStore {
                 }
                 try data.write(to: destination, options: .atomic)
                 AttachmentCache.markQuarantined(destination)
-                NSWorkspace.shared.activateFileViewerSelecting([destination])
+                finishSave(of: destination)
             } catch {
                 lastError = "Couldn't download the message: \(error.localizedDescription)"
             }

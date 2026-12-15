@@ -42,6 +42,7 @@ enum SettingsBackup {
         var p: [String: Kind] = [:]
         // General
         p["showSendAndArchive"] = .bool
+        p[SavedFileReveal.settingKey] = .bool
         // Appearance and reading
         p["fontScale"] = .double(0.5...3)
         p[AppTheme.storageKey] = short

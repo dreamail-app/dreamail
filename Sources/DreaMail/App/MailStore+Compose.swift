@@ -1768,8 +1768,7 @@ extension MailStore {
                     AttachmentCache.markQuarantined(dest)
                 }
                 await MainActor.run {
-                    showNotice("Saved \(attachments.count) attachments")
-                    NSWorkspace.shared.activateFileViewerSelecting([dir])
+                    finishSave(of: dir, notice: "Saved \(attachments.count) attachments")
                 }
             } catch {
                 await MainActor.run { self.lastError = error.localizedDescription }
