@@ -169,6 +169,7 @@ struct PGPKeySettings: View {
                         composeDefaultRow
                         if let importResult {
                             Text(importResult).font(.system(size: 11)).foregroundStyle(.secondary)
+                                .textSelection(.enabled)
                                 .accessibilityIdentifier("settings.openPGP.importResult")
                         }
                         if let loadError {
@@ -450,7 +451,7 @@ struct PGPKeySettings: View {
                                                             uniquingKeysWith: { first, _ in first }))
             importResult = nil
         } catch {
-            if account == accountId { importResult = Self.message(error) }
+            if account == accountId { importResult = Self.message(error, secretImport: kind == .secretKeys) }
         }
     }
 
@@ -471,7 +472,7 @@ struct PGPKeySettings: View {
             importResult = (imported.count == 1 ? "Imported 1 key." : "Imported \(imported.count) keys.")
                 + (notValid > 0 ? " Revoked or expired: \(notValid). A stored revoked or expired copy is kept; delete the key first to replace it." : "")
         } catch {
-            if pending.accountId == accountId { importResult = Self.message(error) }
+            if pending.accountId == accountId { importResult = Self.message(error, secretImport: pending.kind == .secretKeys) }
         }
     }
 
@@ -519,38 +520,8 @@ struct PGPKeySettings: View {
         }
     }
 
-    static func message(_ error: Error) -> String {
-        switch error as? PGPKeyExportError {
-        case .notStored?: return "That key is no longer stored in this account."
-        case .notPublic?: return "That key can’t be exported: its stored copy isn’t a public key alone."
-        case nil: break
-        }
-        switch error as? PGPKeyImportError {
-        case .secretKeyInPublicImport?:
-            return "That file holds a secret key. Use “Import your secret key…” to import it as your key."
-        case .notListed?:
-            return "The key was stored but doesn’t show as expected in this account’s list. Import it again."
-        case nil: break
-        }
-        switch error as? PGPOutboundError {
-        case .badPassphrase?: return "That passphrase doesn’t unlock the key. Import it again."
-        case .noSecretKey?: return "Import one secret key at a time to re-protect it."
-        case .policyViolation?: return "DreaMail can’t use that key."
-        case .tooLarge?: return "That file or passphrase is too large."
-        case .malformed?: return "That file holds no key DreaMail can use."
-        case .unavailable?: return "This version of DreaMail has no OpenPGP support."
-        case nil: break
-        default: return "That didn’t work."
-        }
-        switch error as? PGPEngineError {
-        case .noSecretKey?: return "No usable secret key in that file (it may be expired, revoked or public only)."
-        case .malformed?, .unsupported?: return "That file holds no key DreaMail can use."
-        case .tooLarge?: return "That file is too large (at most 1 MB and 50 keys)."
-        case .unavailable?: return "This version of DreaMail has no OpenPGP support."
-        case .passphraseRequired?, .notIntegrityProtected?, .weakKeyProtection?: return "That didn’t work."
-        case .keysUnavailable?: return "Your keys can’t be read right now. Unlock your Mac and try again."
-        case nil: return error.localizedDescription
-        }
+    static func message(_ error: Error, secretImport: Bool = false) -> String {
+        PGPErrorText.message(error, secretImport: secretImport)
     }
 }
 
