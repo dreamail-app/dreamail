@@ -282,6 +282,27 @@ final class HTMLBodyPerformanceTests: XCTestCase {
         XCTAssertEqual(candidate?.contentID, "m3:full:cid")
     }
 
+    /// The neighbour pre-render picks from the repository's prep instead of
+    /// scanning quotes on the main actor: same document, same id.
+    func testPrerenderSelectionFromPrepMatchesTheScan() {
+        let quoted = """
+        <div>New reply body</div>
+        <div class="gmail_quote">On Mon, someone wrote:<br>history</div>
+        """
+        for (html, cid) in [(quoted, false), ("<p>Hello only</p>", false), (quoted, true)] {
+            let prep = MessageHTMLPrepBuilder.prep(bodyText: "", bodyHTML: html, fontScale: 1)
+            let fromPrep = HTMLBodyPrerenderSelection.candidate(html: html, prep: prep) {
+                RemoteImageRendering.contentID(messageId: "m1", authored: $0,
+                                               cidInlined: cid, remoteBody: nil)
+            }
+            let scanned = HTMLBodyPrerenderSelection.candidate(
+                messageId: "m1", bodyHTML: html, cidInlined: cid)
+            XCTAssertEqual(fromPrep?.contentID, scanned?.contentID)
+            XCTAssertEqual(fromPrep?.html, scanned?.html)
+            XCTAssertEqual(fromPrep?.byteCount, scanned?.byteCount)
+        }
+    }
+
     /// A tall body keeps graphics tiles only for its visible part (WebKit
     /// SPI): if a WebKit update drops the setting, this fails instead of
     /// memory growing again without notice.

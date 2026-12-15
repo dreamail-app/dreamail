@@ -305,15 +305,6 @@ struct ContentView: View {
             store.demoteInlineComposeIfPaneTooShort(paneHeight: frame.height)
         }
         .onPreferenceChange(ComposeHostFrameKey.self) { composeHostFrame = $0 }
-        // Search lives in the list column's top bar (ListSearchToolbar).
-        // Typing only feeds the dropdown preview; the list follows
-        // committedSearch. Clearing the field also clears an active search.
-        .onChange(of: store.searchText) {
-            if store.searchText.isEmpty, !store.committedSearch.isEmpty {
-                store.committedSearch = ""
-                store.reloadThreads()
-            }
-        }
         // A clicked (not keyboard-browsed) selection reopens the reading pane.
         // Clicking a pure draft skips the pane entirely and hops straight
         // into compose at the bottom.
@@ -322,6 +313,8 @@ struct ContentView: View {
         // selection intent.
         .background {
             ListFocusObserver(facts: $focusFacts, onFocusChange: handleListFocusChange)
+            MenuFactsObserver()
+            SearchClearObserver()
         }
         // A click on the row that is already selected (e.g. the pre-highlighted
         // top row) produces no selection change — open it via this token.
@@ -1317,6 +1310,44 @@ private struct ListFocusObserver: View {
             // `initial: true` seeds ContentView before the first focus move.
             .onChange(of: currentFacts, initial: true) { _, new in
                 if facts != new { facts = new }
+            }
+    }
+}
+
+/// Search lives in the list column's top bar (ListSearchToolbar). Typing
+/// only feeds the dropdown preview; the list follows committedSearch.
+/// Clearing the field also clears an active search. A child of its own,
+/// like `ListFocusObserver`, so a keystroke does not re-run the root body.
+private struct SearchClearObserver: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: store.searchText) {
+                if store.searchText.isEmpty, !store.committedSearch.isEmpty {
+                    store.committedSearch = ""
+                    store.reloadThreads()
+                }
+            }
+    }
+}
+
+/// Keeps `MailStore.menuFacts` current. Its body re-runs on every list,
+/// focus and open change (a zero-size view, one comparison); the store,
+/// and with it the app menu, changes only when a fact flips.
+private struct MenuFactsObserver: View {
+    /// Re-runs the body on focus moves (`selectedThread` reads the focus).
+    @EnvironmentObject private var listFocus: ListFocusState
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: store.currentMenuFacts, initial: true) { _, new in
+                if store.menuFacts != new { store.menuFacts = new }
             }
     }
 }

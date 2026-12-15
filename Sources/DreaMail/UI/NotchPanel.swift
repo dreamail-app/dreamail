@@ -290,7 +290,10 @@ final class NotchCenter {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self else { return }
-                if self.queue.tick(now: Date()) { self.refresh() }
+                // Asked first: a mutating call on the observed queue
+                // re-renders the pill every 250 ms even when nothing is due.
+                let now = Date()
+                if self.queue.isDue(now: now), self.queue.tick(now: now) { self.refresh() }
             }
         }
     }
