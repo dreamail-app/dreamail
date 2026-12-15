@@ -2379,6 +2379,8 @@ struct ComposeRequest: Identifiable {
     /// baseline, contact mining, the MCP server — is needed by a surface the user has not
     /// reached yet, and moved to `runDeferredStartupWork`.
     init() {
+        // First, so a slow launch is watched too (#544, DEC-261).
+        HangWatchdog.start()
         let demoSeeded = DemoSeed.seedIfRequested(AppDatabase.shared.dbPool)
         reloadAccounts()
         // An environment flag must never turn a real Debug account into a
@@ -2554,8 +2556,6 @@ struct ComposeRequest: Identifiable {
         // Purge a pre-redaction log and age out old lines even when no
         // error is logged this session.
         DiagnosticLog.maintainAtLaunch()
-        // Off the main thread; one wake-up a second (#544, DEC-261).
-        HangWatchdog.start()
         #if DEBUG
         HangWatchdog.forceHangIfAsked()
         #endif

@@ -385,12 +385,17 @@ final class SettingsWindowUITests: XCTestCase {
     func testDiagnosticsShowsAForcedHang() {
         let launched = Date().addingTimeInterval(-1)
         let app = launch(env: ["DREAMAIL_DEBUG_HANG_SECONDS": "5"])
+        // Let the hang (2 s after launch work, 5 s long) pass first: a click
+        // sent while the main thread is blocked can be lost.
+        RunLoop.current.run(until: launched.addingTimeInterval(10))
         let settings = openSettings(app)
         let pane = element("settings.pane.diagnostics", in: settings)
         XCTAssertTrue(pane.appears(timeout: 15))
-        pane.click()
         let report = element("diagnostics.report", in: settings)
-        XCTAssertTrue(report.appears(timeout: 10))
+        XCTAssertTrue(waitUntil(timeout: 20) {
+            if !report.exists { pane.click() }
+            return report.waitForExistence(timeout: 2)
+        }, "the Diagnostics pane did not open")
         func text() -> String { (report.value as? String ?? "") + report.label }
         // Records from earlier runs of the UI-test app may be there too.
         func recordOfThisLaunch() -> Bool {
