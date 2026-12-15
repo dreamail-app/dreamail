@@ -5,8 +5,10 @@ import XCTest
 final class SettingsWindowUITests: XCTestCase {
     private let account = "you@example.com"
 
-    private func launch(alias: Bool = false, sidebar: Bool = false, extra: [String] = []) -> XCUIApplication {
+    private func launch(alias: Bool = false, sidebar: Bool = false, extra: [String] = [],
+                        env: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchEnvironment.merge(env) { $1 }
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
@@ -376,6 +378,38 @@ final class SettingsWindowUITests: XCTestCase {
         for id in ["diagnostics.copy", "diagnostics.save", "diagnostics.send"] {
             XCTAssertTrue(element(id, in: settings).isEnabled, id)
         }
+    }
+
+    /// A forced 5 s hang (Debug builds only, #544) appears in the report as
+    /// a record of this launch, with its duration and no address.
+    func testDiagnosticsShowsAForcedHang() {
+        let launched = Date().addingTimeInterval(-1)
+        let app = launch(env: ["DREAMAIL_DEBUG_HANG_SECONDS": "5"])
+        let settings = openSettings(app)
+        let pane = element("settings.pane.diagnostics", in: settings)
+        XCTAssertTrue(pane.appears(timeout: 15))
+        pane.click()
+        let report = element("diagnostics.report", in: settings)
+        XCTAssertTrue(report.appears(timeout: 10))
+        func text() -> String { (report.value as? String ?? "") + report.label }
+        // Records from earlier runs of the UI-test app may be there too.
+        func recordOfThisLaunch() -> Bool {
+            let iso = ISO8601DateFormatter()
+            return text().split(separator: "\n").contains { line in
+                let parts = line.split(separator: " ")
+                guard parts.count >= 3, parts[1] == "HANG", parts[2].hasPrefix("duration=5."),
+                      let start = iso.date(from: String(parts[0])) else { return false }
+                return start >= launched
+            }
+        }
+        let refresh = element("diagnostics.refresh", in: settings)
+        XCTAssertTrue(waitUntil(timeout: 30) {
+            if recordOfThisLaunch() { return true }
+            if refresh.isHittable { refresh.click() }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            return recordOfThisLaunch()
+        }, "no hang record of this launch in: \(text())")
+        XCTAssertFalse(text().contains("@"), "an address in the report: \(text())")
     }
 
     /// Settings → General: Export settings… and Import settings… (#499).

@@ -405,6 +405,7 @@ struct DiagnosticsSettings: View {
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(nsColor: .separatorColor)))
                 HStack {
                     Button("Refresh") { Task { await refresh() } }
+                        .accessibilityIdentifier("diagnostics.refresh")
                     Spacer()
                     if let status {
                         Text(status).font(.caption).foregroundStyle(.secondary)

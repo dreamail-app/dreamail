@@ -2566,6 +2566,11 @@ struct ComposeRequest: Identifiable {
         // Purge a pre-redaction log and age out old lines even when no
         // error is logged this session.
         DiagnosticLog.maintainAtLaunch()
+        // Off the main thread; one wake-up a second (#544, DEC-261).
+        HangWatchdog.start()
+        #if DEBUG
+        HangWatchdog.forceHangIfAsked()
+        #endif
         // Earlier builds kept invite answers in plain-text UserDefaults.
         CalendarRSVPStore.purgeLegacyDefaults()
         removeLeftoverSentEchoes()

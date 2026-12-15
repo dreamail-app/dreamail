@@ -15,6 +15,7 @@ extension MailStore {
             return Dictionary(uniqueKeysWithValues: rows.map { ($0["accountId"] as String, $0["n"] as Int) })
         }) ?? [:]
         let logLines = await Task.detached { DiagnosticLog.readLines() }.value
+        let hangLines = await Task.detached { HangLog.readLines() }.value
         let info = Bundle.main.infoDictionary
         let rows = self.accounts.map { account in
             let id = account.id
@@ -51,6 +52,7 @@ extension MailStore {
             offline: isOffline,
             accounts: rows,
             logLines: logLines,
+            hangLines: hangLines,
             now: now))
     }
 }
