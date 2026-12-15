@@ -1,20 +1,45 @@
+<div align="center">
+
 # DreaMail
 
-Gmail, as a real Mac app.
+**Gmail, as a real Mac app.**
 
-DreaMail is a native, local-first Gmail client for macOS. Fast,
-keyboard-driven and private: your mail stays on your Mac and talks only to
-Google. Free and open source.
+A native, local-first Gmail client for macOS. Fast, keyboard-driven and
+private: your mail stays on your Mac and talks only to Google. Free and open
+source.
 
-![DreaMail inbox](docs/screenshots/hero-light.png)
+[![Latest release](https://img.shields.io/github/v/release/dreamail-app/dreamail?style=flat)](https://github.com/dreamail-app/dreamail/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/dreamail-app/dreamail/ci.yml?branch=main&style=flat&label=CI)](https://github.com/dreamail-app/dreamail/actions/workflows/ci.yml)
+![macOS 27+ on Apple silicon](https://img.shields.io/badge/macOS-27%2B%20%C2%B7%20Apple%20silicon-black?style=flat&logo=apple)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-3da639?style=flat)](LICENSE)
 
-- Built on the Gmail API
-- No DreaMail server, no telemetry
-- Encrypted on your Mac
-- AI with the model you choose, off until you turn it on
-- OpenPGP built in
+[Website](https://dreamail.app/) ·
+[Download](#get-dreamail) ·
+[Google setup](#one-time-google-setup-5-minutes) ·
+[Features](#features) ·
+[Privacy](#private-by-construction) ·
+[FAQ](#questions) ·
+[Build](#build-from-source)
 
-Website: [dreamail.app](https://dreamail.app/)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-dark.png">
+  <img src="docs/screenshots/hero-light.png" alt="DreaMail showing a Gmail inbox with the reading pane open" width="100%">
+</picture>
+
+</div>
+
+## At a glance
+
+| | |
+|---|---|
+| **Gmail's own API** | Labels, categories, threads, filters, search and shortcuts work as they do in Gmail. Not IMAP. |
+| **Local-first** | Your mail is kept on your Mac, encrypted, with the key in the Keychain. Read and search offline. |
+| **No middleman** | No DreaMail server, no telemetry. Your mail goes between your Mac and Google. |
+| **Keyboard-driven** | Gmail's shortcuts, a command palette (⌘K), snooze, undo send, scheduled send. |
+| **Built in** | Google Chat, Calendar, Contacts and Drive panels; OpenPGP signing and encryption. |
+| **AI, your choice** | Off until you turn it on. Run a model on your Mac, or bring your own key. |
+
+Try it without a Google account: choose **Try demo inbox** on first launch.
 
 ## Get DreaMail
 
@@ -63,6 +88,9 @@ DreaMail connects to Gmail with your own free Google OAuth client. Your mail
 goes only between your Mac and Google; nobody else, including the
 DreaMail project, is in between. The welcome screen walks you through these
 steps, with links to each page.
+
+In short: create a Google Cloud project, enable the Gmail API, make a
+Desktop OAuth client, and give its JSON file to DreaMail. You do it once.
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), create a
    project (for example "DreaMail").
@@ -244,6 +272,35 @@ DreaMail server, no analytics, no trackers.
 Read the [privacy policy](https://dreamail.app/privacy.html), and
 [SECURITY.md](SECURITY.md) to report a vulnerability.
 
+### What leaves your Mac
+
+| Goes to | What | When |
+|---|---|---|
+| Google | Your mail, through the Gmail API, and the Calendar, Contacts, Chat and Drive data you connect | Always: it is your account |
+| Senders' servers | Remote images, which load when you open a message (tracking pixels are never fetched) | Unless you set Settings → Appearance → Load remote images to ask each time |
+| Senders' domains | Their logo, found through DNS and downloaded from the sender's side, for mail that passes strict sender authentication | If "Show sender logos" is on (the default), never for Spam |
+| Linked web pages | The page, to show its title and image under a Google Chat message | If link previews are on (the default, Settings → Appearance) |
+| An AI provider you chose | Only the text a task needs, with your own key | Only if you turn AI on and pick a hosted provider |
+| GitHub | A check for a new version about once a day | Release builds only; a build from source never contacts it |
+| The DreaMail project | Nothing | Never: there is no DreaMail server and no analytics |
+
+Google permissions: DreaMail asks for the Gmail scopes `gmail.modify` and
+`gmail.settings.basic`, and your address and name. Calendar, Contacts, Chat,
+Drive and OpenPGP sending are separate, each asked when you connect it (see
+[the optional scopes](#optional-calendar-contacts-chat-drive-and-openpgp)).
+
+## Is DreaMail for you?
+
+**It fits if** you live in Gmail or Google Workspace, use a Mac with Apple
+silicon on macOS 27 or later, and want Gmail's own features in a native app.
+
+**It does not fit if** you need:
+
+- accounts other than Gmail and Google Workspace (no IMAP, no Outlook);
+- an Intel Mac, Windows, Linux or an iPhone app;
+- an app you can install in one click: you create your own Google OAuth client
+  once, and the release is not notarized by Apple.
+
 ## Keyboard shortcuts
 
 The defaults are Gmail's. Press **?** in the app for the full list, and
@@ -267,6 +324,20 @@ developers.
 
 **Does it work with accounts other than Gmail?** No. DreaMail is built for
 Gmail and Google Workspace accounts, through the Gmail API.
+
+**Which Macs does it run on?** macOS 27 or later, on a Mac with Apple
+silicon. Intel Macs are not supported.
+
+**Can I use several Gmail accounts?** Yes, together in one inbox or one at a
+time.
+
+**Does it work offline?** Yes. Your mail is kept on your Mac, so you can read
+and search it without a connection. What you do offline waits and syncs when
+you are back online.
+
+**How is it different from Apple Mail?** DreaMail speaks Gmail's own API
+instead of IMAP, so labels, categories, snooze, filters and search operators
+work as in Gmail.
 
 **Is it free?** Yes. DreaMail is open source under the MIT licence.
 
@@ -301,6 +372,13 @@ build from source has no update channel, and AI, OpenPGP, Calendar and Chat
 are off unless you turn them on in `Config/Local.xcconfig` (see
 `Config/Signing.xcconfig`). `make install` turns them on. See
 [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/RELEASING.md](docs/RELEASING.md).
+
+## Help and feedback
+
+- **Bug or idea:** [open an issue](https://github.com/dreamail-app/dreamail/issues/new/choose).
+- **Security problem:** report it privately, as [SECURITY.md](SECURITY.md) explains.
+- **Contribute:** see [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Changes:** [CHANGELOG.md](CHANGELOG.md).
 
 ## Support DreaMail
 
