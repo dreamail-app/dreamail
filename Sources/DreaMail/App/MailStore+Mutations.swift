@@ -703,8 +703,10 @@ extension MailStore {
         interval.end(extraMeta: destinations.openedId == nil ? "empty" : "neighbor")
     }
 
-    /// Unstar in the inbox Priority section: the row stays in the list, so
-    /// leave-list advance never fires. Before mutate re-partitions the row
+    /// Rows dropping out of the inbox Priority section (today only `-`
+    /// removing IMPORTANT under `.starredImportant`; unstar keeps the
+    /// selection on the moved row). The row stays in the list, so leave-list
+    /// advance never fires. Before mutate re-partitions the row
     /// into date groups, jump selection to the next Priority neighbor
     /// (down, then up). When the section empties, destinations are nil —
     /// deliberately do nothing; selection stays on the still-listed row.
@@ -1235,10 +1237,8 @@ extension MailStore {
         // Pin before mutate so optimistic leave-list and reload both see the id.
         if !starring {
             pinStarStateKeep([thread.id])
-            // Before mutate re-partitions the Priority row into date groups.
-            // setSelectionFocus's .autoAdvance intent drops the just-added pin
-            // under .thread stickiness for the left row (intended cascade).
-            advanceForPriorityUnstar([thread])
+            // No advance: the unstarred row moves out of Priority but stays
+            // selected, so the user does not lose it (owner, 2026-12-15).
         } else {
             captureStarNavAnchor(starredIds: [thread.id])
         }
@@ -1258,7 +1258,6 @@ extension MailStore {
         let starring = targets.contains { !$0.isStarred }
         if !starring {
             pinStarStateKeep(targets.map(\.id))
-            advanceForPriorityUnstar(targets)
         } else {
             captureStarNavAnchor(starredIds: Set(targets.map(\.id)))
         }
