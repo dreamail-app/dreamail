@@ -52,8 +52,9 @@ if [ "$reuse" = true ]; then
       echo "$id"
       exit 0
     fi
-    # A push run skipped by proof: its passed "Tree proved by run N" job.
-    proof=$(gh run view "$id" --json jobs --jq '[.jobs[]
+    # A push run on main skipped by proof: its passed "Tree proved by run N"
+    # job. Only a push run: a pull request run's workflow is the branch's own.
+    proof=$(gh run view "$id" --json event,jobs --jq '[select(.event == "push") | .jobs[]
           | select(.conclusion == "success") | .name
           | capture("^Tree proved by run (?<run>[0-9]+)$").run][0] // empty')
     if [ -n "$proof" ] && [ "$(gh run view "$proof" --json event,status,conclusion \

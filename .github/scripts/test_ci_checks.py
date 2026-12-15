@@ -887,11 +887,13 @@ class RunCIReuseTests(TempFiles):
 
     def test_push_run_skipped_by_proof_needs_a_full_pull_request_run(self):
         partial = self.FULL[:-1] + [("UI tests with Google Chat on", "skipped")]
-        for label, proving, event in (("partial", partial, "pull_request"),
-                                      ("not a pull request", self.FULL, "push")):
+        for label, proving, event, claimant in (("partial", partial, "pull_request", "push"),
+                                                ("not a pull request", self.FULL, "push", "push"),
+                                                ("claimed by a pull request run", self.FULL,
+                                                 "pull_request", "pull_request")):
             with self.subTest(label):
-                result, dispatched = self.run_ci([self.green(20, "push")], {20: self.PROVED, 21: proving},
-                                                 {21: event})
+                result, dispatched = self.run_ci([self.green(20, claimant)], {20: self.PROVED, 21: proving},
+                                                 {20: claimant, 21: event})
                 self.assertTrue(dispatched, "a proof by a partial or non-PR run was reused")
                 self.assertEqual(result.returncode, 2)
 
