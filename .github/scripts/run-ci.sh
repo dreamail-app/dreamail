@@ -4,6 +4,9 @@
 # stdout. With --reuse, a pull request, push or manual run that already
 # passed on SHA counts and nothing is started, if its unit tests and every UI shard ran
 # and passed (a docs-only push run skips them and is green all the same).
+# A push run that skipped them because a pull request run had already
+# proved its tree (DEC-258) counts too, if that run is a green, full pull
+# request run; the log names it.
 # Used by the Integrate dreamail-openpgp workflow for main (the baseline)
 # and for its branch, and by `make ui-test-ci` (and so `make release`).
 # Needs gh, logged in or with GH_TOKEN; GH_REPO outside a checkout.
@@ -26,21 +29,37 @@ runs() {
     --json databaseId,status,conclusion --jq "$1"
 }
 
+# Whether run $1 ran the unit tests, every UI shard and the Calendar and
+# Chat UI jobs, and all of them passed.
+full_run() {
+  [ "$(gh run view "$1" --json jobs --jq '[.jobs[]
+        | select(.name == "Unit tests & build" or (.name | startswith("UI smoke tests ("))
+                 or .name == "UI tests with Google Calendar on"
+                 or .name == "UI tests with Google Chat on")]
+        | (length >= 7 and any(.name == "UI tests with Google Calendar on")
+           and any(.name == "UI tests with Google Chat on")
+           and all(.conclusion == "success"))')" = true ]
+}
+
 if [ "$reuse" = true ]; then
   candidates=$(gh run list --workflow ci.yml --commit "$sha" --limit 50 \
     --json databaseId,event,status,conclusion \
     --jq '.[] | select((.event == "pull_request" or .event == "push" or .event == "workflow_dispatch")
                        and .status == "completed" and .conclusion == "success") | .databaseId')
   for id in $candidates; do
-    # The unit tests, every UI shard and the Calendar and Chat UI jobs, all passed.
-    if [ "$(gh run view "$id" --json jobs --jq '[.jobs[]
-          | select(.name == "Unit tests & build" or (.name | startswith("UI smoke tests ("))
-                   or .name == "UI tests with Google Calendar on"
-                   or .name == "UI tests with Google Chat on")]
-          | (length >= 7 and any(.name == "UI tests with Google Calendar on")
-             and any(.name == "UI tests with Google Chat on")
-             and all(.conclusion == "success"))')" = true ]; then
+    if full_run "$id"; then
       echo "A CI run with the UI shards already passed on $ref ($sha): run $id." >&2
+      echo "$id"
+      exit 0
+    fi
+    # A push run skipped by proof: its passed "Tree proved by run N" job.
+    proof=$(gh run view "$id" --json jobs --jq '[.jobs[]
+          | select(.conclusion == "success") | .name
+          | capture("^Tree proved by run (?<run>[0-9]+)$").run][0] // empty')
+    if [ -n "$proof" ] && [ "$(gh run view "$proof" --json event,status,conclusion \
+          --jq '.event == "pull_request" and .status == "completed" and .conclusion == "success"')" = true ] \
+        && full_run "$proof"; then
+      echo "CI passed on $ref ($sha): run $id, whose tree pull request run $proof proved with the UI shards." >&2
       echo "$id"
       exit 0
     fi
