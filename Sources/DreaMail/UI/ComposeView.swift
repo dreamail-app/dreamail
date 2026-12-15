@@ -1511,6 +1511,8 @@ struct ComposeView: View {
                     .foregroundStyle(Color.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 4)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(banner)
                     .accessibilityIdentifier("externalRecipientsBanner")
             }
             TokenAddressField(label: "To", tokens: $toTokens, draft: $toDraft,
