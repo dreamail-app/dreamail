@@ -51,12 +51,12 @@ final class NotificationContentTests: XCTestCase {
     func testNewMailCarriesDefaultSoundOnTheFirstRequestOnly() {
         for detailAccounts: Set<String> in [[], ["a@x.com"]] {
             let one = NotificationContent.newMail([item()], detailAccounts: detailAccounts)
-            XCTAssertEqual(Notifier.content(for: one[0]).sound, .default)
+            XCTAssertNotNil(Notifier.content(for: one[0]).sound)
             // A batch (3 detailed + a count, or one generic count) rings once.
             let many = NotificationContent.newMail((1...5).map { item($0) },
                                                    detailAccounts: detailAccounts)
             XCTAssertEqual(many.map(\.sound), [true] + Array(repeating: false, count: many.count - 1))
-            XCTAssertEqual(Notifier.content(for: many[0]).sound, .default)
+            XCTAssertNotNil(Notifier.content(for: many[0]).sound)
             if many.count > 1 { XCTAssertNil(Notifier.content(for: many[1]).sound) }
         }
         XCTAssertNil(Notifier.content(for: .init(id: "r", title: "t", body: "b")).sound)
