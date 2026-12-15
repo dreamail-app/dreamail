@@ -104,5 +104,31 @@ final class ChatSoundTests: XCTestCase {
         XCTAssertEqual(again, 0)
     }
 
+    func testANewSpaceUsesTheAccountsNewestMessageAsReference() throws {
+        let h = try Harness()
+        try h.connectedAccount()
+        try h.seedSpace()
+        let now = Self.clockDate
+        func msg(_ id: Int, age: TimeInterval) throws -> GChatMessage {
+            let t = ISO8601DateFormatter().string(from: now.addingTimeInterval(-age))
+            let json: [String: Any] = ["name": "spaces/NEW/messages/\(id)", "createTime": t, "text": "x",
+                                       "sender": ["name": "users/2", "type": "HUMAN"]]
+            return try JSONDecoder().decode(GChatMessage.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let count = try h.db.write { db -> Int in
+            // The listing keeps spaces/OLD (a space not listed goes with its messages).
+            try ChatStore.saveSpaces(db, accountId: ChatConnectTests.account, spaces: [
+                GChatSpace(name: "spaces/OLD", spaceType: "SPACE", singleUserBotDm: nil,
+                           lastActiveTime: "2026-12-01T09:00:00Z", displayName: "Old"),
+                GChatSpace(name: "spaces/NEW", spaceType: "DIRECT_MESSAGE", singleUserBotDm: nil,
+                           lastActiveTime: "2026-12-01T09:00:00Z", displayName: "")])
+            // The cached message of spaces/OLD is at `now`: one newer counts, one older does not.
+            return try ChatStore.saveMessages(db, accountId: ChatConnectTests.account, space: "spaces/NEW",
+                                              messages: [try msg(1, age: -5), try msg(2, age: 3600)],
+                                              pageSize: 25, userName: "users/1", at: now)
+        }
+        XCTAssertEqual(count, 1)
+    }
+
     private static var clockDate: Date { ChatConnectTests.clock }
 }

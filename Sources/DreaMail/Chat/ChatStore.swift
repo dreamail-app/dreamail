@@ -598,8 +598,11 @@ enum ChatStore {
         let changesBefore = db.totalChangesCount
         let scope = ChatMessageRecord.filter(Column("accountId") == accountId && Column("spaceName") == space)
         // The server's own clock as reference (the Mac's may be off): news is
-        // newer than anything cached for this space. An empty cache is a first read.
+        // newer than anything cached for this space; a space with none (a new
+        // DM) uses the newest of the account. No message cached at all: silent.
         let newest = try scope.select(max(Column("created")), as: Date.self).fetchOne(db)
+            ?? ChatMessageRecord.filter(Column("accountId") == accountId)
+                .select(max(Column("created")), as: Date.self).fetchOne(db)
         _ = try scope.filter(deleted.contains(Column("name"))).deleteAll(db)
         // A full page covers back to its oldest message, deleted ones
         // included: older rows may still exist on Google.
