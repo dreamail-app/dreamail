@@ -1504,9 +1504,12 @@ struct ComposeView: View {
             .zIndex(4)
             Divider()
 
+            // Once per render, for the three fields and the banner.
+            let externalRecipients = externalChips(toTokens + ccTokens + bccTokens)
             TokenAddressField(label: "To", tokens: $toTokens, draft: $toDraft,
                               unreadable: unreadableRecipients,
                               invalid: Self.invalidChips(toTokens),
+                              external: externalRecipients,
                               accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                               // New mail and forwards start with no recipients,
                               // so typing lands in To. A restored (undone) send
@@ -1540,6 +1543,7 @@ struct ComposeView: View {
                 TokenAddressField(label: "Cc", tokens: $ccTokens, draft: $ccDraft,
                                   unreadable: unreadableRecipients,
                                   invalid: Self.invalidChips(ccTokens),
+                              external: externalRecipients,
                               accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                                   focusRequest: ccFocusRequest)
                     .environment(\.recipientMove, { moveRecipient($0, from: $1, to: $2) })
@@ -1548,10 +1552,28 @@ struct ComposeView: View {
             if showBcc || !bccTokens.isEmpty {
                 TokenAddressField(label: "Bcc", tokens: $bccTokens, draft: $bccDraft,
                                   invalid: Self.invalidChips(bccTokens),
+                              external: externalRecipients,
                               accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                                   focusRequest: bccFocusRequest)
                     .environment(\.recipientMove, { moveRecipient($0, from: $1, to: $2) })
                     .zIndex(1)
+            }
+
+            if let banner = ExternalRecipients.banner(Array(externalRecipients)) {
+                Label {
+                    Text(banner).foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: "person.crop.circle.badge.exclamationmark")
+                        .foregroundStyle(Color.orange)
+                }
+                .font(.system(size: 12))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 4)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(banner)
+                .accessibilityIdentifier("externalRecipientsBanner")
+                .onAppear { announceExternalBanner(banner) }
+                .onChange(of: banner) { _, text in announceExternalBanner(text) }
             }
 
             // AppKit field so we can set baseWritingDirection (SwiftUI
@@ -3935,6 +3957,20 @@ struct ComposeView: View {
             self.error = error.localizedDescription
             return nil
         }
+    }
+
+    private func announceExternalBanner(_ text: String) {
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text,
+                                        .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    /// The chips outside the organisation: Workspace accounts only, where the
+    /// From's account has internal domains. Never blocks anything.
+    private func externalChips(_ tokens: [String]) -> Set<String> {
+        guard !fromAccountId.isEmpty,
+              let domains = store.internalDomains(accountId: fromAccountId) else { return [] }
+        return ExternalRecipients.external(tokens, internalDomains: domains)
     }
 
     /// The chips drawn as errors: not an email address (Gmail's red chip).
