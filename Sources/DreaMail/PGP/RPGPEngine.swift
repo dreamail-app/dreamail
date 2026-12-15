@@ -432,6 +432,7 @@ struct RPGPReply: Decodable, Equatable {
             case "no_secret_key": throw PGPEngineError.noSecretKey
             case "passphrase_required": throw PGPEngineError.passphraseRequired
             case "not_integrity_protected": throw PGPEngineError.notIntegrityProtected
+            case "policy_violation": throw PGPEngineError.weakKeyProtection
             case "too_large": throw PGPEngineError.tooLarge
             case "unsupported": throw PGPEngineError.unsupported
             // "malformed", "internal" (a caught panic, a refused clock) and

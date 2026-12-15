@@ -199,6 +199,10 @@ enum PGPEngineError: Error, Sendable, Equatable {
     /// No integrity check (legacy SED), or it failed (MDC, AEAD tag): no
     /// plaintext was released.
     case notIntegrityProtected
+    /// The message is only for keys whose secret part uses an unsafe
+    /// protection (malleable or legacy CFB, the library's `policy_violation`):
+    /// they are never unlocked, whatever the passphrase.
+    case weakKeyProtection
     /// Input or plaintext above the engine's limits.
     case tooLarge
     /// Not OpenPGP data, or damaged.

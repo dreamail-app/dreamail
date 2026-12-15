@@ -157,6 +157,7 @@ final class RPGPEngineTests: XCTestCase {
         for (code, error) in [("no_secret_key", PGPEngineError.noSecretKey),
                               ("passphrase_required", .passphraseRequired),
                               ("not_integrity_protected", .notIntegrityProtected),
+                              ("policy_violation", .weakKeyProtection),
                               ("too_large", .tooLarge),
                               ("unsupported", .unsupported), ("malformed", .malformed),
                               ("internal", .malformed), ("unheard_of", .malformed)] {

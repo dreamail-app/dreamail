@@ -305,6 +305,7 @@ final class PGPDisplayTests: XCTestCase {
             (.unavailable, .unavailable), (.noSecretKey, .noSecretKey),
             (.passphraseRequired, .passphraseRequired),
             (.notIntegrityProtected, .notIntegrityProtected),
+            (.weakKeyProtection, .weakKeyProtection),
             (.malformed, .unsupportedFormat), (.unsupported, .unsupportedFormat), (.tooLarge, .tooLarge),
         ]
         for (error, notice) in cases {
