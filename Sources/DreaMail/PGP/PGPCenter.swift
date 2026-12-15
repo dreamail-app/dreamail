@@ -150,7 +150,7 @@ final class PGPCenter {
 
     @ObservationIgnored private var inFlight: Set<String> = []
     let passphrases = PGPPassphrases()
-    /// Signing passphrases, five minutes from last use (DEC-097).
+    /// Signing passphrases, for the lifetime chosen in Settings (DEC-251).
     let signingPassphrases: PGPSigningPassphrases
     /// Bumped when signing passphrases are forgotten (lock, sleep, keys or
     /// account gone), so a signing that was in flight does not put one back.
@@ -207,6 +207,10 @@ final class PGPCenter {
         observers.add(distributed, distributed.addObserver(
             forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: forget))
     }
+
+    /// "Forget now" and a new "Remember passphrase" choice in Settings: as
+    /// when the screen locks, so a shorter choice applies at once.
+    func forgetPassphrasesNow() { lockedOrAsleep() }
 
     func lockedOrAsleep() {
         passphrases.forgetAll()
@@ -362,8 +366,9 @@ final class PGPCenter {
         refreshListSeals()
     }
 
-    /// The passphrase for `accountId`'s secret keys, for this session. The
-    /// messages that asked for it are checked again when next shown.
+    /// The passphrase for `accountId`'s secret keys, for the lifetime chosen
+    /// in Settings (`PGPPassphrases`). The messages that asked for it are
+    /// checked again when next shown.
     func unlock(accountId: String, passphrase: String) {
         guard enabled else { return }
         passphrases.set(Data(passphrase.utf8), accountId: accountId)
@@ -747,7 +752,7 @@ final class PGPCenter {
     }
 
     /// Whether signing with `key` can go ahead without asking the
-    /// passphrase (one typed less than five minutes ago).
+    /// passphrase (one typed within the lifetime chosen in Settings).
     func hasSigningPassphrase(accountId: String, key: PGPKeyReference) -> Bool {
         enabled && signingPassphrases.has(PGPSecretKeyOwner(accountId: accountId, key: key))
     }
@@ -756,7 +761,7 @@ final class PGPCenter {
     /// `multipart/signed`): the content's entity signed exactly as it is
     /// sent, the hash the engine used as `micalg`. `passphrase` nil: the
     /// one remembered for signing; none throws `.passphraseRequired`.
-    /// A passphrase that worked is remembered for five minutes; a wrong one
+    /// A typed passphrase that worked is remembered (DEC-251); a wrong one
     /// is forgotten. Throws with no bytes on any failure: the caller sends
     /// nothing.
     func signedMessage(_ envelope: MIMEBuilder.Envelope, _ content: MIMEBuilder.Content,
@@ -788,12 +793,14 @@ final class PGPCenter {
 
     /// Runs `body` with an engine whose store holds the signing passphrase
     /// of `key` (the one given, or the one remembered) for this call only.
-    /// None throws `.passphraseRequired` before `body` runs. A passphrase
-    /// `body` succeeded with is remembered for five minutes; one the engine
-    /// refused is forgotten.
+    /// None throws `.passphraseRequired` before `body` runs. A typed
+    /// passphrase `body` succeeded with is remembered, its time counted from
+    /// now (DEC-251); a remembered one keeps its time; one the engine refused
+    /// is forgotten.
     private func withSigningPassphrase<T>(accountId: String, key: PGPKeyReference, passphrase: Data?,
                                           _ body: (any OpenPGPEngine) async throws -> T) async throws -> T {
         let owner = PGPSecretKeyOwner(accountId: accountId, key: key)
+        let typed = passphrase != nil
         guard let passphrase = passphrase ?? signingPassphrases.take(owner), !passphrase.isEmpty else {
             throw PGPOutboundError.passphraseRequired
         }
@@ -812,7 +819,7 @@ final class PGPCenter {
             if PGPComposeSigning.asksForPassphrase(error) { signingPassphrases.forget(owner) }
             throw error
         }
-        if epoch == signingEpoch {
+        if typed, epoch == signingEpoch {
             signingPassphrases.set(passphrase, for: owner)
         }
         return result

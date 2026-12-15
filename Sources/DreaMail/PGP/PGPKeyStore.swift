@@ -185,18 +185,104 @@ struct KeychainPGPSecretKeys: PGPSecretKeyStorage {
     }
 }
 
+/// How long a typed passphrase stays in memory (Settings → OpenPGP keys,
+/// DEC-251), counted from when it was typed, not from its last use: a real
+/// cap, as GnuPG's `max-cache-ttl`. Whatever the choice, it also goes when
+/// DreaMail quits, the screen locks or the Mac sleeps.
+enum PGPPassphraseLifetime: String, CaseIterable, Identifiable, Sendable {
+    case fiveMinutes, oneHour, fourHours, eightHours, oneDay, untilQuit
+
+    static let storageKey = "rememberPassphraseDuration"
+    static let defaultLifetime: PGPPassphraseLifetime = .eightHours
+
+    var id: String { rawValue }
+
+    /// Nil or unrecognized (a value from another build) falls back to the default.
+    static func resolved(storedRaw: String?) -> PGPPassphraseLifetime {
+        storedRaw.flatMap(PGPPassphraseLifetime.init(rawValue:)) ?? defaultLifetime
+    }
+
+    static var current: PGPPassphraseLifetime {
+        resolved(storedRaw: UserDefaults.standard.string(forKey: storageKey))
+    }
+
+    /// Nil: no time limit.
+    var seconds: TimeInterval? {
+        switch self {
+        case .fiveMinutes: return 5 * 60
+        case .oneHour: return 60 * 60
+        case .fourHours: return 4 * 60 * 60
+        case .eightHours: return 8 * 60 * 60
+        case .oneDay: return 24 * 60 * 60
+        case .untilQuit: return nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .fiveMinutes: return "5 minutes"
+        case .oneHour: return "1 hour"
+        case .fourHours: return "4 hours"
+        case .eightHours: return "8 hours"
+        case .oneDay: return "24 hours"
+        case .untilQuit: return "Until DreaMail quits"
+        }
+    }
+
+    /// Under the passphrase fields.
+    var note: String {
+        guard seconds != nil else { return "Kept in memory until DreaMail quits; never saved." }
+        return "Kept in memory for up to \(title); never saved."
+    }
+
+    /// Whether a passphrase typed at `enteredAt` has expired at `now`. A
+    /// clock set back to before `enteredAt` counts as expired.
+    func isExpired(enteredAt: Date, now: Date) -> Bool {
+        guard let seconds else { return false }
+        let elapsed = now.timeIntervalSince(enteredAt)
+        return elapsed < 0 || elapsed >= seconds
+    }
+
+    /// Runs the wipe of a passphrase nobody uses again once its time is up.
+    static let wipeLater: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void = { seconds, work in
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+}
+
 /// Passphrases the user typed to unlock a secret key, per account, held in
 /// memory only: never written to disk, the database, the Keychain or a log.
-/// They go when DreaMail quits, the screen locks or the Mac sleeps, the
+/// Each for the lifetime chosen when it was typed (`PGPPassphraseLifetime`);
+/// also gone when DreaMail quits, the screen locks or the Mac sleeps, the
 /// account goes, or one of its keys is deleted.
 final class PGPPassphrases: @unchecked Sendable {
+    private struct Entry {
+        var passphrase: Data
+        let enteredAt: Date
+        let lifetime: PGPPassphraseLifetime
+    }
+
     private let lock = NSLock()
-    private var byAccount: [String: Data] = [:]
+    private var byAccount: [String: Entry] = [:]
+    private let now: @Sendable () -> Date
+    private let lifetime: @Sendable () -> PGPPassphraseLifetime
+    private let after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
+
+    /// `now`, `lifetime` and `after` are for tests.
+    init(now: @escaping @Sendable () -> Date = { Date() },
+         lifetime: @escaping @Sendable () -> PGPPassphraseLifetime = { .current },
+         after: @escaping @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
+            = PGPPassphraseLifetime.wipeLater) {
+        self.now = now
+        self.lifetime = lifetime
+        self.after = after
+    }
 
     /// Every passphrase, when the screen locks or the Mac sleeps.
     func forgetAll() {
         lock.lock(); defer { lock.unlock() }
-        for id in byAccount.keys { wipe(id) }
+        // Keys copied out first: wiping while the dictionary is being
+        // iterated would zero a copy, not the stored bytes.
+        for id in Array(byAccount.keys) { wipe(id) }
         byAccount = [:]
     }
 
@@ -204,25 +290,51 @@ final class PGPPassphrases: @unchecked Sendable {
     /// copies made elsewhere (the text field's `String`, the buffers handed
     /// to the engine, any copy `Data` made on write) are not reached.
     private func wipe(_ id: String) {
-        guard let count = byAccount[id]?.count, count > 0 else { return }
-        byAccount[id]?.resetBytes(in: 0..<count)
+        guard let count = byAccount[id]?.passphrase.count, count > 0 else { return }
+        byAccount[id]?.passphrase.resetBytes(in: 0..<count)
     }
 
+    /// The passphrase, if its time is not up; an expired one is wiped here.
     func passphrase(accountId: String) -> Data? {
         lock.lock(); defer { lock.unlock() }
-        return byAccount[accountId]
+        purgeLocked()
+        return byAccount[accountId]?.passphrase
     }
 
     func set(_ passphrase: Data, accountId: String) {
         lock.lock(); defer { lock.unlock() }
         wipe(accountId)
-        byAccount[accountId] = passphrase
+        let lifetime = lifetime()
+        byAccount[accountId] = Entry(passphrase: passphrase, enteredAt: now(), lifetime: lifetime)
+        if let seconds = lifetime.seconds {
+            after(seconds + 1) { [weak self] in self?.purgeExpired() }
+        }
     }
 
     func forget(accountId: String) {
         lock.lock(); defer { lock.unlock() }
         wipe(accountId)
         byAccount[accountId] = nil
+    }
+
+    /// Wipes what has expired; called on a timer too, so an unused
+    /// passphrase does not wait for the next read to leave memory.
+    func purgeExpired() {
+        lock.lock(); defer { lock.unlock() }
+        purgeLocked()
+    }
+
+    private func purgeLocked() {
+        let at = now()
+        // Ids only: an entry held in a local while wiping would make the
+        // wipe zero a copy, not the stored bytes.
+        let expired = Array(byAccount.keys).filter { id in
+            byAccount[id].map { $0.lifetime.isExpired(enteredAt: $0.enteredAt, now: at) } ?? false
+        }
+        for id in expired {
+            wipe(id)
+            byAccount[id] = nil
+        }
     }
 }
 

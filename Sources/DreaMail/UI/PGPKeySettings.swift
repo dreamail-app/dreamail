@@ -38,6 +38,8 @@ struct PGPKeySettings: View {
     @State private var sendPermissionError: String?
     /// Sign/Encrypt state of a new compose window for this account (DEC-106).
     @State private var composeDefault: PGPComposeDefault = .off
+    @AppStorage(PGPPassphraseLifetime.storageKey)
+    private var passphraseLifetime = PGPPassphraseLifetime.defaultLifetime
 
     /// Opens on `accountId` the next time the pane shows.
     static func open(accountId: String) {
@@ -119,6 +121,30 @@ struct PGPKeySettings: View {
         }
     }
 
+    /// How long a typed passphrase is remembered, for every account (DEC-251).
+    private var passphraseRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Picker("Remember passphrase", selection: Binding(
+                    get: { passphraseLifetime },
+                    set: { value in
+                        passphraseLifetime = value
+                        store.openPGP.forgetPassphrasesNow()
+                    })) {
+                    ForEach(PGPPassphraseLifetime.allCases) { value in
+                        Text(value.title).tag(value)
+                    }
+                }
+                .frame(maxWidth: 360)
+                .accessibilityIdentifier("settings.openPGP.rememberPassphrase")
+                Button("Forget now") { store.openPGP.forgetPassphrasesNow() }
+                    .accessibilityIdentifier("settings.openPGP.forgetPassphrases")
+            }
+            Text("For every account, in memory only. Also forgotten when DreaMail quits, the screen locks or the Mac sleeps.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
     private func allowSending() {
         let account = accountId
         askingSendPermission = true
@@ -163,8 +189,7 @@ struct PGPKeySettings: View {
                             Button("Import your secret key…") { startImport(.secretKeys) }
                                 .accessibilityIdentifier("settings.openPGP.importSecret")
                         }
-                        Text("DreaMail asks for the passphrase when needed and keeps it in memory until it quits, the screen locks or the Mac sleeps.")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                        passphraseRow
                         sendPermissionRow
                         composeDefaultRow
                         if let importResult {

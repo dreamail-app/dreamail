@@ -4,49 +4,47 @@ import Foundation
 // passphrase remembered for signing, and what the user reads when a message
 // cannot be signed. The signing itself is `PGPCenter.signedMessage`.
 
-/// Passphrases typed to sign, per account and key, in memory only, for
-/// `lifetime` from their last use (DEC-097: five minutes). Never written to
+/// Passphrases typed to sign, per account and key, in memory only, each
+/// for the lifetime chosen when it was typed (`PGPPassphraseLifetime`,
+/// DEC-251; it was five minutes from last use, DEC-097). Never written to
 /// disk, the database, the Keychain or a log. Apart from the reading
-/// passphrases (`PGPPassphrases`), which keep their own rule. Also gone when
-/// the screen locks or the Mac sleeps, the account goes, or its keys change.
+/// passphrases (`PGPPassphrases`), which follow the same choice. Also gone
+/// when the screen locks or the Mac sleeps, the account goes, or its keys
+/// change.
 final class PGPSigningPassphrases: @unchecked Sendable {
-    static let lifetime: TimeInterval = 5 * 60
-
     private struct Entry {
         var passphrase: Data
-        var lastUse: Date
+        let enteredAt: Date
+        let lifetime: PGPPassphraseLifetime
     }
 
     private let lock = NSLock()
     private var entries: [PGPSecretKeyOwner: Entry] = [:]
     private let now: @Sendable () -> Date
+    private let lifetime: @Sendable () -> PGPPassphraseLifetime
     /// Runs the closure after the delay: the wipe of a passphrase nobody
     /// uses again.
     private let after: @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
 
-    /// `now` and `after` are for tests.
+    /// `now`, `lifetime` and `after` are for tests.
     init(now: @escaping @Sendable () -> Date = { Date() },
+         lifetime: @escaping @Sendable () -> PGPPassphraseLifetime = { .current },
          after: @escaping @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
-            = { seconds, work in
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds, execute: work)
-            }) {
+            = PGPPassphraseLifetime.wipeLater) {
         self.now = now
+        self.lifetime = lifetime
         self.after = after
     }
 
-    /// The passphrase, if used less than `lifetime` ago; the use starts the
-    /// five minutes again. An expired one is wiped here.
+    /// The passphrase, if its time is not up. A use does not extend it; an
+    /// expired one is wiped here.
     func take(_ owner: PGPSecretKeyOwner) -> Data? {
         lock.lock(); defer { lock.unlock() }
         purgeLocked()
-        guard var entry = entries[owner] else { return nil }
-        entry.lastUse = now()
-        entries[owner] = entry
-        scheduleWipe()
-        return entry.passphrase
+        return entries[owner]?.passphrase
     }
 
-    /// Whether a fresh passphrase is there, without counting as a use.
+    /// Whether a fresh passphrase is there.
     func has(_ owner: PGPSecretKeyOwner) -> Bool {
         lock.lock(); defer { lock.unlock() }
         purgeLocked()
@@ -59,17 +57,16 @@ final class PGPSigningPassphrases: @unchecked Sendable {
         return entries.count
     }
 
+    /// Starts the passphrase's time. Whatever follows (a failed signing
+    /// included), it leaves memory when that time is over.
     func set(_ passphrase: Data, for owner: PGPSecretKeyOwner) {
         lock.lock(); defer { lock.unlock() }
         wipe(owner)
-        entries[owner] = Entry(passphrase: passphrase, lastUse: now())
-        scheduleWipe()
-    }
-
-    /// Every take and set starts five minutes: whatever follows (a failed
-    /// signing included), the passphrase leaves memory when they are over.
-    private func scheduleWipe() {
-        after(Self.lifetime + 1) { [weak self] in self?.purgeExpired() }
+        let lifetime = lifetime()
+        entries[owner] = Entry(passphrase: passphrase, enteredAt: now(), lifetime: lifetime)
+        if let seconds = lifetime.seconds {
+            after(seconds + 1) { [weak self] in self?.purgeExpired() }
+        }
     }
 
     func forget(_ owner: PGPSecretKeyOwner) {
@@ -102,8 +99,10 @@ final class PGPSigningPassphrases: @unchecked Sendable {
     }
 
     private func purgeLocked() {
-        let limit = now().addingTimeInterval(-Self.lifetime)
-        let expired = Array(entries.keys).filter { entries[$0]!.lastUse <= limit }
+        let at = now()
+        let expired = Array(entries.keys).filter { owner in
+            entries[owner].map { $0.lifetime.isExpired(enteredAt: $0.enteredAt, now: at) } ?? false
+        }
         for owner in expired {
             wipe(owner)
             entries[owner] = nil

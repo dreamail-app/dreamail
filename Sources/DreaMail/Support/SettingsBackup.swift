@@ -82,6 +82,8 @@ enum SettingsBackup {
         p[ComposeSpellCheck.grammarKey] = .bool
         p[ComposeSpellLanguages.storageKey] = .string(maxLength: 2_000)
         p[GreetingAutocomplete.settingKey] = .bool
+        // Encryption: how long a typed passphrase is remembered, never the passphrase
+        p["rememberPassphraseDuration"] = short
         // Keyboard shortcuts
         p[KeyBindings.defaultsKey] = .stringMap
         // AI preferences (not providers, models or keys)

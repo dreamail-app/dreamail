@@ -144,7 +144,7 @@ struct PGPUncheckableIndicator: View {
 /// What replaces the body of an OpenPGP message: the decrypted or signed
 /// content (its HTML part through the same renderer as any mail, else its
 /// text), or a notice. A locked key asks for its passphrase here; it is
-/// kept in memory for this session only.
+/// kept in memory only, for the lifetime chosen in Settings.
 struct PGPBodyReplacement: View {
     @Environment(MailStore.self) private var store
     let display: PGPBodyDisplay
@@ -204,7 +204,7 @@ struct PGPBodyReplacement: View {
                         Text("That passphrase didn’t unlock your key.")
                             .font(.system(size: 11)).foregroundStyle(.red)
                     }
-                    Text("Kept in memory only, until DreaMail quits, the screen locks or the Mac sleeps; never saved.")
+                    Text(PGPPassphraseLifetime.current.note)
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
