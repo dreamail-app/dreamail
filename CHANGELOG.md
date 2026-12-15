@@ -7,6 +7,117 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.12.3] - 2026-12-15
+
+- **Lighter in the background.** When you switch to another app or hide
+  DreaMail, it now frees the prepared neighbour messages, the cached
+  conversations and the database page caches, as it already did under
+  memory pressure; the open conversation stays as it is. Side-by-side reply
+  opens the newest 5 messages instead of every one (click an older one to
+  open it; `;` still opens all), the database's read connections use a
+  smaller page cache, and the conversation cache is capped by size as well
+  as by count.
+
+- **Back up and restore settings in one file.** Settings ▸ General ▸
+  "Export settings…" saves a `.dreamail-settings` file with your
+  preferences (appearance, notifications, shortcuts, compose, AI
+  preferences, layout), snippets, saved views and signatures. "Import
+  settings…" checks the whole file, shows what it will change and asks
+  first. Accounts, passwords, AI keys and OpenPGP keys are never in the
+  file: sign in to each account again after an import.
+
+- **Google Chat: lighter polling.** Chat no longer wakes DreaMail every
+  second. It sleeps until the list or the open conversation is due, and
+  wakes at once when you open Chat or a conversation, come back to the app,
+  wake the Mac or get back online; without a connected Chat account it does
+  not poll at all. Each poll does less work too: unchanged conversations are
+  not written again, and the open conversation's 3-second read rereads the
+  list only when something changed. Polling intervals are unchanged.
+
+- **A lighter window.** Opening a conversation, a sync, typing in the
+  search field and an idle notch pill no longer redraw the whole window,
+  the account rail, the sidebar or the menu bar; the neighbour pre-render
+  no longer scans quotes on the main thread.
+
+- **Lighter when idle.** A sync pass that finds no new mail no longer
+  writes to the database, so the cache's log stays empty and no periodic
+  cleanup runs for nothing; the label list is read every 10 minutes, on a
+  sync you start, and at once when mail names a label not seen yet. List reloads run fewer
+  count queries, the Dock badge is repainted only when its number changes,
+  and the contact suggestions are built 20 seconds after launch or when
+  first needed.
+
+- **Opening new mail from a notification shows the right account.** A click
+  on a notch pill, a macOS notification, a menu bar row or a Gmail link now
+  opens the conversation in its own account's Inbox, as in Gmail. It used to
+  bring DreaMail forward on the account in view and open nothing.
+
+- **List: no outline around labels on the selected row.** The label chips
+  keep their own colours without the thin ring they had on the selection.
+
+- **Writing suggestions: email text only.** No suggestion appears once the
+  mail is signed off ("Ciao," or "Best," then your name) or with the caret
+  in the signature, as in Gmail. The model is told that an empty answer is
+  fine, and a reply that talks about the draft, the caret or the task is
+  dropped instead of being shown as grey text.
+
+- **Dark theme: Gmail signatures follow the theme.** A signature pasted
+  with a white background no longer shows as a white block with black text
+  in the dark reading pane: its text turns light and its links light blue,
+  like the rest of the message. Designed white cards outside a signature
+  (newsletters, receipts) keep their fill.
+
+- **Settings ▸ AI ▸ How I write can be edited again.** The example text was
+  drawn as the field's label and hid the field; it is now the grey
+  placeholder inside it.
+
+- **Notch: quiet while you present.** With Notification style set to
+  "Notch", new mail no longer shows the pill while a display is mirrored
+  or an app plays a full-screen presentation (Keynote, PowerPoint): it goes
+  to macOS notifications instead, which follow your own settings for
+  mirroring and sharing. A full-screen app in its own Space still gets the
+  pill. Focus and screen sharing in Zoom, Teams or Meet are not detected.
+
+- **No scroll bars inside an email body.** An email opened with ↓/↑ could
+  keep the width it was prepared at in the background: lines cut at the
+  right edge, the end of the body hidden, and two scroll bars in the body
+  until the pane was resized. It now wraps to the pane and shows whole.
+
+- **Menu bar: shorter rows.** Each "sender — subject" row fits in 60
+  characters, the sender in at most 25, so a long sender name no longer
+  widens the menu.
+
+- **Encrypted mail to GnuPG users, and v4 keys.** DreaMail now encrypts to
+  v4 keys: GnuPG's default Ed25519 keys and RSA keys of 3072 bits or more.
+  When any key in a message, yours included, does not take the newer
+  format, the whole message uses the older one (SEIPD v1 with integrity
+  protection), which GnuPG reads. Settings ▸ OpenPGP shows each key's
+  version (v4 or v6), and "Generate key…" lets you choose it: v6
+  (recommended) or v4 for GnuPG users. GnuPG can't import a v4 secret key
+  made by DreaMail; its public key works there. A key still refused says
+  why, e.g. "RSA keys need 3072 bits or more". The OpenPGP library moves to
+  v0.4.0; docs/DEPENDENCIES.md has the pin and its checks.
+
+- **Notch pill: "Show on" adds "Main display", the new default.** It is the
+  display with the menu bar, and follows it when you move the menu bar.
+  "Built-in display" means the Mac's own screen, as before; with the lid
+  closed it has no display, so new mail uses macOS notifications and
+  Settings says so. A sync no longer closes the test pill, and a pill shown
+  after an earlier one no longer opens above the top of the screen.
+
+- **Lighter importance marker outline.** An unmarked importance marker in
+  the list now has the same colour and line weight as the select circle
+  beside it.
+
+- **List: no outline around the star and the importance marker.** On the
+  selected row they keep their yellow and blue, without the ring in the
+  selection colour.
+
+- **CI: UI smoke tests run in four shards.** Three shards had about 21
+  minutes of tests each and ran 25-30 on loaded runners; four of them timed
+  out in two days with no failing test. Four shards have about 16 minutes
+  each.
+
 ## [0.12.2] - 2026-12-14
 
 - **Less memory for long emails.** A long newsletter on screen kept its
