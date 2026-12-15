@@ -47,6 +47,9 @@ struct TokenAddressField: View {
     /// Chips drawn as errors (red, with a mark): addresses the owner
     /// cannot use, e.g. a calendar guest that is not an address.
     var invalid: Set<String> = []
+    /// Chips outside the organisation (Workspace accounts): an icon and an
+    /// amber tint, a warning only.
+    var external: Set<String> = []
     /// The account whose contacts complete: the draft's From. nil = every account.
     var accountId: String? = nil
     var placeholder = "Add recipients"
@@ -275,6 +278,12 @@ struct TokenAddressField: View {
                         .foregroundStyle(isSelected ? accent.onFill : Color.red)
                         .accessibilityLabel("Not a valid email address")
                 }
+                if external.contains(token) {
+                    Image(systemName: "person.crop.circle.badge.exclamationmark")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(isSelected ? accent.onFill : Color.orange)
+                        .accessibilityLabel("Outside your organization")
+                }
                 if cannotRead(token) {
                     Image(systemName: "lock.slash")
                         .font(.system(size: 9, weight: .semibold))
@@ -296,6 +305,8 @@ struct TokenAddressField: View {
             .accessibilityIdentifier("addressChip.\(label).\(token)")
             .help(invalid.contains(token)
                   ? "\(token) is not a valid email address — click to edit"
+                  : external.contains(token)
+                  ? "\(token) is outside your organization — click to edit"
                   : cannotRead(token)
                   ? "\(token) has no key to encrypt to — click to edit"
                   : token == displayName(token)
@@ -319,7 +330,8 @@ struct TokenAddressField: View {
             .help("Remove")
         }
         .background(
-            chipFill(isSelected: isSelected, isHovered: isHovered, isInvalid: invalid.contains(token)),
+            chipFill(isSelected: isSelected, isHovered: isHovered, isInvalid: invalid.contains(token),
+                     isExternal: external.contains(token)),
             in: Capsule()
         )
         // The same move without a pointer (VoiceOver, Switch Control).
@@ -354,9 +366,11 @@ struct TokenAddressField: View {
 
     private func cannotRead(_ token: String) -> Bool { unreadable.contains(token) }
 
-    private func chipFill(isSelected: Bool, isHovered: Bool, isInvalid: Bool = false) -> Color {
+    private func chipFill(isSelected: Bool, isHovered: Bool, isInvalid: Bool = false,
+                          isExternal: Bool = false) -> Color {
         if isSelected { return accent.fill }
         if isInvalid { return Color.red.opacity(isHovered ? 0.28 : 0.18) }
+        if isExternal { return Color.orange.opacity(isHovered ? 0.30 : 0.20) }
         return Color.secondary.opacity(isHovered ? 0.22 : 0.14)
     }
 

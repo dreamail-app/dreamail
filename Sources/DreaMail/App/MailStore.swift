@@ -2786,6 +2786,18 @@ struct ComposeRequest: Identifiable {
         return SendIdentityResolver.available(all: all, forMailbox: mailboxAccountId)
     }
 
+    /// The domains the external-recipient warning counts as internal for the
+    /// account; nil for a personal account (no warning). The demo accounts
+    /// are personal, except for UI tests with `DREAMAIL_DEMO_WORKSPACE=1`.
+    func internalDomains(accountId: String) -> Set<String>? {
+        let env = ProcessInfo.processInfo.environment
+        if demoMode, !(env["DREAMAIL_UI_TEST"] == "1" && env["DREAMAIL_DEMO_WORKSPACE"] == "1") {
+            return nil
+        }
+        let aliases = sendIdentities.filter { $0.accountId == accountId }.map(\.email)
+        return ExternalRecipients.internalDomains(account: accountId, aliases: aliases)
+    }
+
     /// Synthetic primaries when send-as hasn't been fetched yet (offline /
     /// first paint / scope missing).
     private func fallbackIdentities() -> [SendIdentity] {
