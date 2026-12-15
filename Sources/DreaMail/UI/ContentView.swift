@@ -2475,13 +2475,9 @@ struct Sidebar: View {
                     updates.openUpdate()
                 } label: {
                     HStack(spacing: 7) {
-                        switch updates.installStep {
-                        case .downloading(let percent?):
-                            ProgressView(value: Double(percent), total: 100)
-                                .progressViewStyle(.circular).controlSize(.mini)
-                        case .downloading(nil), .installing:
-                            ProgressView().controlSize(.mini)
-                        case nil:
+                        if let step = updates.installStep {
+                            UpdateStepProgress(step: step)
+                        } else {
                             Image(systemName: "arrow.down.circle.fill")
                                 .font(.system(size: 12))
                         }
@@ -3517,6 +3513,21 @@ private extension ContentView {
         calendarSettling = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             if calendarSettleGeneration == generation { calendarSettling = false }
+        }
+    }
+}
+
+/// The update's install step as a mini progress circle: filling while the
+/// download size is known, spinning otherwise. Sidebar row and Settings.
+struct UpdateStepProgress: View {
+    let step: UpdateChecker.InstallStep
+
+    var body: some View {
+        if case .downloading(let percent?) = step {
+            ProgressView(value: Double(percent), total: 100)
+                .progressViewStyle(.circular).controlSize(.mini)
+        } else {
+            ProgressView().controlSize(.mini)
         }
     }
 }

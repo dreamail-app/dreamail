@@ -328,7 +328,11 @@ struct UpdatesSettings: View {
                             } label: {
                                 if updates.installing {
                                     HStack(spacing: 6) {
-                                        ProgressView().controlSize(.small)
+                                        if let step = updates.installStep {
+                                            UpdateStepProgress(step: step)
+                                        } else {
+                                            ProgressView().controlSize(.mini)
+                                        }
                                         Text(updates.installStepTitle ?? "Updating…")
                                     }
                                 } else {
