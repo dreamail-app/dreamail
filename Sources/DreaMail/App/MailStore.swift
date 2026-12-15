@@ -750,6 +750,10 @@ final class MailStore {
 
     var unreadCounts: [String: Int] = [:]   // sidebar badges
     var notice: String?                      // transient confirmation toast
+    /// The toast's one button ("Show in Finder" after a download), if any.
+    private(set) var noticeAction: NoticeAction?
+    @ObservationIgnored
+    private var uiTestDownloadsReset = false
     @ObservationIgnored
     private var noticeTimer: Timer?
 
@@ -767,23 +771,31 @@ final class MailStore {
         return false
     }
 
-    /// Reveals a saved file in Finder when the setting is on; otherwise says
-    /// where it went, as a download in a browser would.
-    func finishSave(of url: URL, notice: String? = nil) {
+    /// Reveals saved files in Finder when the setting is on; otherwise says
+    /// where they went, with "Show in Finder", as a browser's download does.
+    func finishSave(of urls: [URL], notice: String? = nil) {
+        guard let first = urls.first else { return }
         if UserDefaults.standard.bool(forKey: SavedFileReveal.settingKey) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            NSWorkspace.shared.activateFileViewerSelecting(urls)
         } else {
-            showNotice(notice ?? SavedFileReveal.notice(forFile: url.lastPathComponent))
+            showNotice(notice ?? SavedFileReveal.notice(forFile: first),
+                       action: NoticeAction(title: "Show in Finder") {
+                           NSWorkspace.shared.activateFileViewerSelecting(urls)
+                       })
         }
     }
 
-    func showNotice(_ text: String) {
+    func showNotice(_ text: String, action: NoticeAction? = nil) {
         notice = text
+        noticeAction = action
         noticeTimer?.invalidate()
-        noticeTimer = Timer.scheduledTimer(withTimeInterval: 3.5, repeats: false) { [weak self] timer in
+        // Longer with a button, so there is time to reach it.
+        noticeTimer = Timer.scheduledTimer(withTimeInterval: action == nil ? 3.5 : 6,
+                                           repeats: false) { [weak self] timer in
             Task { @MainActor in
                 guard let self, self.noticeTimer === timer else { return }
                 self.notice = nil
+                self.noticeAction = nil
                 self.noticeTimer = nil
             }
         }
@@ -6137,24 +6149,6 @@ struct ComposeRequest: Identifiable {
             download: { try await downloadAttachment(attachment, message: message) })
     }
 
-    /// Picks a non-existing destination so sender-controlled duplicate names
-    /// cannot overwrite each other or a file already present in the folder.
-    static func availableAttachmentURL(in directory: URL, filename: String) -> URL {
-        let fm = FileManager.default
-        let safe = MessageParser.safeFilename(filename)
-        let original = directory.appendingPathComponent(safe)
-        guard fm.fileExists(atPath: original.path) else { return original }
-        let ns = safe as NSString
-        let stem = ns.deletingPathExtension
-        let ext = ns.pathExtension
-        for index in 2...10_000 {
-            let candidateName = ext.isEmpty ? "\(stem) \(index)" : "\(stem) \(index).\(ext)"
-            let candidate = directory.appendingPathComponent(candidateName)
-            if !fm.fileExists(atPath: candidate.path) { return candidate }
-        }
-        return directory.appendingPathComponent("\(UUID().uuidString)-\(safe)")
-    }
-
     func openAttachment(_ attachment: AttachmentRow, message: Message) {
         if MessageParser.isRiskyAttachmentFilename(attachment.filename) {
             let alert = NSAlert()
@@ -6189,11 +6183,81 @@ struct ComposeRequest: Identifiable {
         }
     }
 
+    /// Download, as Gmail in a browser: straight into the download folder
+    /// (#552), or through the save panel when "Ask where to save each file"
+    /// is on.
+    func saveAttachment(_ attachment: AttachmentRow, message: Message) {
+        if UserDefaults.standard.bool(forKey: DownloadFolder.askKey) {
+            saveAttachmentAs(attachment, message: message)
+            return
+        }
+        Task {
+            do {
+                let data = try await downloadAttachment(attachment, message: message)
+                saveToDownloadFolder([(attachment.filename, data)])
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    /// The folder downloads go to. A chosen folder that is gone or no longer
+    /// writable falls back to Downloads; `lost` says so, once.
+    func downloadFolder() -> DownloadFolder.Resolution {
+        if let test = DownloadFolder.uiTestFolder(environment: ProcessInfo.processInfo.environment,
+                                                  bundleIdentifier: Bundle.main.bundleIdentifier) {
+            if !uiTestDownloadsReset {
+                uiTestDownloadsReset = true
+                try? FileManager.default.removeItem(at: test)
+            }
+            try? FileManager.default.createDirectory(at: test, withIntermediateDirectories: true)
+            return DownloadFolder.Resolution(folder: test, lost: false)
+        }
+        return DownloadFolder.resolve()
+    }
+
+    static let lostDownloadFolderNotice =
+        "The folder for downloads is no longer available. Saving to Downloads."
+    static let lostDownloadFolderSuffix = ": the chosen folder is no longer available"
+
+    /// At launch: says once that the chosen folder is gone.
+    func checkDownloadFolder() {
+        if downloadFolder().lost { showNotice(Self.lostDownloadFolderNotice) }
+    }
+
+    /// Writes sender-named files into the download folder, each under a free
+    /// sanitised name and quarantined, then says where they went.
+    func saveToDownloadFolder(_ files: [(name: String, data: Data)]) {
+        let place = downloadFolder()
+        let folder = place.folder
+        let opened = folder.startAccessingSecurityScopedResource()
+        defer { if opened { folder.stopAccessingSecurityScopedResource() } }
+        var saved: [URL] = []
+        do {
+            for file in files {
+                let destination = DownloadFolder.uniqueURL(in: folder, filename: file.name)
+                // Atomic: a failed write leaves no partial file, and the final
+                // rename replaces a link planted since the name check instead
+                // of following it.
+                try file.data.write(to: destination, options: .atomic)
+                AttachmentCache.markQuarantined(destination)
+                saved.append(destination)
+            }
+        } catch {
+            lastError = error.localizedDescription
+            return
+        }
+        guard let first = saved.first else { return }
+        let text = saved.count == 1 ? SavedFileReveal.notice(forFile: first)
+            : "Saved \(saved.count) attachments to \(DownloadFolder.displayName(of: folder))"
+        finishSave(of: saved, notice: place.lost ? text + Self.lostDownloadFolderSuffix : text)
+    }
+
     /// Save As… — the user picks the destination via the system save panel,
     /// which is the only place outside the sandbox the app can write.
-    func saveAttachment(_ attachment: AttachmentRow, message: Message) {
+    func saveAttachmentAs(_ attachment: AttachmentRow, message: Message) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = MessageParser.safeFilename(attachment.filename)
+        panel.nameFieldStringValue = SafeFilename.make(attachment.filename)
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         Task {
@@ -6206,7 +6270,7 @@ struct ComposeRequest: Identifiable {
                 }
                 try data.write(to: destination, options: .atomic)
                 AttachmentCache.markQuarantined(destination)
-                await MainActor.run { finishSave(of: destination) }
+                await MainActor.run { finishSave(of: [destination]) }
             } catch {
                 await MainActor.run { self.lastError = error.localizedDescription }
             }

@@ -64,9 +64,8 @@ enum PGPAttachmentError: Error, Equatable, LocalizedError {
 enum PGPAttachments {
     /// At most this many are listed; the rest are counted, not listed.
     static let maxListed = 100
-    /// APFS and HFS+ limit for one path component, in UTF-8 bytes.
-    static let maxFilenameBytes = 255
-    static let fallbackFilename = "attachment"
+    static let maxFilenameBytes = SafeFilename.maxBytes
+    static let fallbackFilename = SafeFilename.fallback
 
     /// The attachments of `entity` (a decrypted message), in MIME order.
     static func list(inEntity entity: Data) -> PGPAttachmentListing {
@@ -154,53 +153,9 @@ enum PGPAttachments {
         return nil
     }
 
-    /// A name that cannot leave the folder the user chose or mislead them:
-    /// no path separators (`/`, `\`, `:` become `_`), no control,
-    /// formatting, bidirectional or invisible characters (an RTL override
-    /// that shows `exe.pdf` for `fdp.exe`; Hangul fillers or blanks that push
-    /// `.command` out of sight after `invoice.pdf`), runs of spaces as one,
-    /// no leading dots (hidden files, `..`), at most `maxFilenameBytes` of
-    /// UTF-8 with the extension kept. Empty becomes `attachment`.
-    static func safeFilename(_ raw: String?) -> String {
-        var cleaned = String.UnicodeScalarView()
-        for scalar in (raw ?? "").precomposedStringWithCanonicalMapping.unicodeScalars {
-            switch scalar.properties.generalCategory {
-            case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .unassigned:
-                continue
-            default:
-                break
-            }
-            if scalar.properties.isDefaultIgnorableCodePoint || invisible.contains(scalar.value) { continue }
-            if scalar == "/" || scalar == "\\" || scalar == ":" {
-                cleaned.append("_")
-            } else if scalar.properties.isWhitespace {
-                if cleaned.last != " " { cleaned.append(" ") }
-            } else {
-                cleaned.append(scalar)
-            }
-        }
-        var name = String(cleaned).trimmingCharacters(in: .whitespaces)
-        while name.hasPrefix(".") { name.removeFirst() }
-        while let last = name.last, last == "." || last == " " { name.removeLast() }
-        name = name.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return fallbackFilename }
-        return truncated(name)
-    }
-
-    /// Blank-looking letters that are not default-ignorable everywhere:
-    /// Hangul fillers, the halfwidth Hangul filler, the blank Braille pattern.
-    private static let invisible: Set<UInt32> = [0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800]
-
-    /// Cut to `maxFilenameBytes`, keeping a short extension.
-    private static func truncated(_ name: String) -> String {
-        guard name.utf8.count > maxFilenameBytes else { return name }
-        let ext = (name as NSString).pathExtension
-        let keep = ext.isEmpty || ext.utf8.count > 16 ? "" : "." + ext
-        var stem = keep.isEmpty ? name : String(name.dropLast(keep.count))
-        while stem.utf8.count + keep.utf8.count > maxFilenameBytes { stem.removeLast() }
-        let out = stem.trimmingCharacters(in: .whitespaces) + keep
-        return out.isEmpty || out == keep ? fallbackFilename : out
-    }
+    /// A name that cannot leave the folder the user chose or mislead them
+    /// (`SafeFilename`, shared with plain attachment downloads).
+    static func safeFilename(_ raw: String?) -> String { SafeFilename.make(raw) }
 
     /// RFC 2231: `name*=charset'lang'value` or `name*0*=…; name*1=…`.
     private static func extendedValue(_ parameters: [String: String], name: String) -> String? {
