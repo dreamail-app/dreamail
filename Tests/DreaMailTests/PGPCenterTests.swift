@@ -331,6 +331,21 @@ final class PGPCenterTests: XCTestCase {
         XCTAssertEqual(center.readings, [:])
     }
 
+    /// DEC-251: when the reading passphrase's time runs out, what that
+    /// account decrypted goes too; other accounts keep theirs.
+    func testAnExpiredPassphraseTakesItsAccountsReadings() async throws {
+        let engine = FakeOpenPGPEngine()
+        engine.detachedResults[PGPCorpus.signedPartCanonical] = [.good(signer: FakeOpenPGPEngine.alice)]
+        let center = try makeCenter(enabled: true, engine: engine)
+        await center.check(message(), attachments: signatureAttachment,
+                           fetchRaw: RawSource(PGPCorpus.crlf(PGPCorpus.signedSimple())).fetch)
+        XCTAssertNotNil(center.readings["a@x.com:m1"])
+        center.passphraseExpired(accountId: "b@x.com")
+        XCTAssertNotNil(center.readings["a@x.com:m1"])
+        center.passphraseExpired(accountId: "a@x.com")
+        XCTAssertEqual(center.readings, [:])
+    }
+
     /// The list's seal comes from a verified reading only, keyed by the
     /// message's conversation and date, and goes when readings go.
     func testListSealsFollowTheReadings() async throws {

@@ -4,8 +4,8 @@ import GRDB
 /// Signing in compose (DEC-097, plan item 6): the message is signed with
 /// the From address's key before it is queued, reads back as signed by the
 /// receiving code, keeps the signed bytes in the send queue (v74), never
-/// goes out unsigned after an error, and the passphrase stays in memory for
-/// five minutes from last use only.
+/// goes out unsigned after an error, and the passphrase stays in memory only,
+/// for the lifetime chosen when it was typed (DEC-251).
 @MainActor
 final class PGPComposeSigningTests: XCTestCase {
 
@@ -37,7 +37,8 @@ final class PGPComposeSigningTests: XCTestCase {
         let db: DatabaseQueue
     }
 
-    private func makeFixture(enabled: Bool = true, withKey: Bool = true) async throws -> Fixture {
+    private func makeFixture(enabled: Bool = true, withKey: Bool = true,
+                             lifetime: PGPPassphraseLifetime = .defaultLifetime) async throws -> Fixture {
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q)
         try await q.write { db in
@@ -59,7 +60,8 @@ final class PGPComposeSigningTests: XCTestCase {
         let clock = Clock()
         let stores = Stores()
         let center = PGPCenter(database: q, enabled: enabled, secrets: secrets,
-                               signingPassphrases: PGPSigningPassphrases(now: { clock.now }),
+                               signingPassphrases: PGPSigningPassphrases(now: { clock.now },
+                                                                         lifetime: { lifetime }),
                                makeEngine: { store in stores.add(store); return engine },
                   forgetSendPermission: { _ in })
         return Fixture(center: center, engine: engine, clock: clock, stores: stores, db: q)
@@ -192,10 +194,10 @@ final class PGPComposeSigningTests: XCTestCase {
         XCTAssertEqual(queued, 0)
     }
 
-    // MARK: - Passphrase: five minutes, memory only
+    // MARK: - Passphrase: the chosen lifetime, memory only
 
-    func testThePassphraseIsRememberedFiveMinutesFromLastUse() async throws {
-        let f = try await makeFixture()
+    func testThePassphraseIsRememberedFromWhenItWasTypedNotFromLastUse() async throws {
+        let f = try await makeFixture(lifetime: .fiveMinutes)
         await assertFails(.passphraseRequired) { try await self.sign(f, passphrase: nil) }
         XCTAssertEqual(f.engine.calls, [], "no passphrase, no engine call")
 
@@ -203,14 +205,31 @@ final class PGPComposeSigningTests: XCTestCase {
         XCTAssertTrue(f.center.hasSigningPassphrase(accountId: account, key: alice))
         f.clock.advance(4 * 60)
         _ = try await sign(f, passphrase: nil)
-        f.clock.advance(4 * 60)
-        _ = try await sign(f, passphrase: nil)
-        XCTAssertEqual(signedBytes(f.engine).count, 3, "each use starts the five minutes again")
+        XCTAssertEqual(signedBytes(f.engine).count, 2)
 
-        f.clock.advance(5 * 60)
-        XCTAssertFalse(f.center.hasSigningPassphrase(accountId: account, key: alice))
+        f.clock.advance(60)
+        XCTAssertFalse(f.center.hasSigningPassphrase(accountId: account, key: alice),
+                       "a use does not start the time again")
         await assertFails(.passphraseRequired) { try await self.sign(f, passphrase: nil) }
-        XCTAssertEqual(signedBytes(f.engine).count, 3)
+        XCTAssertEqual(signedBytes(f.engine).count, 2)
+    }
+
+    /// The owner's choices: 8 hours by default and 24 hours are real caps,
+    /// "Until DreaMail quits" has none.
+    func testEachLifetimeAsksAgainOnlyWhenItsTimeIsUp() async throws {
+        for (lifetime, limit) in [(PGPPassphraseLifetime.eightHours, 8.0 * 3_600), (.oneDay, 24.0 * 3_600)] {
+            let f = try await makeFixture(lifetime: lifetime)
+            _ = try await sign(f, passphrase: pw)
+            f.clock.advance(limit - 60)
+            _ = try await sign(f, passphrase: nil)
+            f.clock.advance(60)
+            await assertFails(.passphraseRequired) { try await self.sign(f, passphrase: nil) }
+        }
+        let f = try await makeFixture(lifetime: .untilQuit)
+        _ = try await sign(f, passphrase: pw)
+        f.clock.advance(30 * 86_400)
+        _ = try await sign(f, passphrase: nil)
+        XCTAssertEqual(signedBytes(f.engine).count, 2)
     }
 
     func testAWrongPassphraseIsForgottenAndAskedAgain() async throws {
@@ -239,6 +258,16 @@ final class PGPComposeSigningTests: XCTestCase {
         XCTAssertFalse(f.center.hasSigningPassphrase(accountId: account, key: alice))
     }
 
+    /// Settings' "Forget now", and a new "Remember passphrase" choice.
+    func testForgetNowForgetsSigningAndReadingPassphrases() async throws {
+        let f = try await makeFixture()
+        _ = try await sign(f, passphrase: pw)
+        f.center.unlock(accountId: account, passphrase: "correct horse")
+        f.center.forgetPassphrasesNow()
+        XCTAssertFalse(f.center.hasSigningPassphrase(accountId: account, key: alice))
+        XCTAssertNil(f.center.passphrases.passphrase(accountId: account))
+    }
+
     func testThePassphraseIsNotLeftInTheReadingStoreOrTheEngineStore() async throws {
         let f = try await makeFixture()
         _ = try await sign(f, passphrase: pw)
@@ -251,7 +280,7 @@ final class PGPComposeSigningTests: XCTestCase {
 
     func testTheCacheWipesExpiredEntriesAndKeepsAccountsApart() {
         let clock = Clock()
-        let cache = PGPSigningPassphrases(now: { clock.now })
+        let cache = PGPSigningPassphrases(now: { clock.now }, lifetime: { .eightHours })
         let a = PGPSecretKeyOwner(accountId: "a@example.com", key: alice)
         let b = PGPSecretKeyOwner(accountId: "b@example.com", key: alice)
         cache.set(pw, for: a)
@@ -260,7 +289,7 @@ final class PGPComposeSigningTests: XCTestCase {
         cache.forget(accountId: "a@example.com")
         XCTAssertNil(cache.take(a))
         XCTAssertEqual(cache.take(b), Data("other".utf8))
-        clock.advance(PGPSigningPassphrases.lifetime)
+        clock.advance(8 * 3_600)
         cache.purgeExpired()
         XCTAssertFalse(cache.has(b))
     }
@@ -283,19 +312,20 @@ final class PGPComposeSigningTests: XCTestCase {
     }
 
     /// A passphrase taken for a signing that then fails (too large, key
-    /// expired, entity refused) still leaves memory five minutes on,
+    /// expired, entity refused) still leaves memory when its time is up,
     /// without another signing.
     func testATakenPassphraseIsWipedOnTimeEvenWhenSigningFails() async throws {
         let f = try await makeFixture()
         let later = Later()
         let clock = f.clock
-        let cache = PGPSigningPassphrases(now: { clock.now }, after: { later.add($0, $1) })
+        let cache = PGPSigningPassphrases(now: { clock.now }, lifetime: { .fiveMinutes },
+                                          after: { later.add($0, $1) })
         let center = PGPCenter(database: f.db, enabled: true, secrets: MemorySecretKeys(),
                                signingPassphrases: cache, makeEngine: { _ in f.engine },
                   forgetSendPermission: { _ in })
         let owner = PGPSecretKeyOwner(accountId: account, key: alice)
         cache.set(pw, for: owner)
-        later.runAll()
+        XCTAssertEqual(later.delays, [5 * 60 + 1], "typing it started the wipe")
         f.clock.advance(4 * 60)
         f.engine.signature = .failure(.tooLarge)
         do {
@@ -305,9 +335,9 @@ final class PGPComposeSigningTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? PGPOutboundError, .tooLarge)
         }
-        XCTAssertEqual(later.delays, [PGPSigningPassphrases.lifetime + 1], "the take started a wipe")
+        XCTAssertEqual(later.delays, [5 * 60 + 1], "a use starts no other wipe")
         XCTAssertEqual(cache.storedCount, 1)
-        f.clock.advance(PGPSigningPassphrases.lifetime + 1)
+        f.clock.advance(60 + 1)
         later.runAll()
         XCTAssertEqual(cache.storedCount, 0, "wiped by the timer, not by a later read")
     }
