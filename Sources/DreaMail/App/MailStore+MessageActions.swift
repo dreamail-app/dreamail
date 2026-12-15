@@ -199,10 +199,23 @@ extension MailStore {
         return try await client(for: message.accountId).getRawMessage(id: message.gmailId)
     }
 
-    /// "Download message": the original as an .eml file where the user
-    /// chooses, through the system save panel. `original` when the caller
-    /// already holds it ("Show original").
+    /// "Download message": the original as an .eml file, into the download
+    /// folder as Gmail in a browser, or where the user chooses when "Ask
+    /// where to save each file" is on. `original` when the caller already
+    /// holds it ("Show original").
     func downloadMessage(_ message: Message, original: Data? = nil) {
+        if !UserDefaults.standard.bool(forKey: DownloadFolder.askKey) {
+            Task {
+                do {
+                    let data: Data
+                    if let original { data = original } else { data = try await originalMessage(message) }
+                    saveToDownloadFolder([(MessageActions.downloadFilename(subject: message.subject), data)])
+                } catch {
+                    lastError = "Couldn't download the message: \(error.localizedDescription)"
+                }
+            }
+            return
+        }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = MessageActions.downloadFilename(subject: message.subject)
         panel.canCreateDirectories = true
@@ -217,7 +230,7 @@ extension MailStore {
                 }
                 try data.write(to: destination, options: .atomic)
                 AttachmentCache.markQuarantined(destination)
-                finishSave(of: destination)
+                finishSave(of: [destination])
             } catch {
                 lastError = "Couldn't download the message: \(error.localizedDescription)"
             }

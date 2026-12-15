@@ -68,6 +68,7 @@ struct MessageAttachmentStrip: View {
                         drivePopover: popoverBinding(driveKey),
                         onQuickLook: { store.quickLookAttachment(att, message: message) },
                         onSave: { store.saveAttachment(att, message: message) },
+                        onSaveAs: { store.saveAttachmentAs(att, message: message) },
                         onOpen: { store.openAttachment(att, message: message) },
                         onDrive: {
                             if let file = store.driveSaved[driveKey] {
@@ -196,6 +197,7 @@ struct MessageAttachmentChip: View {
     let drivePopover: Binding<Bool>
     let onQuickLook: () -> Void
     let onSave: () -> Void
+    let onSaveAs: () -> Void
     let onOpen: () -> Void
     let onDrive: () -> Void
     let onOrganize: () -> Void
@@ -239,7 +241,8 @@ struct MessageAttachmentChip: View {
         .contextMenu {
             Button("Quick Look", action: onQuickLook)
             Button("Open", action: onOpen)
-            Button("Save As…", action: onSave)
+            Button("Download", action: onSave)
+            Button("Save As…", action: onSaveAs)
             Button(driveTitle, action: onDrive)
         }
     }

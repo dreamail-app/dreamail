@@ -611,20 +611,32 @@ struct ContentView: View {
         }
         .animation(.easeOut(duration: 0.2), value: store.threadFocusMode)
         .animation(.easeOut(duration: 0.1), value: splitComposeActive)
-        // Undo + notice toasts: bottom-leading. Notice is non-interactive so it
-        // never covers clickable controls (draft card Continue/Discard sit
-        // bottom-center/trailing); undo stays hit-testable for the Undo button.
+        // Undo + notice toasts: bottom-leading. A notice is non-interactive so
+        // it never covers clickable controls (draft card Continue/Discard sit
+        // bottom-center/trailing), unless it carries a button ("Show in
+        // Finder"); undo stays hit-testable for the Undo button.
         // Stacked in one overlay so both can appear without overlapping.
         .overlay(alignment: .bottomLeading) {
             VStack(alignment: .leading, spacing: 10) {
                 if let notice = store.notice {
-                    Text(notice)
-                        .font(.system(size: 14, weight: .medium))
-                        .padding(.horizontal, 22).padding(.vertical, 13)
-                        .background(.regularMaterial, in: Capsule())
-                        .shadow(radius: 10)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .allowsHitTesting(false)
+                    HStack(spacing: 14) {
+                        Text(notice)
+                            .font(.system(size: 14, weight: .medium))
+                            // Clickable with a button: a long file name must
+                            // not stretch it over the draft card's buttons.
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if let action = store.noticeAction {
+                            Button(action.title, action: action.run)
+                                .controlSize(.large)
+                                .accessibilityIdentifier("noticeToast.action")
+                        }
+                    }
+                    .padding(.horizontal, 22).padding(.vertical, 13)
+                    .background(.regularMaterial, in: Capsule())
+                    .shadow(radius: 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .allowsHitTesting(store.noticeAction != nil)
                 }
                 if let undo = store.undoAction {
                     HStack(spacing: 14) {

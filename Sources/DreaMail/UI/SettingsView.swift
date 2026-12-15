@@ -1443,6 +1443,9 @@ struct AppearanceSettings: View {
     @AppStorage(ComposeSpellCheck.spellingKey) private var composeSpellCheck = true
     @AppStorage(GreetingAutocomplete.settingKey) private var greetingSuggestions = true
     @AppStorage(SavedFileReveal.settingKey) private var showSavedInFinder = false
+    @AppStorage(DownloadFolder.askKey) private var askWhereToSave = false
+    /// Read only to redraw the folder's name when it changes.
+    @AppStorage(DownloadFolder.bookmarkKey) private var downloadFolderBookmark: Data?
     @AppStorage(ComposeSpellCheck.grammarKey) private var composeGrammarCheck = true
     @AppStorage(AccountRail.showAddAccountKey) private var showAddAccountInRail =
         AccountRail.showAddAccountDefault
@@ -1450,6 +1453,24 @@ struct AppearanceSettings: View {
 
     private var priorityMode: PrioritySplit.Mode {
         PrioritySplit.Mode(rawValue: priorityModeRaw) ?? .starred
+    }
+
+    /// "Change…": the browser's download location. Picking Downloads goes
+    /// back to the default; any other folder is kept as a bookmark.
+    private func chooseDownloadFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = DownloadFolder.chosenFolder() ?? DownloadFolder.downloads
+        panel.prompt = "Choose"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        do {
+            try DownloadFolder.choose(folder)
+        } catch {
+            store.lastError = "Couldn't keep that folder: \(error.localizedDescription)"
+        }
     }
 
     /// Keyboard / VoiceOver move of one Compose toolbar row.
@@ -1723,12 +1744,24 @@ struct AppearanceSettings: View {
                 }
 
                 Section {
+                    LabeledContent("Save attachments to") {
+                        HStack(spacing: 8) {
+                            Text(DownloadFolder.displayName())
+                                .foregroundStyle(.secondary)
+                                .id(downloadFolderBookmark) // redrawn when the folder changes
+                                .accessibilityIdentifier("settings.downloadFolder")
+                            Button("Change…") { chooseDownloadFolder() }
+                                .accessibilityIdentifier("settings.downloadFolder.change")
+                        }
+                    }
+                    Toggle("Ask where to save each file", isOn: $askWhereToSave)
+                        .accessibilityIdentifier("settings.askWhereToSave")
                     Toggle("Show saved files in Finder", isOn: $showSavedInFinder)
                         .accessibilityIdentifier("settings.showSavedInFinder")
                 } header: {
                     Text("Downloads")
                 } footer: {
-                    Text("Off: a saved attachment or message shows a short notice, as in Gmail.")
+                    Text("Save As… in an attachment's menu always asks.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
