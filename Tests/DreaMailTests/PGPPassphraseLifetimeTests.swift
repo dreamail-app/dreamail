@@ -113,6 +113,9 @@ final class PGPPassphraseLifetimeTests: XCTestCase {
     }
 
     func testOnlyTheDurationTravelsInASettingsFile() {
+        // SettingsBackup names the key as a literal; this keeps the two in step.
         XCTAssertEqual(SettingsBackup.preferences[PGPPassphraseLifetime.storageKey], .string(maxLength: 200))
+        // An imported file that changes it says so in the confirmation.
+        XCTAssertEqual(SettingsBackup.notable[PGPPassphraseLifetime.storageKey], "how long passphrases are remembered")
     }
 }

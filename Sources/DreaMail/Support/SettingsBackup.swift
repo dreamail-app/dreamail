@@ -112,6 +112,7 @@ enum SettingsBackup {
         NotificationActions.deleteAfterCopyKey: "deleting code mails after copying",
         KeyBindings.defaultsKey: "keyboard shortcuts",
         AIWritingPreferences.storageKey: "AI writing instructions",
+        "rememberPassphraseDuration": "how long passphrases are remembered",
     ]
 
     /// One preference value as written in the file.
