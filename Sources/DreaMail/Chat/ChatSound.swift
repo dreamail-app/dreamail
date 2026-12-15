@@ -11,8 +11,10 @@ struct ChatSound {
     nonisolated static let nameKey = "chatSoundName"
     nonisolated static let defaultName = "Pop"
     nonisolated static let folder = URL(fileURLWithPath: "/System/Library/Sounds")
-    /// A message older than this when it first appears is history, not news.
-    nonisolated static let freshWindow: TimeInterval = 600
+    /// At most one sound in this time, whatever the number of polls or accounts.
+    nonisolated static let minInterval: TimeInterval = 10
+    /// The sounds as of launch, for the Settings picker (not re-read at each redraw).
+    nonisolated static let available = installed()
 
     /// The system sounds installed, by name (read at run time).
     nonisolated static func installed(in folder: URL = ChatSound.folder) -> [String] {
@@ -29,17 +31,21 @@ struct ChatSound {
     var viewing: (ChatSpaceItem.Key) -> Bool = { _ in false }
     /// Screen locked, or the user presenting.
     var quiet: () -> Bool = { false }
+    var now: () -> Date = Date.init
+    var lastPlayed: Date?
     var play: (String) -> Void = { NSSound(named: NSSound.Name($0))?.play() }
 
     /// One sound for a batch: `newIncoming` counts new messages from others
     /// by conversation. Returns whether it played.
     @discardableResult
-    func notify(newIncoming: [ChatSpaceItem.Key: Int], firstSync: Bool) -> Bool {
+    mutating func notify(newIncoming: [ChatSpaceItem.Key: Int], firstSync: Bool) -> Bool {
         guard !firstSync, enabled(),
               newIncoming.contains(where: { $0.value > 0 && !viewing($0.key) }), !quiet() else { return false }
+        if let last = lastPlayed, now().timeIntervalSince(last) < ChatSound.minInterval { return false }
         let list = sounds()
         let name = list.contains(chosen()) ? chosen() : ChatSound.defaultName
         guard list.contains(name) else { return false }
+        lastPlayed = now()
         play(name)
         return true
     }

@@ -97,7 +97,7 @@ final class NotchCenter {
         return await Notifier.authorization() == .allowed(alerts: true)
     }
 
-    /// Read once per new mail, no polling. Only owner PID, layer and bounds:
+    /// Read once per new mail or Chat sound, no polling. Only owner PID, layer and bounds:
     /// window names need Screen Recording and are not read.
     static func presenting() -> Bool {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)

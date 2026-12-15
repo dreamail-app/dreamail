@@ -1666,7 +1666,7 @@ struct AppearanceSettings: View {
                         Toggle("Play a sound for new Chat messages", isOn: $chatSoundOn)
                             .accessibilityIdentifier("settings.chat.sound")
                         Picker("Sound", selection: $chatSoundName) {
-                            ForEach(ChatSound.installed(), id: \.self) { Text($0).tag($0) }
+                            ForEach(ChatSound.available, id: \.self) { Text($0).tag($0) }
                         }
                         .disabled(!chatSoundOn)
                         .accessibilityIdentifier("settings.chat.soundName")

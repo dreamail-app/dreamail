@@ -12,20 +12,22 @@ final class ChatSoundTests: XCTestCase {
     private func sound(enabled: Bool = true, chosen: String = "Pop", viewing: Set<ChatSpaceItem.Key> = [],
                        quiet: Bool = false, played: PlayLog) -> ChatSound {
         ChatSound(enabled: { enabled }, chosen: { chosen }, sounds: { ["Glass", "Pop"] },
-                  viewing: { viewing.contains($0) }, quiet: { quiet }, play: { played.names.append($0) })
+                  viewing: { viewing.contains($0) }, quiet: { quiet }, now: { played.clock },
+                  play: { played.names.append($0) })
     }
 
-    final class PlayLog { var names: [String] = [] }
+    final class PlayLog { var names: [String] = []; var clock = Date(timeIntervalSince1970: 1_000_000) }
 
     func testOptionOffIsSilent() {
         let log = PlayLog()
-        XCTAssertFalse(sound(enabled: false, played: log).notify(newIncoming: [a: 1], firstSync: false))
+        var s = sound(enabled: false, played: log)
+        XCTAssertFalse(s.notify(newIncoming: [a: 1], firstSync: false))
         XCTAssertTrue(log.names.isEmpty)
     }
 
     func testFirstSyncAndNothingNewAreSilent() {
         let log = PlayLog()
-        let s = sound(played: log)
+        var s = sound(played: log)
         s.notify(newIncoming: [a: 5], firstSync: true)
         s.notify(newIncoming: [:], firstSync: false)
         XCTAssertTrue(log.names.isEmpty)
@@ -33,7 +35,7 @@ final class ChatSoundTests: XCTestCase {
 
     func testOpenConversationInFrontIsSilentButAnotherOneIsNot() {
         let log = PlayLog()
-        let s = sound(viewing: [a], played: log)
+        var s = sound(viewing: [a], played: log)
         s.notify(newIncoming: [a: 2], firstSync: false)
         XCTAssertTrue(log.names.isEmpty)
         s.notify(newIncoming: [a: 2, b: 1], firstSync: false)
@@ -42,19 +44,34 @@ final class ChatSoundTests: XCTestCase {
 
     func testLockedOrPresentingIsSilent() {
         let log = PlayLog()
-        sound(quiet: true, played: log).notify(newIncoming: [a: 1], firstSync: false)
+        var s = sound(quiet: true, played: log)
+        s.notify(newIncoming: [a: 1], firstSync: false)
         XCTAssertTrue(log.names.isEmpty)
     }
 
     func testABatchOfThreeIsOneSoundWithTheChosenName() {
         let log = PlayLog()
-        sound(chosen: "Glass", played: log).notify(newIncoming: [a: 2, b: 1], firstSync: false)
+        var s = sound(chosen: "Glass", played: log)
+        s.notify(newIncoming: [a: 2, b: 1], firstSync: false)
         XCTAssertEqual(log.names, ["Glass"])
+    }
+
+    func testASecondSoundWithinTenSecondsIsSilent() {
+        let log = PlayLog()
+        var s = sound(played: log)
+        s.notify(newIncoming: [a: 1], firstSync: false)
+        log.clock += 3
+        s.notify(newIncoming: [b: 1], firstSync: false)
+        XCTAssertEqual(log.names, ["Pop"])
+        log.clock += 10
+        s.notify(newIncoming: [b: 1], firstSync: false)
+        XCTAssertEqual(log.names, ["Pop", "Pop"])
     }
 
     func testAMissingSoundFallsBackToTheDefault() {
         let log = PlayLog()
-        sound(chosen: "Gone", played: log).notify(newIncoming: [a: 1], firstSync: false)
+        var s = sound(chosen: "Gone", played: log)
+        s.notify(newIncoming: [a: 1], firstSync: false)
         XCTAssertEqual(log.names, ["Pop"])
     }
 
@@ -69,16 +86,20 @@ final class ChatSoundTests: XCTestCase {
                                        "sender": ["name": user, "type": "HUMAN"]]
             return try JSONDecoder().decode(GChatMessage.self, from: JSONSerialization.data(withJSONObject: json))
         }
-        let list = [try msg(11, from: "users/2", age: 5), try msg(12, from: "users/1", age: 5),
+        // Newer than the cached message (at `now`) is news; older is not,
+        // and the Mac's clock does not matter.
+        let list = [try msg(11, from: "users/2", age: -5), try msg(12, from: "users/1", age: -5),
                     try msg(13, from: "users/2", age: 3 * 3600)]
         let first = try h.db.write {
             try ChatStore.saveMessages($0, accountId: ChatConnectTests.account, space: "spaces/OLD",
-                                       messages: list, pageSize: 25, userName: "users/1", at: now)
+                                       messages: list, pageSize: 25, userName: "users/1",
+                                       at: now.addingTimeInterval(-7 * 24 * 3600))
         }
         XCTAssertEqual(first, 1)
         let again = try h.db.write {
             try ChatStore.saveMessages($0, accountId: ChatConnectTests.account, space: "spaces/OLD",
-                                       messages: list, pageSize: 25, userName: "users/1", at: now)
+                                       messages: list, pageSize: 25, userName: "users/1",
+                                       at: now.addingTimeInterval(-7 * 24 * 3600))
         }
         XCTAssertEqual(again, 0)
     }

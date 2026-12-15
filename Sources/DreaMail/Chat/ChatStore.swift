@@ -597,6 +597,9 @@ enum ChatStore {
         }
         let changesBefore = db.totalChangesCount
         let scope = ChatMessageRecord.filter(Column("accountId") == accountId && Column("spaceName") == space)
+        // The server's own clock as reference (the Mac's may be off): news is
+        // newer than anything cached for this space. An empty cache is a first read.
+        let newest = try scope.select(max(Column("created")), as: Date.self).fetchOne(db)
         _ = try scope.filter(deleted.contains(Column("name"))).deleteAll(db)
         // A full page covers back to its oldest message, deleted ones
         // included: older rows may still exist on Google.
@@ -616,10 +619,10 @@ enum ChatStore {
             try record.save(db)
         }
         // New and incoming, for the sound (DEC-263): not cached before, not
-        // the user's own, and recent (a space read for the first time
-        // brings its old history, which is not news).
-        let fresh = userName == nil ? 0 : kept.filter {
-            cached[$0.name] == nil && $0.senderName != userName && $0.created > at.addingTimeInterval(-ChatSound.freshWindow)
+        // the user's own, and newer than the cache (a space read for the
+        // first time brings its history, which is not news).
+        let fresh = userName == nil || newest == nil ? 0 : kept.filter {
+            cached[$0.name] == nil && $0.senderName != userName && $0.created > newest!
         }.count
         try noteAvatars(db, accountId: accountId, users: messages.compactMap { message in
             message.deletionMetadata == nil && message.name.hasPrefix(space + "/messages/") ? message.sender : nil
