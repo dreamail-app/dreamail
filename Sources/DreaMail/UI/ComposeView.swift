@@ -103,6 +103,10 @@ struct ComposeView: View {
     @State private var driveShare: DriveSharePrompt?
     @State private var driveHeldFinish: ComposeSignedFinish?
     @State private var driveChecked = false
+    /// The pre-send questions still to ask (DEC-255), the one on screen first.
+    @State private var preSendQueue: [PreSendCheck] = []
+    @State private var preSendHeld: ComposeSignedFinish?
+    @State private var preSendChecked = false
     @State private var driveChecking = false
     /// "Share & send" or "Send" was chosen: the send goes once the dialog is gone.
     @State private var driveShareApproved = false
@@ -3958,6 +3962,7 @@ struct ComposeView: View {
         // Nothing goes while the OpenPGP default may still turn Encrypt on
         // (DEC-106); ⌘↩ reaches here past the disabled button.
         guard !holdsPlaintextForPGPDefault else { return }
+        if asksBeforeSending(.send) { return }
         if waitsForDriveAccess(.send) { return }
         if protectsOutgoing { return requestProtection(.send) }
         guard beginFinish(.send) else { return }
@@ -4872,6 +4877,16 @@ struct ComposeView: View {
             }) { prompt in
                 DriveShareSheet(prompt: prompt, onSend: { driveShareApproved = true })
             }
+            // One alert per question; the next opens once this one is gone.
+            Color.clear.alert(preSendQueue.first?.title ?? "",
+                              isPresented: Binding(get: { !preSendQueue.isEmpty },
+                                                   set: { _ in }),
+                              presenting: preSendQueue.first) { check in
+                Button(check.confirmTitle) { answerPreSend(send: true) }
+                Button("Cancel", role: .cancel) { answerPreSend(send: false) }
+            } message: { check in
+                Text(check.message)
+            }
             Color.clear.alert("Allow Google Drive access?",
                               isPresented: Binding(get: { drivePending != nil },
                                                    set: { if !$0 { drivePending = nil } }),
@@ -5013,6 +5028,48 @@ struct ComposeView: View {
         return true
     }
 
+    /// Pre-send questions (DEC-255): no subject, a forgotten attachment, an
+    /// unfilled placeholder. True while one is up (the send waits). Asked
+    /// before the Drive and signing steps and before the undo window; a
+    /// send that would be refused anyway (no recipient, a bad chip) is not.
+    private func asksBeforeSending(_ kind: ComposeSignedFinish) -> Bool {
+        guard !preSendChecked else { return false }
+        if preSendHeld != nil { return true }
+        guard !(toTokens.isEmpty && !toDraft.contains("@") && bccTokens.isEmpty && !bccDraft.contains("@")),
+              Self.invalidChips(toTokens + ccTokens + bccTokens).isEmpty else { return false }
+        let head = String(body_[..<(quoteStartInBody ?? body_.endIndex)])
+        let checks = PreSendCheck.checks(
+            subject: subject, authoredText: ComposeSignature.authoredText(ofHead: head),
+            hasFiles: !attachmentURLs.isEmpty || !restoredAttachments.isEmpty)
+        guard !checks.isEmpty else { return false }
+        preSendQueue = checks
+        preSendHeld = kind
+        return true
+    }
+
+    private func answerPreSend(send: Bool) {
+        guard !preSendQueue.isEmpty else { return }
+        preSendQueue.removeFirst()
+        guard send, let kind = preSendHeld else { preSendQueue = []; preSendHeld = nil; return }
+        if !preSendQueue.isEmpty {
+            // The next question opens once this alert is gone.
+            let rest = preSendQueue
+            preSendQueue = []
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                if preSendHeld != nil { preSendQueue = rest }
+            }
+            return
+        }
+        preSendHeld = nil
+        preSendChecked = true
+        defer { preSendChecked = false }
+        switch kind {
+        case .send: self.send()
+        case .schedule(let date): scheduleSend(at: date)
+        }
+    }
+
     private var driveCheckKey: String { body_ + "\u{0}" + driveRecipients.joined(separator: ",") }
 
     /// The held send or schedule goes on, past the Drive check; checked
@@ -5021,7 +5078,9 @@ struct ComposeView: View {
         guard let kind = driveHeldFinish else { return }
         driveHeldFinish = nil
         driveChecked = driveSnapshot == driveCheckKey
-        defer { driveChecked = false }
+        // The pre-send questions came first; they are not asked twice.
+        preSendChecked = true
+        defer { driveChecked = false; preSendChecked = false }
         switch kind {
         case .send: send()
         case .schedule(let date): scheduleSend(at: date)
@@ -5030,6 +5089,7 @@ struct ComposeView: View {
 
     private func scheduleSend(at date: Date) {
         guard !holdsPlaintextForPGPDefault else { return }
+        if asksBeforeSending(.schedule(date)) { return }
         if waitsForDriveAccess(.schedule(date)) { return }
         if protectsOutgoing { return requestProtection(.schedule(date)) }
         guard beginFinish(.schedule) else { return }
