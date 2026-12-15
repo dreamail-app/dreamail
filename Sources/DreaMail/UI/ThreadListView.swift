@@ -1231,6 +1231,8 @@ private struct FocusedThreadRow: View {
 struct FilterBar: View {
     @Environment(MailStore.self) var store
     @Environment(\.mailAccent) private var accent
+    /// The select-all circle scales with the rows' circles, to stay on their axis.
+    @AppStorage("fontScale") private var fontScale = 1.0
     /// `@Environment` has no projected value, so controls that need two-way
     /// access to the store go through this instead of `$store`.
     private var bound: Bindable<MailStore> { Bindable(store) }
@@ -1369,9 +1371,9 @@ struct FilterBar: View {
                 if state.clickClears { store.clearCheckedThreads() } else { store.checkAllVisibleThreads() }
             } label: {
                 Image(systemName: icon)
-                    .font(.system(size: 14))
+                    .font(.system(size: 14 * fontScale))
                     .foregroundStyle(state == .none ? Color.secondary.opacity(0.55) : accent.foreground)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 16 * fontScale, height: 16 * fontScale)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
