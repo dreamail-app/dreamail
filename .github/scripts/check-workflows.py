@@ -21,7 +21,9 @@ construction rather than chased one by one.
   * No `brew install|reinstall|upgrade|bundle`, which take the newest
     formula and cannot pin a version (see install-xcodegen.sh).
   * No `pull_request_target` or `workflow_run` triggers, which run with
-    the base repository's secrets and write token on untrusted input.
+    the base repository's secrets and write token on untrusted input. The
+    one exception is `workflow_run` in WORKFLOW_RUN_FILES, and there no
+    `ref:` line, so a checkout stays on the default branch's code.
   * Every `runs-on:` is one plain GitHub-hosted label from RUNNER_LABELS,
     so a self-hosted runner or a misspelled label cannot slip in. A new
     image goes into the list on purpose.
@@ -41,6 +43,9 @@ PERMISSIONS_BLOCK = re.compile(r"^(?P<indent> *)permissions:$")
 READ_ENTRY = re.compile(r"^ +[a-z-]+: (?:read|none)$")
 BREW = re.compile(r"\bbrew\b.*\b(?:install|reinstall|upgrade|bundle)\b")
 TRIGGERS = re.compile(r"\b(?:pull_request_target|workflow_run)\b")
+# Reads a finished CI run through the API and re-runs jobs (DEC-258).
+WORKFLOW_RUN_FILES = ("rerun-unacquired.yml",)
+REF = re.compile(r"^\s*ref:")
 RUNNER_LABELS = ("ubuntu-24.04", "xcode-27")
 RUNS_ON = re.compile(r"^ +runs-on: (?P<label>[A-Za-z0-9_.-]+)$")
 
@@ -99,8 +104,13 @@ def check(path: Path) -> list[str]:
                 errors.append(f"{where}: `runs-on:` must be one of {', '.join(RUNNER_LABELS)} "
                               "as a plain block key")
 
-        if TRIGGERS.search(code):
-            errors.append(f"{where}: `pull_request_target` and `workflow_run` are not allowed")
+        trusted_workflow_run = path.name in WORKFLOW_RUN_FILES
+        for trigger in TRIGGERS.findall(code):
+            if trigger == "pull_request_target" or not trusted_workflow_run:
+                errors.append(f"{where}: `pull_request_target` and `workflow_run` are not allowed")
+        if trusted_workflow_run and REF.match(code):
+            errors.append(f"{where}: a `workflow_run` workflow checks out the default branch "
+                          "only: no `ref:`")
 
     if not top_level:
         errors.insert(0, f"{path}: no top-level `permissions:` block (use `contents: read`)")

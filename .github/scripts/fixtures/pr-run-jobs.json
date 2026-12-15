@@ -1,0 +1,101 @@
+{
+  "total_count": 12,
+  "jobs": [
+    {
+      "id": 152831157872,
+      "name": "Shared docs",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000001956,
+      "runner_name": "GitHub Actions 1000001956"
+    },
+    {
+      "id": 152831158197,
+      "name": "Changed files",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000001958,
+      "runner_name": "GitHub Actions 1000001958"
+    },
+    {
+      "id": 152831158396,
+      "name": "Workflow hardening",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000001957,
+      "runner_name": "GitHub Actions 1000001957"
+    },
+    {
+      "id": 152831268707,
+      "name": "Unit tests & build",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000001959,
+      "runner_name": "GitHub Actions 1000001959"
+    },
+    {
+      "id": 152831268842,
+      "name": "UI tests with Google Calendar on",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000001960,
+      "runner_name": "GitHub Actions 1000001960"
+    },
+    {
+      "id": 152831269002,
+      "name": "UI smoke tests (2 of 4)",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000001961,
+      "runner_name": "GitHub Actions 1000001961"
+    },
+    {
+      "id": 152831269028,
+      "name": "UI tests with Google Chat on",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000001963,
+      "runner_name": "GitHub Actions 1000001963"
+    },
+    {
+      "id": 152831269206,
+      "name": "UI smoke tests (1 of 4)",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000002001,
+      "runner_name": "GitHub Actions 1000002001"
+    },
+    {
+      "id": 152831269209,
+      "name": "UI smoke tests (4 of 4)",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000002020,
+      "runner_name": "GitHub Actions 1000002020"
+    },
+    {
+      "id": 152831269240,
+      "name": "UI smoke tests (3 of 4)",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000001962,
+      "runner_name": "GitHub Actions 1000001962"
+    },
+    {
+      "id": 152841220554,
+      "name": "Stop the run after a unit failure",
+      "status": "completed",
+      "conclusion": "skipped",
+      "runner_id": null,
+      "runner_name": null
+    },
+    {
+      "id": 152890452816,
+      "name": "CI result",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000002026,
+      "runner_name": "GitHub Actions 1000002026"
+    }
+  ]
+}

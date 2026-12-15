@@ -106,8 +106,10 @@ jobs:
 
   # Whether the macOS jobs below have anything to do: not when every changed
   # file is documentation that neither the build nor a test reads
-  # (.github/scripts/needs-build.py has the list). A pull request into main
-  # compares its merge commit with main; a push to main compares with the
+  # (.github/scripts/needs-build.py has the list), and not on a push to main
+  # whose tree a full pull request run already tested (DEC-258,
+  # .github/scripts/tree-proof.py; never when .github/ changed). A pull
+  # request into main compares its merge commit with main; a push to main compares with the
   # last commit whose push run on main passed, so the commits of a push run
   # cancelled by a newer one (see `concurrency`) are judged too; no such
   # commit, or a failed lookup, builds. Any other run builds, a pull
@@ -124,6 +126,7 @@ jobs:
       actions: read
     outputs:
       build: ${{ steps.decide.outputs.build }}
+      proved: ${{ steps.proof.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,11 +148,73 @@ jobs:
             echo "sha=$sha" >> "$GITHUB_OUTPUT"
           fi
 
+      # A pull request run into main records the tree it tests (its merge
+      # commit's) as an empty artifact, so the push run of the squash-merge
+      # with that tree can find it (next step). A failed upload only costs
+      # that later skip.
+      - name: Record the tree this pull request run tests
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        id: tree
+        continue-on-error: true
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          mkdir -p "$RUNNER_TEMP/ci-tree"
+          echo "$tree" > "$RUNNER_TEMP/ci-tree/tree.txt"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the tree record
+        if: steps.tree.outputs.tree != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-tree-${{ steps.tree.outputs.tree }}
+          path: ${{ runner.temp }}/ci-tree
+          retention-days: 7
+
+      # The last green push run counts as a base also when it was itself
+      # skipped by proof: its tree passed the full CI on the proving run.
+      - name: Look for a pull request run that proved this tree
+        id: proof
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.green.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE: ${{ steps.green.outputs.sha }}
+        run: python3 .github/scripts/tree-proof.py "$BASE" >> "$GITHUB_OUTPUT"
+
       - name: Decide whether to build and test
         id: decide
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'HEAD^1' || github.event_name == 'push' && steps.green.outputs.sha || '' }}
-        run: python3 .github/scripts/needs-build.py "$BASE" >> "$GITHUB_OUTPUT"
+          PROVED: ${{ steps.proof.outputs.run }}
+        run: |
+          if [ -n "$PROVED" ]; then
+            echo "Tree already proved by run $PROVED: no build" >&2
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            python3 .github/scripts/needs-build.py "$BASE" >> "$GITHUB_OUTPUT"
+          fi
+
+  # On a push skipped by proof: the job summary names the proving run, and
+  # the job's name carries its id, which `run-ci.sh --reuse` reads so that
+  # `make release` counts this run as green and names that run.
+  tree-proof:
+    name: Tree proved by run ${{ needs.changes.outputs.proved }}
+    needs: changes
+    if: ${{ needs.changes.outputs.proved != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Name the run that proved this tree
+        env:
+          PROVED: ${{ needs.changes.outputs.proved }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ needs.changes.outputs.proved }}
+        run: |
+          echo "Tree already proved by run $PROVED: $RUN_URL"
+          {
+            echo "### macOS jobs skipped"
+            echo "This commit's tree already passed the full CI on pull request run [$PROVED]($RUN_URL)."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   test:
     # A fixed name: GitHub does not evaluate the name of a skipped job.
@@ -687,7 +752,7 @@ jobs:
   # A failed, cancelled or timed-out job fails it.
   ci-result:
     name: CI result
-    needs: [workflow-hardening, shared-docs, changes, test, stop-on-unit-failure, ui-test, ui-test-calendar, ui-test-chat]
+    needs: [workflow-hardening, shared-docs, changes, tree-proof, test, stop-on-unit-failure, ui-test, ui-test-calendar, ui-test-chat]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

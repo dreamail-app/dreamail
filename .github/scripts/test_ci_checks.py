@@ -148,6 +148,16 @@ class CheckWorkflowsTests(TempFiles):
                 text = self.HARDENED.replace("on: [push]", f"on: [push, {trigger}]")
                 self.assertRejected(text, "not allowed")
 
+    def test_workflow_run_only_in_the_rerun_workflow_and_without_a_ref(self):
+        text = self.HARDENED.replace("on: [push]", "on: [workflow_run]")
+        allowed = check_workflows.check(self.write("rerun-unacquired.yml", text))
+        self.assertEqual(allowed, [])
+        target = self.HARDENED.replace("on: [push]", "on: [pull_request_target]")
+        self.assertTrue(check_workflows.check(self.write("rerun-unacquired.yml", target)))
+        with_ref = text.replace(self.STEP, self.STEP + "        with:\n          ref: x\n")
+        errors = check_workflows.check(self.write("rerun-unacquired.yml", with_ref))
+        self.assertTrue(any("no `ref:`" in error for error in errors), errors)
+
     def test_runner_labels(self):
         for label in check_workflows.RUNNER_LABELS:
             with self.subTest(label=label):
@@ -797,7 +807,8 @@ class RunCIReuseTests(TempFiles):
 
     SCRIPT = HERE / "run-ci.sh"
 
-    def run_ci(self, runs: list[dict], jobs: dict[int, list[tuple[str, str]]]):
+    def run_ci(self, runs: list[dict], jobs: dict[int, list[tuple[str, str]]],
+               events: dict[int, str] | None = None):
         root = Path(self._dir.name)
         gh = root / "gh"
         gh.write_text(FAKE_GH)
@@ -805,7 +816,9 @@ class RunCIReuseTests(TempFiles):
         (root / "runs.json").write_text(json.dumps(runs))
         for run_id, run_jobs in jobs.items():
             (root / f"jobs-{run_id}.json").write_text(json.dumps(
-                {"jobs": [{"name": name, "conclusion": conclusion} for name, conclusion in run_jobs]}))
+                {"jobs": [{"name": name, "conclusion": conclusion} for name, conclusion in run_jobs],
+                 "event": (events or {}).get(run_id, "push"), "status": "completed",
+                 "conclusion": "success"}))
         env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(root)}
         result = subprocess.run(["bash", str(self.SCRIPT), "--reuse", "main", "a" * 40],
                                 capture_output=True, text=True, env=env, timeout=60)
@@ -859,6 +872,31 @@ class RunCIReuseTests(TempFiles):
         self.assertTrue(dispatched)
         self.assertEqual(result.returncode, 2)
 
+    PROVED = [("Workflow hardening", "success"), ("Changed files", "success"),
+              ("Tree proved by run 21", "success"), ("Unit tests & build", "skipped"),
+              ("UI smoke tests (${{ matrix.shard }} of ${{ strategy.job-total }})", "skipped"),
+              ("UI tests with Google Calendar on", "skipped"), ("UI tests with Google Chat on", "skipped")]
+
+    def test_push_run_skipped_by_proof_is_reused_and_names_the_proving_run(self):
+        result, dispatched = self.run_ci([self.green(20, "push")], {20: self.PROVED, 21: self.FULL},
+                                         {21: "pull_request"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "20")
+        self.assertIn("pull request run 21", result.stderr)
+        self.assertFalse(dispatched)
+
+    def test_push_run_skipped_by_proof_needs_a_full_pull_request_run(self):
+        partial = self.FULL[:-1] + [("UI tests with Google Chat on", "skipped")]
+        for label, proving, event, claimant in (("partial", partial, "pull_request", "push"),
+                                                ("not a pull request", self.FULL, "push", "push"),
+                                                ("claimed by a pull request run", self.FULL,
+                                                 "pull_request", "pull_request")):
+            with self.subTest(label):
+                result, dispatched = self.run_ci([self.green(20, claimant)], {20: self.PROVED, 21: proving},
+                                                 {20: claimant, 21: event})
+                self.assertTrue(dispatched, "a proof by a partial or non-PR run was reused")
+                self.assertEqual(result.returncode, 2)
+
     def test_pull_request_run_is_reused(self):
         result, dispatched = self.run_ci(
             [{**self.green(11, "pull_request"), "conclusion": "failure"}, self.green(12, "pull_request")],
@@ -903,6 +941,20 @@ class CIWorkflowShapeTests(unittest.TestCase):
         self.assertIn("event=push&status=success", body)
         self.assertIn("^[0-9a-f]{40}$", body)
         self.assertIn("github.event_name == 'push' && steps.green.outputs.sha || ''", body)
+
+    def test_a_push_skipped_by_proof_names_the_proving_run(self):
+        # DEC-258: the proof decides only on a push to main; its job's name
+        # carries the run id that run-ci.sh reads, and CI result needs it.
+        changes = self.job("changes")
+        self.assertIn("proved: ${{ steps.proof.outputs.run }}", changes)
+        self.assertIn("tree-proof.py \"$BASE\"", changes)
+        self.assertIn("if: github.event_name == 'push' && github.ref == 'refs/heads/main'"
+                      " && steps.green.outputs.sha != ''", changes)
+        self.assertIn("name: ci-tree-${{ steps.tree.outputs.tree }}", changes)
+        proof = self.job("tree-proof")
+        self.assertIn("    name: Tree proved by run ${{ needs.changes.outputs.proved }}\n", proof)
+        self.assertIn("GITHUB_STEP_SUMMARY", proof)
+        self.assertRegex(self.job("ci-result"), r"needs: \[[^]]*\btree-proof\b")
 
     def test_a_pull_request_run_is_the_whole_ci(self):
         # The UI shards run on every event, skipped only with the unit tests
