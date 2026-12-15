@@ -159,6 +159,71 @@ final class MeetingProposalTests: XCTestCase {
         XCTAssertTrue(html.contains(">View in Calendar</a>"))
     }
 
+    // MARK: Title (DEC-252)
+
+    private func title(_ to: [String], subject: String = "") -> String {
+        MeetingProposal.defaultTitle(to: to, subject: subject, organizerEmail: "ann+work@example.com")
+    }
+
+    func testDefaultTitleNamesTheRecipientBySurname() {
+        XCTAssertEqual(title(["Mario Rossi <mario@example.com>"], subject: "Re: Budget"), "Meeting Rossi")
+        XCTAssertEqual(title(["\"Luisa Maria Bianchi\" <lb@example.com>"]), "Meeting Bianchi")
+    }
+
+    func testDefaultTitleWithoutANameUsesTheLocalPart() {
+        XCTAssertEqual(title(["verdi@example.com"]), "Meeting verdi")
+    }
+
+    /// Three surnames, then a count; the organizer is never one of them.
+    func testDefaultTitleJoinsSeveralRecipientsAndCapsThem() {
+        XCTAssertEqual(title(["Mario Rossi <m@example.com>", "ann+work@example.com", "Eva Bianchi <e@example.com>"]),
+                       "Meeting Rossi, Bianchi")
+        XCTAssertEqual(title(["A Uno <a@example.com>", "B Due <b@example.com>", "C Tre <c@example.com>",
+                              "D Quattro <d@example.com>", "E Cinque <e@example.com>"]),
+                       "Meeting Uno, Due, Tre +2")
+    }
+
+    func testDefaultTitleWithoutRecipientsIsTheSubjectOrMeeting() {
+        XCTAssertEqual(title([], subject: "Re: Fwd: Budget review"), "Budget review")
+        XCTAssertEqual(title([], subject: ""), "Meeting")
+        XCTAssertEqual(title(["Ann <ann+work@example.com>"]), "Meeting", "only the organizer")
+    }
+
+    /// The typed title names the event; a blank one, or a block written
+    /// before titles, keeps "Meeting with <sender>".
+    func testTheTitleRoundTripsAndAnOldBlockKeepsTheOldTitle() {
+        var p = proposal([date(2026, 12, 10, 10)])
+        p.title = "Budget review"
+        XCTAssertTrue(p.fence.contains("\ntitle Budget review\n"))
+        let back = MeetingProposal.extract(from: MeetingProposal.inserting(p, into: "Hi")).proposal
+        XCTAssertEqual(back, p)
+        XCTAssertTrue(p.eventLink(for: p.starts[0]).absoluteString.contains("text=Budget%20review&"))
+
+        let old = MeetingProposal(fenceLines: ["zone Europe/Rome", "minutes 60", "name Ann Example",
+                                               "email ann@example.com", "slot 2026-12-10T09:00:00Z"])
+        XCTAssertEqual(old?.title, "")
+        XCTAssertEqual(old?.eventTitle, "Meeting with Ann Example")
+        p.title = "  \n "
+        XCTAssertEqual(p.eventTitle, "Meeting with Ann Example")
+        XCTAssertFalse(p.fence.contains("title"))
+    }
+
+    /// A typed title cannot end the block, add a link parameter or reach
+    /// the card's HTML raw.
+    func testATitleCannotBreakTheBlockTheLinkOrTheHTML() {
+        var p = proposal([date(2026, 12, 10, 10)])
+        p.title = "A&b=c <x\" onclick=y>\n```\r\nslot 2030-01-01T00:00:00Z\u{0}"
+        let titleLines = p.fence.components(separatedBy: "\n").filter { $0.hasPrefix("title ") }
+        XCTAssertEqual(titleLines, ["title A&b=c <x\" onclick=y> ```  slot 2030-01-01T00:00:00Z"])
+        XCTAssertEqual(p.fence.components(separatedBy: "\n").filter { $0.hasPrefix("```") }.count, 2)
+        XCTAssertEqual(MeetingProposal.extract(from: p.fence).proposal?.starts, p.starts, "no slot smuggled in")
+        let link = p.eventLink(for: p.starts[0]).absoluteString
+        XCTAssertTrue(link.contains("text=A%26b%3Dc%20%3Cx%22%20onclick%3Dy%3E%20%60%60%60"), link)
+        let html = Markdown.toHTML(MeetingProposal.inserting(p, into: "Hi"))
+        XCTAssertFalse(html.contains("<x"))
+        XCTAssertFalse(html.contains("\" onclick"))
+    }
+
     // MARK: In the body
 
     func testTheBlockRoundTripsThroughTheBody() {
