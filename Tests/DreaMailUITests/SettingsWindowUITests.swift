@@ -378,6 +378,33 @@ final class SettingsWindowUITests: XCTestCase {
         }
     }
 
+    /// Settings → General: Export settings… and Import settings… (#499).
+    /// Cancelling the file choice of an import changes nothing: no
+    /// confirmation, no status, the Send & Archive choice as it was.
+    func testGeneralHasTheSettingsFileButtonsAndACancelledImportChangesNothing() {
+        let app = launch()
+        let settings = openSettings(app)
+        let pane = element("settings.pane.general", in: settings)
+        XCTAssertTrue(pane.appears(timeout: 5))
+        pane.click()
+        XCTAssertTrue(element("settings.exportSettings", in: settings).appears(timeout: 5))
+        let importButton = element("settings.importSettings", in: settings)
+        XCTAssertTrue(importButton.appears(timeout: 5))
+        let hide = settings.radioButtons["Hide “Send & Archive” button in reply"]
+        XCTAssertTrue(hide.appears(timeout: 5))
+        let before = hide.value as? Int
+
+        importButton.click()
+        let panel = app.sheets.firstMatch
+        XCTAssertTrue(panel.appears(timeout: 10), "the open panel shows")
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "Esc cancels the open panel")
+
+        XCTAssertFalse(element("settings.importSettings.confirm", in: app).exists)
+        XCTAssertFalse(element("settings.settingsFileStatus", in: settings).exists)
+        XCTAssertEqual(hide.value as? Int, before)
+    }
+
     /// Settings → Support: the three buttons and the three links, all present.
     /// Nothing is clicked: the links open external pages.
     func testSupportPaneShowsItsButtons() {

@@ -156,39 +156,51 @@ final class KeyBindings: ObservableObject {
     @Published private(set) var overrides: [ShortcutCommand: String]
 
     private let store: UserDefaults
-    private static let defaultsKey = "keyBindings"
+    nonisolated static let defaultsKey = "keyBindings"
 
     init(defaults: UserDefaults = .standard) {
         store = defaults
-        // Normalize letter overrides on load so a pre-normalize rebind of
-        // "Q" (Shift/Caps Lock capture) still matches command(for: "q").
-        var needsNormalizePersist = false
-        if let data = defaults.data(forKey: Self.defaultsKey),
-           let raw = try? JSONDecoder().decode([String: String].self, from: data) {
-            var loaded: [ShortcutCommand: String] = [:]
-            for (key, value) in raw {
-                guard let cmd = ShortcutCommand(rawValue: key) else { continue }
-                let normalized = Self.normalizeKey(value)
-                if normalized != value { needsNormalizePersist = true }
-                // An override saved before `/`, Return, arrows and function
-                // keys were refused: drop it so the command gets its default
-                // key back instead of staying unreachable.
-                guard Self.isBindable(normalized) else {
-                    needsNormalizePersist = true
-                    continue
-                }
-                loaded[cmd] = normalized
-            }
-            overrides = loaded
-        } else {
-            overrides = [:]
-        }
+        let loaded = Self.load(defaults)
+        overrides = loaded.overrides
         // A new catalog default (e.g. backToList → u) never shadows an
         // existing user rebind of that key: see the collision rule above.
         // Nothing to rewrite for it, so only normalization persists.
-        if needsNormalizePersist {
+        if loaded.needsPersist {
             persist()
         }
+    }
+
+    /// Reads the overrides again (after Settings → General → Import settings).
+    func reload() {
+        let loaded = Self.load(store)
+        overrides = loaded.overrides
+        if loaded.needsPersist { persist() }
+    }
+
+    private static func load(_ defaults: UserDefaults)
+        -> (overrides: [ShortcutCommand: String], needsPersist: Bool) {
+        // Normalize letter overrides on load so a pre-normalize rebind of
+        // "Q" (Shift/Caps Lock capture) still matches command(for: "q").
+        var needsNormalizePersist = false
+        guard let data = defaults.data(forKey: defaultsKey),
+              let raw = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return ([:], false)
+        }
+        var loaded: [ShortcutCommand: String] = [:]
+        for (key, value) in raw {
+            guard let cmd = ShortcutCommand(rawValue: key) else { continue }
+            let normalized = normalizeKey(value)
+            if normalized != value { needsNormalizePersist = true }
+            // An override saved before `/`, Return, arrows and function
+            // keys were refused: drop it so the command gets its default
+            // key back instead of staying unreachable.
+            guard isBindable(normalized) else {
+                needsNormalizePersist = true
+                continue
+            }
+            loaded[cmd] = normalized
+        }
+        return (loaded, needsNormalizePersist)
     }
 
     /// The key that fires `command`, or nil when it has none: no default and
