@@ -27,3 +27,50 @@ struct PGPImportPanel: Equatable {
         isPresented = true
     }
 }
+
+/// What Settings → OpenPGP says for an error of a key import, export or removal.
+enum PGPErrorText {
+    // Workaround: rPGP 0.22.1 refuses about 1 in 256 GnuPG Ed25519 secret keys
+    // exported without a passphrase (rpgp/rpgp#901, dreamail-openpgp#16).
+    // Remove this hint when the library accepts these keys.
+    static let gnupgPassphraseHint = "If this key comes from GnuPG and has no passphrase, set one and export it again: "
+        + "gpg --passwd <your address>, then gpg --armor --export-secret-keys <your address>."
+
+    /// `secretImport`: the error comes from "Import your secret key…", where
+    /// an unreadable file gets the GnuPG hint after the generic line.
+    static func message(_ error: Error, secretImport: Bool = false) -> String {
+        let unusable = "That file holds no key DreaMail can use."
+            + (secretImport ? "\n" + gnupgPassphraseHint : "")
+        switch error as? PGPKeyExportError {
+        case .notStored?: return "That key is no longer stored in this account."
+        case .notPublic?: return "That key can’t be exported: its stored copy isn’t a public key alone."
+        case nil: break
+        }
+        switch error as? PGPKeyImportError {
+        case .secretKeyInPublicImport?:
+            return "That file holds a secret key. Use “Import your secret key…” to import it as your key."
+        case .notListed?:
+            return "The key was stored but doesn’t show as expected in this account’s list. Import it again."
+        case nil: break
+        }
+        switch error as? PGPOutboundError {
+        case .badPassphrase?: return "That passphrase doesn’t unlock the key. Import it again."
+        case .noSecretKey?: return "Import one secret key at a time to re-protect it."
+        case .policyViolation?: return "DreaMail can’t use that key."
+        case .tooLarge?: return "That file or passphrase is too large."
+        case .malformed?: return unusable
+        case .unavailable?: return "This version of DreaMail has no OpenPGP support."
+        case nil: break
+        default: return "That didn’t work."
+        }
+        switch error as? PGPEngineError {
+        case .noSecretKey?: return "No usable secret key in that file (it may be expired, revoked or public only)."
+        case .malformed?, .unsupported?: return unusable
+        case .tooLarge?: return "That file is too large (at most 1 MB and 50 keys)."
+        case .unavailable?: return "This version of DreaMail has no OpenPGP support."
+        case .passphraseRequired?, .notIntegrityProtected?, .weakKeyProtection?: return "That didn’t work."
+        case .keysUnavailable?: return "Your keys can’t be read right now. Unlock your Mac and try again."
+        case nil: return error.localizedDescription
+        }
+    }
+}
