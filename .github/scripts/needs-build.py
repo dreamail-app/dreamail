@@ -9,10 +9,12 @@ that neither the build nor any unit test reads: SKIP_DIRS and SKIP_FILES.
 An empty or all-zero BASE, a BASE git cannot resolve and an empty diff all
 print `true`, so a doubt runs the tests.
 
-The list is not "every Markdown file": the unit tests read README.md,
-CONTRIBUTING.md and SECURITY.md, and walk Sources, Tests, scripts, .github,
-Config and Design. test_ci_checks.py fails if a test that reads repository
-files names one of the paths below.
+The list is not "every Markdown file": the unit tests walk Sources, Tests,
+scripts, .github, Config and Design, so scripts/README.md builds.
+README.md, CONTRIBUTING.md and SECURITY.md are skipped: their only check,
+the removed-product scan, runs on Linux in scripts/precheck.py (DEC-253).
+test_ci_checks.py fails if a test that reads repository files names one of
+the paths below.
 
 Standard library only.
 """
@@ -23,7 +25,7 @@ import subprocess
 import sys
 
 SKIP_DIRS = ("docs/", "reviews/", ".claude/")
-SKIP_FILES = ("CHANGELOG.md", "CLAUDE.md")
+SKIP_FILES = ("CHANGELOG.md", "CLAUDE.md", "README.md", "CONTRIBUTING.md", "SECURITY.md")
 
 
 def skippable(path: str) -> bool:

@@ -3,9 +3,11 @@ import XCTest
 /// DreaMail no longer carries a migration path from, or a style borrowed by
 /// name from, another mail product. Its name must not come back in the
 /// tracked product tree: code, tests, scripts, CI, configuration, design
-/// files, build files and the top-level docs. Released history in
-/// CHANGELOG.md and the archived documents under docs/ and reviews/ are out
-/// of scope.
+/// files and build files. Released history in CHANGELOG.md and the
+/// archived documents under docs/ and reviews/ are out of scope. README.md,
+/// CONTRIBUTING.md and SECURITY.md are scanned on Linux by
+/// scripts/precheck.py, with the same patterns, so a change to them alone
+/// does not start the macOS jobs (DEC-253).
 ///
 /// Only product forms count, not the ordinary English word: the name as a
 /// capitalised word, followed by "mail", "calendar" or "style" (optionally
@@ -75,7 +77,7 @@ final class RemovedProductReferenceTests: XCTestCase {
                 if Self.namesRemovedProduct(text) { offenders.append(rel) }
             }
         }
-        for file in ["Makefile", "project.yml", "README.md", "CONTRIBUTING.md", "SECURITY.md"] {
+        for file in ["Makefile", "project.yml"] {
             if Self.namesRemovedProduct(try ForkIdentityTests.repoFile(file)) {
                 offenders.append(file)
             }
