@@ -145,7 +145,7 @@ enum TrashedMessages {
     /// stands in only when the row is gone. Call inside one write.
     /// shortcut: the pending thread edits are written to the message rows
     /// as Gmail will apply them, but a later refusal of that thread edit
-    /// (offline archive, then a star here, then Gmail refuses the archive)
+    /// (offline archive or label, then a star here, then Gmail refuses it)
     /// reverts only what its own change names; the message rows keep the
     /// folded archive until the next sync of their labels.
     static func applyMessageEdit(_ db: Database, thread captured: MailThread,
@@ -163,6 +163,21 @@ enum TrashedMessages {
                 try relabel(db, accountId: thread.accountId, ids: visible.map(\.gmailId),
                             add: [label], remove: [])
             }
+        }
+        // A user label added or removed from the list is also on the thread
+        // row only: without this the derive below took it off (or put it
+        // back) until the next sync, so a star made the chips jump.
+        let rowLabels = Set(thread.userLabelIds)
+        let messageLabels = messages.map { Set($0.labelIds.split(separator: " ").map(String.init)) }
+        for label in rowLabels where !messageLabels.contains(where: { $0.contains(label) }) {
+            try relabel(db, accountId: thread.accountId, ids: visible.map(\.gmailId),
+                        add: [label], remove: [])
+        }
+        let dropped = Set(messageLabels.flatMap { $0 }.filter { $0.hasPrefix("Label_") })
+            .subtracting(rowLabels)
+        for label in dropped {
+            let holders = zip(messages, messageLabels).filter { $0.1.contains(label) }.map(\.0.gmailId)
+            try relabel(db, accountId: thread.accountId, ids: holders, add: [], remove: [label])
         }
         try applyRestore(db, accountId: thread.accountId, threadId: thread.id,
                          ids: ids, add: add, remove: remove)

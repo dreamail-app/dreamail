@@ -403,6 +403,25 @@ final class MessageActionsTests: XCTestCase {
         XCTAssertFalse(try thread(q).isStarred)
     }
 
+    func testAStarKeepsTheLabelsChangedFromTheList() throws {
+        let q = try makeDB([msg("a", minutesAgo: 60, labels: "INBOX Label_1"),
+                            msg("b", minutesAgo: 10, labels: "INBOX Label_1")])
+        // Label_2 added and Label_1 removed from the list: thread row only.
+        let stored = try thread(q)
+        var edited = stored
+        edited.labelIds = "INBOX Label_2"
+        try q.write { db in try OptimisticThreadWrite.updateChangedColumns(db, from: stored, to: edited) }
+        for change in [(add: ["STARRED"], remove: [String]()), (add: [], remove: ["STARRED"])] {
+            let row = try thread(q)
+            try q.write { db in
+                try TrashedMessages.applyMessageEdit(db, thread: row, ids: ["b"],
+                                                     add: change.add, remove: change.remove)
+            }
+            XCTAssertEqual(try thread(q).userLabelIds, ["Label_2"], "the chips stay as the list left them")
+        }
+        XCTAssertEqual(try labels(q, "a"), "INBOX Label_2")
+    }
+
     func testMarkUnreadFromHereMarksTheConversationUnread() throws {
         let q = try makeDB([msg("a", minutesAgo: 60, labels: "INBOX"),
                             msg("b", minutesAgo: 10, labels: "INBOX")])
