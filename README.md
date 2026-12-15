@@ -30,14 +30,12 @@ source.
 
 ## At a glance
 
-| | |
-|---|---|
-| **Gmail's own API** | Labels, categories, threads, filters, search and shortcuts work as they do in Gmail. Not IMAP. |
-| **Local-first** | Your mail is kept on your Mac, encrypted, with the key in the Keychain. Read and search offline. |
-| **No middleman** | No DreaMail server, no telemetry. Your mail goes between your Mac and Google. |
-| **Keyboard-driven** | Gmail's shortcuts, a command palette (⌘K), snooze, undo send, scheduled send. |
-| **Built in** | Google Chat, Calendar, Contacts and Drive panels; OpenPGP signing and encryption. |
-| **AI, your choice** | Off until you turn it on. Run a model on your Mac, or bring your own key. |
+- **Gmail's own API**: Labels, categories, threads, filters, search and shortcuts work as they do in Gmail. Not IMAP.
+- **Local-first**: Your mail is kept on your Mac, encrypted, with the key in the Keychain. Read and search offline.
+- **No middleman**: No DreaMail server, no telemetry. Your mail goes between your Mac and Google.
+- **Keyboard-driven**: Gmail's shortcuts, a command palette (⌘K), snooze, undo send, scheduled send.
+- **Built in**: Google Chat, Calendar, Contacts and Drive panels; OpenPGP signing and encryption.
+- **AI, your choice**: Off until you turn it on. Run a model on your Mac, or bring your own key.
 
 Try it without a Google account: choose **Try demo inbox** on first launch.
 
