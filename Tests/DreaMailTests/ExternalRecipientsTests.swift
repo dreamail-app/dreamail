@@ -26,6 +26,10 @@ final class ExternalRecipientsTests: XCTestCase {
             ["a@xn--mnchen-3ya.de", "b@MÜNCHEN.de"], internalDomains: internalSet).isEmpty)
     }
 
+    func testTrailingDotIsTheSameDomain() {
+        XCTAssertTrue(ExternalRecipients.external(["a@example.com."], internalDomains: internalSet).isEmpty)
+    }
+
     func testMalformedAddressesAreNotMarked() {
         XCTAssertTrue(ExternalRecipients.external(
             ["nope", "a@", "@x.org", "a b@x.org"], internalDomains: internalSet).isEmpty)

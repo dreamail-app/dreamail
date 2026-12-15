@@ -3,6 +3,7 @@ import Foundation
 /// Gmail's external-recipient warning for Google Workspace accounts: which
 /// recipients are outside the organisation. A warning only, never a block.
 enum ExternalRecipients {
+    // Own copy: a source test keeps Chat code out of other files.
     private static let personalDomains: Set<String> = ["gmail.com", "googlemail.com"]
 
     /// The address's domain, lowercased and IDN-normalised (Unicode and
@@ -11,7 +12,9 @@ enum ExternalRecipients {
         guard let at = address.lastIndex(of: "@") else { return nil }
         let raw = String(address[address.index(after: at)...])
             .trimmingCharacters(in: .whitespaces)
-        guard !raw.isEmpty, let host = URL(string: "https://" + raw)?.host else { return nil }
+        // A trailing dot is the same name ("example.com.").
+        let name = raw.hasSuffix(".") ? String(raw.dropLast()) : raw
+        guard !name.isEmpty, let host = URL(string: "https://" + name)?.host else { return nil }
         return host.lowercased()
     }
 
