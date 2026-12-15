@@ -237,5 +237,50 @@ class RuleTests(Tree):
         self.assertIn("do not push", out.getvalue())
 
 
+class RemovedProductTests(Tree):
+    # Built in pieces, as in precheck.py: the Swift scan walks scripts/.
+    LOWER, CAP = "no" + "tion", "N" + "otion"
+
+    def docs(self, readme: str):
+        for name in precheck.TOP_DOCS:
+            self.write(name, "# Doc\n")
+        self.write("README.md", readme)
+
+    def test_the_patterns_are_the_swift_tests(self):
+        # The same regex text, written as the Swift string literals.
+        swift = (REPO / "Tests/DreaMailTests/RemovedProductReferenceTests.swift").read_text()
+        for regex in precheck.REMOVED_PRODUCT:
+            literal = (regex.pattern.replace("\\", "\\\\")
+                       .replace(self.LOWER, "\\(lower)").replace(self.CAP, "\\(capitalised)"))
+            with self.subTest(pattern=literal):
+                self.assertIn(f'pattern: "{literal}"', swift)
+
+    def test_the_repository_docs_pass(self):
+        self.assertEqual(precheck.removed_product_findings(REPO), [])
+
+    def test_a_planted_name_is_reported_with_its_line(self):
+        for text in (f"{self.CAP} Mail", f"{self.LOWER}-calendar", f"www.{self.LOWER}.com",
+                     f"{self.CAP}SwitchStyle", f"Color.{self.LOWER}Accent"):
+            with self.subTest(text=text):
+                self.docs(f"# DreaMail\n\nLike {text}.\n")
+                self.assertEqual(precheck.removed_product_findings(self.root),
+                                 ["README.md:3: names the removed product (DEC-253)"])
+
+    def test_the_english_word_and_a_missing_file(self):
+        self.docs(f"the {self.LOWER} of a thread, a {self.LOWER}al amount\n")
+        self.assertEqual(precheck.removed_product_findings(self.root), [])
+        (self.root / "SECURITY.md").unlink()
+        self.assertEqual(precheck.removed_product_findings(self.root), ["SECURITY.md: not found"])
+
+    def test_main_runs_it_with_source(self):
+        shutil.copy(REPO / "project.yml", self.root / "project.yml")
+        self.docs(f"{self.CAP} Mail\n")
+        out = StringIO()
+        with redirect_stdout(out):
+            status = precheck.main(["--root", str(self.root), "--source"])
+        self.assertEqual(status, 1)
+        self.assertIn("README.md:1: names the removed product", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

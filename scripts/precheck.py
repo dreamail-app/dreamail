@@ -3,7 +3,7 @@
 
 Usage (from the repository root):
     precheck.py              every check below (`make precheck`)
-    precheck.py --source     only checks 1 and 2 (no git, no make)
+    precheck.py --source     only checks 1, 2 and 4 (no git, no make)
     --root DIR               a repository root other than the current one
 
 Sessions run on Linux without a Swift toolchain, so a compile error or a
@@ -34,6 +34,13 @@ the "Shared docs" job, so the rules cannot drift from the tests unnoticed.
    .github/scripts/check-workflows.py, and, when origin/main exists,
    .github/scripts/check-shared-docs.py against the merge base with
    origin/main for the current branch.
+
+4. The removed-product scan of README.md, CONTRIBUTING.md and SECURITY.md
+   (DEC-253). It is the only check of those files: needs-build.py skips the
+   macOS jobs when only documentation changes, so the "Shared docs" job,
+   which runs on every pull request and push, runs it here. The same three
+   patterns as Tests/DreaMailTests/RemovedProductReferenceTests.swift,
+   which still scans the code, the Makefile and project.yml.
 
 Exit status 1 when anything fails; every finding is listed with file:line.
 Standard library only.
@@ -600,7 +607,7 @@ RULES = [
 NOT_MIRRORED = {
     "LogHygieneTests.testNoLogCallExposesAnErrorDescriptionOrAnIdentifier":
         "a Swift/ObjC lexer of log calls (LogScan in the test file)",
-    "RemovedProductReferenceTests / ForkIdentityTests":
+    "RemovedProductReferenceTests (code, Makefile, project.yml) / ForkIdentityTests":
         "name bans with allow-lists built by Swift string interpolation",
     "Tests that assert fixed lines of one file (repoFile(...).contains(...))":
         "they break only when that file is edited; read the test before editing it",
@@ -614,6 +621,38 @@ def rule_findings(root: Path) -> list[str]:
             findings += rule.check(root)
         except RuleError as error:
             findings.append(f"precheck rule \"{rule.name}\": {error}")
+    return findings
+
+
+# ------------------------------------------- 4. removed product, top docs
+
+# Built in pieces so this file does not match its own scan (the Swift test
+# walks scripts/).
+_LOWER, _CAPITALISED = "no" + "tion", "N" + "otion"
+REMOVED_PRODUCT = [
+    # name + mail / calendar / style, or a domain, in any case.
+    re.compile(rf"\b{_LOWER}(?:[ -]?(?:mail|calendar|style)|\.(?:so|com))", re.I),
+    # The capitalised name as a word, or as a type-name prefix.
+    re.compile(rf"\b{_CAPITALISED}(?:\b|[A-Z])"),
+    # A lower-camel identifier prefix.
+    re.compile(rf"\b{_LOWER}[A-Z]"),
+]
+TOP_DOCS = ("README.md", "CONTRIBUTING.md", "SECURITY.md")
+
+
+def removed_product_findings(root: Path) -> list[str]:
+    findings = []
+    for name in TOP_DOCS:
+        path = root / name
+        if not path.is_file():
+            findings.append(f"{name}: not found")
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for regex in REMOVED_PRODUCT:
+            if m := regex.search(text):
+                findings.append(f"{name}:{line_of(text, m.start())}: names the removed product "
+                                "(DEC-253)")
+                break
     return findings
 
 
@@ -656,7 +695,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--source", action="store_true",
-                        help="only the membership and source-rule checks")
+                        help="only the membership, source-rule and removed-product checks")
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
@@ -675,6 +714,12 @@ def main(argv: list[str]) -> int:
         print(f"error: {finding}")
     print(f"Source rules ({len(RULES)} mirrored tests): {len(rules)} finding(s)")
     errors += len(rules)
+
+    product = removed_product_findings(root)
+    for finding in product:
+        print(f"error: {finding}")
+    print(f"Removed product in {', '.join(TOP_DOCS)}: {len(product)} finding(s)")
+    errors += len(product)
 
     if not args.source:
         failed = existing_checks(root)
