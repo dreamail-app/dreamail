@@ -64,18 +64,18 @@ final class AllConversationsTests: XCTestCase {
         XCTAssertNil(A.spec(view: .inbox, search: "in:trash invoice", chips: none), "never all of the Trash")
     }
 
-    /// A saved Categories pick hides Promotions and Social in the Inbox:
-    /// the listing leaves them out too, so "all" is only what the list shows.
-    func testSavedCategoryHideNarrowsTheListing() {
+    /// A saved Categories pick (hide or show) gives no banner: the local
+    /// filter has no exact Gmail query, so "all" could reach hidden mail.
+    func testSavedCategoryPickGivesNoBanner() {
         var chips = FilterChips()
         chips.category.hide = ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"]
-        let spec = A.spec(view: .inbox, search: "", chips: chips)
-        XCTAssertEqual(spec?.labelIds, ["INBOX"])
-        XCTAssertEqual(spec?.query, "-category:promotions -category:social")
-        chips.category = CategoryFilter(exclude: false, show: ["CATEGORY_UPDATES", "CATEGORY_FORUMS"])
-        XCTAssertEqual(A.spec(view: .label(account: "a", labelId: "Label_1", name: "Work"),
-                              search: "", chips: chips)?.query,
-                       "{category:forums category:updates}")
+        XCTAssertNil(A.spec(view: .inbox, search: "", chips: chips))
+        chips.category = CategoryFilter(exclude: false, show: ["CATEGORY_UPDATES", "CATEGORY_PROMOTIONS"])
+        XCTAssertNil(A.spec(view: .inbox, search: "", chips: chips))
+        XCTAssertNil(A.spec(view: .label(account: "a", labelId: "Label_1", name: "Work"),
+                            search: "", chips: chips))
+        chips.category = CategoryFilter(exclude: false)
+        XCTAssertNotNil(A.spec(view: .inbox, search: "", chips: chips), "the popover's mode alone is no pick")
     }
 
     func testOtherChipsGiveNoBanner() {
