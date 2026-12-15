@@ -209,31 +209,17 @@ struct MessageAttachmentChip: View {
     /// so Tab still reaches them.
     private var revealed: Bool { hovering || focus != nil || drivePopover.wrappedValue || drive == .saving }
 
+    // Typed values and the two helpers below keep `body` small: as one
+    // expression it ran over the type checker's time limit (Xcode 27.3).
+    private var driveTitle: String { drive == .saved ? "Organize in Drive" : "Add to Drive" }
+    private var driveSymbol: String { drive == .saved ? "folder" : "externaldrive.badge.plus" }
+    private var driveId: String { drive == .saved ? "attachmentDriveOrganize" : "attachmentAddToDrive" }
+
     var body: some View {
         let sizeText = ByteCountFormatter.string(fromByteCount: Int64(sizeBytes),
                                                  countStyle: .file)
         // One button over the whole tile, padding included.
-        Button(action: onQuickLook) {
-            HStack(spacing: MessageAttachmentChipLayout.iconTextSpacing) {
-                Image(systemName: iconName)
-                    .font(.system(size: 22))
-                    .foregroundStyle(Color.stable(for: filename))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(filename)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .lineLimit(1)
-                        // Cut at the end, as Gmail does; the full name is the tooltip.
-                        .truncationMode(.tail)
-                    Text(sizeText)
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, MessageAttachmentChipLayout.horizontalPadding)
-            .padding(.vertical, MessageAttachmentChipLayout.verticalPadding)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
+        Button(action: onQuickLook) { tileLabel(sizeText) }
         .buttonStyle(.plain)
         .focused($focus, equals: .tile)
         .help(filename)
@@ -245,34 +231,8 @@ struct MessageAttachmentChip: View {
         // reaches the same actions here.
         .accessibilityAction(named: "Quick Look", onQuickLook)
         .accessibilityAction(named: "Download", onSave)
-        .accessibilityAction(named: drive == .saved ? "Organize in Drive" : "Add to Drive", onDrive)
-        .overlay(alignment: .trailing) {
-            HStack(spacing: 0) {
-                hoverButton("eye", help: "Preview", label: "Preview \(filename)",
-                            id: "attachmentPreview", control: .preview, action: onQuickLook)
-                hoverButton("arrow.down.circle", help: "Download",
-                            label: "Download \(filename)",
-                            id: "attachmentDownload", control: .save, action: onSave)
-                if drive == .saving {
-                    ProgressView().controlSize(.small).frame(width: 30, height: 30)
-                        .accessibilityLabel("Adding \(filename) to Drive")
-                } else {
-                    hoverButton(drive == .saved ? "folder" : "externaldrive.badge.plus",
-                                help: drive == .saved ? "Organize in Drive" : "Add to Drive",
-                                label: (drive == .saved ? "Organize in Drive " : "Add to Drive ") + filename,
-                                id: drive == .saved ? "attachmentDriveOrganize" : "attachmentAddToDrive",
-                                control: .drive, action: onDrive)
-                        .popover(isPresented: drivePopover, arrowEdge: .bottom) {
-                            DriveAddedPopover(onOrganize: onOrganize,
-                                              onClose: { drivePopover.wrappedValue = false })
-                        }
-                }
-            }
-            .padding(.horizontal, 2)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-            .padding(.trailing, 4)
-            .opacity(revealed ? 1 : 0)
-        }
+        .accessibilityAction(named: driveTitle, onDrive)
+        .overlay(alignment: .trailing) { hoverButtons }
         .background(Color.secondary.opacity(0.1),
                     in: RoundedRectangle(cornerRadius: MessageAttachmentChipLayout.cornerRadius))
         .onHover { hovering = $0 }
@@ -280,8 +240,55 @@ struct MessageAttachmentChip: View {
             Button("Quick Look", action: onQuickLook)
             Button("Open", action: onOpen)
             Button("Save As…", action: onSave)
-            Button(drive == .saved ? "Organize in Drive" : "Add to Drive", action: onDrive)
+            Button(driveTitle, action: onDrive)
         }
+    }
+
+    private func tileLabel(_ sizeText: String) -> some View {
+        HStack(spacing: MessageAttachmentChipLayout.iconTextSpacing) {
+            Image(systemName: iconName)
+                .font(.system(size: 22))
+                .foregroundStyle(Color.stable(for: filename))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(filename)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .lineLimit(1)
+                    // Cut at the end, as Gmail does; the full name is the tooltip.
+                    .truncationMode(.tail)
+                Text(sizeText)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, MessageAttachmentChipLayout.horizontalPadding)
+        .padding(.vertical, MessageAttachmentChipLayout.verticalPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private var hoverButtons: some View {
+        HStack(spacing: 0) {
+            hoverButton("eye", help: "Preview", label: "Preview \(filename)",
+                        id: "attachmentPreview", control: .preview, action: onQuickLook)
+            hoverButton("arrow.down.circle", help: "Download",
+                        label: "Download \(filename)",
+                        id: "attachmentDownload", control: .save, action: onSave)
+            if drive == .saving {
+                ProgressView().controlSize(.small).frame(width: 30, height: 30)
+                    .accessibilityLabel("Adding \(filename) to Drive")
+            } else {
+                hoverButton(driveSymbol, help: driveTitle, label: "\(driveTitle) \(filename)",
+                            id: driveId, control: .drive, action: onDrive)
+                    .popover(isPresented: drivePopover, arrowEdge: .bottom) {
+                        DriveAddedPopover(onOrganize: onOrganize,
+                                          onClose: { drivePopover.wrappedValue = false })
+                    }
+            }
+        }
+        .padding(.horizontal, 2)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.trailing, 4)
+        .opacity(revealed ? 1 : 0)
     }
 
     private func hoverButton(_ symbol: String, help: String, label: String, id: String,
