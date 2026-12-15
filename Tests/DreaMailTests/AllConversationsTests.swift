@@ -51,14 +51,38 @@ final class AllConversationsTests: XCTestCase {
     }
 
     func testSpecs() {
-        XCTAssertEqual(A.spec(view: .inbox, search: "")?.labelIds, ["INBOX"])
-        XCTAssertEqual(A.spec(view: .starred, search: "")?.labelIds, ["STARRED"])
-        XCTAssertNil(A.spec(view: .drafts, search: ""))
-        XCTAssertNil(A.spec(view: .trash, search: ""))
-        XCTAssertNil(A.spec(view: .spam, search: ""))
-        XCTAssertNil(A.spec(view: .snoozed, search: ""))
-        XCTAssertEqual(A.spec(view: .sent, search: "from:ann@example.com")?.query, "from:ann@example.com")
-        XCTAssertNil(A.spec(view: .inbox, search: "in:trash invoice"), "never all of the Trash")
+        let none = FilterChips()
+        XCTAssertEqual(A.spec(view: .inbox, search: "", chips: none)?.labelIds, ["INBOX"])
+        XCTAssertNil(A.spec(view: .inbox, search: "", chips: none)?.query)
+        XCTAssertEqual(A.spec(view: .starred, search: "", chips: none)?.labelIds, ["STARRED"])
+        XCTAssertNil(A.spec(view: .drafts, search: "", chips: none))
+        XCTAssertNil(A.spec(view: .trash, search: "", chips: none))
+        XCTAssertNil(A.spec(view: .spam, search: "", chips: none))
+        XCTAssertNil(A.spec(view: .snoozed, search: "", chips: none))
+        XCTAssertEqual(A.spec(view: .sent, search: "from:ann@example.com", chips: none)?.query,
+                       "from:ann@example.com")
+        XCTAssertNil(A.spec(view: .inbox, search: "in:trash invoice", chips: none), "never all of the Trash")
+    }
+
+    /// A saved Categories pick hides Promotions and Social in the Inbox:
+    /// the listing leaves them out too, so "all" is only what the list shows.
+    func testSavedCategoryHideNarrowsTheListing() {
+        var chips = FilterChips()
+        chips.category.hide = ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"]
+        let spec = A.spec(view: .inbox, search: "", chips: chips)
+        XCTAssertEqual(spec?.labelIds, ["INBOX"])
+        XCTAssertEqual(spec?.query, "-category:promotions -category:social")
+        chips.category = CategoryFilter(exclude: false, show: ["CATEGORY_UPDATES", "CATEGORY_FORUMS"])
+        XCTAssertEqual(A.spec(view: .label(account: "a", labelId: "Label_1", name: "Work"),
+                              search: "", chips: chips)?.query,
+                       "{category:forums category:updates}")
+    }
+
+    func testOtherChipsGiveNoBanner() {
+        var chips = FilterChips()
+        chips.senderContains = "ann@example.com"
+        XCTAssertNil(A.spec(view: .inbox, search: "", chips: chips))
+        XCTAssertNotNil(A.spec(view: .inbox, search: "from:ann", chips: chips), "a search ignores the chips")
     }
 
     // MARK: - Texts

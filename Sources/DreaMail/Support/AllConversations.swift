@@ -66,19 +66,42 @@ enum AllConversations {
     /// a search (Gmail's `q`, spam and trash left out, as Gmail web), or a
     /// view with a Gmail listing (`OlderMail.spec`, plus Starred). Not in
     /// Drafts (no conversation actions), Spam and Trash (a Trash row can be
-    /// part of a live conversation, DEC-081), nor the local lists.
-    static func spec(view: MailboxView, search: String) -> OlderMail.Spec? {
+    /// part of a live conversation, DEC-081), nor the local lists. The
+    /// Categories chip, saved per view, becomes Gmail's `category:` terms,
+    /// so the listing holds exactly the categories the list shows; any other
+    /// chip: nil (the filtered list is not a Gmail listing, as DEC-124).
+    static func spec(view: MailboxView, search: String, chips: FilterChips) -> OlderMail.Spec? {
+        // A search list ignores the chips.
         if !search.isEmpty {
             switch SearchQuery.parse(search).location {
             case .trash, .spam, .anywhere: return nil
             case .standard: return OlderMail.Spec(query: search, labelIds: [], accountId: nil)
             }
         }
+        var others = chips
+        others.category = CategoryFilter()
+        guard others == FilterChips.defaults(for: view) else { return nil }
+        var spec: OlderMail.Spec
         switch view {
         case .drafts: return nil
-        case .starred: return OlderMail.Spec(query: nil, labelIds: ["STARRED"], accountId: nil)
-        default: return OlderMail.spec(for: view)
+        case .starred: spec = OlderMail.Spec(query: nil, labelIds: ["STARRED"], accountId: nil)
+        default:
+            guard let s = OlderMail.spec(for: view) else { return nil }
+            spec = s
         }
+        let terms = categoryTerms(chips.category)
+        if !terms.isEmpty { spec.query = ([spec.query].compactMap { $0 } + [terms]).joined(separator: " ") }
+        return spec
+    }
+
+    /// "-category:promotions -category:social", or "{category:updates category:forums}".
+    static func categoryTerms(_ c: CategoryFilter) -> String {
+        func term(_ id: String) -> String {
+            "category:" + id.replacingOccurrences(of: "CATEGORY_", with: "").lowercased()
+        }
+        var parts = c.hide.sorted().map { "-" + term($0) }
+        if !c.show.isEmpty { parts.append("{" + c.show.sorted().map(term).joined(separator: " ") + "}") }
+        return parts.joined(separator: " ")
     }
 
     /// Where the conversations are, for the banner and the confirm.

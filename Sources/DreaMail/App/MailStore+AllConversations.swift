@@ -13,14 +13,12 @@ extension MailStore {
                              accountId: activeAccountId)
     }
 
-    /// The Gmail listing behind the list; nil where the banner is not
-    /// offered. Not under filter chips: the Gmail listing is the view's,
-    /// not the filtered list's (as DEC-124). The demo has no Gmail search.
+    /// The Gmail listing behind the list (`AllConversations.spec`); nil
+    /// where the banner is not offered. The demo has no Gmail search.
     private var allConversationsSpec: OlderMail.Spec? {
         let key = allConversationsKey
-        guard chips == FilterChips.initial(for: selectedView), storageState.allowsWrites,
-              !(demoMode && !key.search.isEmpty) else { return nil }
-        return AllConversations.spec(view: key.view, search: key.search)
+        guard storageState.allowsWrites, !(demoMode && !key.search.isEmpty) else { return nil }
+        return AllConversations.spec(view: key.view, search: key.search, chips: chips)
     }
 
     var allConversationsScope: String {
@@ -46,9 +44,14 @@ extension MailStore {
         return allConversationsKey
     }
 
-    /// Accounts the listing covers: the view's own, the active one, or all.
+    /// Accounts the listing covers: the view's own, the active one, or all
+    /// (Promotions and Social of all accounts leave out the accounts that
+    /// hide those rows, as the list does: `CategoryRows.restrict`).
     private func allConversationsAccounts(_ spec: OlderMail.Spec) -> [String] {
-        spec.accountId.map { [$0] } ?? activeAccountId.map { [$0] } ?? accounts.map(\.id)
+        if let one = spec.accountId ?? activeAccountId { return [one] }
+        let hidden = CategoryRows.isCategoryView(selectedView) && allConversationsKey.search.isEmpty
+            ? categoryRowsOff : []
+        return accounts.map(\.id).filter { !hidden.contains($0) }
     }
 
     /// The demo's rows for the list: its whole mailbox is on this Mac.
@@ -65,6 +68,7 @@ extension MailStore {
         guard let spec = allConversationsSpec else { return }
         let key = allConversationsKey
         var total = AllConversations.Count(value: 0, estimate: false)
+        var perAccount: [String: AllConversations.Count] = [:]
         do {
             if demoMode {
                 let request = demoListRequest()
@@ -72,21 +76,24 @@ extension MailStore {
             } else {
                 for account in allConversationsAccounts(spec) {
                     let client = client(for: account)
+                    let count: AllConversations.Count
                     if spec.query == nil, spec.labelIds.count == 1,
                        let exact = try await client.labelInfo(spec.labelIds[0]).threadsTotal {
-                        total.value += exact
+                        count = .init(value: exact, estimate: false)
                     } else {
                         let page = try await client.listThreads(
                             query: spec.query, labelIds: spec.labelIds, pageToken: nil, maxResults: 1)
-                        total = total + .init(value: page.resultSizeEstimate ?? 0, estimate: true)
+                        count = .init(value: page.resultSizeEstimate ?? 0, estimate: true)
                     }
+                    perAccount[account] = count
+                    total = total + count
                 }
             }
         } catch {
             return
         }
         guard !Task.isCancelled, allConversationsKey == key else { return }
-        allConversationsTotal = (key, total)
+        allConversationsTotal = (key, total, perAccount)
     }
 
     /// The banner's "Select all N conversations".
@@ -114,8 +121,17 @@ extension MailStore {
         return true
     }
 
+    /// A label's action names its account when the view has several: N is
+    /// then that account's own.
     var allConversationsConfirmMessage: String {
-        guard case .all(let total) = allConversationsPhase else { return "" }
+        guard case .all(let total) = allConversationsPhase else {
+            return "The selection changed: nothing will be changed."
+        }
+        if let account = allConversationsPendingAccount, let spec = allConversationsSpec,
+           allConversationsAccounts(spec).count > 1 {
+            let own = allConversationsTotal.flatMap { $0.key == allConversationsKey ? $0.perAccount[account] : nil }
+            return AllConversations.confirmMessage(own ?? total, scope: "\(allConversationsScope) of \(account)")
+        }
         return AllConversations.confirmMessage(total, scope: allConversationsScope)
     }
 
@@ -129,8 +145,14 @@ extension MailStore {
         let account = allConversationsPendingAccount
         allConversationsPending = nil
         allConversationsPendingAccount = nil
-        guard allConversationsTask == nil, case .all = allConversationsPhase,
-              let spec = allConversationsSpec else { return }
+        guard allConversationsTask == nil else {
+            showNotice("Another bulk action is still running. Wait for it to end, or cancel it.")
+            return
+        }
+        guard case .all = allConversationsPhase, let spec = allConversationsSpec else {
+            showNotice("The selection changed, so nothing was changed. Select the conversations again.")
+            return
+        }
         let loaded = actionableCheckedThreads.filter { account == nil || $0.accountId == account }
         let change = action.remote
         clearCheckedThreads()
@@ -170,13 +192,16 @@ extension MailStore {
                 }
                 return
             }
-            applyToLoaded(loaded.map { liveThread($0.id) ?? $0 }, action)
-            var outcome = GmailFilterApply.Outcome(applied: loaded.count)
-            let total = loaded.count + listed.reduce(0) { sum, item in
-                sum + AllConversations.remaining(listed: item.ids, loaded: loadedIds(loaded, item.account)).count
+            // Rows still in the list as they are now: a row moved or deleted
+            // during the listing is not written back from its old copy.
+            let live = loaded.compactMap { liveThread($0.id) }
+            applyToLoaded(live, action)
+            var outcome = GmailFilterApply.Outcome(applied: live.count)
+            let total = live.count + listed.reduce(0) { sum, item in
+                sum + AllConversations.remaining(listed: item.ids, loaded: loadedIds(live, item.account)).count
             }
             for item in listed where !Task.isCancelled {
-                let ids = AllConversations.remaining(listed: item.ids, loaded: loadedIds(loaded, item.account))
+                let ids = AllConversations.remaining(listed: item.ids, loaded: loadedIds(live, item.account))
                 let before = outcome.applied + outcome.failed
                 let part = await GmailFilterApply.apply(change, to: ids, via: client(for: item.account),
                                                         progress: { done in
@@ -198,8 +223,12 @@ extension MailStore {
             }
             let text = AllConversations.summary(action, outcome, stopped: stopped)
             if !stopped, outcome.failed + outcome.notTried > 0 { lastError = text } else { showNotice(text) }
-            for account in accounts where isKnownAccount(account) {
-                await sync(accountId: account)
+            // Not in this task: after Cancel, its requests would fail as
+            // cancelled and read as a sync failure.
+            Task {
+                for account in accounts where self.isKnownAccount(account) {
+                    await self.sync(accountId: account)
+                }
             }
         }
     }

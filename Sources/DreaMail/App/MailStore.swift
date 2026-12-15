@@ -221,7 +221,8 @@ final class MailStore {
     /// Gmail's "Select all N conversations" (DEC-262, `MailStore+AllConversations`).
     var allConversations: AllConversations.Selection?
     /// N for the list it was counted for.
-    var allConversationsTotal: (key: AllConversations.Key, count: AllConversations.Count)?
+    var allConversationsTotal: (key: AllConversations.Key, count: AllConversations.Count,
+                                perAccount: [String: AllConversations.Count])?
     /// The action waiting for "Confirm bulk action".
     var allConversationsPending: AllConversations.Action?
     var allConversationsPendingAccount: String?
@@ -5220,7 +5221,7 @@ struct ComposeRequest: Identifiable {
                     }
                     switch mode {
                     case .label:
-                        if moveIds.count > 1 {
+                        if moveIds.count > 1 || self.allConversationsPhase.isAll {
                             // As the single path: the new label goes on the
                             // ticked set the picker was opened for.
                             self.toggleLabel(ids: moveIds, labelId: l.id, accountId: accountId)

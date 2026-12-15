@@ -494,14 +494,6 @@ struct ThreadListView: View {
         .sheet(item: Binding(get: { store.rowFilterTarget }, set: { store.rowFilterTarget = $0 })) {
             GmailFilterEditorSheet(target: $0)
         }
-        .alert(AllConversations.confirmTitle, isPresented: Binding(
-            get: { store.allConversationsPending != nil },
-            set: { if !$0 { store.allConversationsPending = nil } })) {
-            Button("OK") { store.confirmAllConversations() }
-            Button("Cancel", role: .cancel) { store.allConversationsPending = nil }
-        } message: {
-            Text(store.allConversationsConfirmMessage)
-        }
     }
 
     private var isSearching: Bool { store.isSearchActive }
@@ -626,6 +618,7 @@ private struct SelectionBar: View {
 
     var body: some View {
         let checked = store.checkedThreadsInOrder
+        let allPhase = store.allConversationsPhase
         // `actionableCheckedThreads`, without reading the checked set twice.
         let state = SelectionBarState(actionable: checked.filter { !store.isPartlyTrashedRow($0) },
                                       checked: checked)
@@ -638,7 +631,7 @@ private struct SelectionBar: View {
                                          closeWidth: closeWidth, side: side)
         let visible = min(fit.visible, actions.count)
         HStack(spacing: SelectionBarLayout.itemSpacing) {
-            Text(selectedCountText)
+            Text(selectedCountText(allPhase))
                 .font(.system(size: 12 * fontScale, weight: .semibold))
                 .monospacedDigit()
                 .fixedSize()
@@ -657,9 +650,9 @@ private struct SelectionBar: View {
             Spacer(minLength: SelectionBarLayout.minSpacer)
             HStack(spacing: SelectionBarLayout.spacing) {
                 ForEach(actions.prefix(visible), id: \.self) { action in
-                    button(action, state: state, side: side)
+                    button(action, state: state, side: side, all: allPhase.isAll)
                 }
-                moreMenu(Array(actions.dropFirst(visible)), state: state, side: side)
+                moreMenu(Array(actions.dropFirst(visible)), state: state, side: side, all: allPhase.isAll)
             }
             Button {
                 store.clearCheckedThreads()
@@ -681,17 +674,16 @@ private struct SelectionBar: View {
     }
 
     /// "3 selected"; with every conversation selected, N (DEC-262).
-    private var selectedCountText: String {
-        if case .all(let total) = store.allConversationsPhase {
+    private func selectedCountText(_ phase: AllConversations.Phase) -> String {
+        if case .all(let total) = phase {
             return "\(total.estimate ? "About " : "")\(total.number) selected"
         }
         return "\(store.checkedThreadIds.count) selected"
     }
 
     /// Star and snooze stay on the loaded rows: off with all selected.
-    private func isEnabled(_ action: SelectionBarAction, _ state: SelectionBarState) -> Bool {
-        state.isEnabled(action)
-            && !(store.allConversationsPhase.isAll && (action == .star || action == .snooze))
+    private func isEnabled(_ action: SelectionBarAction, _ state: SelectionBarState, all: Bool) -> Bool {
+        state.isEnabled(action) && !(all && (action == .star || action == .snooze))
     }
 
     private var hint: some View {
@@ -702,7 +694,8 @@ private struct SelectionBar: View {
     }
 
     @ViewBuilder
-    private func button(_ action: SelectionBarAction, state: SelectionBarState, side: Double) -> some View {
+    private func button(_ action: SelectionBarAction, state: SelectionBarState, side: Double,
+                        all: Bool) -> some View {
         let flag = state.flag(for: action)
         let look = SelectionBarIcon(symbol: action.symbol(flag: flag), side: side, fontScale: fontScale)
         Group {
@@ -726,12 +719,13 @@ private struct SelectionBar: View {
         .help(action.tooltip(flag: flag, shortcut: shortcut(for: action)))
         .accessibilityLabel(action.title(flag: flag))
         .accessibilityIdentifier("selectionBar.\(action.rawValue)")
-        .disabled(!isEnabled(action, state))
+        .disabled(!isEnabled(action, state, all: all))
     }
 
     /// Gmail's More (⋮): the actions that did not fit, in the same order,
     /// then Forward as attachment.
-    private func moreMenu(_ rest: [SelectionBarAction], state: SelectionBarState, side: Double) -> some View {
+    private func moreMenu(_ rest: [SelectionBarAction], state: SelectionBarState, side: Double,
+                          all: Bool) -> some View {
         Menu {
             ForEach(rest, id: \.self) { action in
                 let flag = state.flag(for: action)
@@ -746,7 +740,7 @@ private struct SelectionBar: View {
                         Button { perform(action) } label: { label }
                     }
                 }
-                .disabled(!isEnabled(action, state))
+                .disabled(!isEnabled(action, state, all: all))
                 .accessibilityIdentifier("selectionBar.more.\(action.rawValue)")
             }
             if !rest.isEmpty { Divider() }
@@ -756,14 +750,14 @@ private struct SelectionBar: View {
                 Label(ThreadRowMenuItem.forwardAsAttachment.title(),
                       systemImage: ThreadRowMenuItem.forwardAsAttachment.symbol)
             }
-            .disabled(!(state.canAct && state.hasMail) || store.allConversationsPhase.isAll)
+            .disabled(!(state.canAct && state.hasMail) || all)
             .accessibilityIdentifier("selectionBar.more.forwardAsAttachment")
             Button {
                 store.mailboxOverlay = .reminderDate(store.checkedThreadsInOrder)
             } label: {
                 Label(AddToReminders.menuTitle, systemImage: AddToReminders.symbol)
             }
-            .disabled(!state.canMove || store.allConversationsPhase.isAll)
+            .disabled(!state.canMove || all)
             .accessibilityIdentifier("selectionBar.more.addToReminders")
         } label: {
             SelectionBarIcon(symbol: "ellipsis", side: side, fontScale: fontScale)
@@ -880,12 +874,14 @@ extension EnvironmentValues {
 /// through `==`.
 private struct ThreadListSections: View, Equatable {
     @Environment(MailStore.self) private var store
-    /// UI tests only (`DREAMAIL_UI_TEST=1` with `DREAMAIL_UI_TEST_NO_AUTOLOAD=1`):
+    /// UI tests only (the UI-test build, `DREAMAIL_UI_TEST=1` and
+    /// `DREAMAIL_UI_TEST_NO_AUTOLOAD=1`):
     /// XCUITest's snapshots build every row, the footer included, so the list
     /// would load page after page; a test that needs a partial page turns it off.
     private static let uiTestNoAutoLoad: Bool = {
         let env = ProcessInfo.processInfo.environment
-        return env["DREAMAIL_UI_TEST"] == "1" && env["DREAMAIL_UI_TEST_NO_AUTOLOAD"] == "1"
+        return env["DREAMAIL_UI_TEST_NO_AUTOLOAD"] == "1"
+            && UITestIdentity.allowsStateReset(environment: env, bundleIdentifier: Bundle.main.bundleIdentifier)
     }()
     @AppStorage("fontScale") private var fontScale = 1.0
     let grouped: [(String, [MailThread])]

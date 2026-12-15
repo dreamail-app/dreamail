@@ -673,6 +673,16 @@ struct ContentView: View {
         } message: { _ in
             Text("This can't be undone.")
         }
+        // Gmail's confirm for an action on every conversation (DEC-262):
+        // here, so it shows whatever the window displays.
+        .alert(AllConversations.confirmTitle, isPresented: Binding(
+            get: { store.allConversationsPending != nil },
+            set: { if !$0 { store.allConversationsPending = nil } })) {
+            Button("OK") { store.confirmAllConversations() }
+            Button("Cancel", role: .cancel) { store.allConversationsPending = nil }
+        } message: {
+            Text(store.allConversationsConfirmMessage)
+        }
         .alert("Open mailto: links in DreaMail?", isPresented: $showDefaultMailPrompt) {
             Button("Open Mail") {
                 DefaultMailClient.dismissDefaultOffer()
