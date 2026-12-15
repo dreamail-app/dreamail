@@ -21,7 +21,9 @@ final class CalendarPanelDatePickerUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
-                                "-threadOpenStyle", "readingPane"]
+                                "-threadOpenStyle", "readingPane",
+                                // Fixed locale: the test builds the expected date text in the same one.
+                                "-AppleLocale", "en_US", "-AppleLanguages", "(en)"]
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
@@ -70,6 +72,7 @@ final class CalendarPanelDatePickerUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPickerGrid").exists },
                       "picking a day closes the picker")
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US")
         formatter.setLocalizedDateFormatFromTemplate("EEEEdMMMM")
         XCTAssertTrue(UITestWait.until(5) { date.label == formatter.string(from: target) },
                       "the panel shows the picked day: \(date.label)")
