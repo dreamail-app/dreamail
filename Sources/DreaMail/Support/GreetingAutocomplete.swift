@@ -63,6 +63,28 @@ enum GreetingAutocomplete {
         return recognizer.dominantLanguage == .italian ? .italian : .english
     }
 
+    /// Language of `text` when it is long enough to tell (nil otherwise):
+    /// Italian, or English for any other language, as for a reply.
+    static func detectedLanguage(of text: String, minLength: Int) -> Language? {
+        let sample = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(800))
+        guard sample.count >= minLength else { return nil }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(sample)
+        guard let dominant = recognizer.dominantLanguage else { return nil }
+        return dominant == .italian ? .italian : .english
+    }
+
+    /// Greeting language of a NEW message (a reply follows the previous body).
+    /// Order: the latest mail exchanged with the first recipient, then the
+    /// subject, then the Mac's first preferred language; English when that is
+    /// not Italian. Never guessed from the address domain.
+    static func language(newMessageRecentMail recentMail: String?, subject: String,
+                         preferredLanguages: [String]) -> Language {
+        if let recentMail, let found = detectedLanguage(of: recentMail, minLength: 20) { return found }
+        if let found = detectedLanguage(of: subject, minLength: 12) { return found }
+        return preferredLanguages.first?.lowercased().hasPrefix("it") == true ? .italian : .english
+    }
+
     /// First whitespace-delimited token of a display name.
     static func firstName(of name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)

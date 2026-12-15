@@ -475,4 +475,24 @@ final class GreetingAutocompleteTests: XCTestCase {
         XCTAssertEqual(GreetingAutocomplete.recipientFullName(
             token: "a@example.com", contactName: nil, headerName: "Support"), "")
     }
+
+    func testNewMessageLanguageFallbackOrder() {
+        let it = "Ciao, ti scrivo per confermare la riunione di domani mattina in ufficio."
+        let en = "Hello, I am writing to confirm tomorrow's meeting at the office."
+        func lang(_ mail: String?, _ subject: String, _ prefs: [String]) -> GreetingAutocomplete.Language {
+            GreetingAutocomplete.language(
+                newMessageRecentMail: mail, subject: subject, preferredLanguages: prefs)
+        }
+        // 1. Recent mail wins over subject and Mac language, both ways.
+        XCTAssertEqual(lang(it, "Meeting tomorrow at the office", ["en-US"]), .italian)
+        XCTAssertEqual(lang(en, "Riunione di domani in ufficio", ["it-IT"]), .english)
+        // 2. No (or too short) recent mail: the subject.
+        XCTAssertEqual(lang(nil, "Riunione di domani in ufficio", ["en-US"]), .italian)
+        XCTAssertEqual(lang("Ok", "Riunione di domani in ufficio", ["en-US"]), .italian)
+        // 3. Subject too short: the Mac's language, English when unsupported or empty.
+        XCTAssertEqual(lang(nil, "Ciao", ["it-IT", "en-US"]), .italian)
+        XCTAssertEqual(lang(nil, "", ["en-US"]), .english)
+        XCTAssertEqual(lang(nil, "", ["de-DE"]), .english)
+        XCTAssertEqual(lang(nil, "", []), .english)
+    }
 }
