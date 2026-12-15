@@ -26,13 +26,13 @@ packages:
     url: https://github.com/duckduckgo/GRDB.swift
     revision: 46098847eeabdb008f238bef5750a8e64097b6ed
   # The OpenPGP engine (rPGP behind a C interface, step 4B) as a prebuilt,
-  # checksummed static xcframework. Release v0.4.0, pinned by the commit that
+  # checksummed static xcframework. Release v0.4.1, pinned by the commit that
   # sets that version and its checksum in Package.swift; SwiftPM refuses a
   # downloaded zip with another SHA-256. Linked always; called only when the
   # build turns OpenPGP on (the build switch, see PGPFeatures).
   DreaMailRPGP:
     url: https://github.com/dreamail-app/dreamail-openpgp
-    revision: a24ffc82bf1d07196ab2d1579c4a30b69e8e7fd8
+    revision: 462b457d458140e915e43eb1caee2c1dfb2e5fee
 targets:
   DreaMail:
     type: application
@@ -77,7 +77,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: $(DREAMAIL_APP_ENTITLEMENTS)
         # Objective-C helpers (exception-safe TextKit calls) for Swift.
         SWIFT_OBJC_BRIDGING_HEADER: Sources/DreaMail/Support/DreaMail-Bridging-Header.h
-        MARKETING_VERSION: 0.12.3
+        MARKETING_VERSION: 0.12.4
         # The build number (CFBundleVersion) is the commit count of HEAD,
         # passed by the Makefile (DREAMAIL_BUILD_NUMBER, see
         # Config/Signing.xcconfig). The updater compares MARKETING_VERSION only.

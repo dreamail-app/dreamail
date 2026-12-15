@@ -7,6 +7,46 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.12.4] - 2026-12-15
+
+- **Labels stay put when you star.** Starring or unstarring a conversation
+  right after adding or removing a label no longer drops the new label (or
+  brings the removed one back) until the next sync.
+
+- **Saved files no longer open Finder.** Saving an attachment or downloading a
+  message shows a short "Saved …" notice, as Gmail does in the browser.
+  Settings ▸ General ▸ Downloads ▸ "Show saved files in Finder" brings the
+  Finder window back.
+
+- **Delete code mails after copying.** A new setting in Settings ▸
+  Notifications, off by default, moves a sign-in code's mail to Trash once
+  you copy its code from the notch, a notification or the menu bar menu, as
+  Apple's "Delete After Use" does. A code copied automatically as it arrives
+  leaves its mail in the inbox for 10 minutes first. Trash only, with Undo;
+  never a permanent delete.
+
+- **Greeting language for new messages.** The greeting suggestion in a new
+  message follows the language of your latest mail with the first recipient,
+  then the subject, then the Mac's language, so an Italian contact gets
+  "Ciao Anna," instead of "Hi Anna,".
+
+- **Update progress in the sidebar.** After a click on "Update to X and
+  restart", the row shows a progress circle and "Downloading X… NN%", then a
+  spinner and "Installing X…" while the update is checked and installed.
+
+- **Ask AI: calendar events are confirmed in one click.** The confirm card
+  shows the event details whole from the start, so "Add to calendar" no
+  longer waits for "Show full details". While a tool waits for your answer,
+  its line in the transcript says "Waiting for your confirmation" instead of
+  a spinner and "Running…".
+
+- **OpenPGP library v0.4.1** (rPGP `pgp` 0.22.1);
+  docs/DEPENDENCIES.md has the pin and its checks. A message encrypted to a
+  secret key under an old, unsafe protection (malleable or legacy CFB) is
+  no longer decrypted with it: DreaMail says so and asks you to export the
+  key again from GnuPG (or set a new passphrase) and import it again. Keys
+  exported with `gpg --export-secret-subkeys` still work.
+
 ## [0.12.3] - 2026-12-15
 
 - **Lighter in the background.** When you switch to another app or hide
