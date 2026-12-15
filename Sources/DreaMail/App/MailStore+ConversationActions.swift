@@ -28,6 +28,7 @@ extension MailStore {
     }
 
     private func toggleMute(_ all: [MailThread], bulk: Bool) {
+        if bulk, refusesAllConversations() { return }
         guard !refusesPartlyTrashed(all) else { return }
         let targets = all.filter { !isPartlyTrashedRow($0) }
         guard !targets.isEmpty else { return }
@@ -46,6 +47,8 @@ extension MailStore {
 
     /// `+` / `=` and `-`, with an undo toast as in Gmail.
     func setImportantTargets(_ important: Bool, thread: MailThread? = nil) {
+        if thread == nil, !checkedThreadIds.isEmpty,
+           deferToAllConversations(important ? .important : .notImportant) { return }
         let all = thread.map { [$0] } ?? actionTargets
         guard !refusesPartlyTrashed(all) else { return }
         let targets = all.filter { $0.isImportant != important && !isPartlyTrashedRow($0) }
@@ -73,6 +76,7 @@ extension MailStore {
     /// undo are `InboxMove.Plan`. `thread`: the toolbar's or row's own
     /// conversation instead of the key's targets.
     func moveToInboxTargets(_ thread: MailThread? = nil) {
+        if thread == nil, !checkedThreadIds.isEmpty, deferToAllConversations(.moveToInbox) { return }
         let all = thread.map { [$0] } ?? actionTargets
         guard !refusesPartlyTrashed(all) else { return }
         runInboxMove(InboxMove.Plan(all, isPartlyTrashed: isPartlyTrashedRow),
@@ -82,6 +86,7 @@ extension MailStore {
 
     /// The row menu over a checked set (see `toggleMuteTargets(ids:)`).
     func moveToInboxTargets(ids: [String]) {
+        if isCheckedSet(ids), deferToAllConversations(.moveToInbox) { return }
         let all = ThreadRowMenu.liveTargets(ids: ids, in: threads)
         guard !refusesPartlyTrashed(all) else { return }
         runInboxMove(InboxMove.Plan(all, isPartlyTrashed: isPartlyTrashedRow),
@@ -178,6 +183,16 @@ extension MailStore {
     /// notice. Clears the selection, as the bar's other actions do; the
     /// picker keeps its own targets.
     func toggleLabel(ids: [String], labelId: String, accountId: String) {
+        if isCheckedSet(ids) {
+            let loaded = BulkLabel.targets(ids: ids, in: threads, accountId: accountId,
+                                           isPartlyTrashed: isPartlyTrashedRow)
+            let action: AllConversations.Action = BulkLabel.adds(labelId, to: loaded)
+                ? .addLabel(labelId) : .removeLabel(labelId)
+            if deferToAllConversations(action, account: accountId) {
+                mailboxOverlay = nil
+                return
+            }
+        }
         guard !refusesPartlyTrashed(ThreadRowMenu.liveTargets(ids: ids, in: threads)) else { return }
         let targets = BulkLabel.targets(ids: ids, in: threads, accountId: accountId,
                                         isPartlyTrashed: isPartlyTrashedRow)
@@ -233,6 +248,13 @@ extension MailStore {
     /// notice says so, even when that leaves nothing to move.
     func moveThreads(ids: [String], toLabel labelId: String, accountId: String) {
         mailboxOverlay = nil
+        if isCheckedSet(ids) {
+            let action: AllConversations.Action = labelId == ConversationAction.inboxLabel
+                ? .moveToInbox
+                : .move(labelId: labelId, alsoRemove: MoveSource.alsoRemove(
+                    labelViewId: currentLabelViewId(account: accountId), inTrashView: false))
+            if deferToAllConversations(action, account: accountId) { return }
+        }
         let byId = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var all = ids.compactMap { byId[$0] }
         // A Trash row of a conversation that is otherwise live gives back
@@ -281,6 +303,11 @@ extension MailStore {
             undoLabel: n == 1 ? "Moved to \(name)" : "Moved \(n) to \(name)")
     }
 
+    /// The picker or row menu was opened over the checked rows.
+    private func isCheckedSet(_ ids: [String]) -> Bool {
+        !ids.isEmpty && Set(ids).isSubset(of: checkedThreadIds)
+    }
+
     private func noticeSkippedAccounts(_ n: Int) {
         guard n > 0 else { return }
         showNotice(n == 1
@@ -309,13 +336,13 @@ extension MailStore {
         case .moveToInbox:
             // "Label as" → "Move to inbox": an action, not a label box.
             mailboxOverlay = nil
-            if labelPicker.moveTargetIds.count > 1 {
+            if labelPicker.moveTargetIds.count > 1 || allConversationsPhase.isAll {
                 moveToInboxTargets(ids: labelPicker.moveTargetIds)
             } else {
                 moveToInboxTargets(thread)
             }
         case .toggleLabel(let labelId):
-            if labelPicker.moveTargetIds.count > 1 {
+            if labelPicker.moveTargetIds.count > 1 || allConversationsPhase.isAll {
                 toggleLabel(ids: labelPicker.moveTargetIds, labelId: labelId,
                             accountId: thread.accountId)
             } else {
