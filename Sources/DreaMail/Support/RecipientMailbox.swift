@@ -43,15 +43,16 @@ enum RecipientMailbox {
         return "{fromHeader toHeader ccHeader} : (" + phrases.joined(separator: " OR ") + ")"
     }
 
-    /// Mailbox (`Account.id`) of the newest non-draft message that names any
-    /// of `addresses` in From, To, or Cc. nil when nothing local mentions them.
-    static func mostRecentMailbox(db: Database, addresses: [String]) throws -> String? {
+    /// Newest non-draft message that names any of `addresses` in From, To, or
+    /// Cc. nil when nothing local mentions them.
+    static func mostRecentMessage(db: Database, addresses: [String]) throws -> Row? {
         let wanted = Set(addresses.map { $0.lowercased() }
             .filter { !$0.isEmpty })
         guard !wanted.isEmpty,
               let match = matchExpression(for: Array(wanted)) else { return nil }
         let rows = try Row.fetchAll(db, sql: """
             SELECT message.accountId AS accountId,
+                   message.snippet AS snippet,
                    message.fromHeader AS fromHeader,
                    message.toHeader AS toHeader,
                    message.ccHeader AS ccHeader
@@ -62,14 +63,17 @@ enum RecipientMailbox {
             ORDER BY message.date DESC
             LIMIT ?
             """, arguments: [match, candidateLimit])
-        for row in rows {
+        return rows.first { row in
             let headers: [String] = [row["fromHeader"], row["toHeader"], row["ccHeader"]]
-            let mentioned = headers.flatMap(MessageParser.splitAddresses)
+            return headers.flatMap(MessageParser.splitAddresses)
                 .map { MessageParser.emailAddress($0).lowercased() }
-            if mentioned.contains(where: wanted.contains) {
-                return row["accountId"]
-            }
+                .contains(where: wanted.contains)
         }
-        return nil
+    }
+
+    /// Mailbox (`Account.id`) of the newest non-draft message that names any
+    /// of `addresses` in From, To, or Cc. nil when nothing local mentions them.
+    static func mostRecentMailbox(db: Database, addresses: [String]) throws -> String? {
+        try mostRecentMessage(db: db, addresses: addresses)?["accountId"]
     }
 }

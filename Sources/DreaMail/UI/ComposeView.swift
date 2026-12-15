@@ -257,6 +257,9 @@ struct ComposeView: View {
     /// in `prefill` — not on every body keystroke (stripping HTML is not free).
     @State private var greetingTone: GreetingAutocomplete.Tone = .neutral
     @State private var greetingLanguage: GreetingAutocomplete.Language = .english
+    /// Snippet of the latest mail with the first recipient (new message only),
+    /// keyed by that address so a subject edit does not query again.
+    @State private var greetingRecentMail: (email: String, text: String?)?
     @AppStorage(GreetingAutocomplete.settingKey) private var greetingSuggestions = true
     /// Debounced "save soon" timer (typing).
     @State private var autosaveTask: Task<Void, Never>?
@@ -1134,6 +1137,7 @@ struct ComposeView: View {
         .background(driveAnchors)
         .background(meetingAnchor)
         .onChange(of: subject) { scheduleAutosave() }
+        .task(id: "\(greetingFirstRecipientEmail)|\(subject)") { await refreshNewMessageGreetingLanguage() }
         .onChange(of: toTokens) { scheduleAutosave() }
         .onChange(of: ccTokens) { scheduleAutosave() }
         .onChange(of: bccTokens) { scheduleAutosave() }
@@ -3417,6 +3421,30 @@ struct ComposeView: View {
         let headUTF16 = (head as NSString).length
         guard bodyCaretUTF16 >= 0, bodyCaretUTF16 <= headUTF16 else { return nil }
         return SnippetInsertion.slashToken(in: head, caretUTF16: bodyCaretUTF16)
+    }
+
+    private var greetingFirstRecipientEmail: String {
+        let token = toTokens.first
+            ?? (toDraft.contains("@") ? toDraft.trimmingCharacters(in: .whitespacesAndNewlines) : "")
+        return token.isEmpty ? "" : GreetingAutocomplete.person(from: token).email.lowercased()
+    }
+
+    /// New message only: greeting language from the latest local mail with the
+    /// first recipient, else the subject, else the Mac's language.
+    private func refreshNewMessageGreetingLanguage() async {
+        guard original == nil else { return }
+        let email = greetingFirstRecipientEmail
+        if greetingRecentMail?.email != email {
+            let pool = store.db
+            let text: String? = email.isEmpty ? nil : try? await pool.read { db in
+                try RecipientMailbox.mostRecentMessage(db: db, addresses: [email])?["snippet"]
+            }
+            if Task.isCancelled { return }
+            greetingRecentMail = (email, text)
+        }
+        greetingLanguage = GreetingAutocomplete.language(
+            newMessageRecentMail: greetingRecentMail?.text, subject: subject,
+            preferredLanguages: Locale.preferredLanguages)
     }
 
     /// First To recipient's first name for greeting autocomplete.
