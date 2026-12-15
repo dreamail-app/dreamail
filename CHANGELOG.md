@@ -7,6 +7,37 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.12.5] - 2026-12-15
+
+- **OpenPGP passphrase remembered for as long as you choose.** DreaMail now
+  keeps a typed passphrase for 8 hours (signing asked again after 5 minutes).
+  Settings → OpenPGP keys → "Remember passphrase" offers 5 minutes, 1 hour,
+  4 hours, 8 hours, 24 hours or until DreaMail quits, counted from when you
+  typed it; when it runs out, decrypted messages ask for it again. "Forget
+  now" clears it at once. Locking the screen or putting the Mac to sleep no
+  longer clears it or your decrypted messages, unless you turn on "Forget when
+  the Mac locks or sleeps". It stays in memory only and always goes when
+  DreaMail quits.
+
+- **Select all, as in Gmail.** A select-all box sits at the left of the list's
+  filter bar, with a menu to select All, None, Read, Unread, Starred or
+  Unstarred conversations among the loaded ones.
+
+- **Clearer hint when a GnuPG key without a passphrase can't be imported.**
+  The OpenPGP library refuses about 1 in 256 GnuPG keys exported without a
+  passphrase; importing one now explains how to set a passphrase and export
+  the key again, with the two `gpg` commands.
+
+- **Help me schedule: the event title can be edited, and its default names
+  the recipients.** The window's heading is an "Add title" field; it starts
+  as "Meeting <Surname>" of the To recipients (or the subject, or
+  "Meeting"), never the sender's own name, and the title goes into each
+  time's Google Calendar link and stays with the draft.
+
+- **Starring or unstarring in Priority keeps the mail selected.** The
+  conversation stays selected when it moves between the Priority section and
+  the rest of the list, and the list scrolls to show it at its new place.
+
 ## [0.12.4] - 2026-12-15
 
 - **Labels stay put when you star.** Starring or unstarring a conversation
