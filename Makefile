@@ -723,10 +723,14 @@ fidelity: gen
 	scripts/fidelity-render.sh "$(CURDIR)" "$(CURDIR)/$(DD)" "$(FIDELITY)/$(FIDELITY_SHA)" "$(FIDELITY_CORPUS)"
 
 fidelity-compare:
-	@test -n "$(REF)" || { echo "usage: make fidelity-compare REF=<branch|sha>"; exit 1; }
-	@git rev-parse --verify --quiet "$(REF)^{commit}" >/dev/null || { echo "Unknown REF: $(REF)"; exit 1; }
+	@# REF is read from the environment (make exports command-line
+	@# variables), never pasted into the command: no quoting can break.
+	@test -n "$$REF" || { echo "usage: make fidelity-compare REF=<branch|sha>"; exit 1; }
+	@git rev-parse --verify --quiet "$$REF^{commit}" >/dev/null || { echo "Unknown REF: $$REF"; exit 1; }
+	@if [ "$$(git rev-parse "$$REF^{commit}")" = "$$(git rev-parse HEAD)" ]; then \
+		echo "REF is HEAD ($(FIDELITY_SHA)): nothing to compare. Pass another branch or sha."; exit 1; fi
 	$(MAKE) --no-print-directory fidelity
-	ref=$$(git rev-parse --short "$(REF)^{commit}"); wt="$(FIDELITY)/worktree-$$ref"; \
+	ref=$$(git rev-parse --short "$$REF^{commit}"); wt="$(FIDELITY)/worktree-$$ref"; \
 	git worktree remove --force "$$wt" 2>/dev/null; rm -rf "$$wt"; git worktree prune; \
 	git worktree add --detach --quiet "$$wt" "$$ref" || exit 1; \
 	trap 'git worktree remove --force "$$wt"' EXIT; \
