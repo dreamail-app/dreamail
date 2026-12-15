@@ -22,17 +22,45 @@ struct MeetingProposal: Equatable, Sendable {
     var minutes: Int = MeetingProposal.defaultMinutes
     /// Slot starts, earliest first, no duplicates.
     var starts: [Date]
-    /// The sender: the event's title is "Meeting with <name>", and the
-    /// sender is its guest.
+    /// The sender, the event's guest (and its old title, `eventTitle`).
     var organizerName: String
     var organizerEmail: String
     /// More guests, from the window's Guests tab.
     var guests: [String] = []
     /// The times were picked in the window ("Custom dates"), not suggested.
     var custom = false
+    /// The event's title as typed in the window (DEC-252); blank: `eventTitle`'s fallback.
+    var title = ""
 
-    var title: String {
-        "Meeting with \(organizerName.isEmpty ? organizerEmail : organizerName)"
+    /// The title on one line, or for a block written before titles
+    /// (DEC-189) "Meeting with <sender>".
+    var eventTitle: String {
+        let typed = Self.oneLine(title).trimmingCharacters(in: .whitespaces)
+        return typed.isEmpty ? "Meeting with \(organizerName.isEmpty ? organizerEmail : organizerName)" : typed
+    }
+
+    /// The window's default title (DEC-252): "Meeting <Surname>" of the To
+    /// recipients, never the organizer. The surname is the display name's
+    /// last word, else the address's local part. With no recipient, the
+    /// subject without "Re:"/"Fwd:", else "Meeting".
+    static func defaultTitle(to recipients: [String], subject: String, organizerEmail: String) -> String {
+        let surnames: [String] = recipients.compactMap { recipient in
+            let email = MessageParser.emailAddress(recipient)
+            guard email.caseInsensitiveCompare(organizerEmail) != .orderedSame else { return nil }
+            let name = MessageParser.displayName(fromHeader: recipient)
+            let word = name.caseInsensitiveCompare(email) == .orderedSame
+                ? email.split(separator: "@").first
+                : name.split(whereSeparator: \.isWhitespace).last
+            let surname = oneLine(word.map(String.init) ?? "").trimmingCharacters(in: .whitespaces)
+            return surname.isEmpty ? nil : surname
+        }
+        // Three names keep the heading on one line; the rest are counted.
+        if !surnames.isEmpty {
+            return "Meeting " + surnames.prefix(3).joined(separator: ", ")
+                + (surnames.count > 3 ? " +\(surnames.count - 3)" : "")
+        }
+        let topic = CalendarMessageEvent.title(subject)
+        return topic.isEmpty ? "Meeting" : topic
     }
 
     func end(of start: Date) -> Date { start.addingTimeInterval(TimeInterval(minutes * 60)) }
@@ -113,12 +141,12 @@ enum MeetingSlots {
 
 extension MeetingProposal {
     /// Google Calendar's event-create page, filled in (DEC-189): the time,
-    /// "Meeting with <sender>", the sender and the guests as guests.
+    /// the title, the sender and the guests as guests.
     /// The recipient saves it in their own calendar; nothing is booked.
     func eventLink(for start: Date) -> URL {
         let stamp = Self.utcStamp
         let add = ([organizerEmail] + guests).filter { !$0.isEmpty }.joined(separator: ",")
-        var query = [("action", "TEMPLATE"), ("text", title),
+        var query = [("action", "TEMPLATE"), ("text", eventTitle),
                      ("dates", "\(stamp.string(from: start))/\(stamp.string(from: end(of: start)))")]
         if !add.isEmpty { query.append(("add", add)) }
         return Self.url("https://calendar.google.com/calendar/render", query: query)
@@ -254,6 +282,8 @@ extension MeetingProposal {
                      "name \(Self.oneLine(organizerName))", "email \(organizerEmail)"]
         lines += guests.map { "guest \($0)" }
         if custom { lines.append("custom 1") }
+        let title = Self.oneLine(title)
+        if !title.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("title \(title)") }
         let stamp = ISO8601DateFormatter()
         lines += starts.map { "slot \(stamp.string(from: $0))" }
         lines.append("```")
@@ -265,7 +295,7 @@ extension MeetingProposal {
     /// minutes, addresses without spaces and at least one time.
     init?(fenceLines: [String]) {
         var zone: TimeZone?, minutes: Int?, name = "", email = "", guests: [String] = []
-        var custom = false, starts: [Date] = []
+        var custom = false, title = "", starts: [Date] = []
         let stamp = ISO8601DateFormatter()
         for line in fenceLines {
             let parts = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
@@ -278,6 +308,7 @@ extension MeetingProposal {
             case "email": guard Self.isAddress(value) else { return nil }; email = value
             case "guest": guard Self.isAddress(value) else { return nil }; guests.append(value)
             case "custom": custom = value == "1"
+            case "title": title = Self.oneLine(value)
             case "slot": guard let date = stamp.date(from: value) else { return nil }; starts.append(date)
             default: return nil
             }
@@ -285,7 +316,7 @@ extension MeetingProposal {
         guard let zone, let minutes, (5...480).contains(minutes), !starts.isEmpty,
               starts.count <= Self.maxSlots, guests.count <= Self.maxSlots else { return nil }
         self.init(zone: zone, minutes: minutes, starts: Self.normalized(starts), organizerName: name,
-                  organizerEmail: email, guests: guests, custom: custom)
+                  organizerEmail: email, guests: guests, custom: custom, title: title)
     }
 
     static func isAddress(_ s: String) -> Bool {
@@ -294,8 +325,12 @@ extension MeetingProposal {
                 || CharacterSet.controlCharacters.contains($0) || ",<>\"".unicodeScalars.contains($0) }
     }
 
+    /// Free text on one fence line: line breaks become spaces and control
+    /// characters (Cc) go, so no value can end the line or the block.
     private static func oneLine(_ s: String) -> String {
-        String(s.components(separatedBy: .newlines).joined(separator: " ").prefix(200))
+        let flat = s.components(separatedBy: .newlines).joined(separator: " ")
+        let scalars = flat.unicodeScalars.filter { $0.properties.generalCategory != .control }
+        return String(String(String.UnicodeScalarView(scalars)).prefix(200))
     }
 
     /// `body` with the first proposal block taken out, and that proposal.
