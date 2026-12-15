@@ -114,6 +114,7 @@ extension MailStore {
         let detailed = account?.notificationDetails ?? false
         if NotificationStyle.current() == .notch, !NotchCenter.targets().isEmpty {
             NotchCenter.shared.show([.sample(accountId: id, accountTitle: title, detailed: detailed)])
+            Task { await NotchSound.play() }
             return
         }
         var item = NotchPill.sampleItem
