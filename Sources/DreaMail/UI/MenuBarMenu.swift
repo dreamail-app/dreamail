@@ -31,10 +31,7 @@ struct MenuBarMenu: View {
                 }
                 .badge(section.count)
                 ForEach(section.items) { item in
-                    Button(item.title) {
-                        MainWindow.show(openWindow)
-                        store.openFromMenuBar(threadId: item.id)
-                    }
+                    Button(item.title) { store.openFromMenuBar(threadId: item.id) }
                 }
                 Divider()
             }
@@ -58,6 +55,9 @@ enum MainWindow {
     /// (the app keeps running without it). `openWindow` alone would add a
     /// second window next to an open one.
     static func show(_ openWindow: OpenWindowAction? = nil) {
+        // A hidden app's (⌘H) windows are not visible: unhide first, or the
+        // search below misses the window and opens a second one.
+        NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         if let window = NSApp.windows.first(where: {
             $0.identifier?.rawValue.hasPrefix("main") == true && ($0.isVisible || $0.isMiniaturized)
