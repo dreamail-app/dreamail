@@ -34,7 +34,7 @@ source.
 |---|---|
 | **Gmail's own API** | Labels, categories, threads, filters, search and shortcuts work as they do in Gmail. Not IMAP. |
 | **Local-first** | Your mail is kept on your Mac, encrypted, with the key in the Keychain. Read and search offline. |
-| **No middleman** | No DreaMail server, no telemetry. The app talks only to Google. |
+| **No middleman** | No DreaMail server, no telemetry. Your mail goes between your Mac and Google. |
 | **Keyboard-driven** | Gmail's shortcuts, a command palette (⌘K), snooze, undo send, scheduled send. |
 | **Built in** | Google Chat, Calendar, Contacts and Drive panels; OpenPGP signing and encryption. |
 | **AI, your choice** | Off until you turn it on. Run a model on your Mac, or bring your own key. |
@@ -277,6 +277,9 @@ Read the [privacy policy](https://dreamail.app/privacy.html), and
 | Goes to | What | When |
 |---|---|---|
 | Google | Your mail, through the Gmail API, and the Calendar, Contacts, Chat and Drive data you connect | Always: it is your account |
+| Senders' servers | Remote images, which load when you open a message (tracking pixels are never fetched) | Unless you set Settings → Appearance → Load remote images to ask each time |
+| Senders' domains | Their logo, found through DNS and downloaded from the sender's side, for mail that passes strict sender authentication | If "Show sender logos" is on (the default), never for Spam |
+| Linked web pages | The page, to show its title and image under a Google Chat message | If link previews are on (the default, Settings → Appearance) |
 | An AI provider you chose | Only the text a task needs, with your own key | Only if you turn AI on and pick a hosted provider |
 | GitHub | A check for a new version about once a day | Release builds only; a build from source never contacts it |
 | The DreaMail project | Nothing | Never: there is no DreaMail server and no analytics |
