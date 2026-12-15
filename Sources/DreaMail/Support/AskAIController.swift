@@ -44,6 +44,8 @@ final class AskAIController {
     /// until `confirmPendingTool(allow:)` resolves it.
     struct PendingToolConfirmation: Identifiable {
         let id: UUID
+        /// The tool call it gates: its trace row shows "waiting" meanwhile.
+        let callID: String
         let toolName: String
         /// One short user-facing line. For `send_draft` this comes from the
         /// resolved draft, not from the model's arguments.
@@ -760,7 +762,7 @@ final class AskAIController {
                         }
                     }) { content in
                     await self.askUser(PendingToolConfirmation(
-                        id: UUID(), toolName: call.name, summary: content.summary,
+                        id: UUID(), callID: call.id, toolName: call.name, summary: content.summary,
                         argumentsJSON: call.argumentsJSON, bodyPreview: content.bodyPreview,
                         requiresExplicitClick: true))
                 }
@@ -867,7 +869,7 @@ final class AskAIController {
         }
         if Task.isCancelled { return .declined }
         let card = PendingToolConfirmation(
-            id: UUID(), toolName: call.name, summary: summary,
+            id: UUID(), callID: call.id, toolName: call.name, summary: summary,
             argumentsJSON: call.argumentsJSON,
             bodyPreview: bodyPreview,
             requiresExplicitClick: fallback.requiresExplicitClick,

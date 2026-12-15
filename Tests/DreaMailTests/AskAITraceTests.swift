@@ -14,6 +14,18 @@ final class AskAITraceTests: XCTestCase {
         XCTAssertTrue(AskAITrace.statusLabel(done).contains("failed"))
     }
 
+    func testStatusLabelWaitsWhileTheConfirmCardIsOpen() {
+        var tool = AskAITrace.Tool(
+            id: "1", name: "create_calendar_event", status: .running,
+            argumentsJSON: "{}", resultPreview: nil, threads: [], queuedMessageID: nil)
+        XCTAssertEqual(AskAITrace.statusLabel(tool), "Running create_calendar_event…")
+        XCTAssertEqual(AskAITrace.statusLabel(tool, awaitingConfirmation: true),
+                       "Waiting for your confirmation")
+        tool.status = .done
+        XCTAssertEqual(AskAITrace.statusLabel(tool, awaitingConfirmation: true),
+                       "create_calendar_event", "a finished tool is never waiting")
+    }
+
     func testArgumentSummaryReadsQueryAndMailbox() {
         XCTAssertEqual(
             AskAITrace.argumentSummary(

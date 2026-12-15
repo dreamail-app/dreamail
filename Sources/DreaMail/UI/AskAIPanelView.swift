@@ -47,7 +47,7 @@ struct AskAIPanelView: View {
             transcript
             if let pending = controller.pendingConfirmation {
                 Divider()
-                if expandedDraftIDs.contains(pending.id) {
+                if showsWholeBody(pending) {
                     // The full draft has no height cap, so the card scrolls
                     // as one unit. The buttons sit below the body, so the
                     // user passes the whole draft on the way to them.
@@ -490,6 +490,8 @@ struct AskAIPanelView: View {
 
     private func toolTraceRow(_ tool: AskAITrace.Tool) -> some View {
         let expanded = expandedTraces.contains(tool.id)
+        let waiting = tool.status == .running
+            && controller.pendingConfirmation?.callID == tool.id
         return VStack(alignment: .leading, spacing: 4) {
             Button {
                 withAnimation(PMMotion.feedback) {
@@ -498,14 +500,16 @@ struct AskAIPanelView: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    if tool.status == .running {
+                    if waiting {
+                        Image(systemName: "exclamationmark.shield")
+                    } else if tool.status == .running {
                         ProgressView().controlSize(.mini)
                     } else {
                         Image(systemName: tool.status == .failed
                               ? "exclamationmark.triangle"
                               : "checkmark")
                     }
-                    Text(AskAITrace.statusLabel(tool))
+                    Text(AskAITrace.statusLabel(tool, awaitingConfirmation: waiting))
                     if let cue = AskAITrace.argumentSummary(
                         name: tool.name, argumentsJSON: tool.argumentsJSON) {
                         Text(cue)
@@ -610,15 +614,22 @@ struct AskAIPanelView: View {
 
     // MARK: - Confirm card
 
+    /// An event's details are short and shown whole from the start, so the
+    /// review needs no extra click. A draft shows whole once expanded.
+    private func showsWholeBody(_ pending: AskAIController.PendingToolConfirmation) -> Bool {
+        pending.toolName == AskAICalendar.createToolName || expandedDraftIDs.contains(pending.id)
+    }
+
     private func confirmCard(_ pending: AskAIController.PendingToolConfirmation) -> some View {
         let isSend = pending.toolName == AskAITools.sendDraftToolName
         let isCreate = pending.toolName == "create_draft"
         let isEvent = pending.toolName == AskAICalendar.createToolName
-        let expanded = expandedDraftIDs.contains(pending.id)
+        let expanded = showsWholeBody(pending)
         let body = pending.bodyPreview
         // Require an explicit expansion for every non-empty draft. This is a
         // deliberate review gate when scroll-position tracking is uncertain.
-        let bodyNeedsReview = body.map { !$0.isEmpty } ?? false
+        // Events skip it: their details start expanded, all in view.
+        let bodyNeedsReview = !isEvent && (body.map { !$0.isEmpty } ?? false)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "exclamationmark.shield")
@@ -655,11 +666,11 @@ struct AskAIPanelView: View {
                                 in: RoundedRectangle(cornerRadius: PMRadius.sm))
                 }
                 if bodyNeedsReview && !expanded {
-                    Button(isEvent ? "Show full details" : "Show full draft") {
+                    Button("Show full draft") {
                         expandedDraftIDs.insert(pending.id)
                     }
                     .buttonStyle(.borderless)
-                    Text(isEvent ? "Show full details before confirming." : "Show full draft before confirming.")
+                    Text("Show full draft before confirming.")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                 }

@@ -44,7 +44,10 @@ enum AskAITrace {
     }
 
     /// One short live line. Present tense while running, past when done.
-    static func statusLabel(_ tool: Tool) -> String {
+    /// A running tool parked on the confirm card waits for the user, not
+    /// for the tool: no "Running…".
+    static func statusLabel(_ tool: Tool, awaitingConfirmation: Bool = false) -> String {
+        if awaitingConfirmation, tool.status == .running { return "Waiting for your confirmation" }
         let verb: String
         switch (tool.name, tool.status) {
         case ("search_threads", .running): verb = "Searching mail…"
