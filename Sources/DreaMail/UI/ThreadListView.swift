@@ -412,9 +412,18 @@ struct ThreadListView: View {
                 Divider()
             }
             FilterBar()
+                // Gmail's N for "Select all N conversations" (DEC-262),
+                // counted once every loaded row is checked.
+                .task(id: store.allConversationsCountKey) {
+                    if store.allConversationsCountKey != nil { await store.loadAllConversationsTotal() }
+                }
             Divider()
             if !store.checkedThreadIds.isEmpty {
                 multiSelectBar
+                Divider()
+            }
+            if store.allConversationsProgress != nil || store.allConversationsPhase != .hidden {
+                AllConversationsBanner()
                 Divider()
             }
             // Drafts of encrypted messages, on this Mac only (DEC-097): not
@@ -485,6 +494,14 @@ struct ThreadListView: View {
         .sheet(item: Binding(get: { store.rowFilterTarget }, set: { store.rowFilterTarget = $0 })) {
             GmailFilterEditorSheet(target: $0)
         }
+        .alert(AllConversations.confirmTitle, isPresented: Binding(
+            get: { store.allConversationsPending != nil },
+            set: { if !$0 { store.allConversationsPending = nil } })) {
+            Button("OK") { store.confirmAllConversations() }
+            Button("Cancel", role: .cancel) { store.allConversationsPending = nil }
+        } message: {
+            Text(store.allConversationsConfirmMessage)
+        }
     }
 
     private var isSearching: Bool { store.isSearchActive }
@@ -495,6 +512,52 @@ struct ThreadListView: View {
 
     /// Compact bulk-action strip when one or more checkboxes are on.
     private var multiSelectBar: some View { SelectionBar() }
+}
+
+/// Gmail web's banner above the list (DEC-262): "All 50 conversations on
+/// this page are selected. Select all 1,234 conversations in Inbox", then
+/// "All 1,234 conversations in Inbox are selected. Clear selection"; while
+/// a run goes, its progress and Cancel.
+private struct AllConversationsBanner: View {
+    @Environment(MailStore.self) private var store
+    @AppStorage("fontScale") private var fontScale = 1.0
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let progress = store.allConversationsProgress {
+                ProgressView().controlSize(.mini)
+                Text(progress).accessibilityIdentifier("allConversations.text")
+                link("Cancel", id: "allConversations.cancel") { store.cancelAllConversationsRun() }
+            } else {
+                switch store.allConversationsPhase {
+                case .page(let loaded, let total):
+                    Text(AllConversations.pageText(loaded: loaded))
+                        .accessibilityIdentifier("allConversations.text")
+                    link(AllConversations.selectAllLink(total, scope: store.allConversationsScope),
+                         id: "allConversations.selectAll") { store.selectAllConversations() }
+                case .all(let total):
+                    Text(AllConversations.allText(total, scope: store.allConversationsScope))
+                        .accessibilityIdentifier("allConversations.text")
+                    link(AllConversations.clearLink, id: "allConversations.clear") {
+                        store.clearCheckedThreads()
+                    }
+                case .hidden:
+                    EmptyView()
+                }
+            }
+        }
+        .font(.system(size: 12 * fontScale))
+        .lineLimit(2)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(.accentFill.opacity(0.05))
+    }
+
+    private func link(_ title: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.link)
+            .accessibilityIdentifier(id)
+    }
 }
 
 /// The view glyph next to the list column's title: the filled form, as on
@@ -575,7 +638,7 @@ private struct SelectionBar: View {
                                          closeWidth: closeWidth, side: side)
         let visible = min(fit.visible, actions.count)
         HStack(spacing: SelectionBarLayout.itemSpacing) {
-            Text("\(store.checkedThreadIds.count) selected")
+            Text(selectedCountText)
                 .font(.system(size: 12 * fontScale, weight: .semibold))
                 .monospacedDigit()
                 .fixedSize()
@@ -617,6 +680,20 @@ private struct SelectionBar: View {
         .background(.accentFill.opacity(0.08))
     }
 
+    /// "3 selected"; with every conversation selected, N (DEC-262).
+    private var selectedCountText: String {
+        if case .all(let total) = store.allConversationsPhase {
+            return "\(total.estimate ? "About " : "")\(total.number) selected"
+        }
+        return "\(store.checkedThreadIds.count) selected"
+    }
+
+    /// Star and snooze stay on the loaded rows: off with all selected.
+    private func isEnabled(_ action: SelectionBarAction, _ state: SelectionBarState) -> Bool {
+        state.isEnabled(action)
+            && !(store.allConversationsPhase.isAll && (action == .star || action == .snooze))
+    }
+
     private var hint: some View {
         Text("esc to clear")
             .font(.system(size: 11 * fontScale))
@@ -649,7 +726,7 @@ private struct SelectionBar: View {
         .help(action.tooltip(flag: flag, shortcut: shortcut(for: action)))
         .accessibilityLabel(action.title(flag: flag))
         .accessibilityIdentifier("selectionBar.\(action.rawValue)")
-        .disabled(!state.isEnabled(action))
+        .disabled(!isEnabled(action, state))
     }
 
     /// Gmail's More (⋮): the actions that did not fit, in the same order,
@@ -669,7 +746,7 @@ private struct SelectionBar: View {
                         Button { perform(action) } label: { label }
                     }
                 }
-                .disabled(!state.isEnabled(action))
+                .disabled(!isEnabled(action, state))
                 .accessibilityIdentifier("selectionBar.more.\(action.rawValue)")
             }
             if !rest.isEmpty { Divider() }
@@ -679,14 +756,14 @@ private struct SelectionBar: View {
                 Label(ThreadRowMenuItem.forwardAsAttachment.title(),
                       systemImage: ThreadRowMenuItem.forwardAsAttachment.symbol)
             }
-            .disabled(!(state.canAct && state.hasMail))
+            .disabled(!(state.canAct && state.hasMail) || store.allConversationsPhase.isAll)
             .accessibilityIdentifier("selectionBar.more.forwardAsAttachment")
             Button {
                 store.mailboxOverlay = .reminderDate(store.checkedThreadsInOrder)
             } label: {
                 Label(AddToReminders.menuTitle, systemImage: AddToReminders.symbol)
             }
-            .disabled(!state.canMove)
+            .disabled(!state.canMove || store.allConversationsPhase.isAll)
             .accessibilityIdentifier("selectionBar.more.addToReminders")
         } label: {
             SelectionBarIcon(symbol: "ellipsis", side: side, fontScale: fontScale)
@@ -803,6 +880,13 @@ extension EnvironmentValues {
 /// through `==`.
 private struct ThreadListSections: View, Equatable {
     @Environment(MailStore.self) private var store
+    /// UI tests only (`DREAMAIL_UI_TEST=1` with `DREAMAIL_UI_TEST_NO_AUTOLOAD=1`):
+    /// XCUITest's snapshots build every row, the footer included, so the list
+    /// would load page after page; a test that needs a partial page turns it off.
+    private static let uiTestNoAutoLoad: Bool = {
+        let env = ProcessInfo.processInfo.environment
+        return env["DREAMAIL_UI_TEST"] == "1" && env["DREAMAIL_UI_TEST_NO_AUTOLOAD"] == "1"
+    }()
     @AppStorage("fontScale") private var fontScale = 1.0
     let grouped: [(String, [MailThread])]
     let rowDisplay: [String: ThreadRowDisplay]
@@ -960,7 +1044,7 @@ private struct ThreadListSections: View, Equatable {
                 .accessibilityIdentifier("threadListOlderFooter")
                 // Near-end auto-load so deep scroll feels continuous: the
                 // cache first, then Gmail (DEC-124).
-                .onAppear { store.loadMoreThreads() }
+                .onAppear { if !Self.uiTestNoAutoLoad { store.loadMoreThreads() } }
             }
         }
     }

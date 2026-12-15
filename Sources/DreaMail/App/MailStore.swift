@@ -152,6 +152,7 @@ final class MailStore {
             readStateKeepIds.removeAll()
             starStateKeepIds.removeAll()
             starScrollTargetId = nil
+            allConversations = nil
             resetListWindow()
         }
     }
@@ -211,7 +212,22 @@ final class MailStore {
     /// Multi-select checkboxes (Gmail `x` / click toggle). Bulk
     /// archive/trash/star/read act on this set when non-empty; the focused
     /// `selectedThreadId` still drives the reading pane.
-    var checkedThreadIds: Set<String> = []
+    var checkedThreadIds: Set<String> = [] {
+        didSet {
+            // Any other set of checks ends "every conversation" (DEC-262).
+            if let all = allConversations, all.checked != checkedThreadIds { allConversations = nil }
+        }
+    }
+    /// Gmail's "Select all N conversations" (DEC-262, `MailStore+AllConversations`).
+    var allConversations: AllConversations.Selection?
+    /// N for the list it was counted for.
+    var allConversationsTotal: (key: AllConversations.Key, count: AllConversations.Count)?
+    /// The action waiting for "Confirm bulk action".
+    var allConversationsPending: AllConversations.Action?
+    var allConversationsPendingAccount: String?
+    /// The run's progress line in the banner; nil when none runs.
+    var allConversationsProgress: String?
+    @ObservationIgnored var allConversationsTask: Task<Void, Never>?
     /// The app menu's enabled states (`currentMenuFacts`); written only
     /// when a value flips.
     var menuFacts = MenuFacts()
@@ -3661,17 +3677,10 @@ struct ComposeRequest: Identifiable {
                             search: search, db: db, context: context,
                             limit: fetchLimit)
                     } else {
-                        var q = MailStore.baseQuery(for: view, savedViews: savedViewsSnapshot,
-                                                    keepIds: keepIds, starKeepIds: starKeepIds)
-                        if chips.showArchived || chips.showSent {
-                            // Widen from inbox-only before layering the other chips.
-                            q = MailStore.widen(q, for: view, archived: chips.showArchived, sent: chips.showSent)
-                        }
-                        q = MailStore.applyChips(q, chips, keepIds: keepIds, starKeepIds: starKeepIds,
-                                                 categoryRowsOff: categoryOff)
-                        if let activeAccount { q = q.filter(Column("accountId") == activeAccount) }
-                        q = CategoryRows.restrict(q, view: view, activeAccount: activeAccount,
-                                                  off: categoryOff)
+                        let q = MailStore.listRequest(
+                            view: view, savedViews: savedViewsSnapshot, chips: chips,
+                            keepIds: keepIds, starKeepIds: starKeepIds,
+                            categoryRowsOff: categoryOff, activeAccount: activeAccount)
                         listRequest = q
                         return try q.order(sql: ThreadListQuery.orderSQL)
                             .limit(fetchLimit).fetchAll(db)
@@ -3913,17 +3922,11 @@ struct ComposeRequest: Identifiable {
                 .pageLoadMore, meta: "probe"
             ) {
                 try await pool.read { db -> (page: [MailThread], hasMore: Bool) in
-                    var q = MailStore.baseQuery(for: view, savedViews: savedViewsSnapshot,
-                                                keepIds: keepIds, starKeepIds: starKeepIds)
-                    if chips.showArchived || chips.showSent {
-                        q = MailStore.widen(q, for: view, archived: chips.showArchived, sent: chips.showSent)
-                    }
-                    q = MailStore.applyChips(q, chips, keepIds: keepIds, starKeepIds: starKeepIds,
-                                             categoryRowsOff: categoryOff)
-                    if let activeAccount { q = q.filter(Column("accountId") == activeAccount) }
-                    q = CategoryRows.restrict(q, view: view, activeAccount: activeAccount,
-                                              off: categoryOff)
-                    q = q.filter(sql: ThreadListPaging.olderThanSQL,
+                    let q = MailStore.listRequest(
+                        view: view, savedViews: savedViewsSnapshot, chips: chips,
+                        keepIds: keepIds, starKeepIds: starKeepIds,
+                        categoryRowsOff: categoryOff, activeAccount: activeAccount)
+                        .filter(sql: ThreadListPaging.olderThanSQL,
                                  arguments: [cursor.sortDate, cursor.sortDate, cursor.id])
                     let rows = try q.order(sql: ThreadListQuery.orderSQL)
                         .limit(ThreadListPaging.probeLimit()).fetchAll(db)
@@ -4268,6 +4271,24 @@ struct ComposeRequest: Identifiable {
             if chips.hideCalendar { q = q.filter(sql: "NOT \(invite)") }
         }
         return q
+    }
+
+    /// The list's rows for a view (no search): its base query, the chips'
+    /// widening and filters, the account and the hidden category rows.
+    /// Shared by the reload, Load older and "Select all N" (DEC-262).
+    nonisolated static func listRequest(view: MailboxView, savedViews: [SavedView], chips: FilterChips,
+                                        keepIds: [String], starKeepIds: [String],
+                                        categoryRowsOff: Set<String>,
+                                        activeAccount: String?) -> QueryInterfaceRequest<MailThread> {
+        var q = baseQuery(for: view, savedViews: savedViews, keepIds: keepIds, starKeepIds: starKeepIds)
+        if chips.showArchived || chips.showSent {
+            // Widen from inbox-only before layering the other chips.
+            q = widen(q, for: view, archived: chips.showArchived, sent: chips.showSent)
+        }
+        q = applyChips(q, chips, keepIds: keepIds, starKeepIds: starKeepIds,
+                       categoryRowsOff: categoryRowsOff)
+        if let activeAccount { q = q.filter(Column("accountId") == activeAccount) }
+        return CategoryRows.restrict(q, view: view, activeAccount: activeAccount, off: categoryRowsOff)
     }
 
     nonisolated private static func baseQuery(for view: MailboxView, savedViews: [SavedView],

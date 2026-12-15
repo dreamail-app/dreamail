@@ -390,7 +390,7 @@ extension MailStore {
     }
 
     /// The row as the list currently holds it, if it is in the list.
-    private func liveThread(_ id: String) -> MailThread? {
+    func liveThread(_ id: String) -> MailThread? {
         threads.first { $0.id == id }
     }
 
@@ -911,6 +911,7 @@ extension MailStore {
 
     /// Bulk archive for multi-select. Advances focus once past the removed block.
     func archiveChecked() {
+        if deferToAllConversations(.archive) { return }
         guard !refusesPartlyTrashed(checkedThreadsInOrder) else { return }
         let targets = actionableCheckedThreads
         guard !targets.isEmpty else { return }
@@ -981,6 +982,9 @@ extension MailStore {
     /// Bulk spam: if any checked row is not spam, mark all spam; else not-spam
     /// all (mirrors star/read bulk majority and the single-thread `!` toggle).
     func markSpamChecked() {
+        if deferToAllConversations(actionableCheckedThreads.contains { !$0.inSpam } ? .spam : .notSpam) {
+            return
+        }
         guard !refusesPartlyTrashed(checkedThreadsInOrder) else { return }
         let targets = actionableCheckedThreads
         guard !targets.isEmpty else { return }
@@ -1193,6 +1197,7 @@ extension MailStore {
 
     /// Bulk trash for multi-select.
     func trashChecked() {
+        if deferToAllConversations(.trash) { return }
         // Rows already in the Trash are left alone (see `trash`).
         let targets = checkedThreadsInOrder.filter { !$0.inTrash && !isPartlyTrashedRow($0) }
         guard !targets.isEmpty else { return }
@@ -1248,6 +1253,7 @@ extension MailStore {
 
     /// Bulk star: if any checked thread is unstarred, star all; else unstar all.
     func toggleStarChecked() {
+        if refusesAllConversations() { return }
         guard !refusesPartlyTrashed(checkedThreadsInOrder) else { return }
         let targets = actionableCheckedThreads
         guard !targets.isEmpty else { return }
@@ -1297,8 +1303,10 @@ extension MailStore {
     /// Gmail Shift+I (mark read) / Shift+U (mark unread). Targets the
     /// checked set when multi-select is active, else the focused row.
     func applyGmailMarkReadChord(_ chord: GmailMarkReadKeys.Chord) {
+        let read = GmailMarkReadKeys.desiredRead(chord: chord)
+        if !checkedThreadIds.isEmpty, deferToAllConversations(read ? .markRead : .markUnread) { return }
         guard let targets = readTargets else { return }
-        setReadState(targets, read: GmailMarkReadKeys.desiredRead(chord: chord))
+        setReadState(targets, read: read)
     }
 
     /// The checked set when multi-select is active, else the focused row.
@@ -1327,6 +1335,7 @@ extension MailStore {
     func toggleReadChecked() {
         guard !checkedThreadIds.isEmpty else { return }
         let targets = actionableCheckedThreads
+        if deferToAllConversations(targets.contains { $0.isUnread } ? .markRead : .markUnread) { return }
         setReadState(targets, read: targets.contains { $0.isUnread })
     }
 
@@ -1392,6 +1401,7 @@ extension MailStore {
     /// `selectedThread`, so multi-select `h`/`b` silently snoozed only the
     /// last-focused row.
     func snoozeChecked(until date: Date) {
+        if refusesAllConversations() { dismissSnoozePicker(); return }
         guard !refusesPartlyTrashed(checkedThreadsInOrder) else { return }
         // Tear the picker down *before* the optimistic mutation — same
         // reason as the single-thread path above. Also before the empty
