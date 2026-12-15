@@ -43,26 +43,30 @@ Try it without a Google account: choose **Try demo inbox** on first launch.
 
 ## Get DreaMail
 
-**Requirements:** macOS 27 or later on a Mac with Apple silicon, and a Gmail
+**You need** a Mac with Apple silicon running macOS 27 or later, and a Gmail
 or Google Workspace account.
 
-1. Download `DreaMail-<version>.dmg` from the
-   [latest release](https://github.com/dreamail-app/dreamail/releases/latest).
-2. Open the DMG and drag **DreaMail** onto the **Applications** folder next
-   to it. (The `.zip` in the same release works too: open it and drag
-   **DreaMail.app** into **Applications**.)
+### Install
 
-   With [Homebrew](https://brew.sh), steps 1 and 2 are one command:
-   `brew install --cask dreamail-app/tap/dreamail`. Step 3 applies too.
-   That full name also trusts the cask, which Homebrew 6 requires for
-   third-party taps. If you ran `brew tap dreamail-app/tap` first and
-   Homebrew says the tap is not trusted, run
-   `brew trust --cask dreamail-app/tap/dreamail` and install again.
-3. Open DreaMail. The release is not notarized by Apple, so the first time
-   macOS says it cannot verify the app. Click **Done**, then open
-   **System Settings → Privacy & Security**, scroll down and click
-   **Open Anyway** next to the DreaMail message. Confirm, and DreaMail opens.
-   You only do this once.
+Pick one:
+
+- **Homebrew:** `brew install --cask dreamail-app/tap/dreamail`. If Homebrew
+  says the tap is not trusted, run
+  `brew trust --cask dreamail-app/tap/dreamail` and install again.
+- **Download:** get `DreaMail-<version>.dmg` from the
+  [latest release](https://github.com/dreamail-app/dreamail/releases/latest),
+  open it and drag **DreaMail** onto **Applications**. (A `.zip` is in the
+  same release too.)
+
+### Open it the first time
+
+DreaMail is not notarized by Apple, so macOS blocks the first launch:
+
+1. Open DreaMail. macOS says it cannot verify the app: click **Done**.
+2. Open **System Settings → Privacy & Security**, scroll down and click
+   **Open Anyway** next to the DreaMail message, then confirm.
+
+You only do this once.
 
 ### Updates
 
