@@ -768,6 +768,16 @@ final class MailStore {
         return false
     }
 
+    /// Reveals a saved file in Finder when the setting is on; otherwise says
+    /// where it went, as a download in a browser would.
+    func finishSave(of url: URL, notice: String? = nil) {
+        if UserDefaults.standard.bool(forKey: SavedFileReveal.settingKey) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            showNotice(notice ?? SavedFileReveal.notice(forFile: url.lastPathComponent))
+        }
+    }
+
     func showNotice(_ text: String) {
         notice = text
         noticeTimer?.invalidate()
@@ -6236,9 +6246,7 @@ struct ComposeRequest: Identifiable {
                 }
                 try data.write(to: destination, options: .atomic)
                 AttachmentCache.markQuarantined(destination)
-                await MainActor.run {
-                    NSWorkspace.shared.activateFileViewerSelecting([destination])
-                }
+                await MainActor.run { finishSave(of: destination) }
             } catch {
                 await MainActor.run { self.lastError = error.localizedDescription }
             }

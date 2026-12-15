@@ -1442,6 +1442,7 @@ struct AppearanceSettings: View {
     @State private var draggingToolbarItem: String?
     @AppStorage(ComposeSpellCheck.spellingKey) private var composeSpellCheck = true
     @AppStorage(GreetingAutocomplete.settingKey) private var greetingSuggestions = true
+    @AppStorage(SavedFileReveal.settingKey) private var showSavedInFinder = false
     @AppStorage(ComposeSpellCheck.grammarKey) private var composeGrammarCheck = true
     @AppStorage(AccountRail.showAddAccountKey) private var showAddAccountInRail =
         AccountRail.showAddAccountDefault
@@ -1718,6 +1719,16 @@ struct AppearanceSettings: View {
                     Text("Compose toolbar")
                 } footer: {
                     Text("Drag a row to reorder the toolbar; hide buttons you don't use. Keyboard shortcuts still work.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Show saved files in Finder", isOn: $showSavedInFinder)
+                        .accessibilityIdentifier("settings.showSavedInFinder")
+                } header: {
+                    Text("Downloads")
+                } footer: {
+                    Text("Off: a saved attachment or message shows a short notice, as in Gmail.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
