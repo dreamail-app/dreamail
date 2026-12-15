@@ -106,6 +106,8 @@ struct ComposeView: View {
     /// The pre-send questions still to ask (DEC-255), the one on screen first.
     @State private var preSendQueue: [PreSendCheck] = []
     @State private var preSendHeld: ComposeSignedFinish?
+    /// Questions asked once the date sheet is gone, not while it closes.
+    @State private var preSendParked: [PreSendCheck] = []
     @State private var preSendChecked = false
     @State private var driveChecking = false
     /// "Share & send" or "Send" was chosen: the send goes once the dialog is gone.
@@ -4436,6 +4438,10 @@ struct ComposeView: View {
     /// A signed schedule asks its passphrase, or the OpenPGP sending
     /// permission, once the date sheet is gone.
     private func scheduleSheetDismissed() {
+        if !preSendParked.isEmpty {
+            preSendQueue = preSendParked
+            preSendParked = []
+        }
         if let next = pendingSignPrompt {
             pendingSignPrompt = nil
             signPrompt = next
@@ -5035,22 +5041,24 @@ struct ComposeView: View {
     private func asksBeforeSending(_ kind: ComposeSignedFinish) -> Bool {
         guard !preSendChecked else { return false }
         if preSendHeld != nil { return true }
-        guard !(toTokens.isEmpty && !toDraft.contains("@") && bccTokens.isEmpty && !bccDraft.contains("@")),
+        guard !encryptionBlocksSend, !(signsOutgoing && signKey == nil),
+              !(toTokens.isEmpty && !toDraft.contains("@") && bccTokens.isEmpty && !bccDraft.contains("@")),
               Self.invalidChips(toTokens + ccTokens + bccTokens).isEmpty else { return false }
         let head = String(body_[..<(quoteStartInBody ?? body_.endIndex)])
         let checks = PreSendCheck.checks(
             subject: subject, authoredText: ComposeSignature.authoredText(ofHead: head),
-            hasFiles: !attachmentURLs.isEmpty || !restoredAttachments.isEmpty)
+            hasFiles: !attachmentURLs.isEmpty || !restoredAttachments.isEmpty || loadingAttachments)
         guard !checks.isEmpty else { return false }
-        preSendQueue = checks
         preSendHeld = kind
+        // From the date sheet: asked once it is gone (`scheduleSheetDismissed`).
+        if case .schedule = kind, accessory == .schedule { preSendParked = checks } else { preSendQueue = checks }
         return true
     }
 
     private func answerPreSend(send: Bool) {
         guard !preSendQueue.isEmpty else { return }
         preSendQueue.removeFirst()
-        guard send, let kind = preSendHeld else { preSendQueue = []; preSendHeld = nil; return }
+        guard send, let kind = preSendHeld else { preSendQueue = []; preSendParked = []; preSendHeld = nil; return }
         if !preSendQueue.isEmpty {
             // The next question opens once this alert is gone.
             let rest = preSendQueue

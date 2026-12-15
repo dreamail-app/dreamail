@@ -11,7 +11,8 @@ final class PreSendChecksTests: XCTestCase {
                      "Gli allegati sono qui", "ti ho allegato la foto"] {
             XCTAssertTrue(asks(text), text)
         }
-        for text in ["Hello there", "Allegro ma non troppo", "See you at 5"] {
+        for text in ["Hello there", "Allegro ma non troppo", "See you at 5", "An allegation was made",
+                     "see https://x.com/attachments/42", "www.example.com/attached.pdf"] {
             XCTAssertFalse(asks(text), text)
         }
     }
@@ -46,5 +47,8 @@ final class PreSendChecksTests: XCTestCase {
     func testPlaceholders() {
         XCTAssertEqual(PreSendCheck.checks(subject: "Hi", authoredText: "Dear {first_name},", hasFiles: false),
                        [.placeholders(["{first_name}"])])
+        for text in ["https://api.example.com/{id}", "{1}", #"{"a": 1}"#, "{key_point_1}"] {
+            XCTAssertTrue(PreSendCheck.checks(subject: "Hi", authoredText: text, hasFiles: false).isEmpty, text)
+        }
     }
 }

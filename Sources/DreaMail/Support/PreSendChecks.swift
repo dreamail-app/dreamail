@@ -47,7 +47,7 @@ enum PreSendCheck: Equatable {
            mentionsAttachment(authoredText) {
             result.append(.attachment)
         }
-        let open = SnippetExpander.placeholders(in: authoredText).map { "{\($0.name)}" }
+        let open = SnippetExpander.placeholders(in: authoredText).filter(\.known).map { "{\($0.name)}" }
         if !open.isEmpty { result.append(.placeholders(Array(Set(open)).sorted())) }
         return result
     }
@@ -58,7 +58,9 @@ enum PreSendCheck: Equatable {
     /// shortcut: two languages and a word window, not parsing; add a
     /// language by adding its words here.
     static func mentionsAttachment(_ text: String) -> Bool {
-        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        let noLinks = text.replacingOccurrences(of: #"(?i)(https?://|www\.)\S+"#, with: " ",
+                                                options: .regularExpression)
+        let folded = noLinks.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .replacingOccurrences(of: "’", with: "'")
         let written = folded.split(separator: "\n", omittingEmptySubsequences: false)
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix(">") }
@@ -72,9 +74,13 @@ enum PreSendCheck: Equatable {
     }
 
     private static func isKeyword(_ w: String) -> Bool {
-        w.hasPrefix("attach") || w == "enclosed" || w == "allego" || w.hasPrefix("allegat")
-            || w.hasPrefix("allegh") || w.hasPrefix("allegar") || w.hasPrefix("allegand")
+        w.hasPrefix("attach") || w == "enclosed" || w.hasPrefix("allegh") || italianKeywords.contains(w)
     }
+
+    // Exact words: "allegation" is not one.
+    private static let italianKeywords: Set<String> = [
+        "allego", "allegato", "allegata", "allegati", "allegate", "allegare", "allegando",
+    ]
 
     private static let negations: Set<String> = [
         "no", "not", "without", "never", "nothing", "none", "cannot",
