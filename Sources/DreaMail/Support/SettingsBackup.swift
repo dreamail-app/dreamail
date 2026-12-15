@@ -82,6 +82,9 @@ enum SettingsBackup {
         p[ComposeSpellCheck.grammarKey] = .bool
         p[ComposeSpellLanguages.storageKey] = .string(maxLength: 2_000)
         p[GreetingAutocomplete.settingKey] = .bool
+        // Encryption: how passphrases are remembered, never a passphrase
+        p["rememberPassphraseDuration"] = short
+        p["forgetPassphraseOnLockOrSleep"] = .bool
         // Keyboard shortcuts
         p[KeyBindings.defaultsKey] = .stringMap
         // AI preferences (not providers, models or keys)
@@ -110,6 +113,8 @@ enum SettingsBackup {
         NotificationActions.deleteAfterCopyKey: "deleting code mails after copying",
         KeyBindings.defaultsKey: "keyboard shortcuts",
         AIWritingPreferences.storageKey: "AI writing instructions",
+        "rememberPassphraseDuration": "how long passphrases are remembered",
+        "forgetPassphraseOnLockOrSleep": "forgetting passphrases when the Mac locks or sleeps",
     ]
 
     /// One preference value as written in the file.

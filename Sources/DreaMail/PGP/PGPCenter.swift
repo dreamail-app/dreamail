@@ -11,7 +11,8 @@ import Observation
 /// What it keeps is in memory only and per session: a message's raw form
 /// and decrypted text are never written anywhere (not the database, the
 /// search index, a log or a notification) and go when the app quits, the
-/// account goes, the keys change, or the screen locks or the Mac sleeps.
+/// account goes, the keys change, on "Forget now", or, with "Forget when the
+/// Mac locks or sleeps" on, when the screen locks or the Mac sleeps.
 @MainActor
 @Observable
 final class PGPCenter {
@@ -150,7 +151,7 @@ final class PGPCenter {
 
     @ObservationIgnored private var inFlight: Set<String> = []
     let passphrases = PGPPassphrases()
-    /// Signing passphrases, five minutes from last use (DEC-097).
+    /// Signing passphrases, for the lifetime chosen in Settings (DEC-251).
     let signingPassphrases: PGPSigningPassphrases
     /// Bumped when signing passphrases are forgotten (lock, sleep, keys or
     /// account gone), so a signing that was in flight does not put one back.
@@ -189,24 +190,42 @@ final class PGPCenter {
         self.secrets = secrets
         self.defaults = defaults
         self.makeEngine = makeEngine
+        passphrases.onExpire = { [weak self] accountId in
+            Task { @MainActor in self?.passphraseExpired(accountId: accountId) }
+        }
         if enabled { forgetOnLockAndSleep() }
     }
 
+    /// The reading passphrase's time ran out: what it decrypted goes too, and
+    /// open messages ask for it again (DEC-251).
+    func passphraseExpired(accountId: String) {
+        wrongPassphrase.remove(accountId)
+        forgetReadings { $0.accountId == accountId }
+    }
+
     /// Passphrases and decrypted text leave memory when the screen locks or
-    /// the Mac sleeps.
+    /// the Mac sleeps, if the user asked for it (`PGPForgetOnLock`).
     private func forgetOnLockAndSleep() {
-        let forget: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.lockedOrAsleep() }
+        let forget: @Sendable (Notification) -> Void = { [weak self] note in
+            let event = note.name
+            MainActor.assumeIsolated {
+                guard let self, PGPForgetOnLock.clears(event, switchOn: PGPForgetOnLock.isOn(self.defaults))
+                else { return }
+                self.lockedOrAsleep()
+            }
         }
         let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
-                     NSWorkspace.sessionDidResignActiveNotification] {
+        for name in PGPForgetOnLock.events where name != PGPForgetOnLock.screenLocked {
             observers.add(workspace, workspace.addObserver(forName: name, object: nil, queue: .main, using: forget))
         }
         let distributed = DistributedNotificationCenter.default()
         observers.add(distributed, distributed.addObserver(
-            forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: forget))
+            forName: PGPForgetOnLock.screenLocked, object: nil, queue: .main, using: forget))
     }
+
+    /// "Forget now" and a new "Remember passphrase" choice in Settings: as
+    /// when the screen locks, so a shorter choice applies at once.
+    func forgetPassphrasesNow() { lockedOrAsleep() }
 
     func lockedOrAsleep() {
         passphrases.forgetAll()
@@ -362,8 +381,9 @@ final class PGPCenter {
         refreshListSeals()
     }
 
-    /// The passphrase for `accountId`'s secret keys, for this session. The
-    /// messages that asked for it are checked again when next shown.
+    /// The passphrase for `accountId`'s secret keys, for the lifetime chosen
+    /// in Settings (`PGPPassphrases`). The messages that asked for it are
+    /// checked again when next shown.
     func unlock(accountId: String, passphrase: String) {
         guard enabled else { return }
         passphrases.set(Data(passphrase.utf8), accountId: accountId)
@@ -747,7 +767,7 @@ final class PGPCenter {
     }
 
     /// Whether signing with `key` can go ahead without asking the
-    /// passphrase (one typed less than five minutes ago).
+    /// passphrase (one typed within the lifetime chosen in Settings).
     func hasSigningPassphrase(accountId: String, key: PGPKeyReference) -> Bool {
         enabled && signingPassphrases.has(PGPSecretKeyOwner(accountId: accountId, key: key))
     }
@@ -756,7 +776,7 @@ final class PGPCenter {
     /// `multipart/signed`): the content's entity signed exactly as it is
     /// sent, the hash the engine used as `micalg`. `passphrase` nil: the
     /// one remembered for signing; none throws `.passphraseRequired`.
-    /// A passphrase that worked is remembered for five minutes; a wrong one
+    /// A typed passphrase that worked is remembered (DEC-251); a wrong one
     /// is forgotten. Throws with no bytes on any failure: the caller sends
     /// nothing.
     func signedMessage(_ envelope: MIMEBuilder.Envelope, _ content: MIMEBuilder.Content,
@@ -788,12 +808,14 @@ final class PGPCenter {
 
     /// Runs `body` with an engine whose store holds the signing passphrase
     /// of `key` (the one given, or the one remembered) for this call only.
-    /// None throws `.passphraseRequired` before `body` runs. A passphrase
-    /// `body` succeeded with is remembered for five minutes; one the engine
-    /// refused is forgotten.
+    /// None throws `.passphraseRequired` before `body` runs. A typed
+    /// passphrase `body` succeeded with is remembered, its time counted from
+    /// now (DEC-251); a remembered one keeps its time; one the engine refused
+    /// is forgotten.
     private func withSigningPassphrase<T>(accountId: String, key: PGPKeyReference, passphrase: Data?,
                                           _ body: (any OpenPGPEngine) async throws -> T) async throws -> T {
         let owner = PGPSecretKeyOwner(accountId: accountId, key: key)
+        let typed = passphrase != nil
         guard let passphrase = passphrase ?? signingPassphrases.take(owner), !passphrase.isEmpty else {
             throw PGPOutboundError.passphraseRequired
         }
@@ -812,7 +834,7 @@ final class PGPCenter {
             if PGPComposeSigning.asksForPassphrase(error) { signingPassphrases.forget(owner) }
             throw error
         }
-        if epoch == signingEpoch {
+        if typed, epoch == signingEpoch {
             signingPassphrases.set(passphrase, for: owner)
         }
         return result
@@ -1017,5 +1039,26 @@ private final class ObserverTokens {
 
     deinit {
         for (center, token) in tokens { center.removeObserver(token) }
+    }
+}
+
+/// "Forget when the Mac locks or sleeps" (Settings → OpenPGP keys, DEC-251).
+/// Off by default, as GnuPG keeps its passphrase cache across a lock: the
+/// passphrases and decrypted text then go only with their time, on quit,
+/// on "Forget now", or with the account or key.
+enum PGPForgetOnLock {
+    static let storageKey = "forgetPassphraseOnLockOrSleep"
+    static let screenLocked = Notification.Name("com.apple.screenIsLocked")
+    /// Mac sleep, display sleep, a switch to another user, screen lock.
+    static let events: Set<Notification.Name> = [
+        NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+        NSWorkspace.sessionDidResignActiveNotification, screenLocked,
+    ]
+
+    static func isOn(_ defaults: UserDefaults) -> Bool { defaults.bool(forKey: storageKey) }
+
+    /// Whether `event` clears the remembered passphrases and decrypted text.
+    static func clears(_ event: Notification.Name, switchOn: Bool) -> Bool {
+        switchOn && events.contains(event)
     }
 }

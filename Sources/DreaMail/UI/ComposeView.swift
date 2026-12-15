@@ -4364,7 +4364,7 @@ struct ComposeView: View {
         return "\(state.label) · \(fingerprint.prefix(4)) \(fingerprint.dropFirst(4).prefix(4))…"
     }
 
-    /// Protects now with a passphrase typed less than five minutes ago, or
+    /// Protects now with a passphrase still remembered (DEC-251), or
     /// asks for it first; encrypting without signing needs none. No key,
     /// a recipient who can't read it, a Bcc, or nobody to send to: says so,
     /// asks nothing, sends nothing.
@@ -4812,7 +4812,7 @@ struct ComposeView: View {
                 Text("That passphrase didn’t unlock your key.")
                     .font(.system(size: 11)).foregroundStyle(.red)
             }
-            Text("Remembered in memory for 5 minutes for signing; never saved.")
+            Text(PGPPassphraseLifetime.current.note)
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             HStack {
                 if isSigning { ProgressView().controlSize(.small) }
