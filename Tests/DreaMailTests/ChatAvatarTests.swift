@@ -97,7 +97,7 @@ final class ChatAvatarTests: XCTestCase {
         let h = try Harness()
         try h.connectedAccount()
         try h.seedSpace()
-        try await h.db.write { db in
+        _ = try await h.db.write { db in
             try ChatStore.saveMessages(db, accountId: Self.account, space: "spaces/OLD",
                                        messages: [try Self.message(1, sender: "users/2", avatar: Self.photo)],
                                        pageSize: 25, userName: "users/1", at: Self.clock)
@@ -159,7 +159,7 @@ final class ChatAvatarTests: XCTestCase {
         let h = try Harness()
         try h.connectedAccount()
         try h.seedSpace()
-        try await h.db.write { db in
+        _ = try await h.db.write { db in
             try ChatStore.saveMessages(db, accountId: Self.account, space: "spaces/OLD",
                                        messages: [try Self.message(1, sender: "users/2", avatar: Self.photo)],
                                        pageSize: 25, userName: "users/1", at: Self.clock)

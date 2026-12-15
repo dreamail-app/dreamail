@@ -1435,6 +1435,8 @@ struct AppearanceSettings: View {
     @AppStorage(SenderLogoSettings.defaultsKey) private var showSenderLogos = SenderLogoSettings.defaultValue
     @AppStorage(TrackingPixels.defaultsKey) private var blockTrackingPixels = true
     @AppStorage(ChatLinkPreviews.enabledKey) private var chatLinkPreviews = true
+    @AppStorage(ChatSound.enabledKey) private var chatSoundOn = false
+    @AppStorage(ChatSound.nameKey) private var chatSoundName = ChatSound.defaultName
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
     /// Comma-separated raw values of compose footer / format buttons the user hid.
     @AppStorage(ComposeToolbarVisibility.storageKey) private var composeToolbarHidden = ""
@@ -1682,10 +1684,18 @@ struct AppearanceSettings: View {
                     Section {
                         Toggle("Show link previews", isOn: $chatLinkPreviews)
                             .accessibilityIdentifier("settings.chat.linkPreviews")
+                        Toggle("Play a sound for new Chat messages", isOn: $chatSoundOn)
+                            .accessibilityIdentifier("settings.chat.sound")
+                        Picker("Sound", selection: $chatSoundName) {
+                            ForEach(ChatSound.available, id: \.self) { Text($0).tag($0) }
+                        }
+                        .disabled(!chatSoundOn)
+                        .accessibilityIdentifier("settings.chat.soundName")
+                        .onChange(of: chatSoundName) { ChatSound.preview(chatSoundName) }
                     } header: {
                         Text("Google Chat")
                     } footer: {
-                        Text("A card with the page's title and image under a link. This Mac contacts the linked site, which learns your IP address and that the message was read.")
+                        Text("A card with the page's title and image under a link. This Mac contacts the linked site, which learns your IP address and that the message was read. The sound plays only, with no notification; turn it off for Focus.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
