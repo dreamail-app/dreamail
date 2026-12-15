@@ -1415,6 +1415,7 @@ struct AppearanceSettings: View {
     @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
     @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
     @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = false
+    @AppStorage(NotificationActions.deleteAfterCopyKey) private var deleteCodeMails = false
     /// Read when "Send test notification" is clicked: anything but allowed
     /// alerts is said there, with a way to System Settings.
     @State private var testAuthorization: NotificationAuthorization?
@@ -1782,6 +1783,9 @@ struct AppearanceSettings: View {
                     }
                     Toggle("Copy sign-in codes as they arrive", isOn: $autoCopyCodes)
                         .accessibilityIdentifier("settings.autoCopyCodes")
+                    Toggle("Delete code mails after copying", isOn: $deleteCodeMails)
+                        .help("Copy code moves the mail to Trash; a code copied as it arrives, after 10 minutes.")
+                        .accessibilityIdentifier("settings.deleteCodeMails")
                 } header: {
                     Text("New mail notifications")
                 } footer: {

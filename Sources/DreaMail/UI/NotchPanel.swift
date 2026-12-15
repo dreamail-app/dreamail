@@ -212,7 +212,11 @@ final class NotchCenter {
     func perform(_ action: NotificationActions.Action, pillId: String) {
         guard accepts(pillId), let pill = queue.current, pill.kind == .mail else { return }
         if action == .copyCode, let code = pill.code {
-            if !pill.isSample { NotificationActions.copyConcealed(code) }
+            if !pill.isSample {
+                NotificationActions.copyConcealed(code)
+                // The pill's own thread, captured with its code (DEC-248).
+                store?.trashCodeMail(threadId: pill.threadId, code: code)
+            }
             var copied = pill
             copied.codeCopied = true
             queue.push(copied, now: Date())

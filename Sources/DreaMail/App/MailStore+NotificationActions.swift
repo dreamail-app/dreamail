@@ -55,6 +55,7 @@ extension MailStore {
             guard let code = VerificationCode.find(in: thread.subject + "\n" + thread.snippet)
             else { return }
             NotificationActions.copyConcealed(code)
+            trashCodeMail(threadId: thread.id, code: code)
         case .reply(let text):
             replyFromNotification(thread, text: text)
         }
@@ -64,8 +65,35 @@ extension MailStore {
     /// mail's code and marks its item, so the alert says "Code copied".
     func autoCopyCode(_ items: inout [NotificationContent.MailItem]) {
         let on = UserDefaults.standard.bool(forKey: NotificationActions.autoCopyKey)
-        if let code = NotificationActions.autoCopy(&items, enabled: on) {
-            NotificationActions.copyConcealed(code)
+        guard let code = NotificationActions.autoCopy(&items, enabled: on),
+              let threadId = items.first(where: \.codeCopied)?.threadId else { return }
+        NotificationActions.copyConcealed(code)
+        // The user may not have read the code yet: its mail goes to Trash
+        // only once the menu bar stops offering the code (DEC-248).
+        codeTrashTasks[threadId]?.cancel()
+        codeTrashTasks[threadId] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(MenuBarContent.codeWindow))
+            guard !Task.isCancelled else { return }
+            self?.trashCodeMail(threadId: threadId, code: code)
+        }
+    }
+
+    /// "Delete code mails after copying" (DEC-248): after `code` was copied
+    /// from thread `threadId`, moves that thread to Trash through `trash`,
+    /// undo included, when the setting is on and the thread, read again by
+    /// its id, still holds that code. Never deletes for good.
+    func trashCodeMail(threadId: String, code: String) {
+        codeTrashTasks.removeValue(forKey: threadId)?.cancel()
+        let pool = db
+        Task { [weak self] in
+            let thread = (try? await pool.read { try MailThread.fetchOne($0, key: threadId) }) ?? nil
+            guard let self, !self.isShuttingDown, let thread,
+                  self.accounts.contains(where: { $0.id == thread.accountId }),
+                  NotificationActions.trashesAfterCopy(
+                      code, threadText: thread.subject + "\n" + thread.snippet,
+                      enabled: UserDefaults.standard.bool(forKey: NotificationActions.deleteAfterCopyKey))
+            else { return }
+            self.trash(thread)
         }
     }
 
