@@ -117,6 +117,9 @@ final class ChatIntegration {
     /// `ChatShell`).
     @ObservationIgnored var onRefusal: (@MainActor (String) -> Void)?
     @ObservationIgnored var pollRequested = false
+    /// The polling loop's sleep, ended early by `wakeSync`.
+    @ObservationIgnored var syncWake: CheckedContinuation<Void, Never>?
+    @ObservationIgnored var syncWakeRequested = false
     /// Attachment downloads in flight (`maxMediaReads`).
     @ObservationIgnored var mediaReads = 0
     @ObservationIgnored var avatarsLoaded = false
@@ -192,6 +195,9 @@ final class ChatIntegration {
             failures[accountId] = Self.message(for: error)
             return true
         }
+        // The loop sleeps while no account is connected: it polls from now
+        // on, its next list one period after this one (`refreshing` skips it).
+        wakeSync()
         await refresh(accountId: accountId)
         return true
     }
@@ -303,6 +309,17 @@ final class ChatIntegration {
             if members != people { members = people }
         }
         if !avatarsLoaded { await loadAvatars() }
+    }
+
+    /// The open conversation read again after its 3 s tick; the list (heavy:
+    /// every space's newest and unread messages) only when it changed.
+    func reloadOpen() async {
+        guard deps.enabled, let open = openKey else { return }
+        let list = try? await deps.database().read {
+            try ChatStore.messages($0, accountId: open.accountId, space: open.space)
+        }
+        // Empty: the space may have just gone (404), which the list must show.
+        if list?.isEmpty != false || messages[open.accountId + "|" + open.space] != list { await reload() }
     }
 
     /// The stored photos into `avatars`: at the first reload, then after a
