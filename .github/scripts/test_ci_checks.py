@@ -157,6 +157,14 @@ class CheckWorkflowsTests(TempFiles):
         with_ref = text.replace(self.STEP, self.STEP + "        with:\n          ref: x\n")
         errors = check_workflows.check(self.write("rerun-unacquired.yml", with_ref))
         self.assertTrue(any("no `ref:`" in error for error in errors), errors)
+        env = "        env:\n          BRANCH: ${{ github.event.workflow_run.head_branch }}\n"
+        self.assertEqual(check_workflows.check(self.write("rerun-unacquired.yml", text + env)), [])
+        for line in ("          SHA: ${{ github.event.workflow_run.head_sha }}\n",
+                     "        run: echo ${{ github.event.workflow_run.head_commit.id }}\n",
+                     "        run: git checkout ${{ github.event.workflow_run.head_branch }}\n"):
+            with self.subTest(line=line):
+                errors = check_workflows.check(self.write("rerun-unacquired.yml", text + line))
+                self.assertTrue(any("head commit" in error for error in errors), errors)
 
     def test_runner_labels(self):
         for label in check_workflows.RUNNER_LABELS:

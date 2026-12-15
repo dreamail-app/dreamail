@@ -25,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 REPO = "dreamail-app/dreamail"
 TREE = "f86166e78e8a4225def9254cbcefc6ba5bca0494"
+WORKFLOWS = "a3b02dfd062261798de0d3ce71063716c941d48f"  # .github/ in the run's head commit
 
 
 def load(name: str):
@@ -43,14 +44,17 @@ def fixture(name: str):
 
 
 class FakeAPI:
-    """Answers the three paths tree-proof.py asks, from the recorded fixtures."""
+    """Answers the paths tree-proof.py asks, from the recorded fixtures."""
 
-    def __init__(self, tree: str = TREE):
+    def __init__(self, tree: str = TREE, workflows: str = WORKFLOWS):
         self.tree = tree
         self.artifacts = fixture("pr-artifacts.json")
         self.artifacts["artifacts"][0]["name"] = f"ci-tree-{tree}"
         self.run = fixture("pr-run.json")
         self.jobs = fixture("pr-run-jobs.json")
+        self.commit = fixture("pr-head-commit.json")
+        self.root = fixture("pr-head-tree.json")
+        next(e for e in self.root["tree"] if e["path"] == ".github")["sha"] = workflows
         self.paths = []
 
     def __call__(self, path: str) -> dict:
@@ -62,26 +66,44 @@ class FakeAPI:
             return copy.deepcopy(self.run)
         if path == f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100":
             return copy.deepcopy(self.jobs)
+        if path == f"repos/{REPO}/git/commits/{self.run['head_sha']}":
+            return copy.deepcopy(self.commit)
+        if path == f"repos/{REPO}/git/trees/{self.commit['tree']['sha']}":
+            return copy.deepcopy(self.root)
         return {"artifacts": []}
 
 
 class TreeProofTests(unittest.TestCase):
     def test_full_green_pull_request_run_proves_the_tree(self):
-        run_id, reason = tree_proof.find_proof(TREE, REPO, FakeAPI())
+        run_id, reason = tree_proof.find_proof(TREE, WORKFLOWS, REPO, FakeAPI())
         self.assertEqual(run_id, 49625256687)
         self.assertIn("already proved by run 49625256687", reason)
 
     def test_no_artifact_for_the_tree_is_no_proof(self):
-        run_id, reason = tree_proof.find_proof("0" * 39 + "1", REPO, FakeAPI())
+        run_id, reason = tree_proof.find_proof("0" * 39 + "1", WORKFLOWS, REPO, FakeAPI())
         self.assertIsNone(run_id)
         self.assertIn("no pull request run", reason)
 
     def test_a_fork_run_is_no_proof(self):
         api = FakeAPI()
         api.run["head_repository"]["full_name"] = "someone/dreamail"
-        run_id, reason = tree_proof.find_proof(TREE, REPO, api)
+        run_id, reason = tree_proof.find_proof(TREE, WORKFLOWS, REPO, api)
         self.assertIsNone(run_id)
         self.assertIn("fork", reason)
+
+    def test_a_run_with_another_github_tree_is_no_proof(self):
+        # A branch's own workflow could upload any tree record: only main's .github/ counts.
+        run_id, reason = tree_proof.find_proof(TREE, "b" * 40, REPO, FakeAPI())
+        self.assertIsNone(run_id)
+        self.assertIn("another .github/", reason)
+
+    def test_macos_job_names_on_another_runner_are_no_proof(self):
+        api = FakeAPI()
+        for job in api.jobs["jobs"]:
+            job["labels"] = ["ubuntu-24.04"]
+        run_id, reason = tree_proof.find_proof(TREE, WORKFLOWS, REPO, api)
+        self.assertIsNone(run_id)
+        self.assertIn("not a full CI run", reason)
 
     def test_a_partial_run_is_no_proof(self):
         def change(name: str, conclusion: str | None = None):
@@ -103,7 +125,7 @@ class TreeProofTests(unittest.TestCase):
         }
         for label, api in cases.items():
             with self.subTest(label):
-                run_id, reason = tree_proof.find_proof(TREE, REPO, api)
+                run_id, reason = tree_proof.find_proof(TREE, WORKFLOWS, REPO, api)
                 self.assertIsNone(run_id)
                 self.assertIn("not a full CI run", reason)
 
@@ -114,7 +136,7 @@ class TreeProofTests(unittest.TestCase):
             with self.subTest(**{key: value}):
                 api = FakeAPI()
                 api.run[key] = value
-                self.assertIsNone(tree_proof.find_proof(TREE, REPO, api)[0])
+                self.assertIsNone(tree_proof.find_proof(TREE, WORKFLOWS, REPO, api)[0])
 
     def test_the_recorded_run_is_full(self):
         self.assertTrue(tree_proof.is_full(fixture("pr-run-jobs.json")["jobs"]))
@@ -131,6 +153,8 @@ class TreeProofMainTests(unittest.TestCase):
         self.git("config", "user.email", "ci@example.com")
         self.git("config", "user.name", "CI")
         (self.root / "README.md").write_text("a\n")
+        (self.root / ".github").mkdir()
+        (self.root / ".github" / "ci.yml").write_text("name: CI\n")
         self.git("add", ".")
         self.git("commit", "-q", "-m", "base")
         self.base = self.git("rev-parse", "HEAD")
@@ -158,7 +182,7 @@ class TreeProofMainTests(unittest.TestCase):
         return out.getvalue(), err.getvalue()
 
     def api_for_head(self) -> FakeAPI:
-        return FakeAPI(self.git("rev-parse", "HEAD^{tree}"))
+        return FakeAPI(self.git("rev-parse", "HEAD^{tree}"), self.git("rev-parse", "HEAD:.github"))
 
     def test_proved_tree_prints_the_run(self):
         self.commit("Sources/a.swift")
@@ -217,11 +241,21 @@ class UnacquiredJobsTests(unittest.TestCase):
     def test_green_or_skipped_runs_rerun_nothing(self):
         self.assertEqual(unacquired_jobs.jobs_to_rerun(fixture("pr-run-jobs.json")["jobs"]), [])
 
-    def test_main_prints_one_id_per_line(self):
-        out = io.StringIO()
-        with redirect_stdout(out):
-            unacquired_jobs.main([str(FIXTURES / "jobs-not-acquired.json")])
-        self.assertEqual(out.getvalue(), "151543765389\n")
+    def test_main_prints_one_id_per_line_for_the_newest_run_only(self):
+        # main-push-runs.json: the newest push run on main first, 49644368659.
+        jobs, runs = str(FIXTURES / "jobs-not-acquired.json"), str(FIXTURES / "main-push-runs.json")
+        for run_id, expected in (("49644368659", "151543765389\n"), ("49643111720", "")):
+            with self.subTest(run=run_id):
+                out = io.StringIO()
+                with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                    unacquired_jobs.main([jobs, run_id, runs])
+                self.assertEqual(out.getvalue(), expected)
+
+    def test_is_newest(self):
+        runs = fixture("main-push-runs.json")
+        self.assertTrue(unacquired_jobs.is_newest(49644368659, runs))
+        self.assertFalse(unacquired_jobs.is_newest(49643111720, runs))
+        self.assertFalse(unacquired_jobs.is_newest(49644368659, {"workflow_runs": []}))
 
 
 if __name__ == "__main__":

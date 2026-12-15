@@ -7,7 +7,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000001956,
-      "runner_name": "GitHub Actions 1000001956"
+      "runner_name": "GitHub Actions 1000001956",
+      "labels": [
+        "ubuntu-24.04"
+      ]
     },
     {
       "id": 152831158197,
@@ -15,7 +18,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000001958,
-      "runner_name": "GitHub Actions 1000001958"
+      "runner_name": "GitHub Actions 1000001958",
+      "labels": [
+        "ubuntu-24.04"
+      ]
     },
     {
       "id": 152831158396,
@@ -23,7 +29,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000001957,
-      "runner_name": "GitHub Actions 1000001957"
+      "runner_name": "GitHub Actions 1000001957",
+      "labels": [
+        "ubuntu-24.04"
+      ]
     },
     {
       "id": 152831268707,
@@ -31,7 +40,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000001959,
-      "runner_name": "GitHub Actions 1000001959"
+      "runner_name": "GitHub Actions 1000001959",
+      "labels": [
+        "xcode-27"
+      ]
     },
     {
       "id": 152831268842,
@@ -39,7 +51,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000001960,
-      "runner_name": "GitHub Actions 1000001960"
+      "runner_name": "GitHub Actions 1000001960",
+      "labels": [
+        "xcode-27"
+      ]
     },
     {
       "id": 152831269002,
@@ -47,7 +62,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000001961,
-      "runner_name": "GitHub Actions 1000001961"
+      "runner_name": "GitHub Actions 1000001961",
+      "labels": [
+        "xcode-27"
+      ]
     },
     {
       "id": 152831269028,
@@ -55,7 +73,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000001963,
-      "runner_name": "GitHub Actions 1000001963"
+      "runner_name": "GitHub Actions 1000001963",
+      "labels": [
+        "xcode-27"
+      ]
     },
     {
       "id": 152831269206,
@@ -63,7 +84,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000002001,
-      "runner_name": "GitHub Actions 1000002001"
+      "runner_name": "GitHub Actions 1000002001",
+      "labels": [
+        "xcode-27"
+      ]
     },
     {
       "id": 152831269209,
@@ -71,7 +95,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000002020,
-      "runner_name": "GitHub Actions 1000002020"
+      "runner_name": "GitHub Actions 1000002020",
+      "labels": [
+        "xcode-27"
+      ]
     },
     {
       "id": 152831269240,
@@ -79,7 +106,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000001962,
-      "runner_name": "GitHub Actions 1000001962"
+      "runner_name": "GitHub Actions 1000001962",
+      "labels": [
+        "xcode-27"
+      ]
     },
     {
       "id": 152841220554,
@@ -87,7 +117,10 @@
       "status": "completed",
       "conclusion": "skipped",
       "runner_id": null,
-      "runner_name": null
+      "runner_name": null,
+      "labels": [
+        "ubuntu-24.04"
+      ]
     },
     {
       "id": 152890452816,
@@ -95,7 +128,10 @@
       "status": "completed",
       "conclusion": "success",
       "runner_id": 1000002026,
-      "runner_name": "GitHub Actions 1000002026"
+      "runner_name": "GitHub Actions 1000002026",
+      "labels": [
+        "ubuntu-24.04"
+      ]
     }
   ]
 }

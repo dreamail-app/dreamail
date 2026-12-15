@@ -99,9 +99,10 @@ of trains, and so do branches allowed to edit the shared documents
   It must be green.
 - Red train: the culprit (the branch whose files or tests the failure
   involves) leaves the train, its session fixes it, and `ci/train-N+1` is
-  built without it. One re-run per job, as always. On `main`, CI is run
-  again as a manual run, never as a re-run of an old push run: that would
-  cancel the push run of the newest commit.
+  built without it. One re-run per job, as always; the automatic re-run of
+  a job that never got a runner (DEC-258) is that job's one re-run. On
+  `main`, CI is run again as a manual run, never as a re-run of an old
+  push run: that would cancel the push run of the newest commit.
 - CI recognises a train by its branch name: "Shared docs" accepts every
   fragment on it, and still rejects edits of the shared documents.
 - Before opening any pull request, the orchestrator checks whether another pull request's CI is running. If one is, it opens nothing alone: it cancels that run and builds a train with both branches. A run on

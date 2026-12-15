@@ -23,7 +23,9 @@ construction rather than chased one by one.
   * No `pull_request_target` or `workflow_run` triggers, which run with
     the base repository's secrets and write token on untrusted input. The
     one exception is `workflow_run` in WORKFLOW_RUN_FILES, and there no
-    `ref:` line, so a checkout stays on the default branch's code.
+    `ref:` line, so a checkout stays on the default branch's code, and no
+    head commit of the triggering run (`workflow_run.head_sha`,
+    `head_commit`); its `head_branch` only as a plain `env:` value.
   * Every `runs-on:` is one plain GitHub-hosted label from RUNNER_LABELS,
     so a self-hosted runner or a misspelled label cannot slip in. A new
     image goes into the list on purpose.
@@ -46,6 +48,9 @@ TRIGGERS = re.compile(r"\b(?:pull_request_target|workflow_run)\b")
 # Reads a finished CI run through the API and re-runs jobs (DEC-258).
 WORKFLOW_RUN_FILES = ("rerun-unacquired.yml",)
 REF = re.compile(r"^\s*ref:")
+HEAD_COMMIT = re.compile(r"\bworkflow_run\.head_(?:sha|commit)\b")
+HEAD_BRANCH = re.compile(r"\bworkflow_run\.head_branch\b")
+HEAD_BRANCH_ENV = re.compile(r"^ +[A-Z_]+: \$\{\{ github\.event\.workflow_run\.head_branch \}\}$")
 RUNNER_LABELS = ("ubuntu-24.04", "xcode-27")
 RUNS_ON = re.compile(r"^ +runs-on: (?P<label>[A-Za-z0-9_.-]+)$")
 
@@ -111,6 +116,10 @@ def check(path: Path) -> list[str]:
         if trusted_workflow_run and REF.match(code):
             errors.append(f"{where}: a `workflow_run` workflow checks out the default branch "
                           "only: no `ref:`")
+        if trusted_workflow_run and (HEAD_COMMIT.search(code) or (
+                HEAD_BRANCH.search(code) and not HEAD_BRANCH_ENV.match(code))):
+            errors.append(f"{where}: a `workflow_run` workflow never uses the triggering run's "
+                          "head commit; its head_branch only as an `env:` value")
 
     if not top_level:
         errors.insert(0, f"{path}: no top-level `permissions:` block (use `contents: read`)")

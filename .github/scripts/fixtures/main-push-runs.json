@@ -1,0 +1,27 @@
+{
+  "total_count": 2,
+  "workflow_runs": [
+    {
+      "id": 49644368659,
+      "name": "CI",
+      "path": ".github/workflows/ci.yml",
+      "event": "push",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "run_attempt": 1,
+      "head_branch": "main",
+      "head_sha": "dbd3101f7d9a108b1e27bb8991453ea63ce38e6e"
+    },
+    {
+      "id": 49643111720,
+      "name": "CI",
+      "path": ".github/workflows/ci.yml",
+      "event": "push",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "run_attempt": 1,
+      "head_branch": "main",
+      "head_sha": "9c3248d514fa761f27f5e5aa696a3bb774b9c7d0"
+    }
+  ]
+}
