@@ -24,7 +24,7 @@ final class RecipientMailboxTests: XCTestCase {
     /// unrelated to `date` so rowid order cannot stand in for recency.
     private func seed(_ db: Database, account: String, gmailId: String,
                       from: String, to: String, cc: String = "",
-                      date: Date, labels: String = "INBOX") throws {
+                      date: Date, labels: String = "INBOX", snippet: String = "sn") throws {
         let threadId = "\(account):\(gmailId)"
         var t = MailThread(
             id: threadId, accountId: account, gmailThreadId: gmailId,
@@ -39,7 +39,7 @@ final class RecipientMailboxTests: XCTestCase {
             id: "\(threadId):m1", accountId: account, gmailId: "\(gmailId)m",
             threadId: threadId, fromHeader: from, toHeader: to,
             ccHeader: cc, subject: "s", date: date,
-            snippet: "sn", bodyText: "body", bodyHTML: nil,
+            snippet: snippet, bodyText: "body", bodyHTML: nil,
             messageIdHeader: "<\(gmailId)@x>", referencesHeader: "",
             labelIds: labels, isUnread: false, hasAttachment: false).insert(db)
     }
@@ -52,6 +52,27 @@ final class RecipientMailboxTests: XCTestCase {
             RecipientMailbox.matchExpression(for: ["a@b.c", "d@e.f"]),
             "{fromHeader toHeader ccHeader} : (\"a b c\" OR \"d e f\")")
         XCTAssertNil(RecipientMailbox.matchExpression(for: []))
+    }
+
+    func testMostRecentMessageReturnsNewestNonDraftSnippetOfExactAddress() throws {
+        let q = try makeDB()
+        let now = Date()
+        try q.write { db in
+            try seed(db, account: work, gmailId: "old", from: "Dana <dana@brightloop.io>",
+                     to: "work@x.com", date: now.addingTimeInterval(-3_600), snippet: "old one")
+            try seed(db, account: work, gmailId: "new", from: "work@x.com",
+                     to: "Dana <dana@brightloop.io>", date: now, snippet: "newest one")
+            try seed(db, account: work, gmailId: "draft", from: "work@x.com",
+                     to: "dana@brightloop.io", date: now.addingTimeInterval(60),
+                     labels: "DRAFT", snippet: "a draft")
+            // Same tokens in a display name only: not the address.
+            try seed(db, account: work, gmailId: "name", from: "Dana BrightLoop io <x@other.test>",
+                     to: "work@x.com", date: now.addingTimeInterval(30), snippet: "lookalike")
+        }
+        let snippet: String? = try q.read { db in
+            try RecipientMailbox.mostRecentMessage(db: db, addresses: ["dana@brightloop.io"])?["snippet"]
+        }
+        XCTAssertEqual(snippet, "newest one")
     }
 
     func testPicksMailboxOfNewestMessageNotNewestRow() throws {
