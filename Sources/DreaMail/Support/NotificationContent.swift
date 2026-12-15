@@ -70,6 +70,10 @@ enum NotificationContent {
         /// Which actions it offers (`NotificationActions`); nil: none, as
         /// for a count, which names no conversation.
         var category: NotificationActions.Category? = nil
+        /// Plays the system's default sound, if the user allows it for
+        /// DreaMail in System Settings. Only new mail sets it, and only on
+        /// the first request of a batch, so a catch-up rings once.
+        var sound = false
     }
 
     struct MailItem: Equatable {
@@ -98,7 +102,9 @@ enum NotificationContent {
     static func newMail(_ items: [MailItem], detailAccounts: Set<String>,
                         salt: String = identifierSalt) -> [Request] {
         let (detailed, generic) = split(items, detailAccounts)
-        return detailedMail(detailed, salt: salt) + genericMail(generic, salt: salt)
+        var requests = detailedMail(detailed, salt: salt) + genericMail(generic, salt: salt)
+        if !requests.isEmpty { requests[0].sound = true }
+        return requests
     }
 
     private static func genericMail(_ items: [MailItem], salt: String) -> [Request] {
