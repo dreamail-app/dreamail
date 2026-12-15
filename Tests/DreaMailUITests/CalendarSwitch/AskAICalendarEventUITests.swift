@@ -39,20 +39,26 @@ final class AskAICalendarEventUITests: XCTestCase {
             "invitation to 2 guests: dana@brightloop.io, sam@example.org",
             "Warning: guest not on the thread: sam@example.org")).firstMatch
         XCTAssertTrue(guests.exists, "the card names the guests and flags the one not on the thread")
+        // The trace waits on the user, not on the tool.
+        // The row is a button, so match any element: its label holds the text.
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ OR value CONTAINS %@",
+            "Waiting for your confirmation", "Waiting for your confirmation"))
+            .firstMatch.exists, "the trace row waits for the confirmation")
+        // The details are short and shown whole: no extra click before adding.
+        XCTAssertTrue(card.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Location: Room 2", "Location: Room 2"))
+            .firstMatch.exists, "the details are in view from the start")
+        XCTAssertFalse(card.buttons["Show full details"].exists)
         let addButton = card.buttons["Add to calendar"]
         XCTAssertTrue(addButton.exists)
-        XCTAssertFalse(addButton.isEnabled, "the details are reviewed first")
+        XCTAssertTrue(addButton.isEnabled, "nothing hidden to review first")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Added “Budget review”", "Added “Budget review”"))
             .firstMatch.exists, "nothing written before the click")
-        card.buttons["Show full details"].click()
-        XCTAssertTrue(card.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "Location: Room 2", "Location: Room 2"))
-            .firstMatch.exists)
-        XCTAssertTrue(UITestWait.until(5) { addButton.isEnabled })
         let shot = XCTAttachment(screenshot: card.screenshot())
         shot.name = "Ask AI event confirm card"
         shot.lifetime = .keepAlways
         add(shot)
-        // The expanded card scrolls above the composer, its buttons below
+        // The whole card scrolls above the composer, its buttons below
         // the body (the user passes the details on the way to them). On a
         // short window (CI's 768 pt screen) they start below the fold, and
         // `isHittable` still says yes there: compare with the scroll view.
