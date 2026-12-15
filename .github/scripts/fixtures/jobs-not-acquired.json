@@ -1,0 +1,94 @@
+{
+  "total_count": 2,
+  "jobs": [
+    {
+      "id": 151543765389,
+      "name": "xcframework build (macOS)",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "runner_id": 0,
+      "runner_name": "",
+      "steps": []
+    },
+    {
+      "id": 151543765990,
+      "name": "Engine tests",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_id": 1000000980,
+      "runner_name": "GitHub Actions 1000000980",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Install the pinned Rust toolchain",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Fetch the locked crates",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check GnuPG for the interoperability tests",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Test",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check outbound interoperability with OpenPGP.js",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Clippy",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check third-party licences",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check advisories",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Test the upgrade script",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Shellcheck the scripts",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ]
+}

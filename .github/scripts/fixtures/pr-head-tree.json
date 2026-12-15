@@ -1,0 +1,132 @@
+{
+  "sha": "f86166e78e8a4225def9254cbcefc6ba5bca0494",
+  "truncated": false,
+  "tree": [
+    {
+      "path": ".claude",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "33f57909a9280875872fa0d5afae5efa24655e82"
+    },
+    {
+      "path": ".github",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "a3b02dfd062261798de0d3ce71063716c941d48f"
+    },
+    {
+      "path": ".gitignore",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c1e1c3b0b2c9fd2b36a8c627a27b730ed2a4d512"
+    },
+    {
+      "path": ".oss-scanner",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "4c09b5b9f3694fe7c7dd04564b13f92322b76b53"
+    },
+    {
+      "path": "ACCESSIBILITY.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f0b28f8bd904053c51129b60b0008e50dfc98843"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "f4cf0417183de2417f5af65e0db8b90a906094fd"
+    },
+    {
+      "path": "CLAUDE.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "ed9096f1d46988d506ddd6274c3edc95ca31a6fb"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "e8d3e700f790175461768cf8c204727d04491367"
+    },
+    {
+      "path": "Config",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "bb5f2ff82f28a2336725d6696aa96fee3a78b53c"
+    },
+    {
+      "path": "Design",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "7e7787ead73e1364c2f507b2af861714edff0073"
+    },
+    {
+      "path": "LICENSE",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "cb823dc007c5c8e3bce33530779dd642e1109eb3"
+    },
+    {
+      "path": "Makefile",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "9d72a22b44c4ab078cf0d2e75cb44f868efc83e7"
+    },
+    {
+      "path": "README.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "c94fc9870dc28fcea47da1eff35a56a7c93a192b"
+    },
+    {
+      "path": "SECURITY.md",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "4584dbad5b23c0a486fe6a0fe3ffc14c95683490"
+    },
+    {
+      "path": "Sources",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "d8e13a9e5317b15cb16caffb46b1aa47913fa4b9"
+    },
+    {
+      "path": "Tests",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "4476492d8c3824fccf2c229d2af334c139fc86b1"
+    },
+    {
+      "path": "docs",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "ef512b069c73117e75e701c924273ae102e788fe"
+    },
+    {
+      "path": "packaging",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "f6d235efa58c97c87cbfefbbf4fca6cff0118823"
+    },
+    {
+      "path": "project.yml",
+      "mode": "100644",
+      "type": "blob",
+      "sha": "7ed894f5ed3a8dde1a1ffb433900477ceac9d9e2"
+    },
+    {
+      "path": "reviews",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "ecee3025ff6692c5684ce0695a87da44284ecb73"
+    },
+    {
+      "path": "scripts",
+      "mode": "040000",
+      "type": "tree",
+      "sha": "b27e6a84a106bfd2357f9facb98740bb62c1de3c"
+    }
+  ]
+}
