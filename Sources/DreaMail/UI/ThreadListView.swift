@@ -1230,6 +1230,9 @@ private struct FocusedThreadRow: View {
 /// Filter chips above the list, with click-to-refresh.
 struct FilterBar: View {
     @Environment(MailStore.self) var store
+    @Environment(\.mailAccent) private var accent
+    /// The select-all circle scales with the rows' circles, to stay on their axis.
+    @AppStorage("fontScale") private var fontScale = 1.0
     /// `@Environment` has no projected value, so controls that need two-way
     /// access to the store go through this instead of `$store`.
     private var bound: Bindable<MailStore> { Bindable(store) }
@@ -1269,6 +1272,7 @@ struct FilterBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            selectAllControl
             // As the compose toolbar: the chips that do not fit go behind "…",
             // Categories and the active filters last. One layout, its count
             // from widths measured apart from it (no ViewThatFits swap of
@@ -1354,6 +1358,57 @@ struct FilterBar: View {
             .disabled(store.demoMode)
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
+    }
+
+    /// Gmail's select-all box with its menu (All, None, Read, Unread,
+    /// Starred, Unstarred): acts on the loaded rows, as ⌘A and `* a`.
+    private var selectAllControl: some View {
+        let order = store.selectionOrder
+        let state = SelectAllState(order: order, checked: store.checkedThreadIds)
+        let icon = state == .all ? "checkmark.circle.fill" : state == .some ? "minus.circle.fill" : "circle"
+        return HStack(spacing: 2) {
+            Button {
+                if state.clickClears { store.clearCheckedThreads() } else { store.checkAllVisibleThreads() }
+            } label: {
+                Image(systemName: icon)
+                    .font(.system(size: 14 * fontScale))
+                    .foregroundStyle(state == .none ? Color.secondary.opacity(0.55) : accent.foreground)
+                    .frame(width: 16 * fontScale, height: 16 * fontScale)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(order.isEmpty)
+            .help(state.clickClears ? "Select none" : "Select all")
+            .accessibilityLabel("Select all")
+            .accessibilityValue(state.accessibilityValue)
+            .accessibilityIdentifier("list.selectAll")
+            Menu {
+                ForEach(ShortcutSequences.select, id: \.key) { item in
+                    Button(Self.selectMenuTitle(item.selection)) { store.checkVisibleThreads(item.selection) }
+                }
+            } label: {
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .disabled(order.isEmpty)
+            .help("Select")
+            .accessibilityLabel("Select conversations")
+            .accessibilityIdentifier("list.selectMenu")
+        }
+        // The row circles sit 8 pt in; the bar pads 14.
+        .padding(.leading, -6)
+    }
+
+    private static func selectMenuTitle(_ s: ShortcutSequences.Selection) -> String {
+        switch s {
+        case .selectAll: return "All"
+        case .deselectAll: return "None"
+        case .read: return "Read"
+        case .unread: return "Unread"
+        case .starred: return "Starred"
+        case .unstarred: return "Unstarred"
+        }
     }
 
     /// The filters that are on besides the quick chips, each removable.
