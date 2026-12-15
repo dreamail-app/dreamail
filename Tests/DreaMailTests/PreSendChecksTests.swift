@@ -35,11 +35,11 @@ final class PreSendChecksTests: XCTestCase {
 
     func testSubject() {
         XCTAssertEqual(PreSendCheck.checks(subject: "  ", authoredText: "Hello", hasFiles: false),
-                       [.subject(bodyIsEmpty: false)])
+                       [.subject])
         XCTAssertEqual(PreSendCheck.checks(subject: "", authoredText: "\n", hasFiles: false),
-                       [.subject(bodyIsEmpty: true)])
+                       [.subject])
         XCTAssertEqual(PreSendCheck.checks(subject: "", authoredText: "see attached", hasFiles: false),
-                       [.subject(bodyIsEmpty: false), .attachment], "subject first")
+                       [.subject, .attachment], "subject first")
         XCTAssertTrue(PreSendCheck.checks(subject: "Hi", authoredText: "Hello", hasFiles: false).isEmpty)
     }
 

@@ -39,7 +39,7 @@ final class ComposePreSendChecksUITests: XCTestCase {
         // No subject: the first question; Cancel keeps the message.
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
         let sheet = app.sheets.firstMatch
-        XCTAssertTrue(sheet.staticTexts["Send this message without a subject?"].appears(timeout: 5))
+        XCTAssertTrue(sheet.staticTexts["Send this message without a subject or text in the body?"].appears(timeout: 5))
         sheet.buttons["Cancel"].click()
         XCTAssertTrue(UITestWait.until(5) { !app.sheets.firstMatch.exists })
         XCTAssertTrue(compose.exists, "Cancel keeps the message in compose")

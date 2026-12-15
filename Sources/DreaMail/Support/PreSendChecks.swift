@@ -4,14 +4,14 @@ import Foundation
 /// no subject, and a mention of an attachment with no file. Never a block:
 /// every question ends in "send anyway".
 enum PreSendCheck: Equatable {
-    case subject(bodyIsEmpty: Bool)
+    case subject
     case attachment
     /// `{first_name}`-style placeholders still in the text.
     case placeholders([String])
 
     var title: String {
         switch self {
-        case .subject: return "Send this message without a subject?"
+        case .subject: return "Send this message without a subject or text in the body?"
         case .attachment: return "Did you mean to attach files?"
         case .placeholders: return "A placeholder is still in your message"
         }
@@ -19,8 +19,7 @@ enum PreSendCheck: Equatable {
 
     var message: String {
         switch self {
-        case .subject(let bodyIsEmpty):
-            return bodyIsEmpty ? "Send this message without a subject or text in the body?" : ""
+        case .subject: return ""
         case .attachment:
             return "You wrote “attached” in your message, but there are no files attached. Send anyway?"
         case .placeholders(let names):
@@ -41,9 +40,8 @@ enum PreSendCheck: Equatable {
     /// attached (a Drive link in the text counts too).
     static func checks(subject: String, authoredText: String, hasFiles: Bool) -> [PreSendCheck] {
         var result: [PreSendCheck] = []
-        let text = authoredText.trimmingCharacters(in: .whitespacesAndNewlines)
         if subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            result.append(.subject(bodyIsEmpty: text.isEmpty))
+            result.append(.subject)
         }
         if !hasFiles, DriveClient.fileIds(inBody: authoredText).isEmpty,
            mentionsAttachment(authoredText) {

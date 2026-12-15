@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-444** Controlli prima dell'invio (branch `feat/pre-send-checks`, DEC-255): scrivere «in allegato» senza file e premere Invia → finestra «Did you mean to attach files?», «Send» invia; aggiungere un file (o un link Drive) → nessuna finestra; oggetto vuoto → finestra «Send this message without a subject?», Cancel resta nella bozza; vale anche per Invia e archivia e Pianifica invio; la citazione, la firma e un inoltro non contano.
+- ☐ **C-444** Controlli prima dell'invio (branch `feat/pre-send-checks`, DEC-255): scrivere «in allegato» senza file e premere Invia → finestra «Did you mean to attach files?», «Send» invia; aggiungere un file (o un link Drive) → nessuna finestra; oggetto vuoto → finestra «Send this message without a subject or text in the body?», Cancel resta nella bozza; vale anche per Invia e archivia e Pianifica invio; la citazione, la firma e un inoltro non contano.
 
 ## CHANGELOG.md: Unreleased
 
@@ -18,7 +18,7 @@
 
 ## docs/registro-decisioni.md: Decisioni
 
-| DEC-255 | **Controlli prima dell'invio, come Gmail** | Prima dell'invio (Invia, Invia e archivia, Pianifica invio) e prima della finestra di annullamento, una finestra per controllo, nell'ordine oggetto, allegato, segnaposto; mai un blocco («Cancel» / «Send»). Allegato: legge solo il testo scritto (non citazione, firma, blocco inoltrato, righe che iniziano con «>»); parole inglesi `attach*`, `enclosed` e italiane `allego`, `allegat*`, `allegh*`, `allegar*`, `allegand*` (senza accenti e maiuscole; «allegro» no); negazione = «no, not, without, never, nothing, none, cannot, …n't, senza, non, nessun*, niente, nulla, mai» nelle 4 parole prima, nella stessa frase (la virgola la interrompe). Conta come allegato: un file allegato (anche di un inoltro) o un link Drive nel testo. Segnaposto `{nome}` rimasto nel testo scritto: avviso. Testi di Gmail web: confermati solo quelli dell'allegato; quello dell'oggetto con corpo non vuoto è nostra ipotesi. |
+| DEC-255 | **Controlli prima dell'invio, come Gmail** | Prima dell'invio (Invia, Invia e archivia, Pianifica invio) e prima della finestra di annullamento, una finestra per controllo, nell'ordine oggetto, allegato, segnaposto; mai un blocco («Cancel» / «Send»). Allegato: legge solo il testo scritto (non citazione, firma, blocco inoltrato, righe che iniziano con «>»); parole inglesi `attach*`, `enclosed` e italiane `allego`, `allegat*`, `allegh*`, `allegar*`, `allegand*` (senza accenti e maiuscole; «allegro» no); negazione = «no, not, without, never, nothing, none, cannot, …n't, senza, non, nessun*, niente, nulla, mai» nelle 4 parole prima, nella stessa frase (la virgola la interrompe). Conta come allegato: un file allegato (anche di un inoltro) o un link Drive nel testo. Segnaposto `{nome}` rimasto nel testo scritto: avviso. Oggetto vuoto: un solo testo, con o senza corpo, «Send this message without a subject or text in the body?», pulsanti Cancel / OK (come Gmail web). |
 
 ## docs/registro-decisioni.md: Versioni
 
