@@ -278,7 +278,7 @@ Read the [privacy policy](https://dreamail.app/privacy.html), and
 |---|---|---|
 | Google | Your mail, through the Gmail API, and the Calendar, Contacts, Chat and Drive data you connect | Always: it is your account |
 | An AI provider you chose | Only the text a task needs, with your own key | Only if you turn AI on and pick a hosted provider |
-| GitHub | A check for a new version about once a day | Releases builds only; a build from source never contacts it |
+| GitHub | A check for a new version about once a day | Release builds only; a build from source never contacts it |
 | The DreaMail project | Nothing | Never: there is no DreaMail server and no analytics |
 
 Google permissions: DreaMail asks for the Gmail scopes `gmail.modify` and
