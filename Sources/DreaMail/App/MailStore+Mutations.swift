@@ -1235,13 +1235,9 @@ extension MailStore {
         guard !refusesPartlyTrashed([thread]) else { return }
         let starring = !thread.isStarred
         // Pin before mutate so optimistic leave-list and reload both see the id.
-        if !starring {
-            pinStarStateKeep([thread.id])
-            // No advance: the unstarred row moves out of Priority but stays
-            // selected, so the user does not lose it (owner, 2026-12-15).
-        } else {
-            captureStarNavAnchor(starredIds: [thread.id])
-        }
+        // No advance: the row moves between sections but stays selected.
+        if !starring { pinStarStateKeep([thread.id]) }
+        requestScrollToSelectedAfterStar([thread.id])
         if starring {
             showStarOptimistically([thread], starred: true)
             starLatestMessages([thread])
@@ -1256,11 +1252,8 @@ extension MailStore {
         let targets = actionableCheckedThreads
         guard !targets.isEmpty else { return }
         let starring = targets.contains { !$0.isStarred }
-        if !starring {
-            pinStarStateKeep(targets.map(\.id))
-        } else {
-            captureStarNavAnchor(starredIds: Set(targets.map(\.id)))
-        }
+        if !starring { pinStarStateKeep(targets.map(\.id)) }
+        requestScrollToSelectedAfterStar(Set(targets.map(\.id)))
         if starring {
             showStarOptimistically(targets, starred: true)
             starLatestMessages(targets)
@@ -1283,88 +1276,13 @@ extension MailStore {
         }
     }
 
-    /// Remember pre-star Down/Up neighbors so the next ±1 move stays in the
-    /// original list position after the row jumps into Priority. Also sets a
-    /// one-shot viewport hold so the list does not scroll up to Priority with
-    /// the selected row. Only when Priority is active, the focused row is
-    /// among the starred set, and that row is not already in the Priority
-    /// section (no re-partition).
-    private func captureStarNavAnchor(starredIds: Set<String>) {
-        guard selectedView == .inbox else { return }
-        let modeRaw = UserDefaults.standard.string(forKey: "priorityMode")
-        let mode = PrioritySplit.Mode(rawValue: modeRaw ?? "") ?? .starred
-        guard mode != .off else { return }
-        guard !displayOrder.isEmpty else { return }
-        guard let focusId = selectedThreadId, starredIds.contains(focusId)
-        else { return }
-        // Already Priority-qualified → starring does not re-partition it.
-        guard !prioritySectionIds.contains(focusId) else { return }
-        // Starring an old thread outside the Priority window does not hoist
-        // it, so a scroll/nav hold would freeze the viewport for nothing.
-        if let focused = threads.first(where: { $0.id == focusId }) {
-            let vipAlwaysPins: Bool = {
-                if UserDefaults.standard.object(forKey: "vipAlwaysPins") == nil {
-                    return true
-                }
-                return UserDefaults.standard.bool(forKey: "vipAlwaysPins")
-            }()
-            let priorityWindowDays: Int = {
-                if UserDefaults.standard.object(forKey: "priorityWindowDays") == nil {
-                    return 7
-                }
-                return UserDefaults.standard.integer(forKey: "priorityWindowDays")
-            }()
-            let priorityMaxCount: Int = {
-                if UserDefaults.standard.object(forKey: "priorityMaxCount") == nil {
-                    return 10
-                }
-                return UserDefaults.standard.integer(forKey: "priorityMaxCount")
-            }()
-            var starred = focused
-            starred.isStarred = true
-            if !PrioritySplit.qualifies(
-                starred, mode: mode,
-                vipThreadIds: vipThreadIds,
-                vipAlwaysPins: vipAlwaysPins,
-                hiddenCategories: effectiveCategoryHide,
-                categoryRowsOff: categoryRowsOff,
-                newerThan: PrioritySplit.cutoff(days: priorityWindowDays)
-            ) {
-                return
-            }
-            // Cap full and focused thread would not displace into Priority
-            // (not VIP-exempt, older than oldest current Priority row): starring
-            // won't visibly hoist it, so skip the scroll/nav hold.
-            if let maxCount = PrioritySplit.cap(priorityMaxCount),
-               prioritySectionIds.count >= maxCount {
-                let isVIPExempt = vipAlwaysPins && vipThreadIds.contains(focusId)
-                if !isVIPExempt {
-                    var oldestPriorityDate: Date?
-                    var unresolved = false
-                    for id in prioritySectionIds {
-                        guard let t = threads.first(where: { $0.id == id }) else {
-                            unresolved = true
-                            break
-                        }
-                        if oldestPriorityDate == nil || t.lastDate < oldestPriorityDate! {
-                            oldestPriorityDate = t.lastDate
-                        }
-                    }
-                    if !unresolved,
-                       let oldest = oldestPriorityDate,
-                       focused.lastDate < oldest {
-                        return
-                    }
-                }
-            }
-        }
-        guard let anchor = StarNavAnchor.anchor(
-            displayOrder: displayOrder,
-            focusId: focusId,
-            starredIds: starredIds) else { return }
-        starNavAnchor = anchor
-        // Neighbor that is *not* moving with the star re-partition.
-        starScrollHoldId = StarNavAnchor.holdId(from: anchor)
+    /// After a star or unstar re-partitions the Priority section, the list
+    /// scrolls to the selected row at its new place (owner, 2026-12-15).
+    /// One-shot, consumed by the list view's next layout pass.
+    private func requestScrollToSelectedAfterStar(_ ids: Set<String>) {
+        guard selectedView == .inbox, let id = selectedThreadId,
+              ids.contains(id) else { return }
+        starScrollTargetId = id
     }
 
     func setRead(_ thread: MailThread, read: Bool) {

@@ -2,19 +2,18 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/priority-unstar-keeps-selection` | — | Unito (livello basso rischio): togliere la stella da una conversazione della sezione Priorità la lascia selezionata, invece di spostare la selezione sul vicino. |
+| — | `fix/priority-unstar-keeps-selection` | — | Unito (livello basso rischio): mettere o togliere la stella a una conversazione con Priorità attiva la lascia selezionata e la lista scorre alla sua nuova posizione (niente più salto al vicino né blocco della vista). |
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-440** Con Priorità attiva, seleziona una conversazione con stella nella sezione Starred e premi `s` (o la stella della riga): la conversazione passa a "Everything else" e resta selezionata e visibile, con il pannello di lettura sulla stessa conversazione (branch `fix/priority-unstar-keeps-selection`).
+- ☐ **C-440** Con Priorità attiva: (1) seleziona una conversazione con stella nella sezione Starred e premi `s` (o la stella della riga): passa a "Everything else", resta selezionata, la lista scorre per mostrarla alla nuova posizione e il pannello di lettura resta su di essa. (2) Seleziona una conversazione sotto Priorità, premi `s`: sale in Priorità, resta selezionata e la lista scorre fino a mostrarla; `j`/`k` poi si muovono dalla nuova posizione (branch `fix/priority-unstar-keeps-selection`).
 
 ## CHANGELOG.md: Unreleased
 
-- **Unstarring in Priority keeps the mail selected.** Removing the star from
-  a conversation in the Priority section no longer moves the selection to
-  the next Priority row: the conversation stays selected and the list shows
-  it at its new position.
+- **Starring or unstarring in Priority keeps the mail selected.** The
+  conversation stays selected when it moves between the Priority section and
+  the rest of the list, and the list scrolls to show it at its new place.
 
 ## docs/registro-decisioni.md: Versioni
 
-| 2026-12-15 | **1.72** | Nessuna nuova DEC: togliere la stella in Priorità non sposta più la selezione sul vicino (il comportamento precedente di `advanceForPriorityUnstar` resta solo per `-` Importante). |
+| 2026-12-15 | **1.72** | Nessuna nuova DEC: mettere o togliere la stella con Priorità attiva mantiene la selezione e scorre alla nuova posizione; rimossi `StarNavAnchor` e il blocco della vista (`advanceForPriorityUnstar` resta solo per `-` Importante). |
