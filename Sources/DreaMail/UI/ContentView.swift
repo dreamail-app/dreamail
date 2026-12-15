@@ -2475,17 +2475,24 @@ struct Sidebar: View {
                     updates.openUpdate()
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 12))
-                        // Says "restart" up front: from here one click on a
-                        // sidebar row installs and relaunches the app.
-                        Text("Update to \(release.version) and restart")
+                        switch updates.installStep {
+                        case .downloading(let percent?):
+                            ProgressView(value: Double(percent), total: 100)
+                                .progressViewStyle(.circular).controlSize(.mini)
+                        case .downloading(nil), .installing:
+                            ProgressView().controlSize(.mini)
+                        case nil:
+                            Image(systemName: "arrow.down.circle.fill")
+                                .font(.system(size: 12))
+                        }
+                        Text(updateRowTitle(release))
                             .font(.system(size: 12.5, weight: .medium))
                         Spacer()
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(updateRowTitle(release))
                 .padding(.horizontal, 12).padding(.top, 8)
                 .disabled(updates.activity != .idle)
                 .help("Install DreaMail \(release.version) and relaunch")
@@ -2533,6 +2540,12 @@ struct Sidebar: View {
     private var orderScope: SidebarSystemOrder.Scope { system.scope }
     private var systemOrder: [String] { system.order }
     private var systemRows: [String] { system.rows }
+
+    /// Says "restart" up front: from here one click on a sidebar row
+    /// installs and relaunches the app. During the install, its progress.
+    private func updateRowTitle(_ release: UpdateChecker.Release) -> String {
+        updates.installStepTitle ?? "Update to \(release.version) and restart"
+    }
 
     @ViewBuilder private func systemRow(_ id: String) -> some View {
         if id == SidebarSystemOrder.moreId {

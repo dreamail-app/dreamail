@@ -329,7 +329,7 @@ struct UpdatesSettings: View {
                                 if updates.installing {
                                     HStack(spacing: 6) {
                                         ProgressView().controlSize(.small)
-                                        Text("Updating…")
+                                        Text(updates.installStepTitle ?? "Updating…")
                                     }
                                 } else {
                                     Text("Install and Relaunch")

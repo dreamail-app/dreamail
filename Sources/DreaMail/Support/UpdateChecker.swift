@@ -89,6 +89,18 @@ final class UpdateChecker: ObservableObject {
     @Published private(set) var activity: Activity = .idle
     var checking: Bool { if case .checking = activity { return true }; return false }
     var installing: Bool { activity == .installing }
+    /// What an install is doing, so its row can show progress; nil outside one.
+    enum InstallStep: Equatable { case downloading(percent: Int?), installing }
+    @Published private(set) var installStep: InstallStep?
+    /// The install's progress in words, for the sidebar row and Settings.
+    var installStepTitle: String? {
+        guard let step = installStep, let version = available?.version else { return nil }
+        switch step {
+        case .downloading(let percent?): return "Downloading \(version)… \(percent)%"
+        case .downloading(nil): return "Downloading \(version)…"
+        case .installing: return "Installing \(version)…"
+        }
+    }
     @Published var lastChecked: Date?
     /// Outcome of an explicit check ("You're up to date.", errors).
     @Published var status: String?
@@ -317,7 +329,7 @@ final class UpdateChecker: ObservableObject {
         // run loop, so a second click during it would otherwise pass the
         // guard above and stack another alert.
         activity = .installing
-        defer { activity = .idle }
+        defer { activity = .idle; installStep = nil }
         // Remembered so a draft opened *during* the download still gets its
         // own question: one answer shouldn't cover a draft that didn't exist
         // when it was given.
@@ -327,6 +339,7 @@ final class UpdateChecker: ObservableObject {
             return
         }
         status = "Downloading DreaMail \(release.version)…"
+        installStep = .downloading(percent: nil)
 
         let runningApp = Bundle.main.bundleURL
         let verified: VerifyResult
@@ -335,7 +348,8 @@ final class UpdateChecker: ObservableObject {
                 from: assetURL,
                 checksumURL: release.checksumURL,
                 expectedVersion: release.version,
-                runningAppURL: runningApp
+                runningAppURL: runningApp,
+                onStep: { step in await MainActor.run { self.installStep = step } }
             )
         } catch UpdateError.requiresNewerMacOS(let minimum) {
             let running = ProcessInfo.processInfo.operatingSystemVersionString
@@ -527,7 +541,8 @@ final class UpdateChecker: ObservableObject {
         from zipURL: URL,
         checksumURL: URL?,
         expectedVersion: String,
-        runningAppURL: URL
+        runningAppURL: URL,
+        onStep: @Sendable (InstallStep) async -> Void = { _ in }
     ) async throws -> VerifyResult {
         // Anything left over from an install that crashed or was abandoned in
         // an earlier run is fair game now; the current one is about to make
@@ -542,7 +557,9 @@ final class UpdateChecker: ObservableObject {
             .appendingPathComponent("\(workPrefix)download-\(UUID().uuidString).zip")
         // Moved into the work directory on success; gone either way.
         defer { try? FileManager.default.removeItem(at: tempFile) }
-        try await save(bytes, to: tempFile)
+        try await save(bytes, to: tempFile, expectedLength: resp.expectedContentLength,
+                       onPercent: { await onStep(.downloading(percent: $0)) })
+        await onStep(.installing)
 
         return try await stageAndVerify(
             downloadedZip: tempFile,
@@ -731,9 +748,11 @@ final class UpdateChecker: ObservableObject {
     nonisolated static let maxChecksumBytes: Int64 = 64_000
 
     /// Writes a download to `file`, counting the bytes actually received:
-    /// a missing or false Content-Length does not lift the cap.
+    /// a missing or false Content-Length does not lift the cap. Reports each
+    /// new whole percent of `expectedLength` (-1: unknown, no reports).
     nonisolated static func save<Bytes: AsyncSequence>(
-        _ bytes: Bytes, to file: URL, limit: Int64 = maxDownloadBytes
+        _ bytes: Bytes, to file: URL, limit: Int64 = maxDownloadBytes,
+        expectedLength: Int64 = -1, onPercent: @Sendable (Int) async -> Void = { _ in }
     ) async throws where Bytes.Element == UInt8 {
         guard FileManager.default.createFile(atPath: file.path, contents: nil) else {
             throw CocoaError(.fileWriteUnknown)
@@ -743,6 +762,7 @@ final class UpdateChecker: ObservableObject {
         var buffer = Data()
         buffer.reserveCapacity(1 << 16)
         var total: Int64 = 0
+        var lastPercent: Int?
         for try await byte in bytes {
             total += 1
             guard total <= limit else { throw UpdateError.downloadTooLarge }
@@ -750,9 +770,22 @@ final class UpdateChecker: ObservableObject {
             if buffer.count == 1 << 16 {
                 try handle.write(contentsOf: buffer)
                 buffer.removeAll(keepingCapacity: true)
+                if let percent = progressUpdate(received: total, expected: expectedLength, last: lastPercent) {
+                    lastPercent = percent
+                    await onPercent(percent)
+                }
             }
         }
         try handle.write(contentsOf: buffer)
+    }
+
+    /// The percent to show after `received` of `expected` bytes, or nil when
+    /// there is nothing new: an unknown length (-1) or the same whole percent
+    /// as `last`. Capped at 100 for a Content-Length that undercounts.
+    nonisolated static func progressUpdate(received: Int64, expected: Int64, last: Int?) -> Int? {
+        guard expected > 0 else { return nil }
+        let percent = Int(min(100, received * 100 / expected))
+        return percent == last ? nil : percent
     }
 
     /// Reads the zip's central directory (`zipinfo -t`) before anything is
