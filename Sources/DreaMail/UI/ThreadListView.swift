@@ -228,8 +228,8 @@ struct ThreadListView: View {
     }
 
     /// Rebuild Priority + group sections and keyboard `displayOrder`.
-    /// When `scrollProxy` is provided, consume a pending star-scroll hold and
-    /// restore the viewport so starring into Priority does not jump the list.
+    /// When `scrollProxy` is provided, consume a pending star-scroll target and
+    /// scroll the selected row into view at its new place.
     private func recomputeLayout(scrollProxy: ScrollViewProxy? = nil) {
         PerfMetrics.measure(.listGroup, meta: "n=\(store.threads.count)") {
             let visibleThreads = store.selectedView == .drafts
@@ -273,27 +273,17 @@ struct ThreadListView: View {
             // (highlight only — never opens) so ↩ opens it right away.
             store.autoSelectTopThread()
 
-            // Star-into-Priority: NSTableView scrolls the selected row into
-            // view after its position jumps to the Priority section. Counter
-            // that one-shot by scrolling the pre-star neighbor back into place
-            // with animations disabled (no second animated jump).
+            // Star or unstar moved the selected row between Priority and the
+            // date groups: show it at its new place, without animation.
             if let proxy = scrollProxy,
-               let holdId = store.consumeStarScrollHold() {
-                let selectedId = store.selectedThreadId
-                let priorityIds = Set(priority.map(\.id))
-                if StarNavAnchor.shouldRestoreScrollHold(
-                    holdId: holdId,
-                    selectedId: selectedId,
-                    holdPresentInOrder: flatDisplayOrder.contains(holdId),
-                    selectedInPriority: selectedId.map { priorityIds.contains($0) } ?? false
-                ) {
-                    // After the layout pass so the hold row's identity exists.
-                    DispatchQueue.main.async {
-                        var t = Transaction()
-                        t.disablesAnimations = true
-                        withTransaction(t) {
-                            proxy.scrollTo(holdId, anchor: nil)
-                        }
+               let targetId = store.consumeStarScrollTarget(),
+               flatDisplayOrder.contains(targetId) {
+                // After the layout pass so the row's identity exists.
+                DispatchQueue.main.async {
+                    var t = Transaction()
+                    t.disablesAnimations = true
+                    withTransaction(t) {
+                        proxy.scrollTo(targetId, anchor: nil)
                     }
                 }
             }

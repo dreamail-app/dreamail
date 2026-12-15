@@ -151,8 +151,7 @@ final class MailStore {
         didSet {
             readStateKeepIds.removeAll()
             starStateKeepIds.removeAll()
-            starNavAnchor = nil
-            starScrollHoldId = nil
+            starScrollTargetId = nil
             resetListWindow()
         }
     }
@@ -3565,10 +3564,6 @@ struct ComposeRequest: Identifiable {
         // meant every trash/archive/mark-read (each schedules a reload)
         // evicted all ten cached reading-pane payloads, neighbours included.
         // Message-row writes report themselves via `applyThreadContentChange`.
-        // starNavAnchor is deliberately left alone: starring schedules a
-        // reconciliation reload ~140ms later, and the anchor must survive
-        // until the next ±1 move. Staleness is guarded lazily in moveSelection
-        // (wrong focus / missing target / multi-step) and on view change.
         chipReloadTask?.cancel()   // a direct reload supersedes a pending debounced one
         loadMoreTask?.cancel()
         loadMoreTask = nil
@@ -5442,21 +5437,13 @@ struct ComposeRequest: Identifiable {
     /// O(1) id→row for `moveSelection` (the key-repeat hot path). Rebuilt with
     /// displayOrder. Shift-click range select still scans linearly — it's cold.
     private var displayOrderIndex: [String: Int] = [:]
-    /// Pre-star Down/Up neighbors after starring into Priority. Survives the
-    /// re-partition (`updateDisplayOrder`); consumed on the next ±1 move while
-    /// focus is still the starred thread. Cleared on other moves, view change,
-    /// reload, or lazy validation when selection drifts. See `StarNavAnchor`.
-    var starNavAnchor: StarNavAnchor.Anchor?
-    /// One-shot row id to pin the list viewport on after star re-partitions
-    /// the selected row into Priority. Pre-star neighbor that stays put
-    /// (`nextId ?? prevId`). Cleared with `starNavAnchor` and when the list
-    /// view consumes it. See `StarNavAnchor.holdId` / `shouldRestoreScrollHold`.
-    var starScrollHoldId: String?
+    /// One-shot id the list scrolls to after a star or unstar moves the
+    /// selected row between Priority and the date groups. Consumed by the
+    /// list view; cleared on view change.
+    var starScrollTargetId: String?
 
     /// Called by ThreadListView after regrouping. Rebuilds the index map so
     /// key-repeat does not scan the array on every step.
-    /// Does not clear `starNavAnchor` — the re-partition is what the anchor
-    /// exists to survive.
     ///
     /// Only writes what changed: ThreadListView calls this from every layout
     /// pass, and an unconditional write would publish `displayOrder` (and
@@ -5472,11 +5459,11 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    /// Take the pending star-scroll hold (if any). One-shot: clears store
+    /// Take the pending star-scroll target (if any). One-shot: clears store
     /// state so the list view never mutates it ad hoc.
-    func consumeStarScrollHold() -> String? {
-        let id = starScrollHoldId
-        starScrollHoldId = nil
+    func consumeStarScrollTarget() -> String? {
+        let id = starScrollTargetId
+        starScrollTargetId = nil
         return id
     }
 
@@ -5631,33 +5618,6 @@ struct ComposeRequest: Identifiable {
 
     func moveSelection(_ delta: Int, intent: ThreadSelectionIntent = .browse) {
         PerfMetrics.measure(.navFocus, meta: "δ=\(delta)") {
-            // After starring into Priority, prefer the pre-star list neighbor
-            // over the new Priority-section neighbor. One-shot: clear always.
-            if let anchor = starNavAnchor {
-                starNavAnchor = nil
-                // Viewport hold is independent of keyboard consume; drop it
-                // here so a later regroup cannot re-scroll after the user moves.
-                starScrollHoldId = nil
-                if let target = StarNavAnchor.targetId(in: anchor, delta: delta) {
-                    let order = displayOrder.isEmpty
-                        ? threads.map(\.id) : displayOrder
-                    let targetPresent: Bool = {
-                        if !displayOrder.isEmpty {
-                            return displayOrderIndex[target] != nil
-                        }
-                        return order.contains(target)
-                    }()
-                    if StarNavAnchor.applies(
-                        currentSelectedId: selectedThreadId,
-                        anchorFromId: anchor.fromId,
-                        delta: delta,
-                        targetPresent: targetPresent
-                    ) {
-                        selectThread(target, intent: intent)
-                        return
-                    }
-                }
-            }
             let order = displayOrder.isEmpty ? threads.map(\.id) : displayOrder
             let index = displayOrder.isEmpty ? [:] : displayOrderIndex
             guard let next = ThreadListNavigation.move(
