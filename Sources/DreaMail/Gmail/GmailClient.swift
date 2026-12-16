@@ -22,6 +22,8 @@ struct GThreadList: Decodable {
     struct Ref: Decodable { let id: String }
     let threads: [Ref]?
     let nextPageToken: String?
+    /// Gmail's estimate of the whole listing ("about N", DEC-262).
+    var resultSizeEstimate: Int? = nil
 }
 
 /// `threads.get`: the conversation's messages, oldest first.
@@ -640,6 +642,8 @@ actor GmailClient {
         let id: String
         let threadsUnread: Int?
         let messagesUnread: Int?
+        /// Every conversation with the label (DEC-262).
+        var threadsTotal: Int? = nil
     }
 
     /// Authoritative per-label unread counts, straight from Gmail.
