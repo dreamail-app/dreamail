@@ -30,30 +30,32 @@ final class SignaturePreviewTests: XCTestCase {
         XCTAssertEqual(block, ComposeSignature.htmlBlock(innerHTML: signature))
     }
 
-    /// The compose block takes its content's height again when the width
-    /// changes, and its page has no scroll bar. Measured once at load, the
-    /// height went stale: with "Show scroll bars: Always" WebKit drew a
-    /// scroller beside the signature; with overlay scrollers (CI) the last
-    /// lines were cut, which the height check below catches.
+    /// The page reports its content's height again when the width changes,
+    /// and has no scroll bar. Measured once at load, the height went stale:
+    /// with "Show scroll bars: Always" WebKit drew a scroller beside the
+    /// signature; with overlay scrollers (CI) the last lines were cut.
     @MainActor
-    func testTheComposeBlockFollowsItsContentWithNoScrollBar() async throws {
+    func testThePageReportsItsHeightAtEachWidthWithNoScrollBar() async throws {
         let title = String(repeating: "Associate Professor of Software Engineering ", count: 3)
         let html = ComposeSignature.htmlBlock(
             innerHTML: "<b>Alex Rivera</b><br>\(title)<hr><a href=\"https://example.com\">example.com</a>")
-        let host = NSHostingView(rootView: ComposeSignatureBlock(html: html, text: "Alex Rivera"))
-        host.sizingOptions = []
-        host.frame = NSRect(x: 0, y: 0, width: 480, height: 600)
-        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 480, height: 600),
+        var reported: CGFloat = 0
+        let preview = SignaturePreview(html: html, maxHeight: ComposeSignatureBlock.maxHeight,
+                                       height: Binding(get: { reported }, set: { reported = $0 }))
+        let coordinator = SignaturePreview.Coordinator(preview)
+        let page = SignaturePreview.webView(coordinator: coordinator)
+        page.frame = NSRect(x: 0, y: 0, width: 480, height: 40)
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 600, height: 400),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         defer { withExtendedLifetime(window) {} }
-        window.contentView?.addSubview(host)
+        window.contentView?.addSubview(page)
+        coordinator.load(html, into: page)
 
-        let wide = try await contentHeightOnceFitted(host)
-        host.setFrameSize(NSSize(width: 240, height: 600))
-        let narrow = try await contentHeightOnceFitted(host)
+        let wide = try await contentHeight(of: page, reported: { reported })
+        page.setFrameSize(NSSize(width: 240, height: 40))
+        let narrow = try await contentHeight(of: page, reported: { reported })
         XCTAssertGreaterThan(narrow, wide, "the title wraps onto more lines")
 
-        let page = try XCTUnwrap(webView(in: host))
         let style = try await page.evaluateJavaScript(
             "getComputedStyle(document.documentElement).getPropertyValue('scrollbar-width')") as? String
         XCTAssertEqual(style, "none", "no scroll bar, in either scroller style")
@@ -62,28 +64,27 @@ final class SignaturePreviewTests: XCTestCase {
         XCTAssertEqual(scrollerWidth?.doubleValue, 0, "no width taken by a scroller")
     }
 
-    /// The page's height once the web view's frame matches it (within 1 pt).
+    /// The content's height once the page is laid out at the view's width
+    /// and the coordinator has reported that height (within 1 pt).
     @MainActor
-    private func contentHeightOnceFitted(_ host: NSView) async throws -> Double {
+    private func contentHeight(of page: WKWebView, reported: () -> CGFloat) async throws -> Double {
         let deadline = Date().addingTimeInterval(10)
-        var last = "no web view"
+        var last = "nothing measured"
         while Date() < deadline {
-            host.layoutSubtreeIfNeeded()
-            if let page = webView(in: host),
-               let content = (try? await page.evaluateJavaScript(
-                   "Math.ceil(document.body.getBoundingClientRect().height)") as? NSNumber)?.doubleValue {
-                if abs(Double(page.frame.height) - content) <= 1 { return content }
-                last = "frame \(page.frame.height), content \(content)"
+            let values = try? await page.evaluateJavaScript(
+                "[window.innerWidth, Math.ceil(document.body.getBoundingClientRect().height)]") as? [NSNumber]
+            if let values, values.count == 2 {
+                let (inner, content) = (values[0].doubleValue, values[1].doubleValue)
+                // content > 0: not the blank page before the load commits.
+                if content > 0, abs(inner - Double(page.frame.width)) <= 1,
+                   abs(Double(reported()) - content) <= 1 {
+                    return content
+                }
+                last = "width \(inner) for \(page.frame.width), content \(content), reported \(reported())"
             }
             try await Task.sleep(nanoseconds: 50_000_000)
         }
-        XCTFail("the frame never took the content's height: \(last)")
+        XCTFail("the reported height never matched the content: \(last)")
         return 0
-    }
-
-    @MainActor
-    private func webView(in view: NSView) -> WKWebView? {
-        if let page = view as? WKWebView { return page }
-        return view.subviews.lazy.compactMap { self.webView(in: $0) }.first
     }
 }

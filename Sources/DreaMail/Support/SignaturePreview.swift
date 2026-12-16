@@ -20,6 +20,14 @@ struct SignaturePreview: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> WKWebView {
+        let view = Self.webView(coordinator: context.coordinator)
+        context.coordinator.load(html, into: view)
+        return view
+    }
+
+    /// The page view, wired to `coordinator`; outside `makeNSView` so a test
+    /// can build it.
+    static func webView(coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -30,13 +38,12 @@ struct SignaturePreview: NSViewRepresentable {
         config.userContentController.addUserScript(WKUserScript(
             source: SignaturePreviewDocument.heightReportJS, injectionTime: .atDocumentEnd,
             forMainFrameOnly: true))
-        config.userContentController.add(context.coordinator,
+        config.userContentController.add(coordinator,
                                          name: SignaturePreviewDocument.heightHandlerName)
         let view = PreviewWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = context.coordinator
+        view.navigationDelegate = coordinator
         view.setValue(false, forKey: "drawsBackground")
         view.setAccessibilityElement(false)
-        context.coordinator.load(html, into: view)
         return view
     }
 
@@ -98,13 +105,15 @@ struct SignaturePreviewBox: View {
 
 /// The signature in the compose window: shown once, as it is sent, with
 /// no label and no frame, as plain text on the card's own surface (Gmail).
-/// Read-only; its content's height between `minHeight` and `maxHeight`, as
-/// the card's room allows, scrolling inside past that (no scroll bar drawn).
+/// Read-only; its content's height down to `minHeight` as the card's room
+/// allows, scrolling inside past that (no scroll bar drawn).
 struct ComposeSignatureBlock: View {
     let html: String
     /// The signature's text, for VoiceOver: it is not in the editor.
     let text: String
-    static let maxHeight: CGFloat = 240
+    /// Only a guard: the whole signature shows, as in Gmail, where the card
+    /// has room (240 cut a tall one with no sign of the rest).
+    static let maxHeight: CGFloat = 2000
     /// About three lines.
     static let minHeight: CGFloat = 60
     @State private var height: CGFloat = 40
