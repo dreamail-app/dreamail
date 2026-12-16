@@ -16,6 +16,11 @@ struct PGPIndicatorButton: View {
     /// False on a collapsed row: a plain symbol, with no popover.
     var opensDetails = true
     @State private var showingDetails = false
+    /// Each signer's key as stored (DEC-268), read before the popover opens:
+    /// rows added to an open popover after a late read squeezed its text
+    /// lines to one.
+    @State private var trust: [PGPKeyReference: PGPKeyTrust] = [:]
+    @Environment(MailStore.self) private var store
 
     var body: some View {
         if let summary = PGPDisplay.summary(reading.indicator) {
@@ -47,14 +52,28 @@ struct PGPIndicatorButton: View {
         .help(summary.title)
         .accessibilityLabel(summary.title)
         .accessibilityIdentifier("messagePGPIndicator")
+        .task(id: "\(accountId)|\(store.openPGP.keysRevision)") {
+            trust = await Self.trust(reading, accountId: accountId, center: store.openPGP)
+        }
         .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
             PGPDetailsView(reading: reading, title: summary.title, symbol: summary.symbol,
                            accountId: accountId,
                            onDecryptPart: {
                                showingDetails = false
                                onDecryptPart()
-                           })
+                           },
+                           trust: trust)
         }
+    }
+
+    static func trust(_ reading: PGPCenter.Reading, accountId: String,
+                      center: PGPCenter) async -> [PGPKeyReference: PGPKeyTrust] {
+        var read: [PGPKeyReference: PGPKeyTrust] = [:]
+        for line in reading.signatures where !line.userIDs.isEmpty {
+            let key = PGPKeyReference(fingerprint: line.keyIdentifier)
+            read[key] = await center.trust(of: key, accountId: accountId)
+        }
+        return read
     }
 
     static func color(_ tone: PGPIndicator.Tone) -> Color {
@@ -75,8 +94,8 @@ private struct PGPDetailsView: View {
     let onDecryptPart: () -> Void
     @Environment(\.openSettings) private var openSettings
     @Environment(MailStore.self) private var store
-    /// Each signer's key as stored for the account (DEC-268); nil until read.
-    @State private var trust: [PGPKeyReference: PGPKeyTrust]?
+    /// Each signer's key as stored for the account (DEC-268).
+    let trust: [PGPKeyReference: PGPKeyTrust]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -89,7 +108,7 @@ private struct PGPDetailsView: View {
                     ForEach(line.userIDs, id: \.self) { userID in
                         Text(PGPDisplay.safeUserID(userID)).font(.system(size: 12))
                     }
-                    if !line.userIDs.isEmpty, let trust {
+                    if !line.userIDs.isEmpty {
                         signerTrust(line, trust[PGPKeyReference(fingerprint: line.keyIdentifier)])
                     }
                     if !line.keyIdentifier.isEmpty {
@@ -123,15 +142,10 @@ private struct PGPDetailsView: View {
             }
         }
         .frame(width: 340, alignment: .leading)
+        // Every line at its full height: the popover sizes to this once, and
+        // a two-line note otherwise came out cut to one.
+        .fixedSize(horizontal: false, vertical: true)
         .padding(14)
-        .task(id: store.openPGP.keysRevision) {
-            var read: [PGPKeyReference: PGPKeyTrust] = [:]
-            for line in reading.signatures where !line.userIDs.isEmpty {
-                let key = PGPKeyReference(fingerprint: line.keyIdentifier)
-                read[key] = await store.openPGP.trust(of: key, accountId: accountId)
-            }
-            trust = read
-        }
     }
 
     /// The popover closes when the alert opens, so a failure is told in an
@@ -166,7 +180,6 @@ private struct PGPDetailsView: View {
         case .unverified?, nil:
             Text(PGPDisplay.unverifiedNote)
                 .font(.system(size: 11)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             if trust != nil, line.status == .valid {
                 Button("Verify…") { verify(PGPKeyReference(fingerprint: line.keyIdentifier)) }
                     .accessibilityIdentifier("messagePGPVerifyKey")
