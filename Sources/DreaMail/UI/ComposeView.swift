@@ -79,6 +79,9 @@ struct ComposeView: View {
     @State private var prefilledAttachmentNames: [String] = []
     /// Original attachments still downloading (forwards) — send waits.
     @State private var loadingAttachments = false
+    /// The attachment rows' own height: the list hugs it up to
+    /// `attachmentListCap`, then scrolls.
+    @State private var attachmentListHeight: CGFloat = 0
     /// Slash trigger: highlighted row in the `/` picker (by stable list id),
     /// and whether the user Esc-dismissed the current token (cleared when the
     /// token goes away).
@@ -1469,6 +1472,68 @@ struct ComposeView: View {
             .contentShape(Rectangle())
     }
 
+    /// Three rows and a visibly cut fourth (a row and its gap are about
+    /// 24 pt): the cut row shows the list scrolls.
+    private static let attachmentListCap: CGFloat = 84
+
+    /// The attached files, one per row as in Gmail: name, size in brackets,
+    /// ×. A long name is cut in the middle; the tooltip has it whole.
+    private var attachmentRows: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if loadingAttachments {
+                HStack(spacing: 4) {
+                    ProgressView().controlSize(.mini)
+                    Text("Loading attachments…").font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+            }
+            ForEach(Array(restoredAttachments.enumerated()), id: \.offset) { idx, att in
+                attachmentRow(att.filename, bytes: att.data.count) {
+                    restoredAttachments.remove(at: idx)
+                }
+            }
+            ForEach(attachmentURLs, id: \.self) { url in
+                attachmentRow(url.lastPathComponent,
+                              bytes: (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize) {
+                    attachmentURLs.removeAll { $0 == url }
+                }
+            }
+        }
+    }
+
+    private func attachmentRow(_ name: String, bytes: Int?,
+                               remove: @escaping () -> Void) -> some View {
+        let size = bytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+        return HStack(spacing: 6) {
+            Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
+            Text(name).font(.caption.weight(.medium))
+                .lineLimit(1).truncationMode(.middle)
+                .help(name)
+            if let size {
+                Text("(\(size))")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+            Spacer(minLength: 0)
+            Button(action: remove) { Image(systemName: "xmark").font(.caption2.weight(.semibold)) }
+                .buttonStyle(.plain)
+                .pmHitTarget()
+                .help("Remove attachment")
+                .accessibilityLabel("Remove \(name)")
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        // Capped so × stays near the name in a wide card (focus view, split).
+        .frame(maxWidth: 440, alignment: .leading)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+        .accessibilityElement(children: .contain)
+        // The whole name and the size, as the reading pane's tiles.
+        .accessibilityLabel(size.map {
+            MessageAttachmentChipLayout.tileAccessibilityLabel(filename: name, sizeText: $0)
+        } ?? name)
+        .accessibilityIdentifier("compose.attachment")
+    }
+
     private var expandedBody: some View {
         VStack(alignment: .leading, spacing: 0) {
           // Everything between the header and the footer: when it does not
@@ -1757,49 +1822,25 @@ struct ComposeView: View {
                     .layoutPriority(-1)
             }
 
+            // One file per row, as in Gmail. The card does not scroll as a
+            // whole: past a few rows the list scrolls on its own, so the
+            // editor and the footer keep their room. A short card (an inline
+            // reply in a low pane) squeezes it to about one row, never to
+            // nothing.
             if !attachmentURLs.isEmpty || !restoredAttachments.isEmpty || loadingAttachments {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        if loadingAttachments {
-                            HStack(spacing: 4) {
-                                ProgressView().controlSize(.mini)
-                                Text("Loading attachments…").font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 4)
+                ScrollView {
+                    // A vertical ScrollView centres narrower content.
+                    attachmentRows
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            attachmentListHeight = $0
                         }
-                        ForEach(Array(restoredAttachments.enumerated()), id: \.offset) { idx, att in
-                            HStack(spacing: 4) {
-                                Image(systemName: "paperclip").font(.caption)
-                                Text(att.filename).font(.caption)
-                                Button {
-                                    restoredAttachments.remove(at: idx)
-                                } label: { Image(systemName: "xmark.circle.fill").font(.caption2) }
-                                    .buttonStyle(.plain)
-                                    .pmHitTarget()
-                                    .help("Remove attachment")
-                                    .accessibilityLabel("Remove \(att.filename)")
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Color.secondary.opacity(0.12), in: Capsule())
-                        }
-                        ForEach(attachmentURLs, id: \.self) { url in
-                            HStack(spacing: 4) {
-                                Image(systemName: "paperclip").font(.caption)
-                                Text(url.lastPathComponent).font(.caption)
-                                Button {
-                                    attachmentURLs.removeAll { $0 == url }
-                                } label: { Image(systemName: "xmark.circle.fill").font(.caption2) }
-                                    .buttonStyle(.plain)
-                                    .pmHitTarget()
-                                    .help("Remove attachment")
-                                    .accessibilityLabel("Remove \(url.lastPathComponent)")
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Color.secondary.opacity(0.12), in: Capsule())
-                        }
-                    }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(minHeight: min(attachmentListHeight, 28),
+                       maxHeight: min(attachmentListHeight, Self.attachmentListCap))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("compose.attachments")
                 .padding(.bottom, 6)
             }
 
@@ -2566,6 +2607,7 @@ struct ComposeView: View {
             initialSubject = subject
             initialRecipients = toTokens + ccTokens + bccTokens
         }
+        prefillDemoAttachmentsIfRequested()
         // Forward as attachment: new mail, To empty (focus stays on To).
         if original == nil, !request.attachedMessages.isEmpty {
             subject = ForwardAsAttachment.subject(for: request.attachedMessages)
@@ -3089,6 +3131,21 @@ struct ComposeView: View {
 
     private func prefillAttachments(of message: Message) {
         prefillAttachments(of: [message])
+    }
+
+    /// UI tests only: `DREAMAIL_DEMO_COMPOSE_ATTACHMENTS=1` (with
+    /// `DREAMAIL_UI_TEST=1`, the UI-test build and the demo inbox) opens
+    /// every new mail, reply and forward with demo t13's files attached,
+    /// long names included. The demo has no bytes for them: a few stand in.
+    private func prefillDemoAttachmentsIfRequested() {
+        let env = ProcessInfo.processInfo.environment
+        guard store.demoMode, env["DREAMAIL_UI_TEST"] == "1",
+              UITestIdentity.isUITestBundle(Bundle.main.bundleIdentifier),
+              env["DREAMAIL_DEMO_COMPOSE_ATTACHMENTS"] == "1" else { return }
+        restoredAttachments = DemoSeed.manyAttachmentFiles.map {
+            .init(filename: $0.name, mimeType: $0.mime, data: Data($0.name.utf8))
+        }
+        prefilledAttachmentNames = restoredAttachments.map(\.filename)
     }
 
     /// Forward as attachment: each message's raw original (`format=raw`),
