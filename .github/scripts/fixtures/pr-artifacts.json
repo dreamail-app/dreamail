@@ -1,0 +1,21 @@
+{
+  "total_count": 1,
+  "artifacts": [
+    {
+      "id": 16928650793,
+      "name": "ci-tree-TREE",
+      "size_in_bytes": 214,
+      "expired": false,
+      "created_at": "2026-12-15T20:38:02Z",
+      "updated_at": "2026-12-15T20:38:02Z",
+      "expires_at": "2026-12-22T20:38:01Z",
+      "workflow_run": {
+        "id": 49625256687,
+        "repository_id": 1467969243,
+        "head_repository_id": 1467969243,
+        "head_branch": "fix/meeting-title",
+        "head_sha": "65454ba8f92d0ec5bc3fff6ec291028feca44c6f"
+      }
+    }
+  ]
+}

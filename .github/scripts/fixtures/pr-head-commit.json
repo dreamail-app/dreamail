@@ -1,0 +1,12 @@
+{
+  "sha": "65454ba8f92d0ec5bc3fff6ec291028feca44c6f",
+  "tree": {
+    "sha": "f86166e78e8a4225def9254cbcefc6ba5bca0494",
+    "url": "https://api.github.com/repos/dreamail-app/dreamail/git/trees/f86166e78e8a4225def9254cbcefc6ba5bca0494"
+  },
+  "parents": [
+    {
+      "sha": "7aa254f5d7c3d44e13a3401bc45bab76eaf42524"
+    }
+  ]
+}
