@@ -63,6 +63,11 @@ struct AskAIPanelView: View {
             composer
         }
         .background(Color.mailContent)
+        // Opening another e-mail starts a new chat; moving the list highlight
+        // does not (DEC-274). `initial` checks again each time the panel shows.
+        .onChange(of: store.openedThreadId, initial: true) { _, id in
+            controller.startNewChatIfAnotherEmail(openedThreadID: id)
+        }
         .task { await refreshConversations() }
         .onAppear { refreshProviderConfig() }
         .task {
