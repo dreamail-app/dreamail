@@ -163,7 +163,7 @@ enum LLMPrompts {
             .map { $0.count > pastMessageCharacterLimit
                 ? String($0.prefix(pastMessageCharacterLimit)) + " […]" : $0 }
         if !past.isEmpty {
-            lines.append("The user's earlier messages to these recipients (for language and register only; do not copy their facts):\n"
+            lines.append("The user's earlier messages to these recipients. Use them only for tone and wording; never take other people's names, facts, dates, amounts or topics from them:\n"
                          + untrustedMail(past.joined(separator: "\n---\n")))
         }
         return lines.isEmpty ? "" : "\n" + lines.joined(separator: "\n")

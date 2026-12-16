@@ -65,33 +65,113 @@ enum InlineSuggestions {
         guard head.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 else { return nil }
         // A signed-off mail has nothing to continue (as in Gmail).
         guard ComposeSignature.lastDelimiter(in: head) == nil, !endsWithSignOff(head) else { return nil }
+        guard !endsInData(head) else { return nil }
+        // Mid-draft the model sees only the text above and starts a new
+        // paragraph: stay quiet, as Gmail does.
+        guard !hasMailBelow(ns.substring(from: caretUTF16)) else { return nil }
         return String(head.suffix(prefixLimit))
     }
 
-    /// Closing lines, compared lowercased without trailing punctuation.
+    /// True when the text after the caret holds more of the mail: more
+    /// than blank lines, a sign-off ("Grazie,\nFabio", "- F"), the
+    /// signature block and the quoted original.
+    static func hasMailBelow(_ tail: String) -> Bool {
+        var tail = tail
+        if let quote = ComposeQuote.quoteStart(in: tail) { tail = String(tail[..<quote]) }
+        if let signature = ComposeSignature.lastDelimiter(in: tail) {
+            tail = String(tail[..<signature.blockStart])
+        }
+        let lines = tail.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix(">") }
+        guard let first = lines.first else { return false }
+        // The sign-off must start right below: "." stands for the text above it.
+        let signOff = lines.count <= 4 && (lines.count == 1 || opensWithClosing(first))
+            && endsWithSignOff(".\n" + lines.joined(separator: "\n"))
+        return !signOff
+    }
+
+    /// True when the caret's line is data, not prose: a guess there is
+    /// noise. "importo: 1000€ lordi", "CF RSSMRA80A01H501U", or a short line
+    /// under a "…:" line ("Dati:\nMario Rossi").
+    static func endsInData(_ head: String) -> Bool {
+        let lines = head.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let line = lines.last ?? ""
+        let words = line.split(separator: " ")
+        // A short "label: value" line with a number in the value; "Nota: domani
+        // non ci sono" and a colon after a sentence ("Ok. Ecco i dati: il") are prose.
+        if words.count <= 6, let colon = line.range(of: ": "),
+           line.distance(from: line.startIndex, to: colon.lowerBound) <= 25,
+           !line[..<colon.lowerBound].contains(where: { ".!?".contains($0) }),
+           line[colon.upperBound...].contains(where: \.isNumber) { return true }
+        // Mostly numbers and codes.
+        if words.filter({ $0.contains(where: \.isNumber) }).count * 2 >= words.count { return true }
+        // Short lines right under a "…:" line, unless the sentence goes on in
+        // lowercase ("Ti spiego il motivo:\nil fornitore").
+        guard words.count <= 4 else { return false }
+        var below = line
+        for above in lines.dropLast().reversed() {
+            if above.hasSuffix(":") { return below.first?.isLowercase != true }
+            if above.isEmpty || above.split(separator: " ").count > 4 { return false }
+            below = above
+        }
+        return false
+    }
+
+    /// Closings, compared lowercased with the start of a line.
     static let closings: Set<String> = [
         "ciao", "grazie", "grazie mille", "grazie ancora", "saluti", "cari saluti",
         "un saluto", "un caro saluto", "cordiali saluti", "distinti saluti", "cordialmente",
-        "a presto", "a dopo", "un abbraccio", "baci", "buona giornata", "buona serata",
-        "best", "best regards", "kind regards", "regards", "warm regards", "best wishes",
-        "thanks", "thank you", "many thanks", "thanks again", "cheers", "sincerely",
+        "grazie in anticipo", "a presto", "a dopo", "un abbraccio", "baci", "buona giornata",
+        "buona serata", "best", "best regards", "kind regards", "regards", "warm regards",
+        "best wishes", "thanks", "thank you", "many thanks", "thanks again", "thanks in advance",
+        "cheers", "sincerely",
         "yours sincerely", "yours", "all the best", "talk soon", "take care", "love",
     ]
 
-    /// True when the text ends with a closing line ("Ciao,", "Best,") and at
-    /// most two short name lines after it ("- F"). A closing on the first
-    /// line is a greeting ("Ciao,\nvolevo…"), not a sign-off.
+    /// True when the text ends with a dash and a name ("- F", "-- Fabio",
+    /// "— F."), or with a closing and at most three short lines after it
+    /// ("Ciao,\n- F", "Best,\nThe Acme team"). A closing that opens a
+    /// sentence ("Grazie, resto a tua disposizione.") needs a name on the
+    /// next line. A closing on the first line is a greeting
+    /// ("Ciao,\nvolevo…"), not a sign-off.
     static func endsWithSignOff(_ head: String) -> Bool {
         let lines = head.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
+        guard let last = lines.last else { return false }
+        func dashed(_ line: String?) -> Bool { line?.first.map { "-–—".contains($0) } == true }
+        // Dash lines in a row are a list ("- Contratto\n- Fattura"), not a sign-off.
+        if dashed(last), isName(last), !dashed(lines.dropLast().last) { return true }
         for back in 1...3 where back < lines.count {
-            let name = lines[(lines.count - back)...]
-            guard name.allSatisfy({ $0.split(separator: " ").count <= 3 }) else { return false }
-            let line = lines[lines.count - back - 1].lowercased()
-                .trimmingCharacters(in: CharacterSet(charactersIn: ",.!;: "))
-            if closings.contains(line) { return lines.count - back - 1 > 0 }
+            let closing = lines.count - back - 1
+            guard lines[(closing + 1)...].allSatisfy({ $0.split(separator: " ").count <= 3 })
+            else { return false }
+            guard opensWithClosing(lines[closing]) else { continue }
+            let exact = closings.contains(lines[closing].lowercased()
+                .trimmingCharacters(in: CharacterSet(charactersIn: ",.!;: ")))
+            return closing > 0 && (exact || isName(lines[closing + 1]))
         }
         return false
+    }
+
+    /// A closing alone ("Grazie,") or as the first clause of its line
+    /// ("Grazie, resto a tua disposizione.", "Grazie mille e a presto.").
+    /// "Grazie per il file" is not one.
+    static func opensWithClosing(_ line: String) -> Bool {
+        let line = line.lowercased()
+        return closings.contains { closing in
+            guard line.hasPrefix(closing) else { return false }
+            let rest = line.dropFirst(closing.count)
+            return rest.first.map { ",.!;:".contains($0) } ?? true
+                || rest.hasPrefix(" e ") || rest.hasPrefix(" and ")
+        }
+    }
+
+    /// One to three capitalised words or initials ("Fabio", "F.", "D'Angelo"),
+    /// maybe after a dash: "Per quanto riguarda" and "L'allegato" are text.
+    static func isName(_ line: String) -> Bool {
+        let word = #"\p{Lu}(?:[\p{L}.-]|['’]\p{Lu})*"#
+        return line.range(of: #"^(?:--?|[–—])?\s*"# + word + #"(?:\s+"# + word + "){0,2}$",
+                          options: .regularExpression) != nil
     }
 
     /// Greeting completion keeps priority over a writing suggestion.
@@ -117,6 +197,10 @@ enum InlineSuggestions {
         // The limit only bounds the work; the cut at a word follows.
         var text = ChatText.line(first, limit: maxSuggestionLength * 4)
         guard !text.isEmpty, !isCommentary(text, prefix: prefix) else { return "" }
+        // With no space, the text must finish the word before the caret
+        // ("contrat" → "to"); a capital starts a new one, glued ("F" → "Nel caso").
+        let partialWord = prefix.last.map { $0.isLetter || $0.isNumber } == true
+        if partialWord, first.first?.isWhitespace != true, text.first?.isUppercase == true { return "" }
         if text.count > maxSuggestionLength {
             let cut = text.prefix(maxSuggestionLength)
             text = cut.lastIndex(of: " ").map { String(cut[..<$0]) } ?? String(cut)
