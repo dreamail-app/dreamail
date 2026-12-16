@@ -110,13 +110,28 @@ enum HelpMeWrite {
         return StyleHint(language: language, register: register)
     }
 
+    /// Help me write's hint: a rewrite (Polish, a Refine preset, Refine
+    /// after a version) keeps the draft's language (DEC-273); Create, also
+    /// from notes, follows the conversation (DEC-138).
+    static func hint(refining: Bool, draft: String, instruction: String,
+                     conversation: String, pastMessages: String) -> StyleHint {
+        refining
+            ? draftHint(draft: draft, conversation: conversation, pastMessages: pastMessages)
+            : styleHint(conversation: conversation, pastMessages: pastMessages,
+                        notes: instruction + "\n" + draft)
+    }
+
+    /// Names read as another language until about the 7th word ("Hi
+    /// Francesca Bianchi, I" reads as Catalan).
+    static let draftLanguageMinWords = 8
+
     /// For a rewrite (Polish, Refine) or a continuation (writing
     /// suggestions) of `draft`: the language is the draft's own, never the
     /// conversation's or the earlier messages' (DEC-273). Nil language when
     /// the draft is too short to tell.
     static func draftHint(draft: String, conversation: String,
                           pastMessages: String) -> StyleHint {
-        StyleHint(language: languageName(draft),
+        StyleHint(language: wordCount(draft) >= draftLanguageMinWords ? languageName(draft) : nil,
                   register: register(of: conversation + "\n" + pastMessages) ?? register(of: draft),
                   keepsDraftLanguage: true)
     }

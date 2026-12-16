@@ -196,8 +196,9 @@ final class HelpMeWriteTests: XCTestCase {
     /// The Polish or Refine prompt Help me write builds, as ComposeView does.
     private func refinePrompt(_ edit: LLMPrompts.InlineEdit, draft: String,
                               thread: String, past: [String]) -> String {
-        let hint = HelpMeWrite.draftHint(draft: draft, conversation: LLMPrompts.authoredText(message(thread)),
-                                         pastMessages: past.joined(separator: "\n"))
+        let hint = HelpMeWrite.hint(refining: true, draft: draft, instruction: "",
+                                    conversation: LLMPrompts.authoredText(message(thread)),
+                                    pastMessages: past.joined(separator: "\n"))
         return LLMPrompts.refine(edit, text: draft, style: LLMPrompts.styleContext(hint: hint, pastMessages: past))
     }
 
@@ -232,6 +233,15 @@ final class HelpMeWriteTests: XCTestCase {
         XCTAssertNil(HelpMeWrite.draftHint(draft: "", conversation: Self.italianInformal, pastMessages: "").language)
         let system = LLMPrompts.systemPrompt(for: .drafts)
         XCTAssertTrue(system.contains("keep the draft's own language and never translate it"))
+        XCTAssertTrue(system.contains("A \"Write in:\" line in the request sets the language of new text."))
+        // Create from English notes still follows the Italian thread (DEC-138).
+        let create = HelpMeWrite.hint(refining: false, draft: "thanks, I can drive on Saturday and pick you up at nine",
+                                      instruction: "reply politely",
+                                      conversation: LLMPrompts.authoredText(message(Self.italianInformal)),
+                                      pastMessages: "")
+        XCTAssertEqual(create.language, "Italian")
+        XCTAssertFalse(create.keepsDraftLanguage)
+        XCTAssertTrue(LLMPrompts.styleContext(hint: create, pastMessages: []).contains("Write in: Italian"))
     }
 
     func testWithoutSignalsTheHintIsLeftToTheModel() {

@@ -404,8 +404,7 @@ final class InlineSuggestionsTests: XCTestCase {
             quotedBody: "Ciao! Ti mando il programma della riunione di giovedì, fammi sapere se va bene. Un abbraccio",
             ownerSamples: ["Ciao Marco, grazie mille per il programma, ci vediamo giovedì in ufficio. A presto!"])
         let prompt = LLMPrompts.inlineSuggestion(
-            prefix: "Hi Marco,
-thanks for sending the agenda over. I will bring the", context: context)
+            prefix: "Hi Marco,\nthanks for sending the agenda over. I will bring the", context: context)
         XCTAssertTrue(prompt.contains("The draft is in English."), prompt)
         XCTAssertFalse(prompt.contains("Write in: Italian"), prompt)
         XCTAssertTrue(prompt.contains("only for tone and wording, never for language"), prompt)
@@ -414,6 +413,14 @@ thanks for sending the agenda over. I will bring the", context: context)
         let short = LLMPrompts.inlineSuggestion(prefix: "Ciao", context: context)
         XCTAssertTrue(short.contains("Write in: Italian"), short)
         XCTAssertFalse(short.contains("The draft is in"), short)
+        // Names fool the recognizer until about the 7th word (this reads as Catalan).
+        let names = LLMPrompts.inlineSuggestion(
+            prefix: "Hi Francesca Bianchi,\nI",
+            context: InlineSuggestionContext(
+                subject: "Saturday", quotedFrom: "Tom <tom@example.com>",
+                quotedBody: "Hi! Here are the photos from Saturday, see you soon. Cheers"))
+        XCTAssertTrue(names.contains("Write in: English"), names)
+        XCTAssertFalse(names.contains("The draft is in"), names)
     }
 
     func testQuotedMailIsWrappedAsUntrustedAndTheDraftCannotCloseItsBlock() {

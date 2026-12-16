@@ -3308,12 +3308,9 @@ struct ComposeView: View {
         let recipients = aiRecipients
         let (forwarding, from, subjectLine) = (request.forward, fromEmail, subject)
         let makePrompt: @MainActor @Sendable ([String]) -> String = { past in
-            let pastText = past.joined(separator: "\n")
-            // A rewrite keeps the draft's language, never the thread's or the past mail's (DEC-273).
-            let hint = refining
-                ? HelpMeWrite.draftHint(draft: head, conversation: conversationText, pastMessages: pastText)
-                : HelpMeWrite.styleHint(conversation: conversationText, pastMessages: pastText,
-                                        notes: instruction + "\n" + head)
+            let hint = HelpMeWrite.hint(refining: refining, draft: head, instruction: instruction,
+                                        conversation: conversationText,
+                                        pastMessages: past.joined(separator: "\n"))
             let style = LLMPrompts.styleContext(hint: hint, pastMessages: past)
             if refining {
                 return LLMPrompts.refine(edit, instruction: instruction, text: head, style: style)
