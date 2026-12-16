@@ -1447,7 +1447,7 @@ final class MailStore {
     func blockThreadSender(_ thread: MailThread) {
         let email = thread.fromEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard email.contains("@") else { return }
-        guard !accounts.contains(where: { $0.id.lowercased() == email }) else { return }
+        guard !ownAddresses(accountId: thread.accountId).contains(email) else { return }
         blockSender(email)
     }
 
@@ -2784,6 +2784,12 @@ struct ComposeRequest: Identifiable {
     /// alias doesn't put that alias in To).
     /// Rebuilt with `ownDisplayNames`: message cards read it on every pass.
     private(set) var ownEmailAddresses: Set<String> = []
+
+    /// "Me" for Block: one account and its send-as aliases. Mail from
+    /// another of the user's accounts can be blocked, as in Gmail web.
+    func ownAddresses(accountId: String) -> Set<String> {
+        ContactMiner.ownAddresses(accountId: accountId, identities: sendIdentities)
+    }
 
     /// Lowercased own address → name recipients should see. Account
     /// `senderName` fills the primary. A send-as display name replaces it

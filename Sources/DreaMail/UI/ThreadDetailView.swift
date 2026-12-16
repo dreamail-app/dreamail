@@ -3089,7 +3089,7 @@ struct MessageCard: View {
         let email = MessageParser.emailAddress(message.fromHeader)
         return MessageActions.Context(
             canReplyAll: canReplyAll,
-            fromSelf: store.ownEmailAddresses.contains(email.lowercased()),
+            fromSelf: store.ownAddresses(accountId: message.accountId).contains(email.lowercased()),
             senderBlocked: store.isBlocked(email),
             threadInSpam: threadInSpam,
             isTrashed: TrashedMessages.isTrashed(message),
@@ -3863,6 +3863,10 @@ struct MessageCard: View {
                         Label("Split \(domain) from Inbox", systemImage: "at")
                     }
                 }
+            }
+            // Block: only this message's account and its aliases are "me";
+            // another of the user's accounts can be blocked, as in Gmail web.
+            if !store.ownAddresses(accountId: message.accountId).contains(email.lowercased()) {
                 Divider()
                 if store.isBlocked(email) {
                     Button {

@@ -449,6 +449,18 @@ final class ContactMinerTests: XCTestCase {
         XCTAssertEqual(start, finish)
     }
 
+    /// Block: only the message's own account and its aliases count as "me".
+    func testOwnAddressesOfOneAccountExcludeOtherAccounts() {
+        func id(_ email: String, _ account: String) -> SendIdentity {
+            SendIdentity(email: email, displayName: "", accountId: account,
+                         isPrimary: email == account, isDefault: email == account)
+        }
+        let ids = [id("me@x.com", "me@x.com"), id("Alias@x.com", "me@x.com"),
+                   id("other@y.com", "other@y.com")]
+        XCTAssertEqual(ContactMiner.ownAddresses(accountId: "me@x.com", identities: ids),
+                       ["me@x.com", "alias@x.com"])
+    }
+
     // MARK: - Own-address filtering at ranking time
 
     /// Own addresses are filtered when ranking, not when merging, so an
