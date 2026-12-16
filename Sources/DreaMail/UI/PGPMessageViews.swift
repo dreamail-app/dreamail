@@ -52,8 +52,11 @@ struct PGPIndicatorButton: View {
         .help(summary.title)
         .accessibilityLabel(summary.title)
         .accessibilityIdentifier("messagePGPIndicator")
-        .task(id: "\(accountId)|\(store.openPGP.keysRevision)") {
-            trust = await Self.trust(reading, accountId: accountId, center: store.openPGP)
+        // The signers too: decrypting a part replaces the reading in place.
+        .task(id: "\(accountId)|\(store.openPGP.keysRevision)|\(reading.signatures.map(\.keyIdentifier))") {
+            let read = await Self.trust(reading, accountId: accountId, center: store.openPGP)
+            guard !Task.isCancelled else { return }
+            trust = read
         }
         .popover(isPresented: $showingDetails, arrowEdge: .bottom) {
             PGPDetailsView(reading: reading, title: summary.title, symbol: summary.symbol,

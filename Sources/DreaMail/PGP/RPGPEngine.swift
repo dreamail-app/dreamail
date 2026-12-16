@@ -104,8 +104,15 @@ struct RPGPEngine: OpenPGPEngine {
         for (block, key) in zip(blocks, keys) {
             var block = block
             if let stored = try await store.certificate(block.key) {
-                let reply = try await call { $0.inspectKeys(stored, now) }
-                let old = try RPGPReply.decode(reply.json).keys?.first(where: { $0.key == block.key })
+                // A revocation goes in even when the stored copy cannot be
+                // read: `old` is then nil and the verified mark drops.
+                let reference = block.key
+                func readStored() async throws -> PGPKeySummary? {
+                    let reply = try await call { $0.inspectKeys(stored, now) }
+                    return try RPGPReply.decode(reply.json).keys?.first(where: { $0.key == reference })
+                }
+                let old: PGPKeySummary?
+                if key.validity == .revoked { old = try? await readStored() } else { old = try await readStored() }
                 if key.validity != .revoked, let old,
                    old.validity == .revoked || (old.validity == .expired && key.validity == .valid) {
                     summaries.append(old)
