@@ -3537,9 +3537,10 @@ struct ComposeView: View {
             fullName: greetingRecipientFullName,
             tone: greetingTone,
             language: greetingLanguage,
-            habitOpener: greetingHabit?.email == greetingFirstRecipientEmail
-                ? GreetingAutocomplete.habitOpener(
-                    ofSentMail: greetingHabit?.text, firstName: greetingRecipientFirstName)
+            habitGreeting: greetingHabit?.email == greetingFirstRecipientEmail
+                ? GreetingAutocomplete.habitGreeting(
+                    ofSentMail: greetingHabit?.text, firstName: greetingRecipientFirstName,
+                    fullName: greetingRecipientFullName)
                 : nil)
     }
 

@@ -54,24 +54,26 @@ enum GreetingAutocomplete {
     /// Openers that take the full name, as "Gentile" does.
     private static let formalOpeners = ["Gentil", "Gent.", "Egreg"]
 
-    /// Every greeting word the habit default can reuse (any language).
-    static let habitOpenerWords: [String] =
-        ["Hi", "Hey", "Hello", "Dear", "Good morning", "Good afternoon",
-         "Ciao", "Buongiorno", "Buonasera", "Salve", "Gentilissima", "Gentilissimo", "Gent.mo", "Gent.ma", "Gent.mi", "Gent.me",
-         "Egregio", "Egregia", "Gentile",
-         "Carissima", "Carissimo", "Cara", "Caro", "Care", "Cari"]
-
-    /// The greeting word the user's last sent mail to this person starts with
-    /// ("Cara Giovanna, ..." → "Cara"); nil when it opens otherwise.
-    static func habitOpener(ofSentMail text: String?, firstName: String) -> String? {
-        let head = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let name = firstName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !name.isEmpty else { return nil }
-        return habitOpenerWords.first { word in
-            let prefix = word.lowercased() + " " + name
-            guard head.hasPrefix(prefix) else { return false }
-            return !(head.dropFirst(prefix.count).first?.isLetter ?? false)
+    /// The greeting the user's last sent mail to this person opened with,
+    /// as written ("Cara Giovanna", "Gentile Giovanna Castellano"): any opener
+    /// word of either language followed by the full or the first name. nil
+    /// when it opens otherwise.
+    static func habitGreeting(ofSentMail text: String?, firstName: String,
+                              fullName: String = "") -> String? {
+        let head = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = [Language.english, .italian].flatMap {
+            openers(for: .neutral, language: $0) + typedOpeners(for: $0)
         }
+        for name in [fullName, firstName].map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+        where !name.isEmpty {
+            for word in words {
+                let greeting = word + " " + name
+                guard head.lowercased().hasPrefix(greeting.lowercased()) else { continue }
+                if head.dropFirst(greeting.count).first?.isLetter ?? false { continue }
+                return greeting
+            }
+        }
+        return nil
     }
 
     /// Openers ordered for a tone and language: empty body + ambiguous
@@ -368,16 +370,15 @@ enum GreetingAutocomplete {
     /// "Gentile" (and a formal "Buongiorno") take the full name when known:
     /// a first name alone sounds wrong in a formal Italian greeting.
     static func templates(firstName: String, fullName: String = "", tone: Tone = .neutral,
-                          language: Language = .english, includeTyped: Bool = false) -> [String] {
+                          language: Language = .english) -> [String] {
         let name = firstName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isUsablePersonName(name) else { return [] }
         let full = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         let formalName = isUsablePersonName(full) ? full : name
         // Trailing space so Tab leaves the caret ready to keep typing.
-        let words = openers(for: tone, language: language)
-            + (includeTyped ? typedOpeners(for: language) : [])
+        let words = openers(for: tone, language: language) + typedOpeners(for: language)
         return words.map { opener in
-            let wantsFull = formalOpeners.contains(where: opener.hasPrefix) || (opener == "Buongiorno" && tone == .formal)
+            let wantsFull = formalOpeners.contains(where: opener.hasPrefix) || (opener.hasPrefix("Buon") && tone == .formal)
             return "\(opener) \(wantsFull ? formalName : name), "
         }
     }
@@ -392,19 +393,12 @@ enum GreetingAutocomplete {
                            fullName: String = "",
                            tone: Tone = .neutral,
                            language: Language = .english,
-                           habitOpener: String? = nil) -> Suggestion? {
+                           habitGreeting: String? = nil) -> Suggestion? {
         let templates = templates(
-            firstName: firstName, fullName: fullName, tone: tone, language: language,
-            includeTyped: true)
+            firstName: firstName, fullName: fullName, tone: tone, language: language)
         guard var preferred = templates.first else { return nil }
         // The user's own opener with this person beats the tone default.
-        if let habitOpener {
-            let wantsFull = formalOpeners.contains(where: habitOpener.hasPrefix)
-            let full = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let shown = wantsFull && isUsablePersonName(full) ? full : firstName
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            preferred = "\(habitOpener) \(shown), "
-        }
+        if let habitGreeting { preferred = habitGreeting + ", " }
 
         // Greetings are a single line at the top of the message.
         guard !authoredBody.contains("\n") else { return nil }
