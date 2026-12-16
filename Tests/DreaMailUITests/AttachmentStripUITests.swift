@@ -116,9 +116,8 @@ final class AttachmentStripUITests: XCTestCase {
     /// A long name is cut at the end and the tile exposes the full name
     /// (t13). Hover shows the eye, download and Drive buttons and leaving
     /// hides them, read from the tile's value ("shown"/"hidden"): the
-    /// buttons always exist, at opacity 0 when hidden. Checked as the owner
-    /// met it (0.13.0): under an HTML body (t17), with the pane scrolled.
-    /// Nothing is clicked.
+    /// buttons always exist, at opacity 0 when hidden. Under an HTML body
+    /// (t17), with the pane scrolled. Nothing is clicked.
     func testTileOffersHoverActionsAndTheFullName() {
         let app = launch()
         openT13(app)

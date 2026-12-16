@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/attachment-hover` | — | Unito (livello basso rischio): l'hover sul riquadro di un allegato mostra di nuovo occhio, download e Drive anche sotto un corpo HTML nel pannello scorso (segnalazione del proprietario sulla 0.13.0). Il riquadro segue il puntatore con un'area di tracciamento AppKit invece di `.onHover`; il test UI controlla che i pulsanti si vedano, non solo che esistano. |
+| — | `fix/attachment-hover` | — | Unito (livello basso rischio): il riquadro di un allegato segue il puntatore con un'area di tracciamento AppKit invece di `.onHover`, che per il proprietario non scattava sulla 0.13.0 (mail HTML aperta dalla ricerca); causa non trovata, correzione da confermare con C-462. Il test UI controlla che occhio, download e Drive si vedano, non solo che esistano. |
 
 ## docs/piano-sviluppo.md: Prove
 
@@ -10,6 +10,7 @@
 
 ## CHANGELOG.md: Unreleased
 
-- **Attachment hover buttons are back under HTML mail.** Pointing at an
-  attachment under an HTML message, also after scrolling the conversation,
-  shows the preview, download and Add to Drive buttons again, as in Gmail.
+- **Attachment hover buttons follow the pointer directly.** The preview,
+  download and Add to Drive buttons of an attachment tile now track the
+  pointer through macOS itself; on 0.13.0 they could fail to appear under an
+  HTML message.

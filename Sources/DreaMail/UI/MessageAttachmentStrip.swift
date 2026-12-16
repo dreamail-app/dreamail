@@ -242,8 +242,8 @@ struct MessageAttachmentChip: View {
         .overlay(alignment: .trailing) { hoverButtons }
         .background(Color.secondary.opacity(0.1),
                     in: RoundedRectangle(cornerRadius: MessageAttachmentChipLayout.cornerRadius))
-        // Not `.onHover`: under an HTML body in the scrolled reading pane it
-        // never fired while clicks still worked (0.13.0, owner).
+        // Not `.onHover`: it did not fire for the owner on 0.13.0 (an HTML
+        // mail opened from search) while clicks worked; the cause was not found.
         .background(PointerTrackingArea { hovering = $0 })
         .contextMenu {
             Button("Quick Look", action: onQuickLook)
@@ -350,6 +350,15 @@ private struct PointerTrackingArea: NSViewRepresentable {
                                       owner: self, userInfo: nil)
             addTrackingArea(area)
             tracking = area
+            // Re-adding the area sends no exit or entry: sync with the pointer
+            // (a tile scrolled away from, or onto, a still pointer). Async: this
+            // can run inside SwiftUI's layout, where a state write is not allowed.
+            DispatchQueue.main.async { [weak self] in self?.syncWithPointer() }
+        }
+
+        private func syncWithPointer() {
+            guard let window else { return }
+            report(visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
         }
 
         // Not forwarded: these are this area's own events, and SwiftUI gets its own.
