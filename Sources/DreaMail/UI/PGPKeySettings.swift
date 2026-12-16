@@ -29,6 +29,10 @@ struct PGPKeySettings: View {
     @State private var identities: [String: PGPKeyReference] = [:]
     @State private var generating = false
     @State private var deleting: PGPKeySummary?
+    /// Keys the user marked "Verified by you" (DEC-268).
+    @State private var verified: Set<PGPKeyReference> = []
+    /// The key whose "Mark as verified…" confirmation is open.
+    @State private var verifying: PGPKeyReference?
     @State private var expanded: Set<PGPKeyReference> = []
     /// A file read and inspected, waiting for the user to confirm.
     @State private var reviewing: PendingImport?
@@ -249,6 +253,7 @@ struct PGPKeySettings: View {
                  ? "The key and its secret half are removed from this Mac. Mail encrypted to it can no longer be read here."
                  : "Signatures by this key will read “Can’t verify” again.")
         }
+        .pgpVerifyConfirmation($verifying) { key in Task { await setVerified(key, true) } }
     }
 
     @ViewBuilder
@@ -269,7 +274,8 @@ struct PGPKeySettings: View {
     }
 
     private func keyRow(_ key: PGPKeySummary) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let trust = PGPDisplay.trust(key, identities: identities, verified: verified)
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 Button {
                     if expanded.contains(key.key) { expanded.remove(key.key) } else { expanded.insert(key.key) }
@@ -302,6 +308,11 @@ struct PGPKeySettings: View {
                 }
                 if key.hasSecretKey {
                     Text("Your key").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                if trust == .verifiedByYou {
+                    Label("Verified by you", systemImage: "checkmark.seal")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings.openPGP.key.verified")
                 }
                 let addresses = PGPDisplay.forAddresses(key, identities: identities)
                 if !addresses.isEmpty {
@@ -349,9 +360,21 @@ struct PGPKeySettings: View {
                 VStack(alignment: .leading, spacing: 3) {
                     // The user IDs are all in the row title already, so
                     // they are not listed again here.
-                    if PGPDisplay.showsUnverifiedNote(key, identities: identities) {
+                    switch trust {
+                    case .own:
+                        EmptyView()
+                    case .unverified:
                         Text("User IDs are stated by the key; nobody has verified them. Compare the fingerprint with its owner.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
+                        // The mark does not stand in for validity: a revoked
+                        // or expired key is not offered it.
+                        if key.validity == .valid {
+                            Button("Mark as verified…") { verifying = key.key }
+                                .accessibilityIdentifier("settings.openPGP.key.markVerified")
+                        }
+                    case .verifiedByYou:
+                        Button("Remove verification") { Task { await setVerified(key.key, false) } }
+                            .accessibilityIdentifier("settings.openPGP.key.removeVerification")
                     }
                     if let algorithm = PGPKeyAlgorithms.text(for: key) {
                         Text(algorithm)
@@ -404,7 +427,8 @@ struct PGPKeySettings: View {
     private func reload() async {
         let account = accountId
         guard !account.isEmpty else {
-            keys = []; keysAccount = ""; identities = [:]; outboundNotices = [:]; missingSecrets = []; return
+            keys = []; keysAccount = ""; identities = [:]; verified = []; outboundNotices = [:]; missingSecrets = []
+            return
         }
         do {
             let listed = try await store.openPGP.keys(accountId: account)
@@ -413,12 +437,14 @@ struct PGPKeySettings: View {
                 sendingAddresses: PGPIdentityTable.sendingAddresses(store.sendIdentities, accountId: account))
             let missing = try await store.openPGP.missingSecretKeys(accountId: account, listed: listed)
             let addresses = try await store.openPGP.identities(accountId: account)
+            let marked = try await store.openPGP.verifiedKeys(accountId: account)
             let notices = await store.openPGP.outboundNotices(stored: listed, accountId: account)
             guard !Task.isCancelled else { return }
             keys = listed
             keysAccount = account
             missingSecrets = missing
             identities = addresses
+            verified = marked
             outboundNotices = notices
             loadError = nil
         } catch {
@@ -426,6 +452,7 @@ struct PGPKeySettings: View {
             keys = []
             keysAccount = ""
             identities = [:]
+            verified = []
             outboundNotices = [:]
             missingSecrets = []
             loadError = Self.message(error)
@@ -501,6 +528,18 @@ struct PGPKeySettings: View {
                 + (notValid > 0 ? " Revoked or expired: \(notValid). A stored revoked or expired copy is kept; delete the key first to replace it." : "")
         } catch {
             if pending.accountId == accountId { importResult = Self.message(error, secretImport: pending.kind == .secretKeys) }
+        }
+    }
+
+    /// The account is the one the list shows, fixed at the click.
+    private func setVerified(_ key: PGPKeyReference, _ value: Bool) async {
+        let account = accountId
+        guard !account.isEmpty, account == keysAccount else { return }
+        do {
+            try await store.openPGP.setVerified(key, accountId: account, value)
+            loadError = nil
+        } catch {
+            loadError = Self.message(error)
         }
     }
 
@@ -951,6 +990,23 @@ private struct PGPKeyGenerationSheet: View {
         case .passphraseRequired?, .badPassphrase?: return "Choose a passphrase for the key."
         case .invalidOptions?: return "DreaMail can’t make a key for that name and address. Check the name."
         default: return "DreaMail couldn’t make the key. Nothing was stored. Try again."
+        }
+    }
+}
+
+extension View {
+    /// "Mark as verified…" (DEC-268), as Thunderbird's "I've verified in
+    /// person this key has the correct fingerprint": the full fingerprint,
+    /// and the user confirms they compared it with the key's owner.
+    func pgpVerifyConfirmation(_ key: Binding<PGPKeyReference?>,
+                               onConfirm: @escaping (PGPKeyReference) -> Void) -> some View {
+        alert("Mark this key as verified?",
+              isPresented: Binding(get: { key.wrappedValue != nil }, set: { if !$0 { key.wrappedValue = nil } }),
+              presenting: key.wrappedValue) { reference in
+            Button("I compared it") { onConfirm(reference) }
+            Button("Cancel", role: .cancel) {}
+        } message: { reference in
+            Text("\(PGPDisplay.grouped(reference.fingerprint))\n\nConfirm only if you compared this fingerprint with the key’s owner, in person or over another channel you trust.")
         }
     }
 }

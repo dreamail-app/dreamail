@@ -16,6 +16,9 @@ struct PGPKeyRecord: Codable, Hashable, FetchableRecord, PersistableRecord {
     /// A secret half is stored in the Keychain. Never the key itself.
     var hasSecretKey: Bool
     var addedAt: Date
+    /// "Verified by you" (v106, DEC-268): when the user confirmed they
+    /// compared this full fingerprint with the key's owner. Nil: not marked.
+    var verifiedAt: Date?
 }
 
 enum PGPKeyTable {
@@ -29,6 +32,36 @@ enum PGPKeyTable {
             t.column("addedAt", .datetime).notNull()
             t.primaryKey(["accountId", "fingerprint"])
         }
+    }
+
+    static func addVerifiedColumn(_ db: Database) throws {
+        try db.alter(table: PGPKeyRecord.databaseTableName) { t in t.add(column: "verifiedAt", .datetime) }
+    }
+
+    /// Marks or unmarks one stored key as "Verified by you", by its full
+    /// fingerprint. The mark lives on the key's row: deleting the key or
+    /// the account drops it, and a re-import of the same fingerprint (same
+    /// key material) keeps it.
+    static func setVerified(_ db: Database, accountId: String, key: PGPKeyReference, _ verified: Bool) throws {
+        try db.execute(sql: "UPDATE pgpKey SET verifiedAt = ? WHERE accountId = ? AND fingerprint = ?",
+                       arguments: [verified ? Date() : nil, accountId, key.fingerprint])
+    }
+
+    static func verifiedKeys(_ db: Database, accountId: String) throws -> Set<PGPKeyReference> {
+        let rows = try PGPKeyRecord.filter(Column("accountId") == accountId && Column("verifiedAt") != nil)
+            .fetchAll(db)
+        return Set(rows.map { PGPKeyReference(fingerprint: $0.fingerprint) })
+    }
+
+    /// How the signature popover treats the stored key `key` of
+    /// `accountId`, by the same rule as Settings (`PGPDisplay.trust`); nil
+    /// when the account does not store it.
+    static func trust(_ db: Database, accountId: String, key: PGPKeyReference) throws -> PGPKeyTrust? {
+        guard let row = try PGPKeyRecord.filter(Column("accountId") == accountId
+                                                    && Column("fingerprint") == key.fingerprint).fetchOne(db)
+        else { return nil }
+        let bound = try PGPIdentityTable.identities(db, accountId: accountId).values.contains(key)
+        return PGPDisplay.trust(ownSecret: row.hasSecretKey, bound: bound, verified: row.verifiedAt != nil)
     }
 
     static func rows(_ db: Database, accountId: String) throws -> [PGPKeyRecord] {

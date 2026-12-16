@@ -74,6 +74,10 @@ private struct PGPDetailsView: View {
     let accountId: String
     let onDecryptPart: () -> Void
     @Environment(\.openSettings) private var openSettings
+    @Environment(MailStore.self) private var store
+    /// Each signer's key as stored for the account (DEC-268); nil until read.
+    @State private var trust: [PGPKeyReference: PGPKeyTrust]?
+    @State private var verifying: PGPKeyReference?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -86,9 +90,8 @@ private struct PGPDetailsView: View {
                     ForEach(line.userIDs, id: \.self) { userID in
                         Text(PGPDisplay.safeUserID(userID)).font(.system(size: 12))
                     }
-                    if !line.userIDs.isEmpty {
-                        Text("User IDs are stated by the key; nobody has verified them.")
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                    if !line.userIDs.isEmpty, let trust {
+                        signerTrust(line, trust[PGPKeyReference(fingerprint: line.keyIdentifier)])
                     }
                     if !line.keyIdentifier.isEmpty {
                         Text(PGPDisplay.grouped(line.keyIdentifier))
@@ -122,6 +125,40 @@ private struct PGPDetailsView: View {
         }
         .frame(width: 340, alignment: .leading)
         .padding(14)
+        .task(id: store.openPGP.keysRevision) {
+            var read: [PGPKeyReference: PGPKeyTrust] = [:]
+            for line in reading.signatures where !line.userIDs.isEmpty {
+                let key = PGPKeyReference(fingerprint: line.keyIdentifier)
+                read[key] = await store.openPGP.trust(of: key, accountId: accountId)
+            }
+            trust = read
+        }
+        .pgpVerifyConfirmation($verifying) { key in
+            let account = accountId
+            Task { try? await store.openPGP.setVerified(key, accountId: account, true) }
+        }
+    }
+
+    /// The user's own key shows nothing more; a key they verified says so;
+    /// any other, or one not stored, keeps the note. The status line and
+    /// its tone stay as they are.
+    @ViewBuilder
+    private func signerTrust(_ line: PGPSignatureLine, _ trust: PGPKeyTrust?) -> some View {
+        switch trust {
+        case .own?:
+            EmptyView()
+        case .verifiedByYou?:
+            Label("Verified by you", systemImage: "checkmark.seal")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .accessibilityIdentifier("messagePGPVerifiedByYou")
+        case .unverified?, nil:
+            Text("Name and address come from the key itself. To be sure it is theirs, compare the fingerprint with the sender.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+            if trust != nil, line.status == .valid {
+                Button("Verify…") { verifying = PGPKeyReference(fingerprint: line.keyIdentifier) }
+                    .accessibilityIdentifier("messagePGPVerifyKey")
+            }
+        }
     }
 }
 

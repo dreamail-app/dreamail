@@ -105,6 +105,12 @@ struct PGPSignatureLine: Sendable, Equatable {
     let keyIdentifier: String
 }
 
+/// What the user knows about whose key it is (DEC-268). Never changes a
+/// signature's status or tone: revocation and expiry still show as before.
+enum PGPKeyTrust: Equatable, Sendable {
+    case own, verifiedByYou, unverified
+}
+
 enum PGPDisplay {
     /// The most text shown in place of a body. The library releases up to
     /// 64 MiB of plaintext; one SwiftUI `Text` of that hangs the app.
@@ -504,11 +510,21 @@ enum PGPDisplay {
         return identities.filter { $0.value == key.key && !shown.contains($0.key) }.keys.sorted()
     }
 
-    /// The "nobody has verified them" note: for others' keys, and for a
-    /// secret key imported without a sending address (it may carry someone
-    /// else's user IDs). Keys generated here always have one.
-    static func showsUnverifiedNote(_ key: PGPKeySummary, identities: [String: PGPKeyReference]) -> Bool {
-        !key.hasSecretKey || !identities.values.contains(key.key)
+    /// Whether a key's user IDs need the "nobody has verified them" note,
+    /// as GnuPG and Thunderbird (DEC-268): the user's own keys (secret half
+    /// and a sending address: keys generated here always have one) are
+    /// trusted; someone else's key, or a secret key imported without a
+    /// sending address (it may carry someone else's user IDs), is
+    /// unverified until the user marks its full fingerprint verified.
+    static func trust(_ key: PGPKeySummary, identities: [String: PGPKeyReference],
+                      verified: Set<PGPKeyReference>) -> PGPKeyTrust {
+        trust(ownSecret: key.hasSecretKey, bound: identities.values.contains(key.key),
+              verified: verified.contains(key.key))
+    }
+
+    static func trust(ownSecret: Bool, bound: Bool, verified: Bool) -> PGPKeyTrust {
+        if ownSecret && bound { return .own }
+        return verified ? .verifiedByYou : .unverified
     }
 
     private static func asciiLowercased(_ text: String) -> String {

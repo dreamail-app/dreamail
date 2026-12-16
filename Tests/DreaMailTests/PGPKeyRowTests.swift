@@ -56,8 +56,13 @@ final class PGPKeyRowTests: XCTestCase {
 
     func testUnverifiedNote() {
         let bound = ["test.user@example.org": own.key]
-        XCTAssertFalse(PGPDisplay.showsUnverifiedNote(own, identities: bound), "generated here")
-        XCTAssertTrue(PGPDisplay.showsUnverifiedNote(own, identities: [:]), "secret key imported, no address")
-        XCTAssertTrue(PGPDisplay.showsUnverifiedNote(FakeOpenPGPEngine.alice, identities: [:]), "someone else's")
+        let alice = FakeOpenPGPEngine.alice
+        XCTAssertEqual(PGPDisplay.trust(own, identities: bound, verified: []), .own, "generated here")
+        XCTAssertEqual(PGPDisplay.trust(own, identities: [:], verified: []), .unverified,
+                       "secret key imported, no address")
+        XCTAssertEqual(PGPDisplay.trust(alice, identities: [:], verified: []), .unverified, "someone else's")
+        XCTAssertEqual(PGPDisplay.trust(alice, identities: [:], verified: [alice.key]), .verifiedByYou)
+        // Bound to an address but no secret half: still someone else's key.
+        XCTAssertEqual(PGPDisplay.trust(alice, identities: ["a@x.example": alice.key], verified: []), .unverified)
     }
 }
