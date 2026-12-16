@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-453** Con due account, aprire in uno la posta ricevuta dall'altro: il menu ⋮ del messaggio, il menu ⋯ della conversazione e il menu sul nome del mittente offrono "Block"; per un messaggio inviato dall'account stesso o da un suo alias no (branch `fix/block-other-own-account-2`).
+- ☐ **C-453** Con due account, aprire in uno la posta ricevuta dall'altro: il menu ⋮ del messaggio, il menu ⋯ della conversazione e il menu sul nome del mittente offrono "Block"; per un messaggio inviato dall'account stesso o da un suo alias no; bloccato b@ dall'Inbox di a@, l'Inbox di b@ resta intatta dopo il blocco (e dopo la sincronizzazione successiva) (branch `fix/block-other-own-account-2`).
 
 ## CHANGELOG.md: Unreleased
 
