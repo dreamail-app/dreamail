@@ -1225,9 +1225,7 @@ struct ComposeView: View {
     /// main actor so a large video drop doesn't stall the UI.
     private func ingestDroppedFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
-        let attempted = urls.count
-        // Detached: ComposeView is MainActor; don't inherit it for the reads.
-        Task.detached { [urls] in
+        ingestAttachments(attempted: urls.count) {
             var loaded: [MIMEBuilder.Attachment] = []
             var failed = 0
             for url in urls {
@@ -1241,6 +1239,28 @@ struct ComposeView: View {
                     ?? "application/octet-stream"
                 loaded.append(.init(filename: url.lastPathComponent, mimeType: mime, data: data))
             }
+            return (loaded, failed)
+        }
+    }
+
+    /// A pasted image (screenshot, Copy Image): an attachment named as
+    /// Gmail names it; the body has no inline images.
+    private func ingestPastedImage(_ data: Data, type: NSPasteboard.PasteboardType) {
+        let name = ComposeAttachmentDrop.pastedImageName(
+            taken: Set(restoredAttachments.map(\.filename) + attachmentURLs.map(\.lastPathComponent)))
+        ingestAttachments(attempted: 1) {
+            guard let png = ComposeAttachmentDrop.pngData(data, type: type) else { return ([], 1) }
+            return ([.init(filename: name, mimeType: "image/png", data: png)], 0)
+        }
+    }
+
+    private func ingestAttachments(
+        attempted: Int,
+        load: @escaping @Sendable () -> (loaded: [MIMEBuilder.Attachment], failed: Int)
+    ) {
+        // Detached: ComposeView is MainActor; don't inherit it for the reads.
+        Task.detached {
+            let (loaded, failed) = load()
             // Over Gmail's 25 MB: a Drive link instead, as Gmail does.
             let large = loaded.filter { $0.data.count > DriveClient.attachmentLimit }
             let loadedSnapshot = loaded.filter { $0.data.count <= DriveClient.attachmentLimit }
@@ -1611,7 +1631,13 @@ struct ComposeView: View {
                               inlineSuggestions: inlineSuggestionSource,
                               formatTarget: formatTarget, fontSize: 14 * fontScale,
                               onFilesDropped: { ingestDroppedFiles($0) },
-                              onTextHeightChange: { bodyTextHeight = $0 })
+                              onTextHeightChange: { bodyTextHeight = $0 },
+                              onPastedAttachment: { pasted in
+                                  switch pasted {
+                                  case .files(let urls): ingestDroppedFiles(urls)
+                                  case .image(let data, let type): ingestPastedImage(data, type: type)
+                                  }
+                              })
                 .accessibilityIdentifier("compose.body")
                 .padding(.top, 10)
                 .padding(.bottom, 6)
