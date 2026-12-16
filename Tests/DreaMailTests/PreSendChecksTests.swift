@@ -29,11 +29,12 @@ final class PreSendChecksTests: XCTestCase {
 
     func testItalianElisions() {
         for text in ["ecco l'allegato che ti dovevo", "ecco l’allegato", "il testo dell'allegato",
-                     "come nell'allegato", "vedi all'allegato", "un'allegata", "c'è l'allegato"] {
+                     "come nell'allegato", "vedi all'allegato", "un'allegata", "c'è l'allegato",
+                     "Check the attachment's second page", "senz'altro ti mando l'allegato"] {
             XCTAssertTrue(asks(text), text)
         }
         for text in ["non ti mando l'allegato", "senza l'allegato", "non c'è l'allegato",
-                     "I don't attach anything", "l'allegation"] {
+                     "senz'allegato", "nessun'allegata", "l'allegation"] {
             XCTAssertFalse(asks(text), text)
         }
         XCTAssertTrue(asks("I don't know, see attached"), "a comma ends the negation")

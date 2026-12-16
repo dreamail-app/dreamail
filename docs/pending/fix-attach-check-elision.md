@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/attach-check-elision` | — | Unito (livello a basso rischio): il controllo dell'allegato dimenticato riconosce le elisioni italiane ("l'allegato", "dell'allegato", "un'allegata"): il controllo usa la parte dopo l'ultimo apostrofo; le negazioni restano sul termine intero. |
+| — | `fix/attach-check-elision` | — | Unito (livello a basso rischio): il controllo dell'allegato dimenticato riconosce le elisioni italiane ("l'allegato", "dell'allegato", "un'allegata"): il controllo prova ogni parte tra apostrofi; le negazioni restano sul termine intero. |
 
 ## docs/piano-sviluppo.md: Prove
 

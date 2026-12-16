@@ -54,8 +54,8 @@ enum PreSendCheck: Equatable {
 
     /// A keyword of an attachment (English, Italian) not negated within the
     /// four words before it in its clause ("no attachment", "senza allegato",
-    /// "non allego"). An Italian elision ("l'allegato") counts by the part
-    /// after the last apostrophe; negations keep the whole token. Lines starting with ">" are quoted, not written.
+    /// "non allego"). An Italian elision ("l'allegato") counts by any part
+    /// between apostrophes ("senz'allegato" is negated); negations keep the whole token. Lines starting with ">" are quoted, not written.
     /// shortcut: two languages and a word window, not parsing; add a
     /// language by adding its words here.
     static func mentionsAttachment(_ text: String) -> Bool {
@@ -67,7 +67,10 @@ enum PreSendCheck: Equatable {
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix(">") }
         for clause in written.joined(separator: "\n").split(whereSeparator: { ".!?;:,\n".contains($0) }) {
             let words = clause.split(whereSeparator: { !($0.isLetter || $0 == "'") }).map(String.init)
-            for (i, word) in words.enumerated() where isKeyword(String(word.split(separator: "'").last ?? Substring(word))) {
+            for (i, word) in words.enumerated() {
+                let parts = word.split(separator: "'").map(String.init)
+                guard parts.contains(where: isKeyword),
+                      !parts.dropLast().contains(where: { $0 == "senz" || $0 == "nessun" }) else { continue }
                 if !words[max(0, i - 4)..<i].contains(where: isNegation) { return true }
             }
         }
