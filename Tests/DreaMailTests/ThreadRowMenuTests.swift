@@ -43,6 +43,7 @@ final class ThreadRowMenuTests: XCTestCase {
             [.moveToInbox, .delete, .markUnread, .snooze],
             [.moveTo, .labelAs, .mute],
             [.findFromSender, .filterLikeThis],
+            [.blockSender, .reportSpam],
             [.star, .remindMe, .addVIP, .copyLink],
         ])
         XCTAssertEqual(groups.flatMap { $0 }.map { $0.title(sender: "Alex Sample") }, [
@@ -50,6 +51,7 @@ final class ThreadRowMenuTests: XCTestCase {
             "Move to inbox", "Delete", "Mark as unread", "Snooze",
             "Move to…", "Label as…", "Mute",
             "Find emails from Alex Sample", "Filter messages like this",
+            "Block \"Alex Sample\"", "Report spam",
             "Star", "Remind me", "Add to VIPs", "Copy Gmail link",
         ])
     }
@@ -78,7 +80,7 @@ final class ThreadRowMenuTests: XCTestCase {
         XCTAssertFalse(groups.joined().contains(.filterLikeThis))
         XCTAssertFalse(groups.joined().contains(.addVIP))
         XCTAssertFalse(groups.joined().contains(.removeVIP))
-        XCTAssertEqual(groups.count, 4)
+        XCTAssertEqual(groups.count, 5, "reply, archive, move, spam and block, own")
     }
 
     /// A lone draft has nothing to reply to or forward.
@@ -102,8 +104,63 @@ final class ThreadRowMenuTests: XCTestCase {
             [.forwardAsAttachment],
             [.moveToInbox, .delete, .markRead, .snooze],
             [.moveTo, .labelAs, .mute],
+            [.reportSpam],
             [.star],
         ])
+    }
+
+    /// The app's own spam and block (DEC-267): Not spam for spam, Block for
+    /// one received conversation only, nothing for a lone draft.
+    func testSpamAndBlockItems() {
+        func spamGroup(_ s: S) -> [ThreadRowMenuItem]? {
+            ThreadRowMenu.groups(s).first { $0.contains(.reportSpam) || $0.contains(.notSpam) }
+        }
+        XCTAssertEqual(spamGroup(S()), [.blockSender, .reportSpam], "one row")
+        XCTAssertEqual(spamGroup(S(inSpam: true)), [.blockSender, .notSpam], "in Spam")
+        XCTAssertEqual(spamGroup(S(bulk: true)), [.reportSpam], "bulk: no Block")
+        XCTAssertEqual(spamGroup(S(inSpam: true, bulk: true)), [.notSpam])
+        XCTAssertEqual(spamGroup(S(inTrash: true)), [.blockSender, .reportSpam], "Trash: shown, disabled")
+        let draft = ThreadRowMenu.groups(S(hasMail: false, draftOnly: true)).joined()
+        XCTAssertFalse(draft.contains(.reportSpam))
+        XCTAssertFalse(draft.contains(.notSpam))
+        XCTAssertFalse(draft.contains(.blockSender))
+        XCTAssertEqual(ThreadRowMenuItem.notSpam.title(), "Not spam")
+    }
+
+    func testSpamAndBlockGuards() {
+        for item in [ThreadRowMenuItem.reportSpam, .notSpam, .blockSender] {
+            XCTAssertTrue(ThreadRowMenu.isDisabled(item, S(inTrash: true)), "\(item) in Trash")
+            XCTAssertTrue(ThreadRowMenu.isDisabled(item, S(inTrash: true, partlyTrashed: true)),
+                          "\(item) on a Trash copy")
+            XCTAssertFalse(ThreadRowMenu.isDisabled(item, S()), "\(item)")
+            XCTAssertFalse(ThreadRowMenu.isDisabled(item, S(bulk: true)), "\(item) bulk")
+        }
+    }
+
+    /// Block names the newest sender that is not the conversation's own
+    /// account or alias; another of the user's accounts may be blocked.
+    func testBlockSenderSkipsOwnAddresses() {
+        let own: Set<String> = ["me@x.com", "alias@x.com"]
+        XCTAssertEqual(ThreadRowMenu.blockSender(
+            fromHeaders: ["Me <ME@x.com>", "alias@x.com", "Ann <ann@y.com>", "bob@z.com"], own: own),
+                       "Ann <ann@y.com>")
+        XCTAssertEqual(ThreadRowMenu.blockSender(fromHeaders: ["Other <other@y.com>"], own: own),
+                       "Other <other@y.com>")
+        XCTAssertNil(ThreadRowMenu.blockSender(fromHeaders: ["me@x.com", "alias@x.com"], own: own))
+        XCTAssertNil(ThreadRowMenu.blockSender(fromHeaders: [], own: own))
+    }
+
+    func testSpamStateOfTargets() throws {
+        let rows = try threads([("a", "SPAM"), ("b", "SPAM UNREAD"), ("c", "INBOX"), ("d", "DRAFT")])
+        let a = rows[0], b = rows[1], c = rows[2], d = rows[3]
+        func state(_ t: [MailThread]) -> S {
+            S(threads: t, isPartlyTrashed: { _ in false }, senderAddress: nil, senderIsVIP: nil)
+        }
+        XCTAssertTrue(state([a, b]).inSpam)
+        XCTAssertFalse(state([a, c]).inSpam, "a mix reports spam, as the selection bar")
+        XCTAssertTrue(state([c]).hasMail)
+        XCTAssertFalse(state([d]).hasMail, "a lone draft")
+        XCTAssertTrue(state([c, d]).hasMail)
     }
 
     /// The bulk state follows the keys: mark read if any is unread, unmute
@@ -183,6 +240,9 @@ final class ThreadRowMenuTests: XCTestCase {
             .filterLikeThis: MessageActions.symbol(.filterLikeThis),
             .star: "star", .unstar: "star.fill", .remindMe: "alarm",
             .addVIP: "star.circle", .removeVIP: "star.circle.fill", .copyLink: "link",
+            .blockSender: MessageActions.symbol(.blockSender),
+            .reportSpam: SelectionBarAction.reportSpam.symbol(flag: false),
+            .notSpam: SelectionBarAction.notSpam.symbol(flag: false),
         ]
         XCTAssertEqual(Set(expected.keys), Set(ThreadRowMenuItem.allCases))
         for item in ThreadRowMenuItem.allCases {

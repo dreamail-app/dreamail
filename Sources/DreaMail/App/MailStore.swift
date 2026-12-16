@@ -681,6 +681,8 @@ final class MailStore {
     var mailboxOverlay: MailboxOverlay?
     /// The filter editor opened from a list row's menu ("Filter messages like this").
     var rowFilterTarget: GmailFilterEditTarget?
+    /// The address a list row's "Block" asks to confirm (`blockSenderConfirmation`).
+    var rowBlockTarget: String?
     var showLabelPicker: Bool { if case .labels = mailboxOverlay { return true }; return false }
     var showCommandPalette: Bool { if case .commands = mailboxOverlay { return true }; return false }
     var snoozingThread: MailThread? {
@@ -1449,6 +1451,18 @@ final class MailStore {
         guard email.contains("@") else { return }
         guard !ownAddresses(accountId: thread.accountId).contains(email) else { return }
         blockSender(email)
+    }
+
+    /// The From header a list row's Block names (`ThreadRowMenu.blockSender`):
+    /// one header-only read, run when the row's menu opens.
+    func rowBlockSender(_ thread: MailThread) -> String? {
+        let headers = (try? db.read { db in
+            try String.fetchAll(db, Message.select(Column("fromHeader"))
+                .filter(Column("threadId") == thread.id)
+                .order(Column("date").desc))
+        }) ?? []
+        return ThreadRowMenu.blockSender(fromHeaders: headers,
+                                         own: ownAddresses(accountId: thread.accountId))
     }
 
     // MARK: - Blocked senders

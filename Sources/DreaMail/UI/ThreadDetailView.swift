@@ -597,23 +597,12 @@ struct ThreadDetailView: View {
                         fromHeader: msg.fromHeader))
                 }
             }
-            .confirmationDialog(
-                "Block sender?",
-                isPresented: Binding(
-                    get: { blockTarget != nil },
-                    set: { if !$0 { blockTarget = nil } }),
-                presenting: blockTarget
-            ) { target in
-                Button("Block Sender", role: .destructive) {
-                    if let thread = target.thread {
-                        store.blockThreadSender(thread)
-                    } else {
-                        store.blockSender(target.email)
-                    }
+            .blockSenderConfirmation($blockTarget, email: \.email) { target in
+                if let thread = target.thread {
+                    store.blockThreadSender(thread)
+                } else {
+                    store.blockSender(target.email)
                 }
-                Button("Cancel", role: .cancel) {}
-            } message: { target in
-                Text("New threads from \(target.email) will move to Spam.")
             }
         }
         .overlay(alignment: .bottomLeading) { LinkHoverPill() }
@@ -2012,6 +2001,25 @@ struct ThreadDetailView: View {
 /// Gmail-style cues: orange "Draft" pill, warm tint, left accent, compact
 /// authored preview (no HTML quote trail / "…" gap), and Continue/Discard
 /// actions on the card itself so edit isn't only at the top of the pane.
+extension View {
+    /// The one "Block sender?" confirmation: the message, conversation and
+    /// list-row menus all ask it.
+    func blockSenderConfirmation<T>(_ target: Binding<T?>, email: @escaping (T) -> String,
+                                    block: @escaping (T) -> Void) -> some View {
+        confirmationDialog(
+            "Block sender?",
+            isPresented: Binding(get: { target.wrappedValue != nil },
+                                 set: { if !$0 { target.wrappedValue = nil } }),
+            presenting: target.wrappedValue
+        ) { value in
+            Button("Block Sender", role: .destructive) { block(value) }
+            Button("Cancel", role: .cancel) {}
+        } message: { value in
+            Text("New threads from \(email(value)) will move to Spam.")
+        }
+    }
+}
+
 struct DraftMessageCard: View {
     @Environment(MailStore.self) var store
     @AppStorage("fontScale") private var fontScale = 1.0

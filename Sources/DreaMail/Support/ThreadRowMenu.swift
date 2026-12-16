@@ -12,7 +12,9 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
     case moveToInbox, archive, delete, markUnread, markRead, snooze
     case moveTo, labelAs, mute, unmute
     case findFromSender, filterLikeThis
-    // The app's own items, kept after Gmail's groups.
+    // The app's own items, kept after Gmail's groups. Gmail's row menu has
+    // no spam or block: the owner's deliberate difference (DEC-267).
+    case blockSender, reportSpam, notSpam
     case star, unstar, remindMe, addVIP, removeVIP, copyLink
 
     /// Gmail's wording. `sender`: the row's sender display name, already
@@ -37,6 +39,9 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
         case .unmute: return "Unmute"
         case .findFromSender: return "Find emails from \(sender)"
         case .filterLikeThis: return MessageActions.title(.filterLikeThis, senderName: "")
+        case .blockSender: return MessageActions.title(.blockSender, senderName: sender)
+        case .reportSpam: return SelectionBarAction.reportSpam.title(flag: false)
+        case .notSpam: return SelectionBarAction.notSpam.title(flag: false)
         case .star: return "Star"
         case .unstar: return "Unstar"
         case .remindMe: return "Remind me"
@@ -64,6 +69,9 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
         case .unmute: return "bell"
         case .findFromSender: return "magnifyingglass"
         case .filterLikeThis: return MessageActions.symbol(.filterLikeThis)
+        case .blockSender: return MessageActions.symbol(.blockSender)
+        case .reportSpam: return SelectionBarAction.reportSpamSymbol
+        case .notSpam: return SelectionBarAction.notSpamSymbol
         case .star: return "star"
         case .unstar: return "star.fill"
         // No reminder action elsewhere has a glyph (the row's indicator is
@@ -92,6 +100,10 @@ enum ThreadRowMenu {
         var isUnread = false
         var isMuted = false
         var isStarred = false
+        /// Every target is spam: "Not spam" in place of "Report spam".
+        var inSpam = false
+        /// Some target is more than a lone draft: spam has mail to act on.
+        var hasMail = true
         var inTrash = false
         /// A Trash copy of an otherwise live conversation
         /// (`MailStore.isPartlyTrashedRow`).
@@ -117,6 +129,8 @@ enum ThreadRowMenu {
             isUnread = threads.contains { $0.isUnread }
             isMuted = !threads.isEmpty && threads.allSatisfy(\.isMuted)
             isStarred = !threads.isEmpty && threads.allSatisfy(\.isStarred)
+            inSpam = !threads.isEmpty && threads.allSatisfy(\.inSpam)
+            hasMail = threads.contains { !InboxMove.isDraftOnly($0) }
             inTrash = !threads.isEmpty && threads.allSatisfy(\.inTrash)
             partlyTrashed = !threads.isEmpty && threads.allSatisfy(isPartlyTrashed)
             draftOnly = one && threads.allSatisfy(InboxMove.isDraftOnly)
@@ -126,13 +140,16 @@ enum ThreadRowMenu {
         }
 
         init(offersMoveToInbox: Bool = false, isUnread: Bool = false, isMuted: Bool = false,
-             isStarred: Bool = false, inTrash: Bool = false, partlyTrashed: Bool = false,
+             isStarred: Bool = false, inSpam: Bool = false, hasMail: Bool = true,
+             inTrash: Bool = false, partlyTrashed: Bool = false,
              draftOnly: Bool = false, hasSenderAddress: Bool = false,
              senderIsVIP: Bool? = nil, bulk: Bool = false) {
             self.offersMoveToInbox = offersMoveToInbox
             self.isUnread = isUnread
             self.isMuted = isMuted
             self.isStarred = isStarred
+            self.inSpam = inSpam
+            self.hasMail = hasMail
             self.inTrash = inTrash
             self.partlyTrashed = partlyTrashed
             self.draftOnly = draftOnly
@@ -157,6 +174,16 @@ enum ThreadRowMenu {
         return ids.compactMap { byId[$0] }
     }
 
+    /// Block's sender: the newest From that is not the conversation's own
+    /// account or one of its aliases (another of the user's accounts may be
+    /// blocked). `fromHeaders`: newest first. nil: nobody to block.
+    static func blockSender(fromHeaders: [String], own: Set<String>) -> String? {
+        fromHeaders.first {
+            let email = MessageParser.emailAddress($0).lowercased()
+            return email.contains("@") && !own.contains(email)
+        }
+    }
+
     static func groups(_ s: State) -> [[ThreadRowMenuItem]] {
         var out: [[ThreadRowMenuItem]] = []
         // Forward as attachment also over a checked set, as Gmail.
@@ -170,6 +197,13 @@ enum ThreadRowMenu {
             // A lone draft has no received message to filter on.
             out.append(s.draftOnly ? [.findFromSender] : [.findFromSender, .filterLikeThis])
         }
+        // The app's own spam and block (DEC-267), before star, remind and VIP.
+        // Block is one conversation's: its row resolves the sender, and shows
+        // Unblock or nothing (`RowBlockMenuItem`).
+        var spam: [ThreadRowMenuItem] = []
+        if !s.bulk && !s.draftOnly { spam.append(.blockSender) }
+        if s.hasMail { spam.append(s.inSpam ? .notSpam : .reportSpam) }
+        if !spam.isEmpty { out.append(spam) }
         var own: [ThreadRowMenuItem] = [s.isStarred ? .unstar : .star]
         if !s.bulk {
             own.append(.remindMe)
@@ -184,13 +218,13 @@ enum ThreadRowMenu {
     /// action and no reply or forward (it would answer a live message the
     /// row does not show, DEC-081); Move to restores its trashed messages,
     /// search and the link still work. A conversation in the Trash is not
-    /// trashed again.
+    /// trashed again, nor reported or blocked from there (as the message menu).
     static func isDisabled(_ item: ThreadRowMenuItem, _ s: State) -> Bool {
         switch item {
         case .archive, .moveToInbox, .markRead, .markUnread, .snooze, .star, .unstar,
              .mute, .unmute, .labelAs, .reply, .replyAll, .forward, .forwardAsAttachment:
             return s.partlyTrashed
-        case .delete:
+        case .delete, .reportSpam, .notSpam, .blockSender:
             return s.inTrash || s.partlyTrashed
         default:
             return false
