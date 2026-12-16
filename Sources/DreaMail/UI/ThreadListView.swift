@@ -228,8 +228,8 @@ struct ThreadListView: View {
     }
 
     /// Rebuild Priority + group sections and keyboard `displayOrder`.
-    /// When `scrollProxy` is provided, consume a pending star-scroll target and
-    /// scroll the selected row into view at its new place.
+    /// When `scrollProxy` is provided and the selected row moved into or out
+    /// of Priority, scroll it into view at its new place.
     private func recomputeLayout(scrollProxy: ScrollViewProxy? = nil) {
         PerfMetrics.measure(.listGroup, meta: "n=\(store.threads.count)") {
             let visibleThreads = store.selectedView == .drafts
@@ -264,6 +264,9 @@ struct ThreadListView: View {
             grouped = out
             layoutGeneration &+= 1
             flatDisplayOrder = out.flatMap { isCollapsed($0.0) ? [] : $0.1.map(\.id) }
+            // Before the write below: was the selected row in Priority?
+            let selected = store.selectedView == .inbox ? store.selectedThreadId : nil
+            let wasPriority = selected.map { store.prioritySectionIds.contains($0) }
             // prioritySectionIds drives unstar auto-advance within the section.
             // Both write-backs below are no-ops when nothing changed, so a
             // layout pass can't republish the store and loop back here.
@@ -273,17 +276,27 @@ struct ThreadListView: View {
             // (highlight only — never opens) so ↩ opens it right away.
             store.autoSelectTopThread()
 
-            // Star or unstar moved the selected row between Priority and the
-            // date groups: show it at its new place, without animation.
-            if let proxy = scrollProxy,
-               let targetId = store.consumeStarScrollTarget(),
-               flatDisplayOrder.contains(targetId) {
-                // After the layout pass so the row's identity exists.
-                DispatchQueue.main.async {
-                    var t = Transaction()
-                    t.disablesAnimations = true
-                    withTransaction(t) {
-                        proxy.scrollTo(targetId, anchor: nil)
+            // The selected row moved into or out of Priority (a star from `s`,
+            // a row, the toolbar or a message header, a background move, or a
+            // reload that moves it between sections): keep it in view. The
+            // list lays the row out a moment after this pass, so one scrollTo
+            // can land short; scroll again later while it stays selected.
+            // Entering Priority centres the row: the nearest edge is under the
+            // pinned section header. Leaving it takes the nearest edge, to move
+            // the list no more than needed. A late re-layout with no section
+            // change is not followed; a wheel scroll within 0.4 s is pulled back.
+            let nowPriority = selected.map { id in priority.contains { $0.id == id } }
+            if let proxy = scrollProxy, let id = selected,
+               wasPriority != nowPriority, flatDisplayOrder.contains(id) {
+                for delay in [0, 0.15, 0.4] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        guard store.selectedThreadId == id,
+                              flatDisplayOrder.contains(id) else { return }
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) {
+                            proxy.scrollTo(id, anchor: nowPriority == true ? .center : nil)
+                        }
                     }
                 }
             }
