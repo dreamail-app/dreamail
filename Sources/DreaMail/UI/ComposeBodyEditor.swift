@@ -54,6 +54,9 @@ struct ComposeBodyEditor: NSViewRepresentable {
     /// Settings' signature editor only: compose leaves it nil and pastes
     /// plain text.
     var onRichPaste: ((NSPasteboard) -> Bool)? = nil
+    /// Files or an image pasted (Finder copy, screenshot): compose attaches
+    /// them. Nil in the signature editor, where a paste is text only.
+    var onPastedAttachment: ((ComposeAttachmentDrop.PastedAttachment) -> Void)? = nil
     /// System spelling / grammar checks (Settings ▸ General ▸ Spelling).
     @AppStorage(ComposeSpellCheck.spellingKey) private var spellCheck = true
     @AppStorage(ComposeSpellCheck.grammarKey) private var grammarCheck = true
@@ -127,6 +130,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
             coord?.onFilesDropped?(urls)
         }
         textView.onRichPaste = onRichPaste
+        textView.onPastedAttachment = onPastedAttachment
         // Do NOT call registerForDraggedTypes here — NSView replaces (not
         // merges) the type set, which would wipe NSTextView's built-in
         // string/RTF/image registrations and break text drags into the body.
@@ -176,6 +180,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
             coord?.onFilesDropped?(urls)
         }
         textView.onRichPaste = onRichPaste
+        textView.onPastedAttachment = onPastedAttachment
         // Only on a Settings change: re-applying every update would undo a
         // per-view Edit ▸ Spelling and Grammar toggle on the next keystroke.
         if context.coordinator.appliedSpellOptions != spellOptions {
@@ -747,6 +752,8 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
     var onFilesDropped: (([URL]) -> Void)?
     /// See `ComposeBodyEditor.onRichPaste`.
     var onRichPaste: ((NSPasteboard) -> Bool)?
+    /// See `ComposeBodyEditor.onPastedAttachment`.
+    var onPastedAttachment: ((ComposeAttachmentDrop.PastedAttachment) -> Void)?
     /// Grey ghost suffix after the caret (greeting autocomplete). Drawn only;
     /// never part of `string` / the SwiftUI binding.
     var ghostText: String = "" {
@@ -984,11 +991,25 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
         return true
     }
 
-    /// ⌘V: a pasteboard with HTML or RTF goes to `onRichPaste` when set
-    /// (nothing is read or converted here); otherwise, or when it declines,
-    /// the usual plain-text paste.
+    /// Edit ▸ Paste and ⌘V stay on for a pasteboard holding only an image
+    /// or files: a plain-text view turns Paste off for them, and ⌘V beeped.
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), isEditable, onPastedAttachment != nil,
+           ComposeAttachmentDrop.mayAttachOnPaste(.general) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    /// ⌘V: copied files or an image go to `onPastedAttachment` when set; a
+    /// pasteboard with HTML or RTF goes to `onRichPaste` when set (nothing
+    /// is read or converted here); otherwise, or when it declines, the
+    /// usual plain-text paste.
     override func paste(_ sender: Any?) {
         let pasteboard = NSPasteboard.general
+        if let onPastedAttachment,
+           let attachment = ComposeAttachmentDrop.pastedAttachment(from: pasteboard) {
+            onPastedAttachment(attachment)
+            return
+        }
         if let onRichPaste, pasteboard.availableType(from: [.html, .rtf]) != nil,
            onRichPaste(pasteboard) { return }
         super.paste(sender)
