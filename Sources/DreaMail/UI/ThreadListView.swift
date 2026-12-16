@@ -2581,7 +2581,7 @@ struct ThreadRow: View, Equatable {
     }
 
     /// Wide list, one line:
-    /// [check] [star] [dot] sender  subject  snippet…  [ai] [labels] [icons] date|actions
+    /// [check] [star] [dot] sender [pgp]  subject  snippet…  [ai] [labels] [clip] date|actions
     private var singleLineRow: some View {
         HStack(alignment: .center, spacing: 8) {
             checkButton
@@ -2597,20 +2597,25 @@ struct ThreadRow: View, Equatable {
             // hits from unselected rows (a permanent contentShape + gesture
             // on this HStack hijacks List selection on macOS). Checkbox and
             // trailing hover actions stay outside and keep their own hits.
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                // The sender column carries its own open overlay, with a hole
+                // for the padlock and seal so their tooltips still show.
                 sender
                     .frame(width: 168 * fontScale, alignment: .leading)
 
-                Text.concat(subjectText, Text(verbatim: "  "), snippetText)
-                    .font(.system(size: 14 * fontScale))
-                    .lineLimit(1)
-                    .accessibilityIdentifier("rowSubject")
+                HStack(spacing: 8) {
+                    Text.concat(subjectText, Text(verbatim: "  "), snippetText)
+                        .font(.system(size: 14 * fontScale))
+                        .lineLimit(1)
+                        .accessibilityIdentifier("rowSubject")
 
-                categoryPill
+                    categoryPill
 
-                Spacer(minLength: 8)
+                    Spacer(minLength: 8)
+                }
+                .padding(.leading, 8)
+                .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
             }
-            .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
 
             // Fixed-height trailing area. Labels, paperclip and reminder stay
             // put; the date and the hover buttons share one fixed-width slot.
@@ -2627,7 +2632,7 @@ struct ThreadRow: View, Equatable {
     }
 
     /// Narrow list, Gmail's three lines:
-    /// [check] [marker] [dot] sender             [icons] date|actions
+    /// [check] [marker] [dot] sender [pgp]        [clip] date|actions
     ///                        subject…                  [star]
     ///                        snippet…        [ai] [labels]
     /// The marker leads the sender line, as in Gmail; the star sits in the
@@ -2640,7 +2645,6 @@ struct ThreadRow: View, Equatable {
                 unreadDot
                 sender
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
                 HStack(spacing: 5) {
                     statusIcons
                     dateOrActions
@@ -2758,16 +2762,28 @@ struct ThreadRow: View, Equatable {
 
     /// Participants and the message count.
     private var sender: some View {
-        HStack(spacing: 4) {
-            participantsText
-                .font(.system(size: 14 * fontScale))
-                .lineLimit(1)
-                .accessibilityIdentifier("rowSender")
-            if thread.messageCount > 1 {
-                Text("\(thread.messageCount)")
-                    .font(.system(size: 11.5 * fontScale).monospacedDigit())
-                    .foregroundStyle(inked(.secondary, emphasis: 0.8))
+        // Spacing 0 and explicit padding: a gap between children belongs to
+        // no overlay, so a click there would do nothing on the selected row.
+        HStack(spacing: 0) {
+            HStack(spacing: 4) {
+                participantsText
+                    .font(.system(size: 14 * fontScale))
+                    .lineLimit(1)
+                    .accessibilityIdentifier("rowSender")
+                if thread.messageCount > 1 {
+                    Text("\(thread.messageCount)")
+                        .font(.system(size: 11.5 * fontScale).monospacedDigit())
+                        .foregroundStyle(inked(.secondary, emphasis: 0.8))
+                }
             }
+            .padding(.trailing, model.display.isEncrypted || model.display.isSigned ? 4 : 0)
+            .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
+            // Outside the open overlay: it would swallow the tooltip.
+            pgpIcons
+            // Lowest priority, so the name keeps the width up to the icon.
+            Color.clear.frame(maxWidth: .infinity, minHeight: 1)
+                .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
+                .layoutPriority(-1)
         }
     }
 
@@ -2822,8 +2838,9 @@ struct ThreadRow: View, Equatable {
         }
     }
 
-    /// Padlock, seal, paperclip and reminder bell, before the date.
-    @ViewBuilder private var statusIcons: some View {
+    /// Padlock or seal, right after the sender name. Rigid, so a long
+    /// name truncates before them.
+    @ViewBuilder private var pgpIcons: some View {
         if model.display.isEncrypted {
             // From the MIME structure alone, never a signature verdict.
             Image(systemName: "lock.fill")
@@ -2839,6 +2856,10 @@ struct ThreadRow: View, Equatable {
                 .accessibilityLabel(signedText)
                 .accessibilityIdentifier("threadRowSigned")
         }
+    }
+
+    /// Paperclip and reminder bell, before the date.
+    @ViewBuilder private var statusIcons: some View {
         if thread.hasAttachment {
             // Gmail: the hover actions take the paperclip's place too.
             Image(systemName: "paperclip")
