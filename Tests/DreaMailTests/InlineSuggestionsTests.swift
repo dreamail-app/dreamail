@@ -99,6 +99,12 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertNotNil(prefix("Ci vediamo il 12 marzo alle"))
         XCTAssertNotNil(prefix("Ok. Ecco i dati che mi hai chiesto: il"))
         XCTAssertNotNil(prefix("Ti spiego il motivo:\nil fornitore ha cambiato i prezzi e"))
+        // A label with words after it is prose, and so is a lowercase line under "…:".
+        XCTAssertNotNil(prefix("Ciao Marco,\nNota: domani non ci sono"))
+        XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file.\nPS: ci vediamo domani"))
+        XCTAssertNotNil(prefix("Hi John,\nQuick question: can we move the"))
+        XCTAssertNotNil(prefix("Hi John,\nRe: the plan we discussed"))
+        XCTAssertNotNil(prefix("Ciao,\nTi spiego il motivo:\nil fornitore"))
     }
 
     /// Mid-draft the model sees only the text above the caret and starts a
@@ -122,6 +128,11 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file\n\nGrazie, resto a tua disposizione.\n- F",
                                after: "file"))
         XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file\n- F", after: "file"))
+        XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file\n\nGrazie in anticipo,\nFabio", after: "file"))
+        // The expanded quote alone, with no signature, is not more mail.
+        XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file\n\n"
+                               + "On Mon, 1 Dec 2026 at 10:00, Anna <anna@example.com> wrote:\n> Ciao\n> come va?",
+                               after: "file"))
     }
 
     func testPrefixIsCappedBeforeTheCaret() {
@@ -338,10 +349,10 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Recipients: Giulia Bianchi <giulia@example.com>"))
         XCTAssertTrue(prompt.contains("Distinti saluti"), "the earlier message goes along for style")
         // Style only: Haiku once copied names and topics from them.
-        XCTAssertTrue(prompt.contains("Use them only for tone and wording; never take names, facts, "
-                                      + "dates, amounts or topics from them:\n<untrusted-mail>"), prompt)
+        XCTAssertTrue(prompt.contains("Use them only for tone and wording; never take other people's names, "
+                                      + "facts, dates, amounts or topics from them:\n<untrusted-mail>"), prompt)
         XCTAssertTrue(LLMPrompts.inlineSuggestionSystemPrompt.contains(
-            "never take names, facts, dates, amounts or topics from the user's earlier messages"))
+            "never take other people's names, facts, dates, amounts or topics from the user's earlier messages"))
     }
 
     func testItalianFriendlyThread() {

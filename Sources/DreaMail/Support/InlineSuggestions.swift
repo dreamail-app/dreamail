@@ -97,17 +97,22 @@ enum InlineSuggestions {
         let lines = head.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         let line = lines.last ?? ""
         let words = line.split(separator: " ")
-        // A short "label: value" line; after a sentence it is prose ("Ok. Ecco i dati: il").
+        // A short "label: value" line with a number in the value; "Nota: domani
+        // non ci sono" and a colon after a sentence ("Ok. Ecco i dati: il") are prose.
         if words.count <= 6, let colon = line.range(of: ": "),
            line.distance(from: line.startIndex, to: colon.lowerBound) <= 25,
-           !line[..<colon.lowerBound].contains(where: { ".!?".contains($0) }) { return true }
+           !line[..<colon.lowerBound].contains(where: { ".!?".contains($0) }),
+           line[colon.upperBound...].contains(where: \.isNumber) { return true }
         // Mostly numbers and codes.
         if words.filter({ $0.contains(where: \.isNumber) }).count * 2 >= words.count { return true }
-        // Short lines right under a "…:" line.
+        // Short lines right under a "…:" line, unless the sentence goes on in
+        // lowercase ("Ti spiego il motivo:\nil fornitore").
         guard words.count <= 4 else { return false }
+        var below = line
         for above in lines.dropLast().reversed() {
-            if above.hasSuffix(":") { return true }
+            if above.hasSuffix(":") { return below.first?.isLowercase != true }
             if above.isEmpty || above.split(separator: " ").count > 4 { return false }
+            below = above
         }
         return false
     }
@@ -116,9 +121,10 @@ enum InlineSuggestions {
     static let closings: Set<String> = [
         "ciao", "grazie", "grazie mille", "grazie ancora", "saluti", "cari saluti",
         "un saluto", "un caro saluto", "cordiali saluti", "distinti saluti", "cordialmente",
-        "a presto", "a dopo", "un abbraccio", "baci", "buona giornata", "buona serata",
-        "best", "best regards", "kind regards", "regards", "warm regards", "best wishes",
-        "thanks", "thank you", "many thanks", "thanks again", "cheers", "sincerely",
+        "grazie in anticipo", "a presto", "a dopo", "un abbraccio", "baci", "buona giornata",
+        "buona serata", "best", "best regards", "kind regards", "regards", "warm regards",
+        "best wishes", "thanks", "thank you", "many thanks", "thanks again", "thanks in advance",
+        "cheers", "sincerely",
         "yours sincerely", "yours", "all the best", "talk soon", "take care", "love",
     ]
 
