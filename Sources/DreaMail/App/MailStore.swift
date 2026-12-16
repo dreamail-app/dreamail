@@ -151,7 +151,6 @@ final class MailStore {
         didSet {
             readStateKeepIds.removeAll()
             starStateKeepIds.removeAll()
-            starScrollTargetId = nil
             allConversations = nil
             resetListWindow()
         }
@@ -5512,11 +5511,6 @@ struct ComposeRequest: Identifiable {
     /// O(1) id→row for `moveSelection` (the key-repeat hot path). Rebuilt with
     /// displayOrder. Shift-click range select still scans linearly — it's cold.
     private var displayOrderIndex: [String: Int] = [:]
-    /// One-shot id the list scrolls to after a star or unstar moves the
-    /// selected row between Priority and the date groups. Consumed by the
-    /// list view; cleared on view change.
-    var starScrollTargetId: String?
-
     /// Called by ThreadListView after regrouping. Rebuilds the index map so
     /// key-repeat does not scan the array on every step.
     ///
@@ -5532,14 +5526,6 @@ struct ComposeRequest: Identifiable {
         if prioritySectionIds != self.prioritySectionIds {
             self.prioritySectionIds = prioritySectionIds
         }
-    }
-
-    /// Take the pending star-scroll target (if any). One-shot: clears store
-    /// state so the list view never mutates it ad hoc.
-    func consumeStarScrollTarget() -> String? {
-        let id = starScrollTargetId
-        starScrollTargetId = nil
-        return id
     }
 
     /// Single selection gateway. Auto-advance changes opened content before
