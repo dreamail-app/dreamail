@@ -1501,13 +1501,14 @@ struct ComposeView: View {
 
     private func attachmentRow(_ name: String, bytes: Int?,
                                remove: @escaping () -> Void) -> some View {
-        HStack(spacing: 6) {
+        let size = bytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+        return HStack(spacing: 6) {
             Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
             Text(name).font(.caption.weight(.medium))
                 .lineLimit(1).truncationMode(.middle)
                 .help(name)
-            if let bytes {
-                Text("(\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)))")
+            if let size {
+                Text("(\(size))")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize()
             }
@@ -1523,6 +1524,10 @@ struct ComposeView: View {
         .frame(maxWidth: 440, alignment: .leading)
         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
         .accessibilityElement(children: .contain)
+        // The whole name and the size, as the reading pane's tiles.
+        .accessibilityLabel(size.map {
+            MessageAttachmentChipLayout.tileAccessibilityLabel(filename: name, sizeText: $0)
+        } ?? name)
         .accessibilityIdentifier("compose.attachment")
     }
 

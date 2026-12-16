@@ -68,11 +68,11 @@ final class ComposeAttachmentListUITests: XCTestCase {
         XCTAssertLessThanOrEqual(send.frame.maxY, card.frame.maxY + 1,
                                  "[\(when)] the footer stays inside the card: \(send.frame) \(card.frame)")
 
-        let first = rows.firstMatch
-        XCTAssertTrue(first.staticTexts.matching(NSPredicate(format: "label == %@", firstFile))
-            .firstMatch.exists, "[\(when)] the first row carries the whole name")
-        XCTAssertTrue(first.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '('"))
-            .firstMatch.exists, "[\(when)] the first row shows its size")
+        // The row's label is "<whole name>, <size>" (a Text's string is its
+        // value on macOS, not its label).
+        let label = rows.firstMatch.label
+        XCTAssertTrue(label.hasPrefix("\(firstFile), ") && label.count > firstFile.count + 2,
+                      "[\(when)] the first row carries the whole name and the size: \(label)")
 
         // In view: part of the row shows inside the list's visible frame.
         func shown(_ row: XCUIElement) -> Bool {
