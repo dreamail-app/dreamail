@@ -7,6 +7,153 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-16
+
+- **Ask AI starts a new chat for each e-mail.** As in Gmail, opening
+  another e-mail while a chat is about the one you had open starts a new,
+  empty chat about the new e-mail, so questions about different e-mails
+  no longer mix. The earlier chat stays in the chat menu under Recent.
+  Like New chat, the new chat uses the default Ask AI model. A chat stays
+  when it is empty, when you come back to the same e-mail or to the list,
+  switch folders or only move the highlight in the list, when it is a
+  general chat (started with no e-mail open, or with the e-mail's chip
+  removed), and while an answer or a confirmation is still pending.
+
+- **AI rewrites keep your draft's language.** Polish, Formalize, Friendly,
+  Shorten, Elaborate and Refine no longer translate an English draft into
+  Italian (or the reverse) because the conversation or your earlier
+  messages to the same people are in another language, as in Gmail. A
+  draft that mixes languages keeps each part's language. Writing
+  suggestions continue in the draft's language too.
+
+- **Paste an image or a file into a message.** ⌘V of a screenshot or of
+  an image copied from a browser or Preview attaches it as `image.png`;
+  files copied in Finder are attached too, instead of pasting their
+  names. Before, the paste did nothing. Gmail puts a pasted image inside
+  the text; DreaMail attaches it, as it has no inline images in messages
+  yet. Text pastes as before.
+
+- **Forgotten-attachment check reads the subject and spots documents.**
+  A subject such as "Documenti da firmare", "Scansione passaporto" or
+  "PDF del preventivo" with no file attached now asks "Did you mean to
+  attach files?", and so does a body that sends a document ("ti mando il
+  file", "ecco la scansione", "here is the signed form"). A reply's or
+  forward's subject, a subject that discusses or asks for a document
+  ("Rinnovo contratto", "Richiesta documenti"), the quote and the
+  signature do not count; "ti mando il file domani" waits for tomorrow,
+  and a link in the text may be the shared file.
+
+- **Compose lists every attachment.** Attachments in the compose window
+  and in an inline reply now sit one per row, as in Gmail: the name (cut
+  in the middle when long, whole in the tooltip), the size and ×. They no
+  longer run off the edge of the window in a single row of chips. Past
+  three rows the list scrolls on its own, so the body and the
+  toolbar stay in view.
+
+- **Attachment hover buttons follow the pointer directly.** The preview,
+  download and Add to Drive buttons of an attachment tile now track the
+  pointer through macOS itself; on 0.13.0 they could fail to appear under an
+  HTML message.
+
+- **Ask AI keeps working when you attach a conversation mid-chat.** With
+  Claude Haiku 5.5, Sonnet 5.5, Opus 5.5 or Fable, a follow-up question
+  after attaching the open conversation (or opening another one, or
+  reopening a saved chat) failed with "Invalid signature in thinking
+  block". The open conversation now goes with your question instead of
+  changing the assistant's instructions, and Ask AI stops sending back the
+  model's earlier reasoning once something before it has changed. If a
+  model still refuses that reasoning, Ask AI asks again without it, with
+  no error shown.
+
+- **Send from another provider's address through its own mail server.**
+  Settings → Accounts lists, under each Gmail account, the addresses of
+  other providers it sends as (taken from Gmail's "Send mail as", or added
+  with "Add Another Address…"). Save an address's SMTP password there and
+  its mail, plain, signed or encrypted, leaves through that provider's own
+  server, as in Thunderbird and Apple Mail, so its SPF and DKIM pass and
+  signed mail is no longer refused; "Test Connection" checks the password
+  without sending anything. DreaMail then files the message in the Gmail
+  account's Sent and conversation. The list stays when Gmail stops sending
+  as third-party addresses in January 2027. Without a password nothing
+  changes. The password is kept only in the Keychain of this Mac, never in
+  logs or in exported settings.
+
+- **Writing suggestions: quieter and on topic.** No suggestion after a
+  sign-off such as "- F", "-- Fabio" or "— F.", or a closing sentence
+  ("Grazie, resto a tua disposizione.", "Thanks, talk soon.") followed by
+  your name, as in Gmail. No suggestion either on a data line ("importo:
+  1000€ lordi", codes, short lines under "Dati:") or with more of the mail
+  below the caret. A suggestion right after a half-typed word only
+  finishes that word, and your earlier messages set the tone only: other
+  people's names, facts and topics in them are not reused.
+
+- **No scroll bar beside the signature in compose.** With "Show scroll
+  bars: Always", a Gmail signature in a new message or a reply could show a
+  scroll bar of its own. The signature now takes its full height at any
+  width and never draws a scroll bar, in compose and in Settings ▸
+  Signature. A tall signature is no longer cut at 240 points in compose:
+  it shows whole where the card has room.
+
+- **Starring or unstarring in Priority really keeps the mail selected.** The
+  list scroll in 0.13.0 could stop short, leaving the moved row under the
+  Priority header or out of view (most clearly when the row's own star is
+  clicked), and it did not follow at all from the message header's star.
+  Whenever the selected row enters or leaves Priority, the list now scrolls
+  to it once it is laid out, so it stays selected and visible, and `j`/`k`
+  go on from its new place.
+
+- **Greeting ghost completes the opener you type.** Type "Cara ", "Caro ", "Gent.ma ", "Egregio ",
+  "Dear ", "Salve " and so on and Tab adds the name ("Cara Anna, ");
+  the gender is the one you type. With an empty body the suggestion now
+  repeats the opener of your last sent mail to that person, as Gmail's
+  personal suggestions do.
+
+- **Mark someone's OpenPGP key as verified.** Your own keys no longer show
+  "nobody has verified them" under a signature. For anyone else's key,
+  Settings → OpenPGP keys (key details) and the signature popover offer
+  "Mark as verified…" / "Verify…": you compare the full fingerprint with
+  its owner, confirm, and the key shows "Verified by you", as in GnuPG and
+  Thunderbird. The mark stays on this Mac, bound to that exact key; deleting
+  the key or the account removes it, and so does re-importing the key with
+  a name or address it did not have before. Signature colours do not change.
+
+- **Importance marker aligned with the subject.** In the reading pane the
+  marker next to the subject sat above the text; it is now centred on the
+  first line of the subject, at every text size, as in Gmail.
+
+- **OpenPGP icons next to the sender.** In the message list the padlock
+  (encrypted) and the seal (verified signature) now sit right after the
+  sender name instead of floating before the date. The paperclip and the reminder bell stay on the right.
+
+- **Settings: each option in its place.** Settings → Appearance now keeps
+  only what changes how DreaMail looks. Notifications (style, test button,
+  sign-in codes, the Chat sound), Dock badge, Menu bar, Remote images,
+  tracking pixels, sender logos, Chat link previews, personal level
+  indicators, Greeting suggestions, Spelling and grammar and Downloads moved
+  to General, as in Gmail web where Gmail has the option. No setting changed its value.
+
+- **Report spam and Block in the row menu.** Right-clicking a conversation
+  offers Report spam (Not spam in Spam) for the row or the checked set, with
+  Undo, and Block or Unblock for the newest sender who is not you. Gmail's
+  row menu has neither; DreaMail adds them on purpose. The conversation ⋯
+  menu now names the same sender, even when you replied last.
+
+- **Block for your other accounts.** "Block" is offered for mail from another
+  of your accounts, as Gmail does; only the message's own account and its
+  send-as aliases count as you.
+
+- **Forgotten-attachment check understands Italian elisions.** "ecco
+  l'allegato", "dell'allegato" or "un'allegata" with no file attached now
+  asks "Did you mean to attach files?", as Gmail does. "senza l'allegato"
+  still does not.
+
+- **Archiving no longer marks mail as read.** As in Gmail on the web,
+  Archive only takes a conversation out of the Inbox: an unread
+  conversation stays unread in All Mail and its labels, and Undo puts it
+  back in the Inbox as it was. This holds for every way to archive: the
+  row and toolbar buttons, `e`, `]` and `[`, a multi-select, "Select all",
+  the notification and the notch pill, and Send + archive.
+
 ## [0.13.0] - 2026-12-16
 
 - **Freezes are recorded on your Mac.** When the window stops responding
