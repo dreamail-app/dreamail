@@ -51,6 +51,14 @@ final class LLMErrorBodyTests: XCTestCase {
             "The model provider returned HTTP 429: Rate limit reached. Wait a minute and try again, or check the plan's limits with the provider.")
     }
 
+    /// DEC-271: the preserved-thinking 400 names request fields; say it plainly.
+    func testThinkingBoundToAnotherConversationSaysWhatToDo() {
+        let body = Data(#"{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\"."}}"#.utf8)
+        XCTAssertEqual(LLMErrorBody.message(from: body), LLMErrorBody.thinkingRejected)
+        let recased = Data(#"{"error":{"message":"The block is Bound To A Different Conversation."}}"#.utf8)
+        XCTAssertEqual(LLMErrorBody.message(from: recased), LLMErrorBody.thinkingRejected)
+    }
+
     func testErrorLineEndsWithAFullStopBeforeTheNextSentence() {
         XCTAssertEqual(LLMTaskRunner.withFullStop("The model provider returned HTTP 429: Error")
                        + " Your text is unchanged.",

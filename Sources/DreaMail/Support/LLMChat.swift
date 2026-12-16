@@ -157,6 +157,17 @@ enum LLMHostedThinking {
         return usesAdaptive(model) ? .disabled : .omit
     }
 
+    /// Claude models that run preserved thinking's history check: a thinking
+    /// block sent back after anything before it changed (system, tools, an
+    /// earlier message) can fail the request with a 400 (DEC-271).
+    static func bindsThinkingToConversation(_ model: String) -> Bool {
+        let name = leafName(model)
+        if name.contains("fable") || name.contains("mythos") { return true }
+        return ["opus", "sonnet", "haiku"].contains {
+            name.contains("\($0)-5-5") || name.contains("\($0)-5.5")
+        }
+    }
+
     /// Claude 4.6+ uses adaptive thinking plus `output_config.effort`.
     /// Older thinking models still take `budget_tokens`.
     static func usesAdaptive(_ model: String) -> Bool {
@@ -688,6 +699,10 @@ enum LLMErrorBody {
     ]
     private static let rateLimited = "Rate limit reached. Wait a minute and try again, or check the plan's limits with the provider."
     private static let keyRejected = "The provider rejected the API key. Paste a new one in Settings → AI."
+    /// Preserved thinking (DEC-271). Ask AI drops thinking an edit made stale
+    /// and, on this error, sends once more without any; it shows only if
+    /// that fails too.
+    static let thinkingRejected = "This model would not reuse its earlier reasoning in this chat. Start a new chat to go on."
 
     static func message(from data: Data) -> String? {
         guard !data.isEmpty else { return nil }
@@ -713,7 +728,9 @@ enum LLMErrorBody {
             // An HTML error page says nothing useful in one line.
             if !trimmed.isEmpty, !trimmed.hasPrefix("<") { found = trimmed }
         }
-        guard let found else { return nil }
+        guard var found else { return nil }
+        // Its own text names request fields ("messages.1.content.0").
+        if found.lowercased().contains("bound to a different conversation") { found = thinkingRejected }
         let single = found.replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !single.isEmpty else { return nil }

@@ -120,6 +120,9 @@ final class AskAIController {
     /// Wire history for this conversation, including the injected thread
     /// context. Rebuilt from the database on `loadConversation`.
     @ObservationIgnored private var history: [LLMMessage] = []
+    /// The last request of this chat, to tell an append from an edit
+    /// (DEC-271). Nil in a new or reloaded chat.
+    @ObservationIgnored private var lastRequest: AskAIContext.SentRequest?
     /// Revisions and transient snapshots already in history. A reply arriving
     /// during a chat refreshes its context on the next turn.
     @ObservationIgnored private var injectedThreadRevisions: [String: ThreadContentRevision] = [:]
@@ -291,6 +294,7 @@ final class AskAIController {
         conversationID = nil
         bubbles = []
         history = []
+        lastRequest = nil
         injectedThreadRevisions = [:]
         injectedThreadContexts = [:]
         attachedThreads = []
@@ -347,6 +351,9 @@ final class AskAIController {
         // whatever was open, and it would show up as a wall of quoted mail in
         // the transcript. It goes in again on the next turn.
         history = AskAIContext.llmMessages(history: rows)
+        // Its thinking was made with context that is not stored: the next
+        // request drops it (DEC-271).
+        lastRequest = nil
         injectedThreadRevisions = [:]
         injectedThreadContexts = [:]
         attachedThreads = []
@@ -464,12 +471,11 @@ final class AskAIController {
         // (DEC-171); otherwise the prompt says why.
         let accountIds = store?.accounts.map(\.id) ?? []
         let calendarAccess = await store?.calendarPanelIntegration.askAIAccess(accountIds: accountIds)
-        let turnSystemMessage = systemMessage(currentThread: currentThread,
-                                              calendarNote: calendarAccess.map {
+        let turnSystemMessage = systemMessage(calendarNote: calendarAccess.map {
             $0.note + " The Mac's time zone is \(TimeZone.current.identifier)."
         } ?? "")
-        // The system prompt names the open thread (subject, account) even
-        // when no body is injected, and on a retry.
+        // The selection note names the open thread (subject, account) even
+        // when no body is injected.
         if let currentThread { provenance.noteThread(accountId: currentThread.accountId) }
         if shouldAppendUser {
             unsentUserText = nil
@@ -491,6 +497,7 @@ final class AskAIController {
         // unless the total cap below forces the oldest ones to compact.
         var compactToolMessages = AskAIContext.compactionIndices(for: history)
         var turnUsage: LLMUsage?
+        var retriedWithoutThinking = false
 
         for _ in 0..<AskAIContext.maxToolTurnsPerUserTurn {
             var streamedText = ""
@@ -504,9 +511,9 @@ final class AskAIController {
                 for: history, stable: compactToolMessages,
                 characterLimit: toolResultLimit,
                 threadCharacterBudget: threadCharacterBudget)
-            let request = [turnSystemMessage] + AskAIContext.prepareForModel(
-                history, compactToolMessageIndices: compactToolMessages,
-                threadCharacterBudget: threadCharacterBudget)
+            let request = modelRequest(system: turnSystemMessage, tools: tools, model: wireModel,
+                                       compactToolMessages: compactToolMessages,
+                                       threadCharacterBudget: threadCharacterBudget)
             do {
                 for try await event in await modelStream(
                     messages: request, tools: tools, config: config,
@@ -545,6 +552,10 @@ final class AskAIController {
                 appendToHistory(assistantText: streamedText, calls: [],
                                 thinkingBlocks: thinkingBlocks)
                 return
+            } catch let error where !retriedWithoutThinking && AskAIContext.rejectsThinking(error) {
+                retriedWithoutThinking = true
+                dropThinkingForRetry(bubble: bubbleID)
+                continue // the retry uses one of the turn's tool rounds
             } catch {
                 flushBufferedBubble()
                 markError(bubbleID, error.localizedDescription)
@@ -641,7 +652,8 @@ final class AskAIController {
                              tools: tools,
                              threadCharacterBudget: threadCharacterBudget,
                              compactToolMessages: compactToolMessages,
-                             turnUsage: turnUsage)
+                             turnUsage: turnUsage,
+                             retriedWithoutThinking: retriedWithoutThinking)
     }
 
     /// One last answer-only request after the tool cap. The tools stay on the
@@ -653,16 +665,17 @@ final class AskAIController {
                                 tools: [LLMToolSpec],
                                 threadCharacterBudget: Int,
                                 compactToolMessages: Set<Int>,
-                                turnUsage: LLMUsage?) async {
+                                turnUsage: LLMUsage?,
+                                retriedWithoutThinking: Bool = false) async {
         let bubbleID = beginAssistantBubble()
         var text = ""
         var thinkingBlocks: [LLMThinkingBlock] = []
         var usage: LLMUsage?
         var aggregate = turnUsage
         var stopNotice: String?
-        let request = [system] + AskAIContext.prepareForModel(
-            history, compactToolMessageIndices: compactToolMessages,
-            threadCharacterBudget: threadCharacterBudget)
+        let request = modelRequest(system: system, tools: tools, model: model,
+                                   compactToolMessages: compactToolMessages,
+                                   threadCharacterBudget: threadCharacterBudget)
         do {
             for try await event in await modelStream(
                 messages: request, tools: tools, config: config, model: model,
@@ -691,6 +704,13 @@ final class AskAIController {
             markInterrupted(bubbleID)
             await recordAskAIUsage(aggregate, config: config, model: model)
             return
+        } catch let error where !retriedWithoutThinking && AskAIContext.rejectsThinking(error) {
+            dropThinkingForRetry(bubble: bubbleID)
+            await runFinalAnswer(config: config, model: model, system: system, tools: tools,
+                                 threadCharacterBudget: threadCharacterBudget,
+                                 compactToolMessages: compactToolMessages,
+                                 turnUsage: turnUsage, retriedWithoutThinking: true)
+            return
         } catch {
             flushBufferedBubble()
             markError(bubbleID, error.localizedDescription)
@@ -711,6 +731,37 @@ final class AskAIController {
             finishTurnChrome(bubbleID)
         }
         await recordAskAIUsage(aggregate, config: config, model: model)
+    }
+
+    /// The messages of the next request: system message, then the history.
+    ///
+    /// Claude models that run preserved thinking reject a thinking block whose
+    /// earlier content changed (DEC-271). Ask AI edits its history on purpose:
+    /// older tool results compact, a refreshed thread replaces its snapshot,
+    /// a reload has no stored context. From the first message this request
+    /// changes, thinking leaves the request and the history: a trailing run
+    /// of blocks, which the API accepts. A pure append keeps every block.
+    private func modelRequest(system: LLMMessage, tools: [LLMToolSpec], model: String,
+                              compactToolMessages: Set<Int>,
+                              threadCharacterBudget: Int) -> [LLMMessage] {
+        let next = AskAIContext.thinkingSafeRequest(
+            system: system,
+            prepared: AskAIContext.prepareForModel(
+                history, compactToolMessageIndices: compactToolMessages,
+                threadCharacterBudget: threadCharacterBudget),
+            history: history, tools: tools, model: model, since: lastRequest)
+        history = next.history
+        lastRequest = AskAIContext.SentRequest(messages: next.request, tools: tools, model: model)
+        return next.request
+    }
+
+    /// Anthropic's strip-and-retry, for a rejected thinking block the
+    /// comparison did not catch (DEC-271): the request goes once more with no
+    /// Claude thinking. The 400 comes before any output, so nothing streamed.
+    private func dropThinkingForRetry(bubble: UUID) {
+        history = AskAIContext.droppingThinking(history, from: 0)
+        lastRequest = nil
+        bubbles.removeAll { $0.id == bubble }
     }
 
     /// The provider's stream, or the UI-test build's fake model.
@@ -973,12 +1024,9 @@ final class AskAIController {
         "askAI.hostedAck.\(id.uuidString)"
     }
 
-    private func systemMessage(currentThread: MailThread?, calendarNote: String) -> LLMMessage {
+    private func systemMessage(calendarNote: String) -> LLMMessage {
         LLMMessage(role: .system, text: AskAIContext.systemPrompt(
             date: Date(), accountEmails: store?.accounts.map(\.id) ?? [],
-            currentThreadID: currentThread?.id,
-            currentThreadSubject: currentThread?.subject ?? "",
-            currentThreadAccount: currentThread?.accountId ?? "",
             writingInstructions: AIWritingPreferences.instructions(),
             calendarNote: calendarNote))
     }
@@ -1307,11 +1355,14 @@ final class AskAIController {
         }
     }
 
-    /// Adds the user turn (plus the thread context, when it is due) to the
-    /// history, the transcript, and the database.
+    /// Adds the user turn (plus the thread context, when it is due, and the
+    /// selection note) to the history, the transcript, and the database.
     private func appendUser(_ text: String, currentThread: MailThread?) async {
         let contexts = contextMessages(current: currentThread)
         history.append(contentsOf: contexts)
+        history.append(AskAIContext.selectionNote(
+            currentThreadID: currentThread?.id, subject: currentThread?.subject ?? "",
+            account: currentThread?.accountId ?? ""))
         let bubble = Bubble(id: UUID(), role: .user, text: text)
         bubbles.append(bubble)
         history.append(LLMMessage(role: .user, text: text))
