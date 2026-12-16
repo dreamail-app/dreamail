@@ -20,6 +20,67 @@ enum ComposeAttachmentDrop {
         return (urls ?? []).filter { $0.isFileURL }
     }
 
+    // MARK: - Paste (⌘V, Edit ▸ Paste)
+
+    /// What a paste in the compose body attaches instead of inserting, as
+    /// Gmail: files copied in Finder, or a copied image (a screenshot, Copy
+    /// Image) that brings no text of its own. The body has no inline
+    /// images, so the image becomes a PNG file.
+    enum PastedAttachment: Equatable {
+        case files([URL])
+        case image(Data, NSPasteboard.PasteboardType)
+    }
+
+    static let pastedImageTypes: [NSPasteboard.PasteboardType] = [.png, .tiff]
+
+    /// By the types alone: validating Edit ▸ Paste must not read the
+    /// contents (macOS treats a read as a paste).
+    static func mayAttachOnPaste(_ pasteboard: NSPasteboard) -> Bool {
+        pasteboard.availableType(from: [.fileURL] + pastedImageTypes) != nil
+    }
+
+    /// nil: a text paste, left to the text view.
+    static func pastedAttachment(from pasteboard: NSPasteboard) -> PastedAttachment? {
+        let urls = fileURLs(from: pasteboard)
+        if !urls.isEmpty { return .files(urls) }
+        guard let type = pasteboard.availableType(from: pastedImageTypes) else { return nil }
+        // Text first: the image of a large spreadsheet range is rendered on
+        // demand, and a text paste must not wait for it. Rich text (a
+        // spreadsheet cell, a document) is text even when it is only a link.
+        if let text = pasteboard.string(forType: .string),
+           pasteboard.availableType(from: [.html, .rtf]) != nil || !isImageOnlyText(text) { return nil }
+        guard let data = pasteboard.data(forType: type) else { return nil }
+        return .image(data, type)
+    }
+
+    /// Text that only stands for the image: none, an attachment character,
+    /// or one web address (Safari's Copy Image adds the image's URL).
+    private static func isImageOnlyText(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: "\u{FFFC}")))
+        if trimmed.isEmpty { return true }
+        guard !trimmed.contains(where: \.isWhitespace),
+              let scheme = URL(string: trimmed)?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
+    /// Gmail names a pasted image "image.png"; a second one here gets a
+    /// number, because attachments are told apart by name.
+    static func pastedImageName(taken: Set<String>) -> String {
+        var name = "image.png"
+        var number = 1
+        while taken.contains(name) {
+            number += 1
+            name = "image \(number).png"
+        }
+        return name
+    }
+
+    /// PNG bytes of a pasted image (TIFF converted); nil when unreadable.
+    static func pngData(_ data: Data, type: NSPasteboard.PasteboardType) -> Data? {
+        type == .png ? data : NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+    }
+
     /// Append `incoming` onto `existing`, skipping path-duplicates (same file
     /// dragged twice) while preserving order of first appearance.
     static func dedupeAppend(existing: [URL], incoming: [URL]) -> [URL] {
@@ -61,12 +122,12 @@ enum ComposeAttachmentDrop {
         return FilenameMerge(added: added, skippedDuplicate: skipped, failedReads: failedReads)
     }
 
-    /// User-facing note when some dropped files couldn't be attached.
+    /// User-facing note when some dropped or pasted files couldn't be attached.
     /// Nil when everything added cleanly.
     static func dropStatusMessage(merge: FilenameMerge, attempted: Int) -> String? {
         guard attempted > 0 else { return nil }
         if merge.added.isEmpty, merge.failedReads == attempted {
-            return "Couldn't read the dropped file\(attempted == 1 ? "" : "s")."
+            return "Couldn't read the file\(attempted == 1 ? "" : "s")."
         }
         if merge.added.isEmpty, merge.skippedDuplicate == attempted {
             return attempted == 1
