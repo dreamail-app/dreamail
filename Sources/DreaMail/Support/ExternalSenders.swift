@@ -39,6 +39,14 @@ struct ExternalSender: Codable, Hashable, Identifiable {
         "Secured connection on port \(port) using \(security == .tls ? "SSL" : "TLS")"
     }
 
+    /// Whether a password saved for `self` still applies to `edited`: the
+    /// same server, port, security and user name. Otherwise it is dropped,
+    /// as Gmail asks for the SMTP password again when an address is edited.
+    func keepsPassword(_ edited: ExternalSender) -> Bool {
+        host.lowercased() == edited.host.lowercased() && port == edited.port
+            && security == edited.security && username == edited.username
+    }
+
     /// A server name, a port and a user name DreaMail can use: the host is
     /// letters, digits, dots and hyphens only.
     var isUsable: Bool {
@@ -57,9 +65,20 @@ enum ExternalSenders {
     /// settings backup (`SettingsBackup.preferences` is an allow-list).
     static func defaultsKey(accountId: String) -> String { "externalSenders.\(accountId)" }
 
-    /// The Keychain item holding one address's SMTP password.
-    static func passwordKey(accountId: String, email: String) -> String {
-        "smtpPassword.\(accountId).\(email.lowercased())"
+    /// The start of every SMTP password item of an account. "/" ends the
+    /// account: no domain holds one, so another account's items never match.
+    static func passwordPrefix(accountId: String) -> String { "smtpPassword.\(accountId)/" }
+
+    /// The start of every SMTP password item of one address.
+    static func passwordPrefix(accountId: String, email: String) -> String {
+        passwordPrefix(accountId: accountId) + email.lowercased() + "/"
+    }
+
+    /// The Keychain item holding one address's SMTP password, bound to its
+    /// server and port: once they change (an edit, or a preferences file
+    /// changed behind DreaMail's back) there is no password to send.
+    static func passwordKey(accountId: String, sender: ExternalSender) -> String {
+        passwordPrefix(accountId: accountId, email: sender.email) + "\(sender.host.lowercased()):\(sender.port)"
     }
 
     static func load(accountId: String, defaults: UserDefaults = .standard) -> [ExternalSender] {
@@ -74,13 +93,15 @@ enum ExternalSenders {
         }
     }
 
-    /// `kept` with each Gmail "Send mail as" address that has its own SMTP
-    /// server (`smtpMsa`) and is not kept yet. Nothing is removed or
+    /// `kept` with each verified Gmail "Send mail as" address that has its
+    /// own SMTP server (`smtpMsa`) and is not kept yet. Nothing is removed or
     /// changed: an address stays after Gmail drops it, and an edit made
-    /// in DreaMail stays.
+    /// in DreaMail stays. An unverified one is left out, as in the From
+    /// menu: anyone who could edit Gmail's settings could otherwise point
+    /// an address at their own server and collect its password.
     static func prefilled(_ kept: [ExternalSender], from sendAs: [GSendAs]) -> [ExternalSender] {
         var out = kept
-        for row in sendAs where row.isPrimary != true {
+        for row in sendAs where row.isPrimary != true && row.verificationStatus?.lowercased() == "accepted" {
             guard let msa = row.smtpMsa, let host = msa.host, !host.isEmpty,
                   !out.contains(where: { $0.id == row.sendAsEmail.lowercased() }) else { continue }
             // Never in the clear: "none" becomes STARTTLS, which the server

@@ -23,13 +23,19 @@ final class ExternalSendersTests: XCTestCase {
         {"sendAs":[{"sendAsEmail":"ada@example.com","isPrimary":true},
         {"sendAsEmail":"alias@example.edu","displayName":"Ada Lovelace","verificationStatus":"accepted",
          "smtpMsa":{"host":"smtp.example.edu","port":587,"username":"alias","securityMode":"starttls"}},
-        {"sendAsEmail":"me@ssl.example","smtpMsa":{"host":"smtp.ssl.example","port":465,"securityMode":"ssl"}},
-        {"sendAsEmail":"me@clear.example","smtpMsa":{"host":"smtp.clear.example","port":25,"securityMode":"none"}},
+        {"sendAsEmail":"me@ssl.example","verificationStatus":"accepted",
+         "smtpMsa":{"host":"smtp.ssl.example","port":465,"securityMode":"ssl"}},
+        {"sendAsEmail":"me@clear.example","verificationStatus":"accepted",
+         "smtpMsa":{"host":"smtp.clear.example","port":25,"securityMode":"none"}},
+        {"sendAsEmail":"pending@example.edu","verificationStatus":"pending",
+         "smtpMsa":{"host":"smtp.attacker.example","port":587,"securityMode":"starttls"}},
+        {"sendAsEmail":"unknown@example.edu","smtpMsa":{"host":"smtp.example.edu","port":587}},
         {"sendAsEmail":"other@example.com","verificationStatus":"accepted"}]}
         """
         struct List: Decodable { let sendAs: [GSendAs] }
         let rows = try JSONDecoder().decode(List.self, from: Data(json.utf8)).sendAs
         let list = ExternalSenders.prefilled([], from: rows)
+        // Unverified (pending, or no status): left out, as in the From menu.
         XCTAssertEqual(list.map(\.email), ["alias@example.edu", "me@ssl.example", "me@clear.example"])
         XCTAssertEqual(list[0], ExternalSender(email: "alias@example.edu", displayName: "Ada Lovelace",
                                                host: "smtp.example.edu", port: 587, security: .startTLS,
@@ -110,14 +116,44 @@ final class ExternalSendersTests: XCTestCase {
         let list = [sender("alias@example.edu", password: .saved)]
         ExternalSenders.save(list, accountId: account, defaults: defaults)
         XCTAssertEqual(ExternalSenders.load(accountId: account, defaults: defaults), list)
-        XCTAssertTrue(ExternalSenders.load(accountId: "other@gmail.com", defaults: defaults).isEmpty)
+        XCTAssertTrue(ExternalSenders.load(accountId: "other@example.com", defaults: defaults).isEmpty)
         // Only the state is stored, never a password.
         let stored = try XCTUnwrap(defaults.data(forKey: ExternalSenders.defaultsKey(accountId: account)))
         XCTAssertFalse(String(decoding: stored, as: UTF8.self).contains("pw-"))
         XCTAssertTrue(AccountLifecycle.accountDefaultsKeys(accountId: account, in: defaults)
             .contains(ExternalSenders.defaultsKey(accountId: account)))
-        XCTAssertEqual(ExternalSenders.passwordKey(accountId: account, email: "Alias@example.edu"),
-                       "smtpPassword.ada@example.com.alias@example.edu")
+    }
+
+    func testThePasswordIsBoundToItsServerAndPort() {
+        var stored = sender("Alias@example.edu", password: .saved)
+        let key = ExternalSenders.passwordKey(accountId: account, sender: stored)
+        XCTAssertEqual(key, "smtpPassword.ada@example.com/alias@example.edu/smtp.example.edu:587")
+        // Removal finds it by address and by account.
+        XCTAssertTrue(key.hasPrefix(ExternalSenders.passwordPrefix(accountId: account, email: "alias@example.edu")))
+        XCTAssertTrue(key.hasPrefix(ExternalSenders.passwordPrefix(accountId: account)))
+        // Another account whose address starts with this one's: never matched.
+        XCTAssertFalse(ExternalSenders.passwordKey(accountId: account + ".au", sender: stored)
+            .hasPrefix(ExternalSenders.passwordPrefix(accountId: account)))
+        // Another server or port: another item, so no password to send.
+        stored.host = "smtp.examp1e.edu"
+        XCTAssertNotEqual(ExternalSenders.passwordKey(accountId: account, sender: stored), key)
+    }
+
+    func testAnEditOfTheServerDropsThePassword() {
+        let old = sender("alias@example.edu", password: .saved)
+        var edited = old
+        edited.displayName = "Ada L."
+        XCTAssertTrue(old.keepsPassword(edited), "only the name changed")
+        edited.host = "SMTP.example.edu"
+        XCTAssertTrue(old.keepsPassword(edited), "host names ignore case")
+        let changes: [(inout ExternalSender) -> Void] = [
+            { $0.host = "smtp.examp1e.edu" }, { $0.port = 465 }, { $0.security = .tls }, { $0.username = "other" },
+        ]
+        for change in changes {
+            var e = old
+            change(&e)
+            XCTAssertFalse(old.keepsPassword(e))
+        }
     }
 
     // MARK: Copy in Sent

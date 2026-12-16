@@ -2925,6 +2925,16 @@ struct ComposeRequest: Identifiable {
             // DreaMail's own list of addresses with their own SMTP server
             // (DEC-270): Gmail's add to it, and it keeps those Gmail drops.
             let kept = ExternalSenders.prefilled(ExternalSenders.load(accountId: id), from: rows)
+                .map { sender -> ExternalSender in
+                    // No password for its server (changed outside DreaMail,
+                    // or the item is gone): "not saved", never sent elsewhere.
+                    guard sender.password != .notSaved,
+                          Keychain.read(ExternalSenders.passwordKey(accountId: id, sender: sender)) == .notFound
+                    else { return sender }
+                    var unsaved = sender
+                    unsaved.password = .notSaved
+                    return unsaved
+                }
             setExternalSenders(kept, accountId: id)
             byAccount[id] = ExternalSenders.identities(
                 SendIdentityResolver.identities(accountId: id, senderName: senderName, sendAs: rows),

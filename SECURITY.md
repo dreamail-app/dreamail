@@ -292,9 +292,12 @@ saved in Settings → Accounts. Without a password nothing changes.
 
 - **Stored:** the address, its name, server, port, security and user name
   in DreaMail's preferences (`externalSenders.<account>`), prefilled from
-  Gmail's "Send mail as" settings; the password only in the Keychain
-  (`smtpPassword.<account>.<address>`), on this Mac only. Neither is in
-  exported settings. Removing the address or the account deletes both.
+  Gmail's verified "Send mail as" addresses; the password only in the
+  Keychain (`smtpPassword.<account>/<address>/<server>:<port>`), on this Mac
+  only. The password is bound to its server: a changed server, port,
+  security or user name drops it, so it never goes to another host. Neither
+  is in exported settings. Removing the address or the account deletes
+  both.
 - **Connection:** TLS 1.2 or later with the system's trust evaluation and no
   override: implicit TLS on 465, or STARTTLS on 587. DreaMail never signs in
   before TLS: a server that refuses STARTTLS, or sends bytes in the clear

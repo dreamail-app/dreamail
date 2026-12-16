@@ -67,13 +67,18 @@ extension MailStore {
         if externalSenders[accountId] != senders { externalSenders[accountId] = senders }
     }
 
-    /// Adds `sender`, or replaces the one with its address (keeping that
-    /// one's password).
+    /// Adds `sender`, or replaces the one with its address: that one's
+    /// password stays only if the server, port, security and user name do.
     func saveExternalSender(_ sender: ExternalSender, accountId: String) {
         var list = ExternalSenders.load(accountId: accountId)
         if let i = list.firstIndex(where: { $0.id == sender.id }) {
             var edited = sender
-            edited.password = list[i].password
+            if list[i].keepsPassword(edited) {
+                edited.password = list[i].password
+            } else {
+                Keychain.deleteAll(prefix: ExternalSenders.passwordPrefix(accountId: accountId, email: sender.email))
+                edited.password = .notSaved
+            }
             list[i] = edited
         } else {
             list.append(sender)
@@ -82,28 +87,29 @@ extension MailStore {
     }
 
     func removeExternalSender(email: String, accountId: String) {
-        Keychain.delete(ExternalSenders.passwordKey(accountId: accountId, email: email))
+        Keychain.deleteAll(prefix: ExternalSenders.passwordPrefix(accountId: accountId, email: email))
         setExternalSenders(ExternalSenders.load(accountId: accountId)
             .filter { $0.id != email.lowercased() }, accountId: accountId)
         Task { await refreshSendIdentities(accountId: accountId) }
     }
 
-    /// Every address's password, before the account's defaults go.
+    /// Every address's password of the account, whatever the list says.
     static func removeExternalSenderPasswords(accountId: String) {
-        for sender in ExternalSenders.load(accountId: accountId) {
-            Keychain.delete(ExternalSenders.passwordKey(accountId: accountId, email: sender.email))
-        }
+        Keychain.deleteAll(prefix: ExternalSenders.passwordPrefix(accountId: accountId))
     }
 
+    /// For the address as stored, so for its stored server.
     func setExternalSenderPassword(_ password: String, email: String, accountId: String) throws {
-        try Keychain.set(password, forKey: ExternalSenders.passwordKey(accountId: accountId, email: email))
+        guard let sender = ExternalSenders.load(accountId: accountId)
+            .first(where: { $0.id == email.lowercased() }) else { return }
+        try Keychain.set(password, forKey: ExternalSenders.passwordKey(accountId: accountId, sender: sender))
         setPasswordState(.saved, email: email, accountId: accountId)
         // The From menu keeps the address after Gmail drops it.
         Task { await refreshSendIdentities(accountId: accountId) }
     }
 
     func removeExternalSenderPassword(email: String, accountId: String) {
-        Keychain.delete(ExternalSenders.passwordKey(accountId: accountId, email: email))
+        Keychain.deleteAll(prefix: ExternalSenders.passwordPrefix(accountId: accountId, email: email))
         setPasswordState(.notSaved, email: email, accountId: accountId)
         Task { await refreshSendIdentities(accountId: accountId) }
     }
@@ -119,7 +125,7 @@ extension MailStore {
     /// Settings' "Test connection": TLS and sign-in, then QUIT. No mail.
     /// `password` nil: the saved one.
     func testExternalSender(_ sender: ExternalSender, accountId: String, password: String?) async throws {
-        let key = ExternalSenders.passwordKey(accountId: accountId, email: sender.email)
+        let key = ExternalSenders.passwordKey(accountId: accountId, sender: sender)
         guard let password = password ?? Keychain.get(key) else {
             throw OwnServerError(error: .passwordRejected, host: sender.host, domain: sender.domain)
         }
@@ -141,7 +147,7 @@ extension MailStore {
         // Refused once: never tried again until the user enters it again.
         guard sender.password == .saved else { throw rejected }
         let password: String
-        switch Keychain.read(ExternalSenders.passwordKey(accountId: accountId, email: sender.email)) {
+        switch Keychain.read(ExternalSenders.passwordKey(accountId: accountId, sender: sender)) {
         case .value(let value):
             password = value
         case .notFound:
