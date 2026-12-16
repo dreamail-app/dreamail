@@ -148,13 +148,15 @@ final class PriorityStarSelectionUITests: XCTestCase {
         func visible(_ id: String) -> Bool {
             layout(app).rows.first { $0.id == id }.map { window.contains($0.frame) } ?? false
         }
+        // One point, taken before the first scroll: the rows move under later ones.
+        guard let over = app.threadListPoint() else { return XCTFail("no thread row on screen") }
         var tries = 0
-        while visible("t1"), tries < 8 {
-            app.threadListPoint()?.scroll(byDeltaX: 0, deltaY: -60)
+        while visible("t7"), tries < 8 {
+            over.scroll(byDeltaX: 0, deltaY: -60)
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
             tries += 1
         }
-        XCTAssertFalse(visible("t1"), "the list scrolled past Priority")
+        XCTAssertFalse(visible("t7"), "the list scrolled past Priority")
         XCTAssertTrue(visible("t6"), "t6 is still on screen")
     }
 
