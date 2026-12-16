@@ -1239,7 +1239,6 @@ extension MailStore {
         // Pin before mutate so optimistic leave-list and reload both see the id.
         // No advance: the row moves between sections but stays selected.
         if !starring { pinStarStateKeep([thread.id]) }
-        requestScrollToSelectedAfterStar([thread.id])
         if starring {
             showStarOptimistically([thread], starred: true)
             starLatestMessages([thread])
@@ -1256,7 +1255,6 @@ extension MailStore {
         guard !targets.isEmpty else { return }
         let starring = targets.contains { !$0.isStarred }
         if !starring { pinStarStateKeep(targets.map(\.id)) }
-        requestScrollToSelectedAfterStar(Set(targets.map(\.id)))
         if starring {
             showStarOptimistically(targets, starred: true)
             starLatestMessages(targets)
@@ -1277,15 +1275,6 @@ extension MailStore {
             applyOptimisticSidebarCountDelta(from: current, to: copy)
             applyOptimisticThreadUpdate(copy)
         }
-    }
-
-    /// After a star or unstar re-partitions the Priority section, the list
-    /// scrolls to the selected row at its new place (owner, 2026-12-15).
-    /// One-shot, consumed by the list view's next layout pass.
-    private func requestScrollToSelectedAfterStar(_ ids: Set<String>) {
-        guard selectedView == .inbox, let id = selectedThreadId,
-              ids.contains(id) else { return }
-        starScrollTargetId = id
     }
 
     func setRead(_ thread: MailThread, read: Bool) {
