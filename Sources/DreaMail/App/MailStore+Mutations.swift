@@ -889,8 +889,7 @@ extension MailStore {
     func archive(_ thread: MailThread) {
         guard !refusesPartlyTrashed([thread]) else { return }
         let priorFocus = selectedThreadId
-        // Archive always marks read: selection advance cancels the reading-pane
-        // dwell timer, and Gmail's own archive treats the conversation as seen.
+        // Archive leaves the read state as it is, as Gmail web (DEC-264).
         let wasInInbox = thread.inInbox
         let acted = mutateThread(thread, autoAdvanceAction: "archive",
                                  remote: ThreadUndo.remote(.archive)) {
@@ -898,8 +897,8 @@ extension MailStore {
         }
         offerUndo("Archived") { [weak self] in
             guard let self else { return }
+            // A read row under is:unread was shown by its pin: keep it.
             self.pinReadStateKeep([thread.id])
-            // Undo restores inbox only — stay read (matches Gmail undo-archive).
             self.mutateThread(
                 acted, remote: ThreadUndo.undoRemote(.archive, wasInInbox: wasInInbox)
             ) {
@@ -916,8 +915,6 @@ extension MailStore {
         let targets = actionableCheckedThreads
         guard !targets.isEmpty else { return }
         let focus = selectedThreadId
-        // Same as single archive: drop UNREAD so a fast multi-select `e`
-        // does not leave archived mail unread (dwell is cancelled by advance).
         let acted = mutateThreads(targets, autoAdvanceAction: "archive",
                                   remote: ThreadUndo.remote(.archive), local: {
             ThreadUndo.apply(.archive, &$0)
