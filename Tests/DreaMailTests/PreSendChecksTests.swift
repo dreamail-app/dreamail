@@ -52,9 +52,9 @@ final class PreSendChecksTests: XCTestCase {
     }
 
     /// The reported case (DEC-272): the subject names the documents, the
-    /// body only says how to sign them; the signature does not count.
+    /// body names none; the signature does not count.
     func testDocumentsToSignInTheSubject() {
-        let head = "Ciao Marco,\nAggiungi date e firma (basta immagine olografa)\nManda appena puoi\nGrazie"
+        let head = "Ciao Marco,\nCompleta i campi in fondo e rimandameli\nGrazie"
             + "\n\n-- \nAnna Bianchi\nUfficio acquisti\nwww.example.com"
         let written = ComposeSignature.authoredText(ofHead: head)
         XCTAssertFalse(written.contains("Anna"), "the signature is cut")

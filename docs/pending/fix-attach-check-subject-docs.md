@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-468** Allegato dimenticato dall'oggetto (branch `fix/attach-check-subject-docs`, DEC-272): nuovo messaggio con oggetto "Documenti da firmare" e corpo "Ciao Marco, aggiungi date e firma, grazie", con la firma, senza file: premi Invia e compare "Did you mean to attach files?". Allega un file e premi Invia: nessuna domanda, il messaggio parte. Con oggetto "Pranzo" e corpo "Ti mando il file" senza file la domanda compare; con "Ti mando il file domani" no.
+- ☐ **C-468** Allegato dimenticato dall'oggetto (branch `fix/attach-check-subject-docs`, DEC-272): nuovo messaggio con oggetto "Documenti da firmare" e corpo "Ciao Marco, completa i campi in fondo e rimandameli, grazie", con la firma, senza file: premi Invia e compare "Did you mean to attach files?". Allega un file e premi Invia: nessuna domanda, il messaggio parte. Con oggetto "Pranzo" e corpo "Ti mando il file" senza file la domanda compare; con "Ti mando il file domani" no.
 
 ## CHANGELOG.md: Unreleased
 
