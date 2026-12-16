@@ -414,7 +414,7 @@ enum SMTPError: LocalizedError, Equatable {
         case .authenticationFailed:
             return "Google no longer allows DreaMail to send signed or encrypted mail for this account. Allow it again to send signed or encrypted messages."
         case .temporary(let code, let text):
-            return "Gmail couldn’t take the message right now (\(code) \(text)). It will be tried again."
+            return "Gmail couldn’t take the message right now (\(code) \(text))."
         case .rejected(let code, let text):
             return "Gmail refused the message (\(code) \(text))."
         case .protocolError:
@@ -434,7 +434,7 @@ enum SMTPError: LocalizedError, Equatable {
         case .passwordRejected:
             return "The mail server rejected the password."
         case .unreachable:
-            return "The mail server can’t be reached. It will be tried again."
+            return "The mail server can’t be reached."
         }
     }
 

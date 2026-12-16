@@ -132,6 +132,7 @@ enum DiagnosticsReport {
             case .rejected: name = "hold-rejected"
             case .sendPermission: name = "hold-send-permission"
             case .password: name = "hold-password"
+            case .unreachable: name = "hold-unreachable"
             }
             counts[name, default: 0] += 1
         }

@@ -600,16 +600,32 @@ final class OwnServerSMTPTests: XCTestCase {
         XCTAssertFalse(OfflinePolicy.shouldDefer(wrapped))
         XCTAssertEqual(RemoteFailureKind.classify(wrapped), .retryable)
         XCTAssertTrue(SMTPError.unwrap(wrapped)?.isTemporary == true)
-        // Held for that account, given up after the usual window.
-        XCTAssertEqual(ScheduledSendPolicy.action(afterSendFailure: wrapped, composeIsOpen: false,
-                                                  failingSince: nil), .hold(.retry))
-        XCTAssertEqual((wrapped as? OwnServerError)?.errorDescription,
-                       "smtp.example.edu can’t be reached. It will be tried again.")
+        XCTAssertEqual((wrapped as? OwnServerError)?.errorDescription, "smtp.example.edu can’t be reached.")
         // No network at all: offline, as for Gmail.
         let offline = OwnServerError.wrapping(URLError(.notConnectedToInternet), host: "h", domain: "d")
         XCTAssertEqual(RemoteFailureKind.classify(offline), .offline)
         XCTAssertEqual(OwnServerError.wrapping(SMTPError.tls, host: "h", domain: "d") as? OwnServerError,
                        OwnServerError(error: .tls, host: "h", domain: "d"))
+    }
+
+    func testAnUnreachableAliasHoldsOnlyItsOwnRows() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let error = OwnServerError(error: .unreachable, host: "smtp.example.edu", domain: "example.edu")
+        let action = ScheduledSendPolicy.action(afterSendFailure: error, composeIsOpen: false,
+                                                failingSince: now, now: now)
+        let hold = ScheduledSendPolicy.Hold.unreachable(host: "smtp.example.edu")
+        XCTAssertEqual(action, .hold(hold))
+        // A due row from the Gmail address of the same account still goes;
+        // Gmail's own "later" still holds the account.
+        XCTAssertFalse(hold.blocksAccount)
+        XCTAssertTrue(ScheduledSendPolicy.Hold.retry.blocksAccount)
+        XCTAssertEqual(ScheduledSendPolicy.waitingStatus(sendAt: now.addingTimeInterval(-60), hold: hold, now: now)?.text,
+                       "smtp.example.edu can’t be reached — retrying")
+        // Given up after the usual window: back to compose.
+        XCTAssertEqual(ScheduledSendPolicy.action(afterSendFailure: error, composeIsOpen: false,
+                                                  failingSince: now.addingTimeInterval(-ScheduledSendPolicy.retryGiveUp),
+                                                  now: now),
+                       .restoreToCompose)
     }
 
     func testStreamTransportMapsTLSFailures() {
