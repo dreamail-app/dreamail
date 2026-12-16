@@ -84,6 +84,13 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
     }
 }
 
+/// A sender the user asked to block, from one account: confirmed first
+/// (`blockSenderConfirmation`), then `MailStore.blockSender`.
+struct BlockTarget: Equatable {
+    let email: String
+    let accountId: String
+}
+
 /// Which items the row's menu shows, in which groups (a divider between
 /// groups), and which are disabled. Pure; `ThreadListView.threadMenu`
 /// builds the menu from it. A live draft's Edit / Delete Draft group stays
@@ -94,13 +101,6 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
 /// Find emails from, Remind me, VIP and the link need one conversation;
 /// Label as works on the set, `BulkLabel`), and their titles follow the
 /// bulk rules of the keys.
-/// A sender the user asked to block, from one account: confirmed first
-/// (`blockSenderConfirmation`), then `MailStore.blockSender`.
-struct BlockTarget: Equatable {
-    let email: String
-    let accountId: String
-}
-
 enum ThreadRowMenu {
     struct State: Equatable {
         var offersMoveToInbox = false

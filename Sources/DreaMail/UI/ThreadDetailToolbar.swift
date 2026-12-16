@@ -388,6 +388,8 @@ private struct MoreMenuContent: View {
             // The row menu's pick: the newest sender who is not this
             // account or an alias, even when the user replied last.
             RowBlockMenuItem(store: store, thread: thread) { model.actions?.confirmBlock($0, thread) }
+                // As the row menu (`ThreadRowMenu.isDisabled`): not from the Trash.
+                .disabled(thread.inTrash || store.isPartlyTrashedRow(thread))
             if !thread.inSpam,
                let msg = ListUnsubscribe.preferredMessage(in: messages) {
                 Button {
