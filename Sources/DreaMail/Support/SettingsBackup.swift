@@ -59,6 +59,8 @@ enum SettingsBackup {
         p[TrackingPixels.defaultsKey] = .bool
         p[SenderLogoSettings.defaultsKey] = .bool
         p[ChatLinkPreviews.enabledKey] = .bool
+        p[ChatSound.enabledKey] = .bool
+        p[ChatSound.nameKey] = short
         p[UnifiedInbox.enabledKey] = .bool
         p[AccountRailMetrics.showAddAccountKey] = .bool
         p["priorityMode"] = short

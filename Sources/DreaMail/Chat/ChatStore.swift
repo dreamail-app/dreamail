@@ -582,9 +582,10 @@ enum ChatStore {
     /// span. Fewer than `pageSize` messages is the whole history: every
     /// other row goes. A read of the whole window (`ChatClient.cacheWindow`),
     /// or of the whole history, counts as the reconciliation (§9.3).
+    @discardableResult
     static func saveMessages(_ db: Database, accountId: String, space: String, messages: [GChatMessage],
-                             pageSize: Int, userName: String?, at: Date) throws {
-        guard try ChatSpaceRecord.fetchOne(db, key: ["accountId": accountId, "name": space]) != nil else { return }
+                             pageSize: Int, userName: String?, at: Date) throws -> Int {
+        guard try ChatSpaceRecord.fetchOne(db, key: ["accountId": accountId, "name": space]) != nil else { return 0 }
         var kept: [ChatMessageRecord] = []
         var deleted: [String] = []
         for message in messages where message.name.hasPrefix(space + "/messages/") {
@@ -596,6 +597,12 @@ enum ChatStore {
         }
         let changesBefore = db.totalChangesCount
         let scope = ChatMessageRecord.filter(Column("accountId") == accountId && Column("spaceName") == space)
+        // The server's own clock as reference (the Mac's may be off): news is
+        // newer than anything cached for this space; a space with none (a new
+        // DM) uses the newest of the account. No message cached at all: silent.
+        let newest = try scope.select(max(Column("created")), as: Date.self).fetchOne(db)
+            ?? ChatMessageRecord.filter(Column("accountId") == accountId)
+                .select(max(Column("created")), as: Date.self).fetchOne(db)
         _ = try scope.filter(deleted.contains(Column("name"))).deleteAll(db)
         // A full page covers back to its oldest message, deleted ones
         // included: older rows may still exist on Google.
@@ -614,6 +621,12 @@ enum ChatStore {
         for record in kept where try cached[record.name]?.databaseDictionary != record.databaseDictionary {
             try record.save(db)
         }
+        // New and incoming, for the sound (DEC-263): not cached before, not
+        // the user's own, and newer than the cache (a space read for the
+        // first time brings its history, which is not news).
+        let fresh = userName == nil || newest == nil ? 0 : kept.filter {
+            cached[$0.name] == nil && $0.senderName != userName && $0.created > newest!
+        }.count
         try noteAvatars(db, accountId: accountId, users: messages.compactMap { message in
             message.deletionMetadata == nil && message.name.hasPrefix(space + "/messages/") ? message.sender : nil
         })
@@ -625,6 +638,7 @@ enum ChatStore {
             try db.execute(sql: "UPDATE googleChatSpace SET reconciledAt = ? WHERE accountId = ? AND name = ?",
                            arguments: [at, accountId, space])
         }
+        return fresh
     }
 
     /// The row a message becomes, display-safe; nil without a time.
