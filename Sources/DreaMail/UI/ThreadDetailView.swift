@@ -291,9 +291,10 @@ struct ThreadDetailView: View {
                 // own bottom padding, and message rows touch (hairline only),
                 // so each row's id sits on its real top edge.
                 VStack(alignment: .leading, spacing: 0) {
+                    let subjectSize = 19 * fontScale
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(thread.subject.isEmpty ? "(no subject)" : thread.subject)
-                            .font(.system(size: 19 * fontScale, weight: .semibold))
+                            .font(.system(size: subjectSize, weight: .semibold))
                             .textSelection(.enabled)
                             .accessibilityIdentifier("threadSubject")
                         if showImportanceMarkers {
@@ -301,7 +302,7 @@ struct ThreadDetailView: View {
                             // baseline and look raised: centre it on the first line's
                             // cap height (about 0.7 em) instead.
                             importanceMarker
-                                .alignmentGuide(.firstTextBaseline) { $0.height / 2 + 0.35 * 19 * fontScale }
+                                .alignmentGuide(.firstTextBaseline) { $0.height / 2 + 0.35 * subjectSize }
                         }
                         Spacer(minLength: 0)
                     }
