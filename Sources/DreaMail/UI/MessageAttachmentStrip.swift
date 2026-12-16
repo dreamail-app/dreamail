@@ -346,19 +346,20 @@ private struct PointerTrackingArea: NSViewRepresentable {
             super.updateTrackingAreas()
             if let tracking { removeTrackingArea(tracking) }
             var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
-            // A new area does not count a pointer already inside (a tile scrolled
-            // under a still pointer, or re-laid out under it), so it sent no
-            // exit when that pointer left and the buttons stayed up.
-            if pointerInside { options.insert(.assumeInside) }
+            // Shown only while AppKit's area counts the pointer inside, so its
+            // exit always comes: a new area would not count it and send none.
+            if inside { options.insert(.assumeInside) }
             let area = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
             addTrackingArea(area)
             tracking = area
-            // Re-adding the area sends no exit or entry: sync with the pointer
-            // (a tile scrolled away from, or onto, a still pointer). Async: this
-            // can run inside SwiftUI's layout, where a state write is not allowed.
+            // A tile scrolled away from a still pointer gets no exit: hide.
+            // Never show from here: the area may not count the pointer, and
+            // the buttons stayed up after it left (CI); a tile scrolled under
+            // a still pointer shows them at the first move. Async: this can
+            // run inside SwiftUI's layout, where a state write is not allowed.
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                report(pointerInside)
+                guard let self, !pointerInside else { return }
+                report(false)
             }
         }
 
