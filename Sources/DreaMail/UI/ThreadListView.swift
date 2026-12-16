@@ -264,6 +264,9 @@ struct ThreadListView: View {
             grouped = out
             layoutGeneration &+= 1
             flatDisplayOrder = out.flatMap { isCollapsed($0.0) ? [] : $0.1.map(\.id) }
+            // Before the write below: was the selected row in Priority?
+            let selected = store.selectedView == .inbox ? store.selectedThreadId : nil
+            let wasPriority = selected.map { store.prioritySectionIds.contains($0) }
             // prioritySectionIds drives unstar auto-advance within the section.
             // Both write-backs below are no-ops when nothing changed, so a
             // layout pass can't republish the store and loop back here.
@@ -273,23 +276,24 @@ struct ThreadListView: View {
             // (highlight only — never opens) so ↩ opens it right away.
             store.autoSelectTopThread()
 
-            // Star or unstar moved the selected row between Priority and the
-            // date groups: show it at its new place, without animation.
-            if let proxy = scrollProxy,
-               let targetId = store.consumeStarScrollTarget(),
-               flatDisplayOrder.contains(targetId) {
-                // The list lays the moved row out a moment after this pass, and
-                // the ~140 ms reconciliation reload can move rows again: a single
-                // scrollTo then lands on the old place (seen when the row's own
-                // star was clicked). Scroll again while the row stays selected.
+            // The selected row moved into or out of Priority (a star from `s`,
+            // a row, the toolbar or a message header, or a later reload):
+            // keep it in view. The list lays the row out a moment after this
+            // pass, so one scrollTo can land short; scroll again a little
+            // later while it stays selected. Centred, not the nearest edge:
+            // the edge is under the pinned section header. A reload that lands after 0.4 s
+            // is not followed; a wheel scroll within 0.4 s is pulled back.
+            if let proxy = scrollProxy, let id = selected,
+               wasPriority != priority.contains(where: { $0.id == id }),
+               flatDisplayOrder.contains(id) {
                 for delay in [0, 0.15, 0.4] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                        guard store.selectedThreadId == targetId,
-                              flatDisplayOrder.contains(targetId) else { return }
+                        guard store.selectedThreadId == id,
+                              flatDisplayOrder.contains(id) else { return }
                         var t = Transaction()
                         t.disablesAnimations = true
                         withTransaction(t) {
-                            proxy.scrollTo(targetId, anchor: nil)
+                            proxy.scrollTo(id, anchor: .center)
                         }
                     }
                 }

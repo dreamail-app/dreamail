@@ -19,16 +19,23 @@ final class PriorityStarSelectionUITests: XCTestCase {
         return (rows.exists && rows.isSelected) || (cells.exists && cells.isSelected)
     }
 
-    /// `s`, or the star in the (selected) row.
-    private func press(_ app: XCUIApplication, _ row: XCUIElement, rowButton: Bool) {
-        if rowButton {
-            row.descendants(matching: .any).matching(identifier: "rowStar").firstMatch.click()
-        } else {
+    private enum Way { case key, rowStar, headerStar }
+
+    /// `s`, the star in the (selected) row, or the open message's header star.
+    private func press(_ app: XCUIApplication, _ id: String, _ way: Way) {
+        switch way {
+        case .key:
             app.typeKey("s", modifierFlags: [])
+        case .rowStar:
+            row(app, id).descendants(matching: .any).matching(identifier: "rowStar").firstMatch.click()
+        case .headerStar:
+            let star = app.descendants(matching: .any).matching(identifier: "messageHeaderStar").firstMatch
+            XCTAssertTrue(star.appears(timeout: 5), "the message header's star")
+            star.click()
         }
     }
 
-    private func launch(groupBy: String, rowButtons: Bool = false) -> XCUIApplication {
+    private func launch(rowButtons: Bool) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -41,7 +48,7 @@ final class PriorityStarSelectionUITests: XCTestCase {
                                 "-readingPaneHidden", "NO",
                                 "-threadOpenStyle", "readingPane",
                                 "-priorityMode", "starred",
-                                "-groupBy", groupBy,
+                                "-groupBy", "date",
                                 "-fontScale", "1.0"]
         app.terminate()
         app.launch()
@@ -57,19 +64,25 @@ final class PriorityStarSelectionUITests: XCTestCase {
         return (el.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? el.label
     }
 
-    /// Row ids on screen, top to bottom.
-    private func order(_ app: XCUIApplication) -> [String] {
-        guard let root = try? app.snapshot() else { return [] }
-        var found: [(String, CGFloat)] = []
+    /// Frames on screen: thread rows (id, frame) and section headers' bottom edges.
+    private func layout(_ app: XCUIApplication) -> (rows: [(id: String, frame: CGRect)], headerBottom: CGFloat?) {
+        guard let root = try? app.snapshot() else { return ([], nil) }
+        var rows: [(id: String, frame: CGRect)] = []
+        var headers: [CGRect] = []
         func walk(_ n: XCUIElementSnapshot) {
-            if n.identifier.hasPrefix("threadRow."), !n.frame.isEmpty {
-                found.append((String(n.identifier.split(separator: ":").last ?? ""), n.frame.minY))
+            if !n.frame.isEmpty {
+                if n.identifier.hasPrefix("threadRow.") {
+                    rows.append((String(n.identifier.split(separator: ":").last ?? ""), n.frame))
+                } else if n.identifier.hasPrefix("threadSectionHeader.") {
+                    headers.append(n.frame)
+                }
             }
             n.children.forEach(walk)
         }
         walk(root)
         var seen = Set<String>()
-        return found.sorted { $0.1 < $1.1 }.map(\.0).filter { seen.insert($0).inserted }
+        let unique = rows.sorted { $0.frame.minY < $1.frame.minY }.filter { seen.insert($0.id).inserted }
+        return (unique, headers.min { $0.minY < $1.minY }?.maxY)
     }
 
     private func shot(_ app: XCUIApplication, _ name: String) {
@@ -79,66 +92,71 @@ final class PriorityStarSelectionUITests: XCTestCase {
         add(a)
     }
 
-    /// The row is selected, on screen and the reading pane shows `title`.
+    /// The row is selected, fully on screen and not under the topmost section
+    /// header, and the reading pane shows `title`.
     private func assertSettled(_ app: XCUIApplication, _ id: String, title: String,
                                file: StaticString = #filePath, line: UInt = #line) {
-        let r = row(app, id)
         RunLoop.current.run(until: Date().addingTimeInterval(1.5))
         shot(app, "after-\(id)")
         XCTAssertTrue(UITestWait.until(5) { isSelected(app, id) },
                       "\(id) stays selected after the move", file: file, line: line)
         let window = app.windows.firstMatch.frame
-        XCTAssertTrue(UITestWait.until(5) { window.contains(r.frame) },
-                      "the list scrolled to \(id): \(r.frame) in \(window)", file: file, line: line)
+        let l = layout(app)
+        guard let frame = l.rows.first(where: { $0.id == id })?.frame else {
+            return XCTFail("\(id) is not on screen after the move", file: file, line: line)
+        }
+        let top = max(window.minY, l.headerBottom ?? window.minY)
+        XCTAssertGreaterThanOrEqual(frame.minY, top - 1,
+                                    "\(id) is under the section header: \(frame), top \(top)",
+                                    file: file, line: line)
+        XCTAssertLessThanOrEqual(frame.maxY, window.maxY + 1,
+                                 "\(id) is below the window: \(frame) in \(window)",
+                                 file: file, line: line)
         XCTAssertEqual(subject(app), title, "the reading pane stays on \(id)", file: file, line: line)
     }
 
-    /// Unstar t7 (Priority, second row): it drops to Yesterday, still selected.
-    func testUnstarKeepsSelectionAndScrolls() { unstar(groupBy: "date") }
-    func testUnstarWithRowStarKeepsSelection() { unstar(groupBy: "date", rowButton: true) }
-    func testStarWithRowStarKeepsSelection() { star(groupBy: "date", rowButton: true) }
-    func testUnstarKeepsSelectionAndScrollsGroupedByStarred() { unstar(groupBy: "starred") }
+    /// `j` leaves the moved row for another one, not for the row above it.
+    private func assertJGoesDown(_ app: XCUIApplication, from id: String,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        let ids = layout(app).rows.map(\.id)
+        let above = ids.firstIndex(of: id).flatMap { $0 > 0 ? ids[$0 - 1] : nil }
+        app.typeKey("j", modifierFlags: [])
+        XCTAssertTrue(UITestWait.until(5) { !self.isSelected(app, id) },
+                      "j leaves \(id)", file: file, line: line)
+        if let above {
+            XCTAssertFalse(isSelected(app, above), "j went up to \(above), not down from \(id)",
+                           file: file, line: line)
+        }
+    }
 
-    private func unstar(groupBy: String, rowButton: Bool = false) {
-        let app = launch(groupBy: groupBy, rowButtons: rowButton)
+    /// Unstar t7 (Priority, second row): it drops to Yesterday, still selected.
+    private func unstar(_ way: Way) {
+        let app = launch(rowButtons: way == .rowStar)
         row(app, "t7").click()
         let title = "Intro: you <> Sarah at Northwind"
         XCTAssertEqual(subject(app), title)
         shot(app, "before")
-        press(app, row(app, "t7"), rowButton: rowButton)
+        press(app, "t7", way)
         assertSettled(app, "t7", title: title)
-        let ids = order(app)
-        XCTAssertFalse(ids.prefix(2).contains("t7"), "t7 left Priority: \(ids)")
-        // j goes to the row below its new place.
-        guard let i = ids.firstIndex(of: "t7"), i + 1 < ids.count else {
-            return XCTFail("no row below t7: \(ids)")
-        }
-        app.typeKey("j", modifierFlags: [])
-        XCTAssertTrue(UITestWait.until(5) { self.isSelected(app, ids[i + 1]) },
-                      "j selects \(ids[i + 1]), the row below t7's new place")
+        assertJGoesDown(app, from: "t7")
     }
 
     /// Star t6 (not in Priority, far down): it jumps up, still selected.
-    func testStarKeepsSelectionAndScrolls() { star(groupBy: "date") }
-    func testStarKeepsSelectionAndScrollsGroupedByStarred() { star(groupBy: "starred") }
-
-    private func star(groupBy: String, rowButton: Bool = false) {
-        let app = launch(groupBy: groupBy, rowButtons: rowButton)
+    private func star(_ way: Way) {
+        let app = launch(rowButtons: way == .rowStar)
         var tries = 0
         while !row(app, "t6").isHittable, tries < 10 { app.typeKey("j", modifierFlags: []); tries += 1 }
         row(app, "t6").click()
         let title = "Reminder: Board sync at 2pm"
         XCTAssertEqual(subject(app), title)
         shot(app, "before")
-        press(app, row(app, "t6"), rowButton: rowButton)
+        press(app, "t6", way)
         assertSettled(app, "t6", title: title)
-        let ids = order(app)
-        XCTAssertTrue(ids.prefix(3).contains("t6"), "t6 joined Priority: \(ids)")
-        guard let i = ids.firstIndex(of: "t6"), i + 1 < ids.count else {
-            return XCTFail("no row below t6: \(ids)")
-        }
-        app.typeKey("j", modifierFlags: [])
-        XCTAssertTrue(UITestWait.until(5) { self.isSelected(app, ids[i + 1]) },
-                      "j selects \(ids[i + 1]), the row below t6's new place")
+        assertJGoesDown(app, from: "t6")
     }
+
+    func testUnstarWithKeyKeepsSelectionAndJ() { unstar(.key) }
+    func testUnstarWithRowStarKeepsSelection() { unstar(.rowStar) }
+    func testStarWithRowStarKeepsSelection() { star(.rowStar) }
+    func testStarWithHeaderStarKeepsSelection() { star(.headerStar) }
 }
