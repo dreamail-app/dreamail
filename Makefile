@@ -119,7 +119,7 @@ INSTALL_SIGN_FLAGS = CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEA
 	DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements
 endif
 
-.PHONY: bench-build bench-startup bench-memory test ui-test ui-test-ci build run demo install gen icon hooks prune release dmg clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog tap-bump
+.PHONY: bench-build bench-startup bench-memory bench-smooth bench-smooth-compare test ui-test ui-test-ci build run demo install gen icon hooks prune release dmg clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog tap-bump
 
 # Refuse to ship an embedded relauncher that inherited the app's sandbox.
 # Stripping com.apple.quarantine from the installed update is its entire job,
@@ -517,6 +517,18 @@ bench-startup: bench-build
 
 bench-memory: bench-build
 	python3 scripts/bench-memory-startup.py memory --runs $(BENCH_RUNS) --app "$(RELEASE_APP)"
+
+# Scroll, resize and panel smoothness (DEC-260): p50, p99 and dropped frames
+# per scenario, measured in the UI-test build under XCUITest (it takes over
+# the desktop). bench-smooth-compare REF=<branch|sha> builds REF in a temp
+# worktree, runs both back to back and fails when p99 or the dropped share
+# is more than 10% worse. Local only, never a CI job.
+bench-smooth: gen
+	python3 scripts/bench-smooth.py run
+
+bench-smooth-compare: gen
+	@if [ -z "$(REF)" ]; then echo "usage: make bench-smooth-compare REF=<branch|sha>"; exit 2; fi
+	python3 scripts/bench-smooth.py compare "$(REF)"
 
 signing-doctor:
 	@if [ "$(VALID_SIGNING_IDENTITY)" = "yes" ]; then \

@@ -259,6 +259,11 @@ struct DreaMailApp: App {
                 // everything in the window, sheets and popovers included.
                 .mailAccentRoot(tintsDefault: true)
                 .frame(minWidth: 900 + AccountRail.width, minHeight: 560)
+                #if DEBUG
+                .background {
+                    if FrameIntervalRecorder.isOn { FrameIntervalRecorder().frame(width: 1, height: 1) }
+                }
+                #endif
                 .onChange(of: appThemeRaw) {
                     AppTheme.apply(.from(raw: appThemeRaw))
                 }
