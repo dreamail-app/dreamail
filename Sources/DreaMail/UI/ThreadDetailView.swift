@@ -182,10 +182,6 @@ struct ThreadDetailView: View {
     @State private var unsubscribeTarget: Message?
     /// Sender block confirmation target; blocking moves matching threads to
     /// Spam, so it should never be a one-click destructive menu item.
-    private struct BlockTarget {
-        let email: String
-        let thread: MailThread?
-    }
     @State private var blockTarget: BlockTarget?
     /// Message ids we already tried to backfill List-Unsubscribe for.
     @State private var unsubscribeRefreshAttempted: Set<String> = []
@@ -553,7 +549,7 @@ struct ThreadDetailView: View {
                           saveMarkdown: { saveThreadAsMarkdown() },
                           unsubscribe: { unsubscribeTarget = $0 },
                           confirmBlock: { email, thread in
-                              blockTarget = BlockTarget(email: email, thread: thread)
+                              blockTarget = BlockTarget(email: email, accountId: thread.accountId)
                           }),
                     threadId: thread.id)
             }
@@ -597,13 +593,7 @@ struct ThreadDetailView: View {
                         fromHeader: msg.fromHeader))
                 }
             }
-            .blockSenderConfirmation($blockTarget, email: \.email) { target in
-                if let thread = target.thread {
-                    store.blockThreadSender(thread)
-                } else {
-                    store.blockSender(target.email)
-                }
-            }
+            .blockSenderConfirmation($blockTarget) { store.blockSender($0.email, accountId: $0.accountId) }
         }
         .overlay(alignment: .bottomLeading) { LinkHoverPill() }
     }
@@ -699,7 +689,7 @@ struct ThreadDetailView: View {
                     threadInSpam: thread.inSpam,
                     onReply: { onReply(message) },
                     onBlockSender: { email in
-                        blockTarget = BlockTarget(email: email, thread: nil)
+                        blockTarget = BlockTarget(email: email, accountId: message.accountId)
                     },
                     onNeedBody: { loadBodyIfNeeded(id: message.id) },
                     onRemoteImagesDecision: { allowed, mounted in
@@ -827,7 +817,7 @@ struct ThreadDetailView: View {
                         store.restoreDeletedMessages(gmailIds: [message.gmailId], inThread: thread.id)
                     },
                     onBlockSender: { email in
-                        blockTarget = BlockTarget(email: email, thread: nil)
+                        blockTarget = BlockTarget(email: email, accountId: message.accountId)
                     })
     }
 
@@ -1996,16 +1986,11 @@ struct ThreadDetailView: View {
     }
 }
 
-/// Saved Gmail draft rendered in the thread — not a regular MessageCard.
-///
-/// Gmail-style cues: orange "Draft" pill, warm tint, left accent, compact
-/// authored preview (no HTML quote trail / "…" gap), and Continue/Discard
-/// actions on the card itself so edit isn't only at the top of the pane.
 extension View {
     /// The one "Block sender?" confirmation: the message, conversation and
     /// list-row menus all ask it.
-    func blockSenderConfirmation<T>(_ target: Binding<T?>, email: @escaping (T) -> String,
-                                    block: @escaping (T) -> Void) -> some View {
+    func blockSenderConfirmation(_ target: Binding<BlockTarget?>,
+                                 block: @escaping (BlockTarget) -> Void) -> some View {
         confirmationDialog(
             "Block sender?",
             isPresented: Binding(get: { target.wrappedValue != nil },
@@ -2015,11 +2000,16 @@ extension View {
             Button("Block Sender", role: .destructive) { block(value) }
             Button("Cancel", role: .cancel) {}
         } message: { value in
-            Text("New threads from \(email(value)) will move to Spam.")
+            Text("New threads from \(value.email) will move to Spam.")
         }
     }
 }
 
+/// Saved Gmail draft rendered in the thread — not a regular MessageCard.
+///
+/// Gmail-style cues: orange "Draft" pill, warm tint, left accent, compact
+/// authored preview (no HTML quote trail / "…" gap), and Continue/Discard
+/// actions on the card itself so edit isn't only at the top of the pane.
 struct DraftMessageCard: View {
     @Environment(MailStore.self) var store
     @AppStorage("fontScale") private var fontScale = 1.0
@@ -3097,7 +3087,7 @@ struct MessageCard: View {
         let email = MessageParser.emailAddress(message.fromHeader)
         return MessageActions.Context(
             canReplyAll: canReplyAll,
-            fromSelf: store.ownAddresses(accountId: message.accountId).contains(email.lowercased()),
+            fromSelf: store.isOwnAddress(email, accountId: message.accountId),
             senderBlocked: store.isBlocked(email),
             threadInSpam: threadInSpam,
             isTrashed: TrashedMessages.isTrashed(message),
@@ -3874,7 +3864,7 @@ struct MessageCard: View {
             }
             // Block: only this message's account and its aliases are "me";
             // another of the user's accounts can be blocked, as in Gmail web.
-            if !store.ownAddresses(accountId: message.accountId).contains(email.lowercased()) {
+            if !store.isOwnAddress(email, accountId: message.accountId) {
                 Divider()
                 if store.isBlocked(email) {
                     Button {

@@ -495,8 +495,9 @@ struct ThreadListView: View {
             GmailFilterEditorSheet(target: $0)
         }
         .blockSenderConfirmation(Binding(get: { store.rowBlockTarget },
-                                         set: { store.rowBlockTarget = $0 }),
-                                 email: { $0 }) { store.blockSender($0) }
+                                         set: { store.rowBlockTarget = $0 })) {
+            store.blockSender($0.email, accountId: $0.accountId)
+        }
     }
 
     private var isSearching: Bool { store.isSearchActive }
@@ -1220,7 +1221,9 @@ private struct ThreadListSections: View, Equatable {
                 else if thread.inSpam { store.markNotSpam(thread) } else { store.markSpam(thread) }
             } label: { label }
         case .blockSender:
-            RowBlockMenuItem(thread: thread)
+            RowBlockMenuItem(store: store, thread: thread) {
+                store.rowBlockTarget = BlockTarget(email: $0, accountId: thread.accountId)
+            }
         case .star, .unstar:
             Button {
                 if bulk { store.toggleStarChecked() } else { store.toggleStar(thread) }
@@ -1252,13 +1255,16 @@ private struct ThreadListSections: View, Equatable {
     }
 }
 
-/// Block or Unblock for one row, as the message menu words them. A separate
-/// view so the sender lookup (`MailStore.rowBlockSender`) runs when the menu
-/// is built for display, not for every row on each list body pass. Nothing
-/// when every message is the account's own.
-private struct RowBlockMenuItem: View {
-    @Environment(MailStore.self) private var store
+/// Block or Unblock for one conversation, as the message menu words them:
+/// the list row's menu and the reading pane's ⋯ menu. A separate view so the
+/// sender lookup (`MailStore.rowBlockSender`) runs when the menu is built for
+/// display, not for every row on each list body pass. Nothing when every
+/// message is the account's own. `onBlock`: ask to confirm. The store is
+/// passed in: the toolbar's pop-up menu has no environment to read it from.
+struct RowBlockMenuItem: View {
+    let store: MailStore
     let thread: MailThread
+    let onBlock: (String) -> Void
 
     var body: some View {
         if let header = store.rowBlockSender(thread) {
@@ -1271,7 +1277,7 @@ private struct RowBlockMenuItem: View {
                         .labelStyle(.titleAndIcon)
                 }
             } else {
-                Button(role: .destructive) { store.rowBlockTarget = email } label: {
+                Button(role: .destructive) { onBlock(email) } label: {
                     Label(ThreadRowMenuItem.blockSender.title(sender: name),
                           systemImage: ThreadRowMenuItem.blockSender.symbol)
                         .labelStyle(.titleAndIcon)

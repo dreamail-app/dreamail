@@ -94,6 +94,13 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
 /// Find emails from, Remind me, VIP and the link need one conversation;
 /// Label as works on the set, `BulkLabel`), and their titles follow the
 /// bulk rules of the keys.
+/// A sender the user asked to block, from one account: confirmed first
+/// (`blockSenderConfirmation`), then `MailStore.blockSender`.
+struct BlockTarget: Equatable {
+    let email: String
+    let accountId: String
+}
+
 enum ThreadRowMenu {
     struct State: Equatable {
         var offersMoveToInbox = false
@@ -179,9 +186,15 @@ enum ThreadRowMenu {
     /// blocked). `fromHeaders`: newest first. nil: nobody to block.
     static func blockSender(fromHeaders: [String], own: Set<String>) -> String? {
         fromHeaders.first {
-            let email = MessageParser.emailAddress($0).lowercased()
+            let email = normalized(MessageParser.emailAddress($0))
             return email.contains("@") && !own.contains(email)
         }
+    }
+
+    /// How an address is compared with the own set and the blocklist: the
+    /// sender controls the header, so `< me@x.com >` must still read as me.
+    static func normalized(_ email: String) -> String {
+        email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     static func groups(_ s: State) -> [[ThreadRowMenuItem]] {
