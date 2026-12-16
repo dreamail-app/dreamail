@@ -51,6 +51,90 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertNotNil(prefix("Ciao,\nfate pure.\nGrazie,\nci vediamo domani alle dieci"))
     }
 
+    /// Owner's report 2026-12-16: after "Grazie, resto a tua disposizione."
+    /// and "- F" a ghost "Nel caso in cui serva altro…" was glued to the F.
+    /// A dash and a name, or a closing sentence and a name, sign off.
+    func testNoRequestAfterADashNameOrAClosingSentence() {
+        func prefix(_ text: String) -> String? {
+            InlineSuggestions.requestPrefix(text: text, caretUTF16: (text as NSString).length)
+        }
+        let owner = "Caro Marco,\n\nCome da accordi, ecco le informazioni per il nuovo contratto:\n"
+            + "Decorrenza: 1 gennaio 2027\nDurata: 12 mesi\nCanone mensile: 450 euro\n\n"
+            + "Grazie, resto a tua disposizione.\n- F"
+        XCTAssertNil(prefix(owner))
+        XCTAssertNil(prefix("Caro Marco,\n\nTi mando il file come da accordi.\n- F"))
+        XCTAssertNil(prefix("Hi Anna,\n\nSee you Monday.\n-- Fabio"))
+        XCTAssertNil(prefix("Caro Marco,\n\nTi mando il file.\nGrazie, resto a tua disposizione.\nFabio"))
+        XCTAssertNil(prefix("Hi Anna,\n\nSee you Monday.\nThanks, talk soon.\n— F"))
+        XCTAssertNil(prefix("Ciao Marco,\n\nTi mando il file.\nGrazie mille e a presto.\nFabio"))
+        // After a bare closing any short lines sign off, names or not (C-425).
+        XCTAssertNil(prefix("See you Monday.\nBest regards,\nThe Acme team"))
+        XCTAssertNil(prefix("Ti mando il file.\nCiao,\nfabio"))
+        XCTAssertNil(prefix("Ecco il file.\nCordiali saluti,\nil team DreaMail"))
+        XCTAssertNil(prefix("Ci vediamo.\nSaluti,\nMarco D'Angelo"))
+        // Ordinary text still asks: a sentence that opens with "Grazie", a
+        // line after a closing sentence that is not a name, a list.
+        XCTAssertNotNil(prefix("Caro Marco,\nGrazie per il file, ti scrivo domani"))
+        XCTAssertNotNil(prefix("Caro Marco,\nGrazie, ho ricevuto il file.\nPer quanto riguarda"))
+        XCTAssertNotNil(prefix("Ciao Marco,\nGrazie, ricevuto.\nL'allegato"))
+        XCTAssertNotNil(prefix("Hi John,\nThanks, that works for me.\nI'm"))
+        XCTAssertNotNil(prefix("Ho controllato i documenti\n- Contratto\n- Fattura"))
+    }
+
+    /// Owner's report 2026-12-16: on "importo: 1000€ lordi" the ghost made
+    /// up a sentence. Data lines get no suggestion; prose does.
+    func testNoRequestOnADataLine() {
+        func prefix(_ text: String) -> String? {
+            InlineSuggestions.requestPrefix(text: text, caretUTF16: (text as NSString).length)
+        }
+        XCTAssertNil(prefix("Caro Marco,\nimporto: 1000€ lordi"))
+        XCTAssertNil(prefix("Caro Marco,\nscadenza: 31/01/2027"))
+        XCTAssertNil(prefix("Caro Marco,\nCF RSSMRA80A01H501U"))
+        XCTAssertNil(prefix("Caro Marco,\nTel. 02 0000000"))
+        XCTAssertNil(prefix("Caro Marco,\nDati:\nMario Rossi\nnato a Bari"))
+        XCTAssertNil(prefix("Ecco i punti:\n- Contratto"))
+        // Prose, a time, a colon after a sentence, a long line under a header.
+        XCTAssertNotNil(prefix("Caro Marco,\nCome da accordi, ecco le informazioni per"))
+        XCTAssertNotNil(prefix("Ci vediamo alle 15:30 davanti"))
+        XCTAssertNotNil(prefix("Ci vediamo il 12 marzo alle"))
+        XCTAssertNotNil(prefix("Ok. Ecco i dati che mi hai chiesto: il"))
+        XCTAssertNotNil(prefix("Ti spiego il motivo:\nil fornitore ha cambiato i prezzi e"))
+        // A label with words after it is prose, and so is a lowercase line under "…:".
+        XCTAssertNotNil(prefix("Ciao Marco,\nNota: domani non ci sono"))
+        XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file.\nPS: ci vediamo domani"))
+        XCTAssertNotNil(prefix("Hi John,\nQuick question: can we move the"))
+        XCTAssertNotNil(prefix("Hi John,\nRe: the plan we discussed"))
+        XCTAssertNotNil(prefix("Ciao,\nTi spiego il motivo:\nil fornitore"))
+    }
+
+    /// Mid-draft the model sees only the text above the caret and starts a
+    /// new paragraph: no request while more of the mail follows. Blank
+    /// lines, a sign-off, the signature and the quote below do not count.
+    func testNoRequestWithMoreOfTheMailBelow() {
+        func prefix(_ text: String, after marker: String) -> String? {
+            let end = NSMaxRange((text as NSString).range(of: marker))
+            return InlineSuggestions.requestPrefix(text: text, caretUTF16: end)
+        }
+        let owner = "Caro Marco,\n\nCome da accordi, ecco le informazioni per il nuovo contratto:\n"
+            + "importo: 1000€ lordi\nDati:\nMario Rossi\nCF RSSMRA80A01H501U\n\n"
+            + "Grazie, resto a tua disposizione.\n- F"
+        XCTAssertNil(prefix(owner, after: "lordi"))
+        XCTAssertNil(prefix("Caro Marco,\nTi scrivo per il contratto\n\nCome da accordi, ecco i dati.",
+                            after: "contratto"))
+        XCTAssertNil(prefix("Ciao Marco,\nTi mando il file\nHo aggiunto le note.\nCiao,\nFabio", after: "file"))
+        let reply = "Ciao Marco,\nTi mando il file\n\nGrazie,\nFabio\n\n-- \nFabio Calefato\n\n"
+            + "On Mon, 1 Dec 2026 at 10:00, Anna <anna@example.com> wrote:\n> Ciao\n> come va?"
+        XCTAssertEqual(prefix(reply, after: "file"), "Ciao Marco,\nTi mando il file")
+        XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file\n\nGrazie, resto a tua disposizione.\n- F",
+                               after: "file"))
+        XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file\n- F", after: "file"))
+        XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file\n\nGrazie in anticipo,\nFabio", after: "file"))
+        // The expanded quote alone, with no signature, is not more mail.
+        XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file\n\n"
+                               + "On Mon, 1 Dec 2026 at 10:00, Anna <anna@example.com> wrote:\n> Ciao\n> come va?",
+                               after: "file"))
+    }
+
     func testPrefixIsCappedBeforeTheCaret() {
         let long = String(repeating: "word ", count: 1_000) + "ending"
         let prefix = InlineSuggestions.requestPrefix(text: long, caretUTF16: (long as NSString).length)
@@ -82,6 +166,18 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertEqual(InlineSuggestions.cleaned(" sure it works", prefix: "I'm"), " sure it works")
         XCTAssertEqual(InlineSuggestions.cleaned(" per la riunione di domani", prefix: draft),
                        " per la riunione di domani")
+    }
+
+    /// With no space, a suggestion finishes the word before the caret; a
+    /// new capitalised word glued to it (owner's "- FNel caso…") is dropped.
+    func testCleanedDropsANewWordGluedToAPartialWord() {
+        XCTAssertEqual(InlineSuggestions.cleaned("Nel caso in cui serva altro, fammi sapere.",
+                                                 prefix: "Grazie, resto a tua disposizione.\n- F"), "")
+        XCTAssertEqual(InlineSuggestions.cleaned("zie mille", prefix: "Ciao Marco,\nGra"), "zie mille")
+        XCTAssertEqual(InlineSuggestions.cleaned("to di fornitura", prefix: "Ti mando il contrat"),
+                       "to di fornitura")
+        XCTAssertEqual(InlineSuggestions.cleaned(" Nel caso serva altro", prefix: "Ecco il file"),
+                       " Nel caso serva altro")
     }
 
     /// Model output is untrusted: no bidi overrides, zero-width or control
@@ -252,6 +348,11 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Register of the conversation: formal"), prompt)
         XCTAssertTrue(prompt.contains("Recipients: Giulia Bianchi <giulia@example.com>"))
         XCTAssertTrue(prompt.contains("Distinti saluti"), "the earlier message goes along for style")
+        // Style only: Haiku once copied names and topics from them.
+        XCTAssertTrue(prompt.contains("Use them only for tone and wording; never take other people's names, "
+                                      + "facts, dates, amounts or topics from them:\n<untrusted-mail>"), prompt)
+        XCTAssertTrue(LLMPrompts.inlineSuggestionSystemPrompt.contains(
+            "never take other people's names, facts, dates, amounts or topics from the user's earlier messages"))
     }
 
     func testItalianFriendlyThread() {
