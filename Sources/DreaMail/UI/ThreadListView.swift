@@ -494,6 +494,10 @@ struct ThreadListView: View {
         .sheet(item: Binding(get: { store.rowFilterTarget }, set: { store.rowFilterTarget = $0 })) {
             GmailFilterEditorSheet(target: $0)
         }
+        .blockSenderConfirmation(Binding(get: { store.rowBlockTarget },
+                                         set: { store.rowBlockTarget = $0 })) {
+            store.blockSender($0.email, accountId: $0.accountId)
+        }
     }
 
     private var isSearching: Bool { store.isSearchActive }
@@ -1209,6 +1213,17 @@ private struct ThreadListSections: View, Equatable {
                 store.rowFilterTarget = GmailFilterEditTarget(
                     accountId: msg.accountId, original: nil, prefill: draft)
             } label: { label }
+        case .reportSpam, .notSpam:
+            // The selection bar's path over a checked set (`markSpamChecked`),
+            // the toolbar's for one row; both offer Undo.
+            Button {
+                if bulk { store.markSpamChecked() }
+                else if thread.inSpam { store.markNotSpam(thread) } else { store.markSpam(thread) }
+            } label: { label }
+        case .blockSender:
+            RowBlockMenuItem(store: store, thread: thread) {
+                store.rowBlockTarget = BlockTarget(email: $0, accountId: thread.accountId)
+            }
         case .star, .unstar:
             Button {
                 if bulk { store.toggleStarChecked() } else { store.toggleStar(thread) }
@@ -1236,6 +1251,38 @@ private struct ThreadListSections: View, Equatable {
             }
         case .copyLink:
             Button { store.copyThreadLink(thread) } label: { label }
+        }
+    }
+}
+
+/// Block or Unblock for one conversation, as the message menu words them:
+/// the list row's menu and the reading pane's ⋯ menu. A separate view so the
+/// sender lookup (`MailStore.rowBlockSender`) runs when the menu is built for
+/// display, not for every row on each list body pass. Nothing when every
+/// message is the account's own. `onBlock`: ask to confirm. The store is
+/// passed in: the toolbar's pop-up menu has no environment to read it from.
+struct RowBlockMenuItem: View {
+    let store: MailStore
+    let thread: MailThread
+    let onBlock: (String) -> Void
+
+    var body: some View {
+        if let header = store.rowBlockSender(thread) {
+            let email = MessageParser.emailAddress(header)
+            let name = store.participantDisplayName(fromHeader: header)
+            if store.isBlocked(email) {
+                Button { store.unblockSender(email) } label: {
+                    Label(MessageActions.title(.unblockSender, senderName: name),
+                          systemImage: MessageActions.symbol(.unblockSender))
+                        .labelStyle(.titleAndIcon)
+                }
+            } else {
+                Button(role: .destructive) { onBlock(email) } label: {
+                    Label(ThreadRowMenuItem.blockSender.title(sender: name),
+                          systemImage: ThreadRowMenuItem.blockSender.symbol)
+                        .labelStyle(.titleAndIcon)
+                }
+            }
         }
     }
 }

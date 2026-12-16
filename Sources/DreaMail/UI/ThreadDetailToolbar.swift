@@ -385,26 +385,11 @@ private struct MoreMenuContent: View {
             // phishing endpoint (other clients may soft-map to spam). See
             // docs/plans/2026-07-11-report-phishing-deferred.md.
             // Block is the local equivalent (From → Spam on sight).
-            let blockEmail = thread.fromEmail
-            if !blockEmail.isEmpty,
-               !store.ownAddresses(accountId: thread.accountId)
-                   .contains(blockEmail.lowercased()) {
-                if store.isBlocked(blockEmail) {
-                    Button {
-                        store.unblockSender(blockEmail)
-                    } label: {
-                        Label("Unblock \(blockEmail)",
-                              systemImage: "person.crop.circle.badge.checkmark")
-                    }
-                } else {
-                    Button(role: .destructive) {
-                        model.actions?.confirmBlock(blockEmail, thread)
-                    } label: {
-                        Label("Block sender",
-                              systemImage: "person.crop.circle.badge.xmark")
-                    }
-                }
-            }
+            // The row menu's pick: the newest sender who is not this
+            // account or an alias, even when the user replied last.
+            RowBlockMenuItem(store: store, thread: thread) { model.actions?.confirmBlock($0, thread) }
+                // As the row menu (`ThreadRowMenu.isDisabled`): not from the Trash.
+                .disabled(thread.inTrash || store.isPartlyTrashedRow(thread))
             if !thread.inSpam,
                let msg = ListUnsubscribe.preferredMessage(in: messages) {
                 Button {

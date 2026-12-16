@@ -76,6 +76,23 @@ final class MoveToInboxUITests: XCTestCase {
         app.typeKey(key, modifierFlags: [])
     }
 
+    /// The app's own Report spam and Block in the row menu (DEC-267):
+    /// Report spam takes the conversation out of the Inbox.
+    func testRowMenuReportSpamLeavesTheInbox() {
+        let app = launch()
+        let inboxRow = row(app)
+        XCTAssertTrue(inboxRow.appears(timeout: 10), "demo inbox should load")
+        inboxRow.rightClick()
+        let block = app.menuItems.matching(NSPredicate(
+            format: "identifier == %@ OR title BEGINSWITH %@",
+            "rowMenu.blockSender", "Block ")).firstMatch
+        XCTAssertTrue(block.appears(timeout: 5), "one received conversation offers Block")
+        let spam = menuItem(app, inboxRow, "reportSpam", "Report spam")
+        XCTAssertTrue(spam.appears(timeout: 5))
+        spam.click()
+        XCTAssertTrue(waitForDisappearance(row(app)), "Report spam removes the row from the Inbox")
+    }
+
     func testArchiveThenMoveBackToInboxFromAllMail() {
         let app = launch()
         XCTContext.runActivity(named: "An Inbox row's menu has Archive") { _ in

@@ -681,6 +681,8 @@ final class MailStore {
     var mailboxOverlay: MailboxOverlay?
     /// The filter editor opened from a list row's menu ("Filter messages like this").
     var rowFilterTarget: GmailFilterEditTarget?
+    /// The sender a list row's "Block" asks to confirm (`blockSenderConfirmation`).
+    var rowBlockTarget: BlockTarget?
     var showLabelPicker: Bool { if case .labels = mailboxOverlay { return true }; return false }
     var showCommandPalette: Bool { if case .commands = mailboxOverlay { return true }; return false }
     var snoozingThread: MailThread? {
@@ -1442,13 +1444,16 @@ final class MailStore {
         try await client(for: message.accountId).send(raw: raw, threadId: nil)
     }
 
-    /// Block the thread's newest-from address (denorm `fromEmail`). No-op for
-    /// empty / own addresses. Used by the reading-pane ⋯ menu.
-    func blockThreadSender(_ thread: MailThread) {
-        let email = thread.fromEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard email.contains("@") else { return }
-        guard !ownAddresses(accountId: thread.accountId).contains(email) else { return }
-        blockSender(email)
+    /// The From header a list row's Block names (`ThreadRowMenu.blockSender`):
+    /// one header-only read, run when the row's menu opens.
+    func rowBlockSender(_ thread: MailThread) -> String? {
+        let headers = (try? db.read { db in
+            try String.fetchAll(db, Message.select(Column("fromHeader"))
+                .filter(Column("threadId") == thread.id)
+                .order(Column("date").desc))
+        }) ?? []
+        return ThreadRowMenu.blockSender(fromHeaders: headers,
+                                         own: ownAddresses(accountId: thread.accountId))
     }
 
     // MARK: - Blocked senders
@@ -1466,7 +1471,16 @@ final class MailStore {
         blockedEmails.contains(email.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
-    func blockSender(_ email: String) {
+    /// `email` is the account's own address or alias: the shared trimmed,
+    /// lowercased comparison every Block check uses.
+    func isOwnAddress(_ email: String, accountId: String) -> Bool {
+        ownAddresses(accountId: accountId).contains(ThreadRowMenu.normalized(email))
+    }
+
+    /// Blocks `email` as seen from `accountId`; never that account's own
+    /// address or alias.
+    func blockSender(_ email: String, accountId: String) {
+        guard !isOwnAddress(email, accountId: accountId) else { return }
         guard !demoMode else {
             showNotice("Blocking is disabled in the demo inbox")
             return
