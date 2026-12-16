@@ -3396,9 +3396,9 @@ struct ComposeView: View {
         let recipients = aiRecipients
         let (forwarding, from, subjectLine) = (request.forward, fromEmail, subject)
         let makePrompt: @MainActor @Sendable ([String]) -> String = { past in
-            let hint = HelpMeWrite.styleHint(conversation: conversationText,
-                                             pastMessages: past.joined(separator: "\n"),
-                                             notes: instruction + "\n" + head)
+            let hint = HelpMeWrite.hint(refining: refining, draft: head, instruction: instruction,
+                                        conversation: conversationText,
+                                        pastMessages: past.joined(separator: "\n"))
             let style = LLMPrompts.styleContext(hint: hint, pastMessages: past)
             if refining {
                 return LLMPrompts.refine(edit, instruction: instruction, text: head, style: style)
