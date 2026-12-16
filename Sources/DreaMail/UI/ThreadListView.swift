@@ -2550,7 +2550,7 @@ struct ThreadRow: View, Equatable {
             // hits from unselected rows (a permanent contentShape + gesture
             // on this HStack hijacks List selection on macOS). Checkbox and
             // trailing hover actions stay outside and keep their own hits.
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 // The sender column carries its own open overlay, with a hole
                 // for the padlock and seal so their tooltips still show.
                 sender
@@ -2566,6 +2566,7 @@ struct ThreadRow: View, Equatable {
 
                     Spacer(minLength: 8)
                 }
+                .padding(.leading, 8)
                 .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
             }
 
@@ -2714,7 +2715,9 @@ struct ThreadRow: View, Equatable {
 
     /// Participants and the message count.
     private var sender: some View {
-        HStack(spacing: 4) {
+        // Spacing 0 and explicit padding: a gap between children belongs to
+        // no overlay, so a click there would do nothing on the selected row.
+        HStack(spacing: 0) {
             HStack(spacing: 4) {
                 participantsText
                     .font(.system(size: 14 * fontScale))
@@ -2726,11 +2729,15 @@ struct ThreadRow: View, Equatable {
                         .foregroundStyle(inked(.secondary, emphasis: 0.8))
                 }
             }
+            .padding(.trailing, 4)
             .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
             // Outside the open overlay: it would swallow the tooltip.
             pgpIcons
+            // Lowest priority, so the name keeps the width up to the icon.
             Color.clear.frame(maxWidth: .infinity, minHeight: 1)
+                .padding(.leading, 4)
                 .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
+                .layoutPriority(-1)
         }
     }
 
