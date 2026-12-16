@@ -132,7 +132,8 @@ final class AttachmentStripUITests: XCTestCase {
         let header = element("attachmentsHeader", in: app)
         let shown = { (tile.value as? String) == "shown" }
         // Off the tile first: in the compact layout the pane opens under
-        // the pointer that clicked the row.
+        // the pointer that clicked the row. In CI this hover first scrolls
+        // the strip under the resting pointer: the tile must still hide.
         header.hover()
         XCTAssertTrue(UITestWait.until(5) { (tile.value as? String) == "hidden" },
                       "no buttons before the hover: \(String(describing: tile.value))")

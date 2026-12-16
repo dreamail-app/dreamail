@@ -345,20 +345,26 @@ private struct PointerTrackingArea: NSViewRepresentable {
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             if let tracking { removeTrackingArea(tracking) }
-            let area = NSTrackingArea(rect: .zero,
-                                      options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-                                      owner: self, userInfo: nil)
+            var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
+            // A new area does not count a pointer already inside (a tile scrolled
+            // under a still pointer, or re-laid out under it), so it sent no
+            // exit when that pointer left and the buttons stayed up.
+            if pointerInside { options.insert(.assumeInside) }
+            let area = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
             addTrackingArea(area)
             tracking = area
             // Re-adding the area sends no exit or entry: sync with the pointer
             // (a tile scrolled away from, or onto, a still pointer). Async: this
             // can run inside SwiftUI's layout, where a state write is not allowed.
-            DispatchQueue.main.async { [weak self] in self?.syncWithPointer() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                report(pointerInside)
+            }
         }
 
-        private func syncWithPointer() {
-            guard let window else { return }
-            report(visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
+        private var pointerInside: Bool {
+            guard let window else { return false }
+            return visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
         }
 
         // Not forwarded: these are this area's own events, and SwiftUI gets its own.
