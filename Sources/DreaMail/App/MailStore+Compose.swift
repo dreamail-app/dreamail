@@ -205,15 +205,16 @@ extension MailStore {
         return window?.message
     }
 
-    private enum SendOutcome {
+    private enum SendOutcome: Equatable {
         case sent
         /// No network: the caller decides where the message waits.
         case deferredOffline
         /// Gmail rejected it; the message is back in compose with the error.
         case failed
-        /// Gmail's SMTP server said "later" (4xx) to an OpenPGP message:
-        /// it waits in Scheduled and is tried again (DEC-104).
-        case deferredRetry
+        /// An SMTP server said "later" (4xx), or the outcome is unknown, or
+        /// an address's own server is out of reach: it waits in Scheduled
+        /// and is tried again (DEC-104, DEC-270), with this notice.
+        case deferredRetry(notice: String)
     }
 
     /// Undo window elapsed. Offline, the message moves to the Scheduled list
@@ -229,8 +230,8 @@ extension MailStore {
             break
         case .deferredOffline:
             queueSendForReconnect(p)
-        case .deferredRetry:
-            queueSendForReconnect(p, notice: Self.smtpRetryNotice)
+        case .deferredRetry(let notice):
+            queueSendForReconnect(p, notice: notice)
         }
     }
 
@@ -246,8 +247,8 @@ extension MailStore {
             // A 4xx, or a broken exchange after the message was handed
             // over: kept in Scheduled, whose sweep checks Sent before any
             // new try. Never back into compose, where it could go twice.
-            if let smtp = error as? SMTPError, smtp.isTemporary || smtp == .outcomeUnknown {
-                return .deferredRetry
+            if let smtp = SMTPError.unwrap(error), smtp.isTemporary || smtp == .outcomeUnknown {
+                return .deferredRetry(notice: (error as? OwnServerError)?.retryNotice ?? Self.smtpRetryNotice)
             }
             restoreFailedSend(p, error: error)
             return .failed
@@ -279,7 +280,7 @@ extension MailStore {
     /// fail in the background must check the card is free first.
     private func restoreFailedSend(_ p: PendingSend, error: Error) {
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
-        lastError = "Send failed: \(error.localizedDescription)"
+        presentSendFailure("Send failed", error)
         // An encrypted message without OpenPGP in this build can never
         // come back into compose: kept in Scheduled. A card holding
         // encrypted text saved nowhere: the message waits, as on undo, and
@@ -644,9 +645,9 @@ extension MailStore {
                 }
                 continue
             case .notSent:
-                // Gmail may not have filed an SMTP send in Sent yet.
-                if p.rawMessage != nil,
-                   ScheduledSendPolicy.waitsForSentCopy(lastSMTPAttempt: smtpAttemptAt[p.messageId], now: now) {
+                // Gmail may not have filed an SMTP send in Sent yet; an
+                // address's own server's outcome may be unknown (DEC-270).
+                if ScheduledSendPolicy.waitsForSentCopy(lastSMTPAttempt: smtpAttemptAt[p.messageId], now: now) {
                     holds[rowId] = .next(.retry, previous: previous, now: now)
                     continue
                 }
@@ -681,8 +682,9 @@ extension MailStore {
             case .hold(let hold):
                 if hold == .signIn { requireReauthorization(for: account) }
                 // Banner once per streak, not once per retry.
-                if hold == .rejected || hold == .sendPermission, previous?.hold != hold, let failure {
-                    lastError = "Scheduled send failed: \(failure.localizedDescription)"
+                if hold == .rejected || hold == .sendPermission || hold == .password,
+                   previous?.hold != hold, let failure {
+                    presentSendFailure("Scheduled send failed", failure)
                 }
                 if hold.blocksAccount { blockedAccounts[account] = hold }
                 holds[rowId] = .next(hold, previous: previous, now: now)
@@ -700,7 +702,7 @@ extension MailStore {
         reloadScheduledSends()
     }
 
-    /// Returns the sent message's Gmail id (nil when sent over SMTP).
+    /// Returns the sent message's Gmail id (nil when sent over Gmail's SMTP).
     @discardableResult
     func send(from accountId: String, fromEmail: String = "",
               to: String, cc: String, bcc: String = "", subject: String,
@@ -742,12 +744,19 @@ extension MailStore {
                 replyThreadId: threadParent?.threadId,
                 draftThreadId: draft?.threadId),
             apiAccountId: apiAccountId)
-        // A signed or encrypted message (`rawMessage`, made only by Sign or
+        // From an address of another provider with its password set: that
+        // provider's own SMTP server, then a copy in Sent (DEC-270).
+        // Otherwise a signed or encrypted message (`rawMessage`, made only by Sign or
         // Encrypt in compose) goes through SMTP, which delivers its bytes
         // as they are; the API would rebuild its MIME (DEC-104). Gmail
         // threads it by its In-Reply-To and References headers.
         var sent: GMessageList.Ref?
-        if rawMessage != nil {
+        let ownServer = ExternalSenders.route(fromEmail: fromEmail,
+                                              in: ExternalSenders.load(accountId: apiAccountId))
+        if let ownServer {
+            sent = try await sendThroughOwnServer(raw, sender: ownServer, accountId: apiAccountId,
+                                                  threadId: gmailThreadId, messageId: messageId)
+        } else if rawMessage != nil {
             try await sendOverSMTP(raw: raw, accountId: apiAccountId, messageId: messageId)
         } else {
             let gmail = client(for: apiAccountId)
@@ -767,7 +776,7 @@ extension MailStore {
         // Not awaited: a sync pass can queue behind a long one, and the
         // caller must drop its scheduled/outbox row the moment Gmail has
         // the message, or a quit in between would send it again.
-        if rawMessage != nil {
+        if rawMessage != nil && ownServer == nil {
             Task { await self.adoptSentCopy(accountId: apiAccountId) }
         } else {
             Task { await self.sync(accountId: apiAccountId) }
