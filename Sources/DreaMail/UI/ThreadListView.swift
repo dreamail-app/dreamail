@@ -2534,7 +2534,7 @@ struct ThreadRow: View, Equatable {
     }
 
     /// Wide list, one line:
-    /// [check] [star] [dot] sender  subject  snippet…  [ai] [labels] [clip] date|actions
+    /// [check] [star] [dot] sender [pgp]  subject  snippet…  [ai] [labels] [clip] date|actions
     private var singleLineRow: some View {
         HStack(alignment: .center, spacing: 8) {
             checkButton
@@ -2551,19 +2551,23 @@ struct ThreadRow: View, Equatable {
             // on this HStack hijacks List selection on macOS). Checkbox and
             // trailing hover actions stay outside and keep their own hits.
             HStack(spacing: 8) {
+                // The sender column carries its own open overlay, with a hole
+                // for the padlock and seal so their tooltips still show.
                 sender
                     .frame(width: 168 * fontScale, alignment: .leading)
 
-                Text.concat(subjectText, Text(verbatim: "  "), snippetText)
-                    .font(.system(size: 14 * fontScale))
-                    .lineLimit(1)
-                    .accessibilityIdentifier("rowSubject")
+                HStack(spacing: 8) {
+                    Text.concat(subjectText, Text(verbatim: "  "), snippetText)
+                        .font(.system(size: 14 * fontScale))
+                        .lineLimit(1)
+                        .accessibilityIdentifier("rowSubject")
 
-                categoryPill
+                    categoryPill
 
-                Spacer(minLength: 8)
+                    Spacer(minLength: 8)
+                }
+                .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
             }
-            .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
 
             // Fixed-height trailing area. Labels, paperclip and reminder stay
             // put; the date and the hover buttons share one fixed-width slot.
@@ -2593,7 +2597,6 @@ struct ThreadRow: View, Equatable {
                 unreadDot
                 sender
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
                 HStack(spacing: 5) {
                     statusIcons
                     dateOrActions
@@ -2712,16 +2715,22 @@ struct ThreadRow: View, Equatable {
     /// Participants and the message count.
     private var sender: some View {
         HStack(spacing: 4) {
-            participantsText
-                .font(.system(size: 14 * fontScale))
-                .lineLimit(1)
-                .accessibilityIdentifier("rowSender")
-            if thread.messageCount > 1 {
-                Text("\(thread.messageCount)")
-                    .font(.system(size: 11.5 * fontScale).monospacedDigit())
-                    .foregroundStyle(inked(.secondary, emphasis: 0.8))
+            HStack(spacing: 4) {
+                participantsText
+                    .font(.system(size: 14 * fontScale))
+                    .lineLimit(1)
+                    .accessibilityIdentifier("rowSender")
+                if thread.messageCount > 1 {
+                    Text("\(thread.messageCount)")
+                        .font(.system(size: 11.5 * fontScale).monospacedDigit())
+                        .foregroundStyle(inked(.secondary, emphasis: 0.8))
+                }
             }
+            .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
+            // Outside the open overlay: it would swallow the tooltip.
             pgpIcons
+            Color.clear.frame(maxWidth: .infinity, minHeight: 1)
+                .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
         }
     }
 
@@ -2776,8 +2785,8 @@ struct ThreadRow: View, Equatable {
         }
     }
 
-    /// Padlock or seal, right after the sender name (Gmail's sender-line
-    /// markers). Rigid, so a long name truncates before them.
+    /// Padlock or seal, right after the sender name. Rigid, so a long
+    /// name truncates before them.
     @ViewBuilder private var pgpIcons: some View {
         if model.display.isEncrypted {
             // From the MIME structure alone, never a signature verdict.

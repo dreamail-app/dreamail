@@ -6,11 +6,10 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-457** Icone OpenPGP accanto al mittente (branch `ui/pgp-icons-by-sender`): con la build PGP, in una conversazione cifrata il lucchetto e in una firmata verificata il sigillo compaiono subito dopo il nome ("me, Alex 3 🔒"), nelle due disposizioni (elenco largo e stretto), in righe lette e non lette; un nome lungo si tronca e l'icona resta visibile; graffetta e campanella restano prima della data; mai sigillo insieme al lucchetto; tooltip e VoiceOver invariati.
+- ☐ **C-457** Icone OpenPGP accanto al mittente (branch `ui/pgp-icons-by-sender`): con la build PGP, in una conversazione cifrata il lucchetto e in una firmata verificata il sigillo compaiono subito dopo il nome ("me, Alex 3 🔒"), nelle due disposizioni (elenco largo e stretto), in righe lette e non lette; un nome lungo si tronca e l'icona resta visibile; graffetta e campanella restano prima della data; mai sigillo insieme al lucchetto; tooltip e VoiceOver invariati; anche sulla riga selezionata il tooltip dell'icona compare e un clic accanto all'icona apre ancora la conversazione.
 
 ## CHANGELOG.md: Unreleased
 
 - **OpenPGP icons next to the sender.** In the message list the padlock
   (encrypted) and the seal (verified signature) now sit right after the
-  sender name, as Gmail places its sender-line markers, instead of floating
-  before the date. The paperclip and the reminder bell stay on the right.
+  sender name instead of floating before the date. The paperclip and the reminder bell stay on the right.
