@@ -724,10 +724,23 @@ enum DemoSeed {
     private static let signatureLogoPNG = Data(base64Encoded:
         "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeklEQVR4nO3PUQkAIBTAwJfDmpY2hiH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWPHYBRaJRWnEx4jEAAAAASUVORK5CYII=")
 
-    /// The bytes behind a demo attachment: t15's invitations and t17's logo.
+    /// A one-page blank PDF for t17's contract, so a download has bytes.
+    static let contractPDF = Data("""
+        %PDF-1.4
+        1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+        2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+        3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj
+        trailer<</Root 1 0 R>>
+        %%EOF
+
+        """.utf8)
+
+    /// The bytes behind a demo attachment: t15's invitations, t17's logo and
+    /// contract.
     static func attachmentData(_ attachment: AttachmentRow) -> Data? {
         switch attachment.gmailAttachmentId {
         case "demo-logo": return signatureLogoPNG
+        case "demo-contract": return contractPDF
         case "demo-invite-0": return designSyncICS(sequence: 0)
         case "demo-invite-1": return designSyncICS(sequence: 1)
         default: return nil

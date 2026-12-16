@@ -16,7 +16,11 @@ final class AttachmentStripUITests: XCTestCase {
                                 "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-readingPaneHidden", "NO",
-                                "-threadOpenStyle", "readingPane"]
+                                "-threadOpenStyle", "readingPane",
+                                // Downloads go to the UI-test build's own temp folder
+                                // (DownloadFolder.uiTestFolder), never the real Downloads.
+                                "-askWhereToSaveAttachments", "NO",
+                                "-showSavedFilesInFinder", "NO"]
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
@@ -111,7 +115,7 @@ final class AttachmentStripUITests: XCTestCase {
 
     /// Hover shows the preview and download buttons of a tile; a long name
     /// is cut at the end and the tile exposes the full name. Nothing is
-    /// clicked: the demo has no attachment bytes.
+    /// clicked: t13's attachments have no bytes in the demo.
     func testTileOffersHoverActionsAndTheFullName() {
         let app = launch()
         openT13(app)
@@ -123,6 +127,25 @@ final class AttachmentStripUITests: XCTestCase {
         tile.hover()
         XCTAssertTrue(element("attachmentPreview", in: app).appears(timeout: 3))
         XCTAssertTrue(element("attachmentDownload", in: app).appears(timeout: 3))
+    }
+
+    /// Download (#552, DEC-257): no save panel, the file goes straight to
+    /// the download folder, and a second copy gets the browser's
+    /// `name (1).pdf`, which shows the first is on disk.
+    func testDownloadSavesStraightToTheFolderWithABrowserName() {
+        let app = launch()
+        openThread("t17", app)
+        XCTAssertTrue(UITestWait.until(5) { tiles(app).count == 1 })
+        let toast = { (name: String) in app.staticTexts["Saved “\(name)” to UITestDownloads"] }
+        for name in ["Contract-signed.pdf", "Contract-signed (1).pdf"] {
+            tiles(app)[0].hover()
+            let download = element("attachmentDownload", in: app)
+            XCTAssertTrue(download.appears(timeout: 3))
+            download.click()
+            XCTAssertTrue(toast(name).appears(timeout: 10), "toast for \(name)")
+            XCTAssertEqual(element("noticeToast.action", in: app).label, "Show in Finder")
+            XCTAssertFalse(app.sheets.firstMatch.exists, "no save panel")
+        }
     }
 
     /// Demo t17: a signature logo shown through `cid:` plus one PDF. As in

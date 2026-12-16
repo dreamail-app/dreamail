@@ -273,6 +273,7 @@ struct DreaMailApp: App {
                 .onAppear { [store] in
                     AppDelegate.store = store
                     store.installNotificationActions()
+                    store.checkDownloadFolder()
                     AppTheme.apply(.from(raw: appThemeRaw))
                     UpdateChecker.shared.prepareForQuit = { [weak store] in
                         await store?.prepareForTermination()
