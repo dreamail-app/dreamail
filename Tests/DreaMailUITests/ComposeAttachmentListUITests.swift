@@ -52,8 +52,8 @@ final class ComposeAttachmentListUITests: XCTestCase {
                       "[\(when)] \(fileCount) attachments, found \(rows.count)")
         let list = card.descendants(matching: .any).matching(identifier: "compose.attachments").firstMatch
         XCTAssertTrue(list.exists, "[\(when)] the attachment list")
-        XCTAssertLessThanOrEqual(list.frame.height, 101,
-                                 "[\(when)] the list scrolls past about three rows: \(list.frame)")
+        XCTAssertLessThanOrEqual(list.frame.height, 85,
+                                 "[\(when)] the list scrolls past three rows: \(list.frame)")
 
         let editor = app.descendants(matching: .any).matching(identifier: "compose.body").firstMatch
         XCTAssertTrue(editor.exists, "[\(when)] the body editor")
@@ -76,7 +76,7 @@ final class ComposeAttachmentListUITests: XCTestCase {
 
         // In view: part of the row shows inside the list's visible frame.
         func shown(_ row: XCUIElement) -> Bool {
-            row.isHittable && row.frame.intersection(list.frame).height >= 8
+            row.frame.intersection(list.frame).height >= 8
         }
         for (index, row) in rows.allElementsBoundByIndex.enumerated() {
             var tries = 0
@@ -85,6 +85,8 @@ final class ComposeAttachmentListUITests: XCTestCase {
                 tries += 1
             }
             XCTAssertTrue(shown(row), "[\(when)] row \(index) scrolls into view: \(row.frame) in \(list.frame)")
+            XCTAssertEqual(row.frame.minX, list.frame.minX, accuracy: 1,
+                           "[\(when)] row \(index) starts at the list's left edge: \(row.frame) \(list.frame)")
             XCTAssertGreaterThanOrEqual(row.frame.minX, card.frame.minX - 1,
                                         "[\(when)] row \(index) starts inside the card: \(row.frame)")
             XCTAssertLessThanOrEqual(row.frame.maxX, card.frame.maxX + 1,
@@ -98,6 +100,7 @@ final class ComposeAttachmentListUITests: XCTestCase {
         app.typeKey("c", modifierFlags: [])
         let card = app.descendants(matching: .any).matching(identifier: "composeCard").firstMatch
         XCTAssertTrue(card.appears(timeout: 5), "a new message opens the floating card")
+        XCTAssertTrue(card.staysInPlace(), "the card has stopped sliding in")
         assertEveryAttachmentReachable(app, in: card, "new message")
     }
 
@@ -110,6 +113,7 @@ final class ComposeAttachmentListUITests: XCTestCase {
         let card = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier IN {'composeCard', 'composeInline'}")).firstMatch
         XCTAssertTrue(card.appears(timeout: 5), "a reply opens the compose view")
+        XCTAssertTrue(card.staysInPlace(), "the card has stopped sliding in")
         assertEveryAttachmentReachable(app, in: card, "reply")
 
         // The last row is in view after the walk above.

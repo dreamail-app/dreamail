@@ -1469,8 +1469,9 @@ struct ComposeView: View {
             .contentShape(Rectangle())
     }
 
-    /// About three and a half rows: the cut row shows the list scrolls.
-    private static let attachmentListCap: CGFloat = 100
+    /// Three rows and a visibly cut fourth (a row and its gap are about
+    /// 24 pt): the cut row shows the list scrolls.
+    private static let attachmentListCap: CGFloat = 84
 
     /// The attached files, one per row as in Gmail: name, size in brackets,
     /// ×. A long name is cut in the middle; the tooltip has it whole.
@@ -1820,7 +1821,9 @@ struct ComposeView: View {
             // nothing.
             if !attachmentURLs.isEmpty || !restoredAttachments.isEmpty || loadingAttachments {
                 ScrollView {
+                    // A vertical ScrollView centres narrower content.
                     attachmentRows
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                             attachmentListHeight = $0
                         }
