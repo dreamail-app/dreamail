@@ -45,7 +45,9 @@ enum RecipientMailbox {
 
     /// Newest non-draft message that names any of `addresses` in From, To, or
     /// Cc. nil when nothing local mentions them.
-    static func mostRecentMessage(db: Database, addresses: [String]) throws -> Row? {
+    /// `sentOnly`: only the user's own SENT mail, with an address in To.
+    static func mostRecentMessage(db: Database, addresses: [String],
+                                  sentOnly: Bool = false) throws -> Row? {
         let wanted = Set(addresses.map { $0.lowercased() }
             .filter { !$0.isEmpty })
         guard !wanted.isEmpty,
@@ -60,11 +62,13 @@ enum RecipientMailbox {
             JOIN message ON message.rowid = message_fts.rowid
             WHERE message_fts MATCH ?
               AND message.labelIds NOT LIKE '%DRAFT%'
+              AND (? = 0 OR message.labelIds LIKE '%SENT%')
             ORDER BY message.date DESC
             LIMIT ?
-            """, arguments: [match, candidateLimit])
+            """, arguments: [match, sentOnly ? 1 : 0, candidateLimit])
         return rows.first { row in
-            let headers: [String] = [row["fromHeader"], row["toHeader"], row["ccHeader"]]
+            let headers: [String] = sentOnly ? [row["toHeader"]]
+                : [row["fromHeader"], row["toHeader"], row["ccHeader"]]
             return headers.flatMap(MessageParser.splitAddresses)
                 .map { MessageParser.emailAddress($0).lowercased() }
                 .contains(where: wanted.contains)
