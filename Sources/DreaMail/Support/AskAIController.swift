@@ -497,6 +497,7 @@ final class AskAIController {
         // unless the total cap below forces the oldest ones to compact.
         var compactToolMessages = AskAIContext.compactionIndices(for: history)
         var turnUsage: LLMUsage?
+        var retriedWithoutThinking = false
 
         for _ in 0..<AskAIContext.maxToolTurnsPerUserTurn {
             var streamedText = ""
@@ -551,6 +552,10 @@ final class AskAIController {
                 appendToHistory(assistantText: streamedText, calls: [],
                                 thinkingBlocks: thinkingBlocks)
                 return
+            } catch let error where !retriedWithoutThinking && AskAIContext.rejectsThinking(error) {
+                retriedWithoutThinking = true
+                dropThinkingForRetry(bubble: bubbleID)
+                continue // the retry uses one of the turn's tool rounds
             } catch {
                 flushBufferedBubble()
                 markError(bubbleID, error.localizedDescription)
@@ -659,7 +664,8 @@ final class AskAIController {
                                 tools: [LLMToolSpec],
                                 threadCharacterBudget: Int,
                                 compactToolMessages: Set<Int>,
-                                turnUsage: LLMUsage?) async {
+                                turnUsage: LLMUsage?,
+                                retriedWithoutThinking: Bool = false) async {
         let bubbleID = beginAssistantBubble()
         var text = ""
         var thinkingBlocks: [LLMThinkingBlock] = []
@@ -697,6 +703,13 @@ final class AskAIController {
             markInterrupted(bubbleID)
             await recordAskAIUsage(aggregate, config: config, model: model)
             return
+        } catch let error where !retriedWithoutThinking && AskAIContext.rejectsThinking(error) {
+            dropThinkingForRetry(bubble: bubbleID)
+            await runFinalAnswer(config: config, model: model, system: system, tools: tools,
+                                 threadCharacterBudget: threadCharacterBudget,
+                                 compactToolMessages: compactToolMessages,
+                                 turnUsage: turnUsage, retriedWithoutThinking: true)
+            return
         } catch {
             flushBufferedBubble()
             markError(bubbleID, error.localizedDescription)
@@ -730,18 +743,24 @@ final class AskAIController {
     private func modelRequest(system: LLMMessage, tools: [LLMToolSpec], model: String,
                               compactToolMessages: Set<Int>,
                               threadCharacterBudget: Int) -> [LLMMessage] {
-        var request = [system] + AskAIContext.prepareForModel(
-            history, compactToolMessageIndices: compactToolMessages,
-            threadCharacterBudget: threadCharacterBudget)
-        if LLMHostedThinking.bindsThinkingToConversation(model),
-           let start = AskAIContext.firstChangedIndex(request, tools: tools, model: model,
-                                                      since: lastRequest) {
-            request = AskAIContext.droppingThinking(request, from: start)
-            // `request` has the system message first; `history` does not.
-            history = AskAIContext.droppingThinking(history, from: max(0, start - 1))
-        }
-        lastRequest = AskAIContext.SentRequest(messages: request, tools: tools, model: model)
-        return request
+        let next = AskAIContext.thinkingSafeRequest(
+            system: system,
+            prepared: AskAIContext.prepareForModel(
+                history, compactToolMessageIndices: compactToolMessages,
+                threadCharacterBudget: threadCharacterBudget),
+            history: history, tools: tools, model: model, since: lastRequest)
+        history = next.history
+        lastRequest = AskAIContext.SentRequest(messages: next.request, tools: tools, model: model)
+        return next.request
+    }
+
+    /// Anthropic's strip-and-retry, for a rejected thinking block the
+    /// comparison did not catch (DEC-271): the request goes once more with no
+    /// Claude thinking. The 400 comes before any output, so nothing streamed.
+    private func dropThinkingForRetry(bubble: UUID) {
+        history = AskAIContext.droppingThinking(history, from: 0)
+        lastRequest = nil
+        bubbles.removeAll { $0.id == bubble }
     }
 
     /// The provider's stream, or the UI-test build's fake model.

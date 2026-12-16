@@ -699,8 +699,9 @@ enum LLMErrorBody {
     ]
     private static let rateLimited = "Rate limit reached. Wait a minute and try again, or check the plan's limits with the provider."
     private static let keyRejected = "The provider rejected the API key. Paste a new one in Settings → AI."
-    /// Preserved thinking (DEC-271). Ask AI drops thinking an edit made stale,
-    /// so this shows only for a model it does not know runs the check.
+    /// Preserved thinking (DEC-271). Ask AI drops thinking an edit made stale
+    /// and, on this error, sends once more without any; it shows only if
+    /// that fails too.
     static let thinkingRejected = "This model would not reuse its earlier reasoning in this chat. Start a new chat to go on."
 
     static func message(from data: Data) -> String? {
@@ -729,7 +730,7 @@ enum LLMErrorBody {
         }
         guard var found else { return nil }
         // Its own text names request fields ("messages.1.content.0").
-        if found.contains("bound to a different conversation") { found = thinkingRejected }
+        if found.lowercased().contains("bound to a different conversation") { found = thinkingRejected }
         let single = found.replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !single.isEmpty else { return nil }

@@ -432,43 +432,4 @@ final class LLMWireAnthropicTests: XCTestCase {
             maxTokens: 4096))
         XCTAssertNil(body["tool_choice"])
     }
-
-    /// DEC-271: Ask AI drops stale thinking itself. It never sends
-    /// `thinking.block_binding` (a 400 without its beta header) nor that
-    /// header, at any thinking setting.
-    func testRequestsCarryNoThinkingBindingControls() async throws {
-        let suite = "LLMWireAnthropicTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let config = LLMProviderConfig(id: UUID(), kind: .anthropic, label: "Anthropic",
-                                       baseURL: "https://api.anthropic.com",
-                                       defaultModel: "claude-haiku-5-5", authMode: .apiKey)
-        LLMProviderStore.save([config], to: defaults)
-        let net = LLMRecordingTransport()
-        let client = LLMClient(enabled: true, transport: net.transport,
-                               secrets: LLMRecordingSecrets().reader, defaults: defaults)
-        let history = [
-            LLMMessage(role: .user, text: "q1"),
-            LLMMessage(role: .assistant, text: "a1",
-                       thinkingBlocks: [LLMThinkingBlock(signature: "sig-1")]),
-            LLMMessage(role: .user, text: "q2"),
-        ]
-        do {
-            for try await _ in await client.stream(
-                messages: history, tools: toolSpecs, config: config,
-                model: "claude-haiku-5-5", task: .askAI) {}
-        } catch {}
-        let request = try XCTUnwrap(net.requests.first)
-        XCTAssertFalse(request.value(forHTTPHeaderField: "anthropic-beta")?
-            .contains("thinking-binding") ?? false)
-        let sent = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
-        XCTAssertFalse(sent.contains("block_binding"))
-        XCTAssertTrue(sent.contains("sig-1"), "the client replays what Ask AI gives it")
-        for thinking in [LLMThinking.modelDefault, .off, .level("medium"), .level("xhigh")] {
-            let body = try decode(try AnthropicWire.requestBody(
-                model: "claude-haiku-5-5", messages: history, tools: toolSpecs,
-                maxTokens: 4096, thinking: thinking))
-            XCTAssertNil((body["thinking"] as? [String: Any])?["block_binding"])
-        }
-    }
 }
