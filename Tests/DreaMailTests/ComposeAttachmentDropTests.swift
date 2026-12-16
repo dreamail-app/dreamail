@@ -83,7 +83,7 @@ final class ComposeAttachmentDropTests: XCTestCase {
             added: [], skippedDuplicate: 0, failedReads: 2)
         XCTAssertEqual(
             ComposeAttachmentDrop.dropStatusMessage(merge: merge, attempted: 2),
-            "Couldn't read the dropped files.")
+            "Couldn't read the files.")
     }
 
     func testDropStatusPartialFailures() {
@@ -97,5 +97,115 @@ final class ComposeAttachmentDropTests: XCTestCase {
         let merge = ComposeAttachmentDrop.FilenameMerge(
             added: ["a.pdf"], skippedDuplicate: 0, failedReads: 0)
         XCTAssertNil(ComposeAttachmentDrop.dropStatusMessage(merge: merge, attempted: 1))
+    }
+
+    // MARK: - Paste (owner's bug 2026-12-16: ⌘V of an image did nothing)
+
+    /// A pasteboard of its own, filled by `fill`, released after `body`.
+    private func withPasteboard(_ fill: (NSPasteboard) -> Void,
+                                _ body: (NSPasteboard) -> Void) {
+        let pb = NSPasteboard.withUniqueName()
+        defer { pb.releaseGlobally() }
+        pb.clearContents()
+        fill(pb)
+        body(pb)
+    }
+
+    private static func tiff() -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2,
+                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                   isPlanar: false, colorSpaceName: .deviceRGB,
+                                   bytesPerRow: 0, bitsPerPixel: 0)!
+        return rep.tiffRepresentation!
+    }
+
+    private static func png() -> Data {
+        NSBitmapImageRep(data: tiff())!.representation(using: .png, properties: [:])!
+    }
+
+    func testScreenshotPasteIsAnImage() {
+        let png = Self.png()
+        withPasteboard({ $0.setData(png, forType: .png) }) { pb in
+            XCTAssertTrue(ComposeAttachmentDrop.mayAttachOnPaste(pb), "Paste stays on")
+            XCTAssertEqual(ComposeAttachmentDrop.pastedAttachment(from: pb), .image(png, .png))
+        }
+    }
+
+    func testTIFFOnlyPasteIsAnImageSavedAsPNG() {
+        let tiff = Self.tiff()
+        withPasteboard({ $0.setData(tiff, forType: .tiff) }) { pb in
+            XCTAssertEqual(ComposeAttachmentDrop.pastedAttachment(from: pb), .image(tiff, .tiff))
+        }
+        let png = ComposeAttachmentDrop.pngData(tiff, type: .tiff)
+        XCTAssertEqual(png.flatMap { NSBitmapImageRep(data: $0)?.pixelsWide }, 2)
+        XCTAssertEqual(png?.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]), "PNG bytes")
+        XCTAssertNil(ComposeAttachmentDrop.pngData(Data("not an image".utf8), type: .tiff))
+    }
+
+    /// A browser's Copy Image also puts the image's address as text.
+    func testCopiedWebImageWithItsURLIsAnImage() {
+        let png = Self.png()
+        withPasteboard({
+            $0.setData(png, forType: .png)
+            $0.setString("https://example.com/photo.png", forType: .string)
+        }) { pb in
+            XCTAssertEqual(ComposeAttachmentDrop.pastedAttachment(from: pb), .image(png, .png))
+        }
+    }
+
+    /// Text copied with a picture (a page, a document) pastes as text.
+    func testImageWithRealTextPastesText() {
+        withPasteboard({
+            $0.setData(Self.png(), forType: .png)
+            $0.setString("Quarterly report, see below", forType: .string)
+        }) { pb in
+            XCTAssertNil(ComposeAttachmentDrop.pastedAttachment(from: pb))
+        }
+    }
+
+    /// A spreadsheet cell (Numbers, Excel) comes with a picture and rich
+    /// text: a cell holding a link, or an empty one, still pastes as text.
+    func testSpreadsheetCellWithALinkPastesText() {
+        for text in ["https://example.com", "\n"] {
+            withPasteboard({
+                $0.setData(Self.png(), forType: .png)
+                $0.setString("<table><tr><td>\(text)</td></tr></table>", forType: .html)
+                $0.setString(text, forType: .string)
+            }) { pb in
+                XCTAssertNil(ComposeAttachmentDrop.pastedAttachment(from: pb), text)
+            }
+        }
+    }
+
+    func testTextPastesText() {
+        withPasteboard({ $0.setString("Hello there", forType: .string) }) { pb in
+            XCTAssertFalse(ComposeAttachmentDrop.mayAttachOnPaste(pb), "the text view decides")
+            XCTAssertNil(ComposeAttachmentDrop.pastedAttachment(from: pb))
+        }
+        withPasteboard({
+            $0.setString("<b>Hello</b> there", forType: .html)
+            $0.setString("Hello there", forType: .string)
+        }) { pb in
+            XCTAssertNil(ComposeAttachmentDrop.pastedAttachment(from: pb), "rich text stays text")
+        }
+    }
+
+    /// Finder's Copy puts the file and its name as text: the file wins.
+    func testFinderCopyIsTheFile() {
+        let file = URL(fileURLWithPath: "/tmp/report.pdf")
+        withPasteboard({
+            $0.writeObjects([file as NSURL])
+            $0.setString("report.pdf", forType: .string)
+        }) { pb in
+            XCTAssertTrue(ComposeAttachmentDrop.mayAttachOnPaste(pb))
+            XCTAssertEqual(ComposeAttachmentDrop.pastedAttachment(from: pb), .files([file]))
+        }
+    }
+
+    func testPastedImageNamesDoNotCollide() {
+        XCTAssertEqual(ComposeAttachmentDrop.pastedImageName(taken: []), "image.png")
+        XCTAssertEqual(ComposeAttachmentDrop.pastedImageName(taken: ["image.png"]), "image 2.png")
+        XCTAssertEqual(ComposeAttachmentDrop.pastedImageName(taken: ["image.png", "image 2.png"]),
+                       "image 3.png")
     }
 }
