@@ -42,8 +42,8 @@ enum HangWatchdog {
         // An iteration starts (woken, or the next one): first of all
         // observers. Waiting: last of all, after Core Animation's commit,
         // where SwiftUI lays out and draws.
-        let starts = CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeTimers.rawValue
-        let woke = CFRunLoopObserverCreateWithHandler(nil, starts, true, CFIndex.min) { _, _ in
+        let woke = CFRunLoopObserverCreateWithHandler(
+            nil, MainLoopTracker.startActivities.rawValue, true, CFIndex.min) { _, _ in
             let now = HangStamp.now
             let signal = shared.withLock { s -> Bool in
                 s.tracker.idle(at: now)
@@ -101,9 +101,10 @@ enum HangWatchdog {
 
     #if DEBUG
     /// Debug builds only (C-447, the UI test): `DREAMAIL_DEBUG_HANG_SECONDS=5`
-    /// blocks the main thread that long, 1 s after the launch pass first
-    /// waits. A fixed delay from launch could land inside a slow launch
-    /// pass and be recorded as one longer hang (CI run 49694970735).
+    /// blocks the main thread that long, 1 s after the run loop's first wait
+    /// following this call (made from the deferred launch work). A fixed
+    /// delay could land inside a slow launch and be recorded as one longer
+    /// hang (CI run 49694970735).
     @MainActor
     static func forceHangIfAsked(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard let seconds = environment["DREAMAIL_DEBUG_HANG_SECONDS"].flatMap(Double.init),
@@ -135,6 +136,11 @@ struct MainLoopTracker {
         var start: HangStamp
         var end: HangStamp
     }
+
+    /// Where the start observer begins an iteration: a wake-up, and the top
+    /// of every iteration. Without `beforeTimers`, iterations that run on
+    /// without waiting (main queue work pending) merge into one long span.
+    static let startActivities: CFRunLoopActivity = [.afterWaiting, .beforeTimers]
 
     private(set) var busySince: HangStamp?
     private var finished: [Pass] = []

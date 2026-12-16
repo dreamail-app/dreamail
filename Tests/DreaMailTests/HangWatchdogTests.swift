@@ -45,8 +45,12 @@ final class HangWatchdogTests: XCTestCase {
     }
 
     func testBusyIterationsWithoutWaitingAreEachTimed() {
-        // Main queue work kept the loop from waiting for 4 s, one short
-        // iteration after another: responsive, no hang.
+        // The guard: an iteration also starts at `beforeTimers`, which the
+        // run loop reaches even when it does not wait (CI run 49694970735).
+        XCTAssertTrue(MainLoopTracker.startActivities.contains(.beforeTimers))
+        XCTAssertTrue(MainLoopTracker.startActivities.contains(.afterWaiting))
+        // What the observer then does: main queue work kept the loop from
+        // waiting for 4 s, one short iteration after another: no hang.
         var main = MainLoopTracker()
         var d = HangDetector()
         main.woke(at: stamp(0))
