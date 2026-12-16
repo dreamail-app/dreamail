@@ -266,7 +266,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
                 forName: NSView.frameDidChangeNotification,
                 object: textView, queue: .main
             ) { [weak self] _ in
-                self?.reportTextHeight()
+                MainActor.assumeIsolated { self?.reportTextHeight() }
             }
             reportTextHeight()
         }

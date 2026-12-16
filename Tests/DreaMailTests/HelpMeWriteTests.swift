@@ -193,6 +193,47 @@ final class HelpMeWriteTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Requested intent: Ask about the Tuesday meeting\nWrite in: Italian"))
     }
 
+    /// The Polish or Refine prompt Help me write builds, as ComposeView does.
+    private func refinePrompt(_ edit: LLMPrompts.InlineEdit, draft: String,
+                              thread: String, past: [String]) -> String {
+        let hint = HelpMeWrite.draftHint(draft: draft, conversation: LLMPrompts.authoredText(message(thread)),
+                                         pastMessages: past.joined(separator: "\n"))
+        return LLMPrompts.refine(edit, text: draft, style: LLMPrompts.styleContext(hint: hint, pastMessages: past))
+    }
+
+    /// Owner's bug 2026-12-16 (DEC-273): Polish turned an English draft
+    /// into Italian, the language of the thread and of the earlier messages.
+    func testARewriteKeepsTheDraftsLanguage() throws {
+        let english = "Hi Giulia,\nthanks for the update on the trip. I can drive on Saturday morning and pick you up at nine."
+        let italian = "Ciao Sam,\ngrazie per le foto di ieri. Sabato posso guidare io e passo a prenderti alle nove."
+        let cases = [(english, Self.italianInformal, Self.italianFormal, "English", "Italian"),
+                     (italian, Self.englishInformal, Self.englishFormal, "Italian", "English")]
+        for (draft, thread, past, language, other) in cases {
+            for edit in LLMPrompts.InlineEdit.allCases {
+                let prompt = refinePrompt(edit, draft: draft, thread: thread, past: [past])
+                let keep = try XCTUnwrap(prompt.range(of: "Keep the language of the draft below"), prompt)
+                XCTAssertTrue(prompt.contains("Never translate"), prompt)
+                let hint = try XCTUnwrap(prompt.range(of: "The draft is in \(language)."), prompt)
+                XCTAssertFalse(prompt.contains("Write in:"), prompt)
+                XCTAssertFalse(prompt.contains("The draft is in \(other)"), prompt)
+                // The rule and the hint come before the samples, which give tone only.
+                let samples = try XCTUnwrap(prompt.range(of: "The user's earlier messages to these recipients. "
+                                                         + "Use them only for tone and wording, never for language;"))
+                XCTAssertLessThan(keep.lowerBound, samples.lowerBound)
+                XCTAssertLessThan(hint.lowerBound, samples.lowerBound)
+            }
+        }
+        // Too short to tell: no language hint at all, never the thread's.
+        let short = refinePrompt(.shorten, draft: "Thanks, ok", thread: Self.italianInformal,
+                                 past: [Self.italianFormal])
+        XCTAssertTrue(short.contains("Keep the language of the draft below"), short)
+        XCTAssertFalse(short.contains("Write in:"), short)
+        XCTAssertFalse(short.contains("The draft is in"), short)
+        XCTAssertNil(HelpMeWrite.draftHint(draft: "", conversation: Self.italianInformal, pastMessages: "").language)
+        let system = LLMPrompts.systemPrompt(for: .drafts)
+        XCTAssertTrue(system.contains("keep the draft's own language and never translate it"))
+    }
+
     func testWithoutSignalsTheHintIsLeftToTheModel() {
         XCTAssertEqual(HelpMeWrite.styleHint(conversation: "", pastMessages: "", notes: "ok"),
                        HelpMeWrite.StyleHint())

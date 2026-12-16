@@ -333,7 +333,7 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertEqual(fake.prompts, ["Talk to you", "Talk to you again"])
     }
 
-    // MARK: - Prompt: language and register (owner's decision 5)
+    // MARK: - Prompt: language and register (owner's decision 5, DEC-273)
 
     func testItalianFormalThread() {
         let prompt = LLMPrompts.inlineSuggestion(
@@ -344,12 +344,12 @@ final class InlineSuggestionsTests: XCTestCase {
                 quotedFrom: "Giulia Bianchi <giulia@example.com>",
                 quotedBody: "Gentile Dottor Rossi,\nle invio in allegato la bozza del contratto. Resto in attesa di un suo riscontro.\nCordiali saluti,\nGiulia Bianchi",
                 ownerSamples: ["Gentile Dottoressa,\nla ringrazio. Le scrivo per confermare l'appuntamento.\nDistinti saluti"]))
-        XCTAssertTrue(prompt.contains("Write in: Italian"), prompt)
+        XCTAssertTrue(prompt.contains("The draft is in Italian."), prompt)
         XCTAssertTrue(prompt.contains("Register of the conversation: formal"), prompt)
         XCTAssertTrue(prompt.contains("Recipients: Giulia Bianchi <giulia@example.com>"))
         XCTAssertTrue(prompt.contains("Distinti saluti"), "the earlier message goes along for style")
         // Style only: Haiku once copied names and topics from them.
-        XCTAssertTrue(prompt.contains("Use them only for tone and wording; never take other people's names, "
+        XCTAssertTrue(prompt.contains("Use them only for tone and wording, never for language; never take other people's names, "
                                       + "facts, dates, amounts or topics from them:\n<untrusted-mail>"), prompt)
         XCTAssertTrue(LLMPrompts.inlineSuggestionSystemPrompt.contains(
             "never take other people's names, facts, dates, amounts or topics from the user's earlier messages"))
@@ -364,7 +364,7 @@ final class InlineSuggestionsTests: XCTestCase {
                 quotedFrom: "Marco <marco@example.com>",
                 quotedBody: "Ciao! Ti mando le foto di sabato, fammi sapere se ti piacciono. Un abbraccio",
                 ownerSamples: ["Caro Marco, a presto e grazie ancora!"]))
-        XCTAssertTrue(prompt.contains("Write in: Italian"), prompt)
+        XCTAssertTrue(prompt.contains("The draft is in Italian."), prompt)
         XCTAssertTrue(prompt.contains("Register of the conversation: friendly"), prompt)
     }
 
@@ -377,7 +377,7 @@ final class InlineSuggestionsTests: XCTestCase {
                 quotedFrom: "Jane Smith <jane@example.com>",
                 quotedBody: "Dear Mr Rossi,\nPlease find attached the invoice for March.\nKind regards,\nJane Smith",
                 ownerSamples: ["Dear Ms Smith,\nI look forward to hearing from you.\nBest regards"]))
-        XCTAssertTrue(prompt.contains("Write in: English"), prompt)
+        XCTAssertTrue(prompt.contains("The draft is in English."), prompt)
         XCTAssertTrue(prompt.contains("Register of the conversation: formal"), prompt)
     }
 
@@ -390,8 +390,30 @@ final class InlineSuggestionsTests: XCTestCase {
                 quotedFrom: "Tom <tom@example.com>",
                 quotedBody: "Hi! Here are the photos from Saturday, see you soon. Cheers",
                 ownerSamples: ["Hi Tom, talk soon! Take care"]))
-        XCTAssertTrue(prompt.contains("Write in: English"), prompt)
+        XCTAssertTrue(prompt.contains("The draft is in English."), prompt)
         XCTAssertTrue(prompt.contains("Register of the conversation: friendly"), prompt)
+    }
+
+    /// Owner's bug 2026-12-16: an English draft in an Italian thread, with
+    /// Italian earlier messages, continues in English.
+    func testAnEnglishDraftInAnItalianThreadContinuesInEnglish() {
+        let context = InlineSuggestionContext(
+            subject: "Riunione di giovedì",
+            recipients: ["Marco <marco@example.com>"],
+            quotedFrom: "Marco <marco@example.com>",
+            quotedBody: "Ciao! Ti mando il programma della riunione di giovedì, fammi sapere se va bene. Un abbraccio",
+            ownerSamples: ["Ciao Marco, grazie mille per il programma, ci vediamo giovedì in ufficio. A presto!"])
+        let prompt = LLMPrompts.inlineSuggestion(
+            prefix: "Hi Marco,
+thanks for sending the agenda over. I will bring the", context: context)
+        XCTAssertTrue(prompt.contains("The draft is in English."), prompt)
+        XCTAssertFalse(prompt.contains("Write in: Italian"), prompt)
+        XCTAssertTrue(prompt.contains("only for tone and wording, never for language"), prompt)
+        XCTAssertTrue(LLMPrompts.inlineSuggestionSystemPrompt.contains("never translate it"))
+        // Too short to tell: the thread's language, as before.
+        let short = LLMPrompts.inlineSuggestion(prefix: "Ciao", context: context)
+        XCTAssertTrue(short.contains("Write in: Italian"), short)
+        XCTAssertFalse(short.contains("The draft is in"), short)
     }
 
     func testQuotedMailIsWrappedAsUntrustedAndTheDraftCannotCloseItsBlock() {
