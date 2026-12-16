@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-462** Hover sugli allegati (branch `fix/attachment-hover`): con un account vero cerca una mail HTML con un allegato, aprila dai risultati, scorri fino agli allegati e passa il puntatore sul riquadro: compaiono occhio, download e Drive; spostando il puntatore fuori spariscono. Poi lascia il puntatore fermo dove arriverà il riquadro e scorri finché ci passa sotto: i pulsanti compaiono al primo movimento del puntatore; spostalo fuori: spariscono.
+- ☐ **C-462** Hover sugli allegati (branch `fix/attachment-hover`): con un account vero cerca una mail HTML con un allegato, aprila dai risultati, scorri fino agli allegati e passa il puntatore sul riquadro: compaiono occhio, download e Drive; spostando il puntatore fuori spariscono. Poi lascia il puntatore fermo dove arriverà il riquadro e scorri finché ci passa sotto: i pulsanti compaiono al primo movimento del puntatore; spostalo fuori: spariscono. Con il puntatore fermo sul riquadro, scorri finché esce da sotto il puntatore: i pulsanti spariscono.
 
 ## CHANGELOG.md: Unreleased
 

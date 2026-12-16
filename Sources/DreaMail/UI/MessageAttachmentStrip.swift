@@ -344,14 +344,7 @@ private struct PointerTrackingArea: NSViewRepresentable {
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
-            if let tracking { removeTrackingArea(tracking) }
-            var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
-            // Shown only while AppKit's area counts the pointer inside, so its
-            // exit always comes: a new area would not count it and send none.
-            if inside { options.insert(.assumeInside) }
-            let area = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
-            addTrackingArea(area)
-            tracking = area
+            replaceArea()
             // A tile scrolled away from a still pointer gets no exit: hide.
             // Never show from here: the area may not count the pointer, and
             // the buttons stayed up after it left (CI); a tile scrolled under
@@ -361,6 +354,18 @@ private struct PointerTrackingArea: NSViewRepresentable {
                 guard let self, !pointerInside else { return }
                 report(false)
             }
+        }
+
+        /// Shown only while AppKit's area counts the pointer inside, so its exit
+        /// always comes: a new area, or one that sent a move or a late entry
+        /// while counting it outside, would send none.
+        private func replaceArea() {
+            if let tracking { removeTrackingArea(tracking) }
+            var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
+            if inside { options.insert(.assumeInside) }
+            let area = NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil)
+            addTrackingArea(area)
+            tracking = area
         }
 
         private var pointerInside: Bool {
@@ -378,6 +383,8 @@ private struct PointerTrackingArea: NSViewRepresentable {
             guard value != inside else { return }
             inside = value
             onChange?(value)
+            // No loop: an area added with .assumeInside sends no entry.
+            if value { replaceArea() }
         }
     }
 }
