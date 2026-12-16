@@ -76,12 +76,16 @@ final class PreSendChecksTests: XCTestCase {
         }
     }
 
-    /// A subject is one line: a negation or a later word anywhere in it
-    /// means no file now.
+    /// A subject is one line: a negation anywhere in it means no file; a
+    /// later word is a deadline, unless it puts off the sending.
     func testSubjectNegatedOrLater() {
         for subject in ["Non riesco ad aprire il PDF", "PDF non ricevuto", "Ti invio il contratto domani",
-                        "Documenti da firmare la prossima settimana"] {
+                        "Contratto: te lo mando domani"] {
             XCTAssertFalse(asks(subject: subject, "Ciao"), subject)
+        }
+        for subject in ["Documenti da firmare entro domani", "Documenti da firmare la prossima settimana",
+                        "Da firmare entro stasera", "Documents to sign by tomorrow"] {
+            XCTAssertTrue(asks(subject: subject, "Ciao"), subject)
         }
     }
 

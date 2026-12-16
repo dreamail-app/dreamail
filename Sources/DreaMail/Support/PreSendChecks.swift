@@ -80,27 +80,30 @@ enum PreSendCheck: Equatable {
     /// The subject the user wrote ("Re:" and "Fwd:" ones are the
     /// original's): the body's rules, or a document named on its own
     /// ("Documenti da firmare", "PDF del preventivo"). A subject is one short
-    /// line: a question, a negation, a later word or a request anywhere in
-    /// it ("PDF non ricevuto", "Richiesta documenti") means no file now.
+    /// line: a question, a negation or a request anywhere in it ("PDF non
+    /// ricevuto", "Richiesta documenti") means no file. A later word does
+    /// not: "Da firmare entro domani" is a deadline.
     static func subjectAnnouncesFile(_ subject: String) -> Bool {
         let start = subject.trimmingCharacters(in: .whitespaces).lowercased()
         guard !["re:", "fwd:", "fw:"].contains(where: start.hasPrefix) else { return false }
         if mentionsAttachment(subject) { return true }
         guard !subject.contains("?") else { return false }
         let words = clauses(subject).flatMap { $0 }
-        guard !words.contains(where: { isNegation($0) || laterWords.contains($0) || requestWords.contains($0) })
+        guard !words.contains(where: { isNegation($0) || requestWords.contains($0) })
         else { return false }
         return words.indices.contains { i in subjectDocuments.contains { words[i...].starts(with: $0) } }
     }
 
+    private static let linkStart = #"(?i)(https?://|www\.)"#
+
     private static func hasLink(_ text: String) -> Bool {
-        text.range(of: #"(?i)(https?://|www\.)\S"#, options: .regularExpression) != nil
+        text.range(of: linkStart + #"\S"#, options: .regularExpression) != nil
     }
 
     /// The written clauses of `text` as words: links out, case and accents
     /// folded, lines starting with ">" (quoted) left out.
     private static func clauses(_ text: String) -> [[String]] {
-        let noLinks = text.replacingOccurrences(of: #"(?i)(https?://|www\.)\S+"#, with: " ",
+        let noLinks = text.replacingOccurrences(of: linkStart + #"\S+"#, with: " ",
                                                 options: .regularExpression)
         let folded = noLinks.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .replacingOccurrences(of: "’", with: "'")
