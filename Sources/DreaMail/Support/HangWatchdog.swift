@@ -5,11 +5,14 @@ import os
 /// no hang diagnostic to a locally signed build in a probe, so the app
 /// measures the main thread itself.
 ///
-/// An observer on the main run loop stamps when the main thread wakes up
-/// and when it goes back to waiting, in uptime (which stops while the Mac
-/// sleeps): one run-loop pass of `HangLog.threshold` or more is a hang, measured
-/// exactly. Waiting itself never counts, so App Nap delaying a wake-up is
-/// not a hang. A watchdog thread checks once a second while the main
+/// Observers on the main run loop stamp, in uptime (which stops while the
+/// Mac sleeps), where each run-loop iteration starts (a wake-up, or the
+/// next iteration when work was already queued) and where the main thread
+/// goes back to waiting: one iteration of `HangLog.threshold` or more is a
+/// hang, measured exactly. Iterations, not wake-to-wait spans: with main
+/// queue work pending the loop runs on without waiting, and a responsive
+/// thread would look like one long hang. Waiting itself never counts, so
+/// App Nap delaying a wake-up is not a hang. A watchdog thread checks once a second while the main
 /// thread is busy, and blocks while it waits: no wake-up of its own when
 /// the app is idle. Past the threshold it writes a record with
 /// `duration=unfinished` (a hang that ends in Force Quit still leaves one),
@@ -30,17 +33,20 @@ enum HangWatchdog {
     @MainActor private static var observers: [CFRunLoopObserver] = []
 
     /// On the main thread, at the start of launch, once; later calls do
-    /// nothing. Launch work until the first wait counts as one pass.
+    /// nothing. Launch work until the run loop's first iteration counts as
+    /// one.
     @MainActor
     static func start() {
         guard observers.isEmpty else { return }
         shared.withLock { $0.tracker.woke(at: .now) }
-        // Woken: first of all observers. Waiting: last of all, after Core
-        // Animation's commit, where SwiftUI lays out and draws.
-        let woke = CFRunLoopObserverCreateWithHandler(
-            nil, CFRunLoopActivity.afterWaiting.rawValue, true, CFIndex.min) { _, _ in
+        // An iteration starts (woken, or the next one): first of all
+        // observers. Waiting: last of all, after Core Animation's commit,
+        // where SwiftUI lays out and draws.
+        let starts = CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeTimers.rawValue
+        let woke = CFRunLoopObserverCreateWithHandler(nil, starts, true, CFIndex.min) { _, _ in
             let now = HangStamp.now
             let signal = shared.withLock { s -> Bool in
+                s.tracker.idle(at: now)
                 s.tracker.woke(at: now)
                 defer { s.waiting = false }
                 return s.waiting
@@ -95,13 +101,21 @@ enum HangWatchdog {
 
     #if DEBUG
     /// Debug builds only (C-447, the UI test): `DREAMAIL_DEBUG_HANG_SECONDS=5`
-    /// blocks the main thread that long, 2 s after launch work starts.
+    /// blocks the main thread that long, 1 s after the launch pass first
+    /// waits. A fixed delay from launch could land inside a slow launch
+    /// pass and be recorded as one longer hang (CI run 49694970735).
+    @MainActor
     static func forceHangIfAsked(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard let seconds = environment["DREAMAIL_DEBUG_HANG_SECONDS"].flatMap(Double.init),
               seconds > 0 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            Thread.sleep(forTimeInterval: min(seconds, 30))
+        // One-shot, last of all observers: the end of the current pass.
+        let observer = CFRunLoopObserverCreateWithHandler(
+            nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max) { _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                Thread.sleep(forTimeInterval: min(seconds, 30))
+            }
         }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }
     #endif
 }
@@ -113,8 +127,9 @@ struct HangStamp: Equatable {
     var wall: Date
 }
 
-/// The main thread's side, kept by the run-loop observer: when the current
-/// pass started, and the finished passes of `HangLog.threshold` or more.
+/// The main thread's side, kept by the run-loop observers: when the
+/// current iteration started, and the finished ones of `HangLog.threshold`
+/// or more. `idle` ends an iteration, `woke` starts one.
 struct MainLoopTracker {
     struct Pass: Equatable {
         var start: HangStamp

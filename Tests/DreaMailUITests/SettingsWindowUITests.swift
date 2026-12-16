@@ -408,11 +408,11 @@ final class SettingsWindowUITests: XCTestCase {
 
     /// A forced 5 s hang (Debug builds only, #544) appears in the report as
     /// a record of this launch, with its duration and no address. Not the
-    /// launch pass: the forced hang starts 2 s after launch work.
+    /// launch pass: the forced hang starts 1 s after the launch pass ends.
     func testDiagnosticsShowsAForcedHang() {
         let launched = Date().addingTimeInterval(-1)
         let app = launch(env: ["DREAMAIL_DEBUG_HANG_SECONDS": "5"])
-        // Let the hang pass first.
+        // Let the hang (1 s after the launch pass, 5 s long) pass first.
         RunLoop.current.run(until: launched.addingTimeInterval(10))
         let (settings, report) = openDiagnostics(app)
         func text() -> String { (report.value as? String ?? "") + report.label }

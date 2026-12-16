@@ -44,6 +44,20 @@ final class HangWatchdogTests: XCTestCase {
                        [.ended(start: t0.addingTimeInterval(0.5), duration: 3)])
     }
 
+    func testBusyIterationsWithoutWaitingAreEachTimed() {
+        // Main queue work kept the loop from waiting for 4 s, one short
+        // iteration after another: responsive, no hang.
+        var main = MainLoopTracker()
+        var d = HangDetector()
+        main.woke(at: stamp(0))
+        for i in 1...8 {
+            main.idle(at: stamp(Double(i) * 0.5))
+            main.woke(at: stamp(Double(i) * 0.5))
+        }
+        main.idle(at: stamp(4.25))
+        XCTAssertEqual(d.tick(at: stamp(4.5), busySince: main.busySince, finished: main.takeFinished()), [])
+    }
+
     func testSleepAndWaitingAreNotAHang() {
         // The main thread waits; the Mac sleeps an hour (wall time jumps,
         // uptime does not); App Nap delays the wake-up. Only the pass after
