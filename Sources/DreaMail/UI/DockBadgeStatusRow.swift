@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Settings ▸ Dock badge: whether macOS lets the badge show, read from the
+/// Settings ▸ General ▸ Dock badge: whether macOS lets the badge show, read from the
 /// app's notification settings, with a way to the System Settings pane when
 /// it does not. Codes and states only, never mail content.
 struct DockBadgeStatusRow: View {

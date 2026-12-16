@@ -22,7 +22,7 @@ struct ChatLinkPreview: Equatable, Sendable {
 /// and is downscaled. Nothing is logged, and nothing reaches AI, MCP or
 /// search.
 enum ChatLinkPreviews {
-    /// The setting (Settings → Appearance → Google Chat); on unless turned
+    /// The setting (Settings → General → Google Chat); on unless turned
     /// off, as in Google Chat.
     static let enabledKey = "chatLinkPreviews"
     static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }

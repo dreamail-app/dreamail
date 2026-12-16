@@ -4,7 +4,7 @@ import WebKit
 
 /// Sandboxed HTML rendering: page JavaScript disabled; remote images blocked
 /// by a WebKit content rule plus CSP unless the user opts in (per message or
-/// Settings → Appearance default).
+/// Settings → General default).
 /// Sizes itself to its content. External links open in the default browser.
 ///
 /// Web views are drawn from `HTMLWebViewPool` (recycle + shared ephemeral
