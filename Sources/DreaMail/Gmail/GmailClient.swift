@@ -131,6 +131,18 @@ struct GSendAs: Decodable, Hashable {
     /// app's signatures (`SignatureStore.applyGmail`), converted; never
     /// logged.
     var signature: String? = nil
+    /// The other provider's SMTP server Gmail sends this address through,
+    /// if any. Prefills DreaMail's own list (`ExternalSenders`, DEC-270);
+    /// Gmail never returns the password.
+    var smtpMsa: SmtpMsa? = nil
+
+    struct SmtpMsa: Decodable, Hashable {
+        let host: String?
+        let port: Int?
+        let username: String?
+        /// "ssl", "starttls" or "none".
+        let securityMode: String?
+    }
 }
 
 struct GHistoryList: Decodable {
@@ -820,6 +832,7 @@ actor GmailClient {
         if path == "/labels" && method == "POST" { return 5 }
         if path.hasPrefix("/labels/") && (method == "PATCH" || method == "DELETE") { return 5 }
         if path.hasPrefix("/settings/filters") && method != "GET" { return 5 }
+        if path == "/messages" && method == "POST" { return 25 }
         if path == "/messages" || path == "/threads" { return 5 }
         if path == "/messages/send" { return 100 }
         if path == "/messages/batchModify" { return 50 }
@@ -1255,6 +1268,19 @@ actor GmailClient {
             body["threadId"] = threadId
         }
         return try await request("POST", "/messages/send", jsonBody: body)
+    }
+
+    /// Files a copy of a message sent through another SMTP server (an
+    /// address's own, DEC-270) in this mailbox, as IMAP APPEND would: no
+    /// delivery, no scanning. `messages.insert`, under `gmail.modify`.
+    /// Empty / whitespace thread ids are omitted (Gmail 404s on `""`).
+    @discardableResult
+    func insert(raw: Data, threadId: String?, labelIds: [String]) async throws -> GMessageList.Ref {
+        var body: [String: Any] = ["raw": raw.base64URLEncoded(), "labelIds": labelIds]
+        if let threadId, !threadId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["threadId"] = threadId
+        }
+        return try await request("POST", "/messages", jsonBody: body)
     }
 
     /// Saves an RFC 2822 message as a Gmail draft. Returns the draft id and

@@ -2,17 +2,21 @@ import Foundation
 import Network
 import Security
 
-/// Sends one signed or encrypted message through Gmail's SMTP server (DEC-104).
+/// Sends one message over SMTP: a signed or encrypted one through Gmail's
+/// SMTP server (DEC-104), or any message from an address of another
+/// provider through that provider's own server (DEC-270).
 ///
 /// Gmail's API rebuilds the MIME of a message before delivering it, which
 /// breaks RFC 3156 signatures and encrypted messages; SMTP delivers the
-/// bytes as they are. Only signed or encrypted messages come here; every other message
-/// still goes through `GmailClient.send(raw:)`.
+/// bytes as they are. Every other message still goes through
+/// `GmailClient.send(raw:)`.
 ///
-/// One message per connection: implicit TLS on 465, EHLO, AUTH XOAUTH2,
-/// MAIL FROM, one RCPT TO per To/Cc address, DATA, QUIT. The protocol
-/// runs over `SMTPTransport`, so the tests drive it with a fake server.
-/// Nothing here logs: not the token, not the message, not the replies.
+/// One message per connection: TLS (implicit, or STARTTLS before any
+/// sign-in), EHLO, AUTH (XOAUTH2 for Gmail, PLAIN or LOGIN with a
+/// password), MAIL FROM, one RCPT TO per recipient, DATA, QUIT. The
+/// protocol runs over `SMTPTransport`, so the tests drive it with a fake
+/// server. Nothing here logs: not the token or password, not the message,
+/// not the replies.
 enum GmailSMTP {
     static let host = "smtp.gmail.com"
     static let port: UInt16 = 465
@@ -26,11 +30,13 @@ enum GmailSMTP {
     static let maxReplyLines = 64
 
     /// The envelope of a message: the address in its From header and the
-    /// addresses in its To and Cc headers. A message with a Bcc header is
-    /// refused: SMTP would deliver the header itself to every recipient.
-    static func envelope(of raw: Data) throws -> SMTPEnvelope {
+    /// addresses in its To and Cc headers. A Bcc header is refused, since
+    /// SMTP would deliver the header itself to every recipient, unless
+    /// `bccInEnvelope`: then its addresses are recipients too, and the
+    /// caller sends the message without the header (`removingBccHeader`).
+    static func envelope(of raw: Data, bccInEnvelope: Bool = false) throws -> SMTPEnvelope {
         let headers = topHeaders(of: raw)
-        if headers["bcc"] != nil { throw SMTPError.bccHeader }
+        if headers["bcc"] != nil && !bccInEnvelope { throw SMTPError.bccHeader }
         guard let fromHeader = headers["from"] else { throw SMTPError.badAddress }
         let from = MessageParser.emailAddress(fromHeader).trimmingCharacters(in: .whitespaces)
         guard isPlainAddress(from) else { throw SMTPError.badAddress }
@@ -39,7 +45,7 @@ enum GmailSMTP {
         // The parser that wrote the header reads it back (`AddressHeader`):
         // a looser split could cut a quoted name with `\"` and a comma into
         // extra recipients that no header shows.
-        for field in ["to", "cc"] {
+        for field in ["to", "cc", "bcc"] {
             for entry in AddressHeader.entries(headers[field] ?? "") {
                 guard let address = entry.mailbox?.address, isPlainAddress(address) else {
                     throw SMTPError.badAddress
@@ -70,6 +76,47 @@ enum GmailSMTP {
     /// <token>^A^A`.
     static func xoauth2(user: String, accessToken: String) -> String {
         Data("user=\(user)\u{01}auth=Bearer \(accessToken)\u{01}\u{01}".utf8).base64EncodedString()
+    }
+
+    /// The SASL PLAIN initial response, base64: `^@<user>^@<password>`.
+    static func plain(user: String, password: String) -> String {
+        Data("\u{00}\(user)\u{00}\(password)".utf8).base64EncodedString()
+    }
+
+    /// `raw` with a Date field first when it has none. RFC 5322 requires
+    /// one; Gmail adds it to what it sends, another server may not.
+    static func addingDateHeader(_ raw: Data, now: Date = Date()) -> Data {
+        guard topHeaders(of: raw)["date"] == nil else { return raw }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        return Data("Date: \(format.string(from: now))\r\n".utf8) + raw
+    }
+
+    /// `raw` without its top-level Bcc field (folded lines included); every
+    /// other byte as it was.
+    static func removingBccHeader(_ raw: Data) -> Data {
+        var out = Data()
+        out.reserveCapacity(raw.count)
+        var start = raw.startIndex
+        var dropping = false
+        while start < raw.endIndex {
+            let end = raw[start...].firstIndex(of: 0x0A).map { raw.index(after: $0) } ?? raw.endIndex
+            let line = raw[start..<end]
+            // The empty line: the body follows, untouched.
+            if line.first == 0x0D || line.first == 0x0A {
+                out.append(raw[start...])
+                return out
+            }
+            if line.first != 0x20 && line.first != 0x09 {
+                let name = line.prefix { $0 != UInt8(ascii: ":") }
+                dropping = String(decoding: name, as: UTF8.self)
+                    .trimmingCharacters(in: .whitespaces).lowercased() == "bcc"
+            }
+            if !dropping { out.append(line) }
+            start = end
+        }
+        return out
     }
 
     /// The DATA payload: every line break CRLF (a lone LF or CR becomes
@@ -139,45 +186,26 @@ enum GmailSMTP {
 
     // MARK: - The conversation
 
-    /// Sends `raw` as it is, from `user`'s mailbox. Returns once the server
-    /// accepted the DATA (250); QUIT failing after that does not matter.
+    /// Sends `raw` as it is, from `user`'s Gmail mailbox (DEC-104).
     /// `accessToken` is used for AUTH only and not kept.
     static func send(raw: Data, user: String, accessToken: String,
                      over transport: SMTPTransport) async throws {
+        try await send(raw: raw, login: .xoauth2(user: user, accessToken: accessToken),
+                       startTLS: false, over: transport)
+    }
+
+    /// Sends `raw` with `login`, after STARTTLS when `startTLS`. Returns
+    /// once the server accepted the DATA (250); QUIT failing after that
+    /// does not matter. A password login (an address's own server,
+    /// DEC-270) carries Bcc in the envelope only.
+    static func send(raw: Data, login: SMTPLogin, startTLS: Bool,
+                     over transport: SMTPTransport) async throws {
         defer { transport.close() }
-        let mail = try Self.envelope(of: raw)
-        guard isPlainAddress(user) else { throw SMTPError.badAddress }
-        var session = SMTPSession(transport: transport)
-
-        _ = try await session.read(expecting: 220)
-        try await session.command("EHLO \(ehloDomain)")
-        let ehlo = try await session.read(expecting: 250)
-        let capabilities = ehlo.lines.dropFirst().map { $0.uppercased() }
-        guard capabilities.contains(where: { line in
-            line.hasPrefix("AUTH") && line.split(separator: " ").contains("XOAUTH2")
-        }) else {
-            throw SMTPError.unsupportedServer
-        }
-        let eightBit = needs8Bit(raw)
-        if eightBit && !capabilities.contains(where: { $0 == "8BITMIME" }) {
-            throw SMTPError.unsupportedServer
-        }
-
-        try await session.command("AUTH XOAUTH2 \(xoauth2(user: user, accessToken: accessToken))")
-        var auth = try await session.read()
-        if auth.code == 334 {
-            // Google's error challenge (base64 JSON): an empty line ends
-            // the exchange and the final reply follows.
-            try await session.command("")
-            auth = try await session.read()
-        }
-        switch auth.code {
-        case 235: break
-        // Only 535 says the token was refused; any other reply is not
-        // about the permission (no new consent asked for it).
-        case 535: throw SMTPError.authenticationFailed
-        default: throw SMTPError.reply(auth)
-        }
+        let bccInEnvelope = login.isPassword
+        let mail = try Self.envelope(of: raw, bccInEnvelope: bccInEnvelope)
+        let message = bccInEnvelope ? removingBccHeader(raw) : raw
+        let eightBit = needs8Bit(message)
+        var session = try await signIn(login, startTLS: startTLS, eightBit: eightBit, over: transport)
 
         try await session.command("MAIL FROM:<\(mail.from)>" + (eightBit ? " BODY=8BITMIME" : ""))
         _ = try await session.read(expecting: 250)
@@ -195,7 +223,7 @@ enum GmailSMTP {
         // garbled reply leaves it unknown, and the caller must look in Sent
         // before ever sending it again.
         do {
-            try await transport.send(dataPayload(raw), timeout: SMTPSession.dataTimeout(bytes: raw.count))
+            try await transport.send(dataPayload(message), timeout: SMTPSession.dataTimeout(bytes: message.count))
             // The server may take a while to scan a large message.
             _ = try await session.read(expecting: 250, timeout: SMTPSession.finalReplyTimeout)
         } catch let error as SMTPError where error.isServerReply {
@@ -207,6 +235,112 @@ enum GmailSMTP {
         // Delivered. A failed QUIT changes nothing.
         try? await session.command("QUIT")
         _ = try? await session.read(timeout: .seconds(5))
+    }
+
+    /// Settings' "Test connection": greeting, TLS and sign-in, then QUIT.
+    /// No mail is sent.
+    static func testSignIn(_ login: SMTPLogin, startTLS: Bool,
+                           over transport: SMTPTransport) async throws {
+        defer { transport.close() }
+        var session = try await signIn(login, startTLS: startTLS, eightBit: false, over: transport)
+        try? await session.command("QUIT")
+        _ = try? await session.read(timeout: .seconds(5))
+    }
+
+    /// Greeting, EHLO, STARTTLS when asked (and EHLO again), AUTH.
+    private static func signIn(_ login: SMTPLogin, startTLS: Bool, eightBit: Bool,
+                               over transport: SMTPTransport) async throws -> SMTPSession {
+        // The user name only travels inside base64.
+        guard login.isPassword ? !login.user.isEmpty : isPlainAddress(login.user) else {
+            throw SMTPError.badAddress
+        }
+        var session = SMTPSession(transport: transport)
+        _ = try await session.read(expecting: 220)
+        var capabilities = try await ehlo(&session)
+        if startTLS {
+            try await session.command("STARTTLS")
+            // Bytes already waiting past the 220 came in the clear: a
+            // man in the middle could have put them there (CVE-2011-0411).
+            guard try await session.read().code == 220, session.isDrained else { throw SMTPError.tls }
+            try await transport.startTLS()
+            // What the server said before TLS is forgotten.
+            capabilities = try await ehlo(&session)
+        }
+        if eightBit && !capabilities.contains(where: { $0 == "8BITMIME" }) {
+            throw SMTPError.unsupportedServer
+        }
+        let mechanisms = Set(capabilities.flatMap { line -> [Substring] in
+            let words = line.split(whereSeparator: { $0 == " " || $0 == "=" })
+            return words.first == "AUTH" ? Array(words.dropFirst()) : []
+        })
+
+        var auth: SMTPReply
+        switch login {
+        case .xoauth2(let user, let accessToken):
+            guard mechanisms.contains("XOAUTH2") else { throw SMTPError.unsupportedServer }
+            try await session.command("AUTH XOAUTH2 \(xoauth2(user: user, accessToken: accessToken))")
+            auth = try await session.read()
+            if auth.code == 334 {
+                // Google's error challenge (base64 JSON): an empty line ends
+                // the exchange and the final reply follows.
+                try await session.command("")
+                auth = try await session.read()
+            }
+            switch auth.code {
+            case 235: break
+            // Only 535 says the token was refused; any other reply is not
+            // about the permission (no new consent asked for it).
+            case 535: throw SMTPError.authenticationFailed
+            default: throw SMTPError.reply(auth)
+            }
+        case .password(let user, let password):
+            if mechanisms.contains("PLAIN") {
+                try await session.command("AUTH PLAIN \(plain(user: user, password: password))")
+                auth = try await session.read()
+            } else if mechanisms.contains("LOGIN") {
+                try await session.command("AUTH LOGIN")
+                _ = try await session.read(expecting: 334)
+                try await session.command(Data(user.utf8).base64EncodedString())
+                _ = try await session.read(expecting: 334)
+                try await session.command(Data(password.utf8).base64EncodedString())
+                auth = try await session.read()
+            } else {
+                throw SMTPError.unsupportedServer
+            }
+            switch auth.code {
+            case 235: break
+            // 535: wrong credentials; 534: this password will not do
+            // (an app password is needed). Either way the user acts.
+            case 534, 535: throw SMTPError.passwordRejected
+            default: throw SMTPError.reply(auth)
+            }
+        }
+        return session
+    }
+
+    /// EHLO and the capability lines it returns, uppercased.
+    private static func ehlo(_ session: inout SMTPSession) async throws -> [String] {
+        try await session.command("EHLO \(ehloDomain)")
+        return try await session.read(expecting: 250).lines.dropFirst().map { $0.uppercased() }
+    }
+}
+
+/// How the client signs in to the SMTP server.
+enum SMTPLogin {
+    /// Gmail, with an OAuth access token (DEC-104).
+    case xoauth2(user: String, accessToken: String)
+    /// An address's own server, with its password (DEC-270).
+    case password(user: String, password: String)
+
+    var user: String {
+        switch self {
+        case .xoauth2(let user, _), .password(let user, _): return user
+        }
+    }
+
+    var isPassword: Bool {
+        if case .password = self { return true }
+        return false
     }
 }
 
@@ -245,6 +379,9 @@ enum SMTPError: LocalizedError, Equatable {
     case badAddress
     case noRecipients
     case bccHeader
+    /// An address's own server refused its password (535, or 534 for "an
+    /// app password is needed"). Only the user can fix it (DEC-270).
+    case passwordRejected
 
     static func reply(_ reply: SMTPReply) -> SMTPError {
         (400..<500).contains(reply.code) ? .temporary(reply.code, reply.summary)
@@ -287,6 +424,45 @@ enum SMTPError: LocalizedError, Equatable {
             return "This message has no recipients."
         case .bccHeader:
             return "Bcc can’t be used with a signed or encrypted message."
+        case .passwordRejected:
+            return "The mail server rejected the password."
+        }
+    }
+
+    /// The SMTP error in `error`, also when it is wrapped as an address's
+    /// own server's (`OwnServerError`).
+    static func unwrap(_ error: Error) -> SMTPError? {
+        (error as? SMTPError) ?? (error as? OwnServerError)?.error
+    }
+}
+
+/// An SMTP error of an address's own server (DEC-270), told with that
+/// server's name rather than Gmail's.
+struct OwnServerError: LocalizedError, Equatable {
+    let error: SMTPError
+    /// The server, e.g. "smtp.uniba.it".
+    let host: String
+    /// The address's domain, e.g. "uniba.it".
+    let domain: String
+
+    var errorDescription: String? {
+        switch error {
+        case .passwordRejected:
+            return "\(domain) rejected the password. Enter it again in Settings ▸ Accounts."
+        case .temporary(let code, let text):
+            return "\(host) couldn’t take the message right now (\(code) \(text)). It will be tried again."
+        case .rejected(let code, let text):
+            return "\(host) refused the message (\(code) \(text))."
+        case .protocolError:
+            return "\(host) answered in an unexpected way."
+        case .outcomeUnknown:
+            return "The connection to \(host) broke while the message was being sent. DreaMail checks Sent before trying again."
+        case .unsupportedServer:
+            return "\(host) doesn’t offer a sign-in DreaMail can use (password over TLS)."
+        case .tls:
+            return "A secure connection to \(host) couldn’t be made."
+        default:
+            return error.errorDescription
         }
     }
 }
@@ -297,7 +473,14 @@ protocol SMTPTransport: AnyObject {
     func send(_ data: Data, timeout: Duration) async throws
     /// Some bytes, at most `maxLength`; empty once the server closed.
     func receive(maxLength: Int, timeout: Duration) async throws -> Data
+    /// STARTTLS: TLS from here on, over the same connection.
+    func startTLS() async throws
     func close()
+}
+
+extension SMTPTransport {
+    /// A connection that is TLS from its first byte cannot start it again.
+    func startTLS() async throws { throw SMTPError.tls }
 }
 
 /// Commands out, replies in, with a bounded line buffer.
@@ -314,6 +497,9 @@ struct SMTPSession {
     private var buffer = Data()
 
     init(transport: SMTPTransport) { self.transport = transport }
+
+    /// No byte read past the last reply.
+    var isDrained: Bool { buffer.isEmpty }
 
     func command(_ line: String) async throws {
         try await transport.send(Data((line + "\r\n").utf8), timeout: Self.commandTimeout)
@@ -381,7 +567,7 @@ struct SMTPSession {
 // MARK: - Network.framework transport
 
 /// TLS 1.2 or later from the first byte (port 465), the system's trust
-/// evaluation for `smtp.gmail.com`, no override. Every handler runs on one
+/// evaluation for the host, no override. Every handler runs on one
 /// serial queue, so each operation resumes exactly once: with its result
 /// or, past its deadline, with a timeout that also cancels the connection.
 final class NWSMTPTransport: SMTPTransport, @unchecked Sendable {
@@ -504,5 +690,72 @@ final class NWSMTPTransport: SMTPTransport, @unchecked Sendable {
         default:
             return URLError(.networkConnectionLost)
         }
+    }
+}
+
+// MARK: - STARTTLS transport
+
+/// Plain TCP until STARTTLS, then TLS 1.2 or later over the same
+/// connection, with the system's trust evaluation for the host and no
+/// override (no session delegate). Network.framework cannot start TLS on a
+/// connection that is already open, so this one is a URLSession stream
+/// task. Used only for an address's own server on port 587 (DEC-270);
+/// `GmailSMTP` sends nothing but EHLO and STARTTLS before TLS.
+final class StreamSMTPTransport: SMTPTransport, @unchecked Sendable {
+    private let session: URLSession
+    private let task: URLSessionStreamTask
+
+    init(host: String, port: UInt16) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
+        session = URLSession(configuration: configuration)
+        task = session.streamTask(withHostName: host, port: Int(port))
+        task.resume()
+    }
+
+    func send(_ data: Data, timeout: Duration) async throws {
+        do { try await task.write(data, timeout: Self.seconds(timeout)) } catch { throw Self.map(error) }
+    }
+
+    func receive(maxLength: Int, timeout: Duration) async throws -> Data {
+        do {
+            let (data, _) = try await task.readData(ofMinLength: 1, maxLength: maxLength,
+                                                    timeout: Self.seconds(timeout))
+            // Nothing: the server closed its side.
+            return data ?? Data()
+        } catch {
+            throw Self.map(error)
+        }
+    }
+
+    /// The handshake runs before the next read or write, which fails with
+    /// `SMTPError.tls` when it does not succeed.
+    func startTLS() async throws { task.startSecureConnection() }
+
+    func close() {
+        task.cancel()
+        session.invalidateAndCancel()
+    }
+
+    private static func seconds(_ duration: Duration) -> TimeInterval {
+        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+    }
+
+    /// TLS and certificate failures as `SMTPError.tls`; the rest as the URL
+    /// errors the app already treats as "offline, keep it for later".
+    static func map(_ error: Error) -> Error {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch URLError.Code(rawValue: ns.code) {
+            case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+                 .clientCertificateRejected, .clientCertificateRequired:
+                return SMTPError.tls
+            default:
+                return error
+            }
+        }
+        if ns.domain == NSOSStatusErrorDomain { return SMTPError.tls }
+        return URLError(.networkConnectionLost)
     }
 }

@@ -46,3 +46,157 @@ extension MailStore {
         await sync(accountId: accountId)
     }
 }
+
+// MARK: - An address's own SMTP server (DEC-270)
+
+/// A message from an address of another provider, with its password set
+/// in Settings ▸ Accounts, goes through that provider's SMTP server, signed,
+/// encrypted or plain; DreaMail then files the copy in the Gmail account's
+/// Sent. Without a password nothing changes.
+extension MailStore {
+    /// Whether a message from `fromEmail` goes through its own server.
+    func sendsThroughOwnServer(accountId: String, fromEmail: String) -> Bool {
+        ExternalSenders.route(fromEmail: fromEmail, in: ExternalSenders.load(accountId: accountId)) != nil
+    }
+
+    /// `accountId`'s list, here and in the defaults.
+    func setExternalSenders(_ senders: [ExternalSender], accountId: String) {
+        if ExternalSenders.load(accountId: accountId) != senders {
+            ExternalSenders.save(senders, accountId: accountId)
+        }
+        if externalSenders[accountId] != senders { externalSenders[accountId] = senders }
+    }
+
+    /// Adds `sender`, or replaces the one with its address (keeping that
+    /// one's password).
+    func saveExternalSender(_ sender: ExternalSender, accountId: String) {
+        var list = ExternalSenders.load(accountId: accountId)
+        if let i = list.firstIndex(where: { $0.id == sender.id }) {
+            var edited = sender
+            edited.password = list[i].password
+            list[i] = edited
+        } else {
+            list.append(sender)
+        }
+        setExternalSenders(list, accountId: accountId)
+    }
+
+    func removeExternalSender(email: String, accountId: String) {
+        Keychain.delete(ExternalSenders.passwordKey(accountId: accountId, email: email))
+        setExternalSenders(ExternalSenders.load(accountId: accountId)
+            .filter { $0.id != email.lowercased() }, accountId: accountId)
+        Task { await refreshSendIdentities(accountId: accountId) }
+    }
+
+    /// Every address's password, before the account's defaults go.
+    static func removeExternalSenderPasswords(accountId: String) {
+        for sender in ExternalSenders.load(accountId: accountId) {
+            Keychain.delete(ExternalSenders.passwordKey(accountId: accountId, email: sender.email))
+        }
+    }
+
+    func setExternalSenderPassword(_ password: String, email: String, accountId: String) throws {
+        try Keychain.set(password, forKey: ExternalSenders.passwordKey(accountId: accountId, email: email))
+        setPasswordState(.saved, email: email, accountId: accountId)
+        // The From menu keeps the address after Gmail drops it.
+        Task { await refreshSendIdentities(accountId: accountId) }
+    }
+
+    func removeExternalSenderPassword(email: String, accountId: String) {
+        Keychain.delete(ExternalSenders.passwordKey(accountId: accountId, email: email))
+        setPasswordState(.notSaved, email: email, accountId: accountId)
+        Task { await refreshSendIdentities(accountId: accountId) }
+    }
+
+    private func setPasswordState(_ state: ExternalSender.Password, email: String, accountId: String) {
+        setExternalSenders(ExternalSenders.load(accountId: accountId).map {
+            var sender = $0
+            if sender.id == email.lowercased() { sender.password = state }
+            return sender
+        }, accountId: accountId)
+    }
+
+    /// Settings' "Test connection": TLS and sign-in, then QUIT. No mail.
+    /// `password` nil: the saved one.
+    func testExternalSender(_ sender: ExternalSender, accountId: String, password: String?) async throws {
+        let key = ExternalSenders.passwordKey(accountId: accountId, email: sender.email)
+        guard let password = password ?? Keychain.get(key) else {
+            throw OwnServerError(error: .passwordRejected, host: sender.host, domain: sender.domain)
+        }
+        do {
+            let transport = try await Self.connect(to: sender)
+            try await GmailSMTP.testSignIn(.password(user: sender.username, password: password),
+                                           startTLS: sender.security == .startTLS, over: transport)
+        } catch let error as SMTPError {
+            throw OwnServerError(error: error, host: sender.host, domain: sender.domain)
+        }
+    }
+
+    /// Sends `raw` through `sender`'s own server, then files the same bytes
+    /// in `accountId`'s Sent, in `threadId` for a reply. Returns the copy,
+    /// nil when it could not be filed (the message went all the same).
+    func sendThroughOwnServer(_ raw: Data, sender: ExternalSender, accountId: String,
+                              threadId: String?, messageId: String?) async throws -> GMessageList.Ref? {
+        let rejected = OwnServerError(error: .passwordRejected, host: sender.host, domain: sender.domain)
+        // Refused once: never tried again until the user enters it again.
+        guard sender.password == .saved else { throw rejected }
+        let password: String
+        switch Keychain.read(ExternalSenders.passwordKey(accountId: accountId, email: sender.email)) {
+        case .value(let value):
+            password = value
+        case .notFound:
+            setPasswordState(.rejected, email: sender.email, accountId: accountId)
+            throw rejected
+        case .unavailable(let status):
+            throw KeychainError.status(status)
+        }
+        let message = GmailSMTP.addingDateHeader(raw)
+        do {
+            // A message SMTP cannot carry fails here, before any network.
+            _ = try GmailSMTP.envelope(of: message, bccInEnvelope: true)
+            let transport = try await Self.connect(to: sender)
+            if let messageId { smtpAttemptAt[messageId] = Date() }
+            try await GmailSMTP.send(raw: message, login: .password(user: sender.username, password: password),
+                                     startTLS: sender.security == .startTLS, over: transport)
+        } catch let error as SMTPError {
+            if error == .passwordRejected {
+                setPasswordState(.rejected, email: sender.email, accountId: accountId)
+            }
+            throw OwnServerError(error: error, host: sender.host, domain: sender.domain)
+        }
+        // Sent. Nothing past this point may throw: the caller would send it again.
+        return await fileSentCopy(message, accountId: accountId, threadId: threadId)
+    }
+
+    /// The copy in Sent, as Gmail would have filed it: label SENT, read,
+    /// in the reply's conversation. A Bcc line stays in this copy only.
+    private func fileSentCopy(_ raw: Data, accountId: String, threadId: String?) async -> GMessageList.Ref? {
+        let gmail = client(for: accountId)
+        do {
+            do {
+                return try await gmail.insert(raw: raw, threadId: threadId, labelIds: ["SENT"])
+            } catch where threadId != nil && SendThreading.isNotFound(error) {
+                // The conversation is gone on the server: a new one.
+                return try await gmail.insert(raw: raw, threadId: nil, labelIds: ["SENT"])
+            }
+        } catch {
+            lastError = "Sent, but the copy couldn’t be saved in Sent: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    private static func connect(to sender: ExternalSender) async throws -> SMTPTransport {
+        switch sender.security {
+        case .tls: return try await NWSMTPTransport.connect(host: sender.host, port: sender.port)
+        case .startTLS: return StreamSMTPTransport(host: sender.host, port: sender.port)
+        }
+    }
+
+    /// A failed send's banner, with "Enter Password…" when the address's
+    /// own server refused its password.
+    func presentSendFailure(_ prefix: String, _ error: Error) {
+        presentedError = PresentedError(
+            message: "\(prefix): \(error.localizedDescription)",
+            recovery: SMTPError.unwrap(error) == .passwordRejected ? .enterSMTPPassword : .none)
+    }
+}

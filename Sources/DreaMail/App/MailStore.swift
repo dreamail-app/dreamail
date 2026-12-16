@@ -126,6 +126,9 @@ final class MailStore {
     /// From identities (primary + Gmail send-as) across all linked accounts.
     /// Used by compose's From picker; never confuse `email` with API mailbox.
     var sendIdentities: [SendIdentity] = [] { didSet { rebuildOwnDisplayNames() } }
+    /// Addresses of other providers each account sends through their own
+    /// SMTP server, by account (DEC-270). Mirrors `ExternalSenders`' defaults.
+    var externalSenders: [String: [ExternalSender]] = [:]
     var labelsByAccount: [String: [LabelRow]] = [:] {
         didSet { rebuildLabelIndexes() }
     }
@@ -2919,8 +2922,13 @@ struct ComposeRequest: Identifiable {
                 // Pre-scope tokens get 403; network blips too. Primary-only.
                 rows = []
             }
-            byAccount[id] = SendIdentityResolver.identities(
-                accountId: id, senderName: senderName, sendAs: rows)
+            // DreaMail's own list of addresses with their own SMTP server
+            // (DEC-270): Gmail's add to it, and it keeps those Gmail drops.
+            let kept = ExternalSenders.prefilled(ExternalSenders.load(accountId: id), from: rows)
+            setExternalSenders(kept, accountId: id)
+            byAccount[id] = ExternalSenders.identities(
+                SendIdentityResolver.identities(accountId: id, senderName: senderName, sendAs: rows),
+                adding: kept, accountId: id)
             // Only a fetched list replaces the stored one: a failed fetch
             // (rows empty) must not drop the aliases' indicators.
             if !rows.isEmpty { fetched.append(id) }
@@ -5804,9 +5812,10 @@ struct ComposeRequest: Identifiable {
     /// Row the due-sweep is sending right now.
     @ObservationIgnored
     var scheduledSendInFlightRowId: Int64?
-    /// Message-ID → when an OpenPGP message last went to Gmail's SMTP
-    /// server (DEC-104). Gmail files it in Sent a little later, so a Sent
-    /// check right after can miss it (`ScheduledSendPolicy.waitsForSentCopy`).
+    /// Message-ID → when a message last went to an SMTP server: Gmail's
+    /// for OpenPGP (DEC-104), which files it in Sent a little later, or an
+    /// address's own (DEC-270). A Sent check right after can miss it
+    /// (`ScheduledSendPolicy.waitsForSentCopy`).
     @ObservationIgnored
     var smtpAttemptAt: [String: Date] = [:]
     /// Attachments added to Drive in this session, by

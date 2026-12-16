@@ -54,6 +54,8 @@ private final class FakeSMTPServer: SMTPTransport {
         return Data(chunk)
     }
 
+    func startTLS() async throws { commands.append("<STARTTLS>") }
+
     func close() { closed = true }
 }
 
@@ -444,5 +446,160 @@ final class SMTPSendAuthorizationTests: XCTestCase {
             key == "smtpRefreshToken.a@example.com" ? .value("r") : .notFound
         })
         XCTAssertTrue(SMTPSendAuthorization.isGranted(accountId: "a@example.com") { _ in .unavailable(-25308) })
+    }
+}
+
+/// DEC-270: an address's own server, STARTTLS on 587 and a password.
+final class OwnServerSMTPTests: XCTestCase {
+    private let login = SMTPLogin.password(user: "fabio", password: "pw-7f3a")
+
+    /// A provider's server: STARTTLS only before TLS, AUTH after it.
+    private func server(auth: String = "AUTH PLAIN LOGIN",
+                        _ custom: @escaping (String) -> String? = { _ in nil }) -> FakeSMTPServer {
+        var tls = false
+        return FakeSMTPServer(greeting: "220 smtp.uniba.it ESMTP\r\n") { line in
+            if let reply = custom(line) { return reply }
+            switch line {
+            case let l where l.hasPrefix("EHLO"):
+                return tls ? "250-smtp.uniba.it\r\n250-8BITMIME\r\n250 \(auth)\r\n"
+                           : "250-smtp.uniba.it\r\n250 STARTTLS\r\n"
+            case "STARTTLS":
+                tls = true
+                return "220 2.0.0 Ready to start TLS\r\n"
+            case let l where l.hasPrefix("AUTH PLAIN"): return "235 2.7.0 Authentication successful\r\n"
+            case "AUTH LOGIN": return "334 VXNlcm5hbWU6\r\n"
+            case Data("fabio".utf8).base64EncodedString(): return "334 UGFzc3dvcmQ6\r\n"
+            case Data("pw-7f3a".utf8).base64EncodedString(): return "235 2.7.0 OK\r\n"
+            default: return gmail(line)
+            }
+        }
+    }
+
+    private let raw = Data([
+        "From: Fabio <fabio.calefato@uniba.it>",
+        "To: bob@example.org",
+        "Bcc: hidden@example.net,",
+        " other@example.com",
+        "Subject: Hi",
+        "",
+        "body",
+    ].joined(separator: "\r\n").utf8)
+
+    func testStartTLSThenPlainWithBccInTheEnvelopeOnly() async throws {
+        let fake = server()
+        try await GmailSMTP.send(raw: raw, login: login, startTLS: true, over: fake)
+        XCTAssertEqual(fake.commands, [
+            "EHLO [127.0.0.1]", "STARTTLS", "<STARTTLS>", "EHLO [127.0.0.1]",
+            "AUTH PLAIN " + GmailSMTP.plain(user: "fabio", password: "pw-7f3a"),
+            "MAIL FROM:<fabio.calefato@uniba.it>",
+            "RCPT TO:<bob@example.org>", "RCPT TO:<hidden@example.net>", "RCPT TO:<other@example.com>",
+            "DATA", "QUIT",
+        ])
+        let payload = String(decoding: fake.dataPayload, as: UTF8.self)
+        XCTAssertFalse(payload.contains("Bcc"))
+        XCTAssertFalse(payload.contains("hidden@example.net"))
+        XCTAssertTrue(payload.hasPrefix("From: Fabio <fabio.calefato@uniba.it>\r\nTo: bob@example.org\r\nSubject: Hi"))
+        XCTAssertTrue(fake.closed)
+    }
+
+    func testPlainInitialResponse() {
+        XCTAssertEqual(Data(base64Encoded: GmailSMTP.plain(user: "u", password: "p")), Data("\u{00}u\u{00}p".utf8))
+    }
+
+    func testLoginWhenPlainIsNotOffered() async throws {
+        let fake = server(auth: "AUTH=LOGIN")
+        try await GmailSMTP.send(raw: raw, login: login, startTLS: true, over: fake)
+        XCTAssertTrue(fake.commands.contains("AUTH LOGIN"))
+        XCTAssertTrue(fake.commands.contains(Data("pw-7f3a".utf8).base64EncodedString()))
+    }
+
+    func testImplicitTLSSendsNoStartTLS() async throws {
+        let fake = server { $0.hasPrefix("EHLO") ? "250-smtp\r\n250 AUTH PLAIN\r\n" : nil }
+        try await GmailSMTP.send(raw: raw, login: login, startTLS: false, over: fake)
+        XCTAssertFalse(fake.commands.contains("STARTTLS"))
+        XCTAssertEqual(fake.commands.last, "QUIT")
+    }
+
+    func testRefusedPasswordStopsBeforeAnyMail() async {
+        for code in ["535 5.7.8 Authentication failed", "534 5.7.9 Application-specific password required"] {
+            let fake = server { $0.hasPrefix("AUTH") ? code + "\r\n" : nil }
+            await assertThrows(.passwordRejected, fake)
+            XCTAssertFalse(fake.commands.contains { $0.hasPrefix("MAIL") })
+        }
+    }
+
+    func testNoSignInBeforeTLS() async {
+        // STARTTLS refused: never AUTH in the clear.
+        let refused = server { $0 == "STARTTLS" ? "454 4.7.0 TLS not available\r\n" : nil }
+        await assertThrows(.tls, refused)
+        XCTAssertFalse(refused.commands.contains { $0.hasPrefix("AUTH") })
+        // Bytes after the 220 came in the clear: refused, never read as replies.
+        let injected = server { $0 == "STARTTLS" ? "220 Ready\r\n250 injected\r\n" : nil }
+        await assertThrows(.tls, injected)
+        XCTAssertFalse(injected.commands.contains("<STARTTLS>"))
+    }
+
+    func testServerWithoutPasswordSignInIsRefused() async {
+        let fake = server(auth: "AUTH XOAUTH2")
+        await assertThrows(.unsupportedServer, fake)
+        XCTAssertFalse(fake.commands.contains { $0.hasPrefix("AUTH") })
+    }
+
+    func testTestConnectionSignsInAndSendsNoMail() async throws {
+        let fake = server()
+        try await GmailSMTP.testSignIn(login, startTLS: true, over: fake)
+        XCTAssertEqual(fake.commands.last, "QUIT")
+        XCTAssertFalse(fake.commands.contains { $0.hasPrefix("MAIL") || $0 == "DATA" })
+        XCTAssertTrue(fake.closed)
+    }
+
+    func testGmailPathStillRefusesBcc() {
+        XCTAssertThrowsError(try GmailSMTP.envelope(of: raw)) { XCTAssertEqual($0 as? SMTPError, .bccHeader) }
+    }
+
+    func testRemovingBccKeepsEveryOtherByte() {
+        let text = String(decoding: GmailSMTP.removingBccHeader(raw), as: UTF8.self)
+        XCTAssertEqual(text, "From: Fabio <fabio.calefato@uniba.it>\r\nTo: bob@example.org\r\nSubject: Hi\r\n\r\nbody")
+        // A body line that looks like a header stays.
+        let body = Data("To: a@b.c\r\n\r\nBcc: not a header\r\n".utf8)
+        XCTAssertEqual(GmailSMTP.removingBccHeader(body), body)
+    }
+
+    func testDateIsAddedOnce() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let dated = GmailSMTP.addingDateHeader(raw, now: now)
+        XCTAssertEqual(GmailSMTP.topHeaders(of: dated)["date"]?.isEmpty, false)
+        XCTAssertTrue(dated.starts(with: Data("Date: ".utf8)))
+        XCTAssertEqual(GmailSMTP.addingDateHeader(dated, now: now), dated)
+    }
+
+    func testOwnServerErrorsKeepTheirPolicyAndNameTheServer() {
+        let wrap = { (e: SMTPError) in OwnServerError(error: e, host: "smtp.uniba.it", domain: "uniba.it") }
+        XCTAssertEqual(RemoteFailureKind.classify(wrap(.temporary(451, ""))), .retryable)
+        XCTAssertEqual(RemoteFailureKind.classify(wrap(.rejected(550, ""))), .permanent)
+        XCTAssertEqual(SMTPError.unwrap(wrap(.outcomeUnknown)), .outcomeUnknown)
+        XCTAssertEqual(ScheduledSendPolicy.action(afterSendFailure: wrap(.passwordRejected),
+                                                  composeIsOpen: false, failingSince: nil),
+                       .hold(.password))
+        XCTAssertFalse(ScheduledSendPolicy.Hold.password.blocksAccount)
+        XCTAssertEqual(wrap(.passwordRejected).errorDescription,
+                       "uniba.it rejected the password. Enter it again in Settings ▸ Accounts.")
+        XCTAssertTrue(wrap(.rejected(550, "no")).errorDescription?.hasPrefix("smtp.uniba.it refused") == true)
+    }
+
+    func testStreamTransportMapsTLSFailures() {
+        XCTAssertEqual(StreamSMTPTransport.map(URLError(.serverCertificateUntrusted)) as? SMTPError, .tls)
+        XCTAssertEqual(RemoteFailureKind.classify(StreamSMTPTransport.map(URLError(.notConnectedToInternet))),
+                       .offline)
+    }
+
+    private func assertThrows(_ expected: SMTPError, _ server: FakeSMTPServer,
+                              file: StaticString = #filePath, line: UInt = #line) async {
+        do {
+            try await GmailSMTP.send(raw: raw, login: login, startTLS: true, over: server)
+            XCTFail("expected \(expected)", file: file, line: line)
+        } catch {
+            XCTAssertEqual(error as? SMTPError, expected, file: file, line: line)
+        }
     }
 }

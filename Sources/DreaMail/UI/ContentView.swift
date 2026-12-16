@@ -778,8 +778,9 @@ struct ContentView: View {
                             Task { await store.syncAll() }
                         }
                         .buttonStyle(.borderless)
-                    } else if store.lastErrorRecovery == .reauthorize {
-                        Button("Reauthorize") {
+                    } else if store.lastErrorRecovery == .reauthorize
+                                || store.lastErrorRecovery == .enterSMTPPassword {
+                        Button(store.lastErrorRecovery == .reauthorize ? "Reauthorize" : "Enter Password…") {
                             UserDefaults.standard.set(SettingsView.Pane.accounts.rawValue,
                                                       forKey: "settingsPane")
                             store.lastError = nil

@@ -1806,6 +1806,15 @@ struct ComposeView: View {
                     .accessibilityIdentifier("composeError")
             }
 
+            // DEC-270: Gmail's SMTP sends it, which the address's own
+            // domain does not list (SPF), so its recipients may refuse it.
+            if signsOutgoing, ExternalSenders.signedMailMayBeRejected(
+                fromEmail: fromEmail, in: store.externalSenders[fromAccountId] ?? []) {
+                Text("Signed mail from this address may be rejected; set its SMTP password in Settings ▸ Accounts")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.bottom, 4)
+            }
+
             // Help me write (A2), off with Encrypt on and while the OpenPGP
             // default may still turn it on: the text would go to the
             // provider in cleartext (analysis 6.6).
@@ -4449,7 +4458,9 @@ struct ComposeView: View {
         // `signingAccountId` is the mailbox SMTP authenticates as: the same
         // `SendIdentityResolver` call `MailStore.send` makes, with the same
         // From account, reply, forward and draft (`buildPendingSend`).
-        guard store.hasOpenPGPSendPermission(accountId: signingAccountId) else {
+        // Not needed from an address sent through its own server (DEC-270).
+        guard store.sendsThroughOwnServer(accountId: signingAccountId, fromEmail: fromEmail)
+                || store.hasOpenPGPSendPermission(accountId: signingAccountId) else {
             // From the date sheet, the alert waits until the sheet is gone.
             if case .schedule = kind, accessory == .schedule {
                 pendingSendPermissionPrompt = kind

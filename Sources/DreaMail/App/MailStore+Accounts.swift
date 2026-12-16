@@ -343,7 +343,7 @@ extension MailStore {
     private static var residueSwept = false
 
     /// Everything of a purged account outside the database (F-04): the
-    /// sign-ins (Gmail, Calendar, Chat, Contacts, SMTP and Drive), its preferences, notifications and
+    /// sign-ins (Gmail, Calendar, Chat, Contacts, SMTP and Drive), its addresses' SMTP passwords, its preferences, notifications and
     /// attachment copies. Then the removal is no longer pending. A copy a failed delete leaves goes
     /// at the next launch (`sweepRemovedAccountResidueOnce`).
     private static func removeOutsideDatabase(accountId id: String) async {
@@ -356,6 +356,9 @@ extension MailStore {
         // DEC-019: its OpenPGP secret keys (the certificates went with the
         // database purge).
         PGPCenter.removeSecretKeys(accountId: id)
+        // DEC-270: its addresses' SMTP passwords, while their list is still
+        // in the defaults.
+        removeExternalSenderPasswords(accountId: id)
         AccountLifecycle.clearAccountDefaults(accountId: id)
         Notifier.removeNotifications(forAccount: id)
         _ = await Task.detached(priority: .utility) {

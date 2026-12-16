@@ -319,8 +319,9 @@ enum AccountLifecycle {
     /// UserDefaults keys that belong to an account: the one-time backfill
     /// flags (key strings match `SyncEngine.performSyncNow`), the backfill
     /// cursor, its Keep-mail-from window, the category filter of each of its
-    /// labels, its sidebar disclosure state, the RSVPs sent from it, and its
-    /// OpenPGP default for new messages (DEC-106).
+    /// labels, its sidebar disclosure state, the RSVPs sent from it, its
+    /// OpenPGP default for new messages (DEC-106) and its addresses with
+    /// their own SMTP server (DEC-270).
     static func accountDefaultsKeys(accountId: String,
                                     in defaults: UserDefaults = .standard) -> [String] {
         var keys = ["backfill.window.\(accountId)",
@@ -334,7 +335,8 @@ enum AccountLifecycle {
                     MissingMessages.defaultsKey(accountId: accountId),
                     "syncWindowDays.\(accountId)",
                     CategoryRows.defaultsKey(accountId: accountId),
-                    PGPComposeDefault.defaultsKey(accountId: accountId)]
+                    PGPComposeDefault.defaultsKey(accountId: accountId),
+                    ExternalSenders.defaultsKey(accountId: accountId)]
         // Which of its labels are open in the sidebar (label ids only).
         keys += SidebarDisclosure.keys(accountId: accountId)
         // `categoryFilter.label.<account>.<labelId>` (`MailboxView.prefsKey`).

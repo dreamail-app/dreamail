@@ -548,6 +548,9 @@ struct AccountsSettings: View {
                             .accessibilityLabel("Show Gmail filters of \(account.id)")
                         }
                         ShowSignaturesButton(accountId: account.id)
+                        if !store.demoMode {
+                            ExternalSenderSettings(accountId: account.id)
+                        }
                         if store.calendarUIEnabled {
                             CalendarAccountSettings(accountId: account.id)
                         }

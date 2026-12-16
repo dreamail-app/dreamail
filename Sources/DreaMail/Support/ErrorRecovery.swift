@@ -4,6 +4,9 @@ enum ErrorRecoveryAction: Equatable {
     case none
     case retrySync
     case reauthorize
+    /// An address's own SMTP server refused its password (DEC-270):
+    /// "Enter Password…" opens Settings ▸ Accounts.
+    case enterSMTPPassword
 }
 
 struct PresentedError: Equatable {
