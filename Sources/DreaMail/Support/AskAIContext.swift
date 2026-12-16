@@ -116,6 +116,16 @@ enum AskAIContext {
     what you did and what is left for me.
     """
 
+    /// Gmail drops the side-panel chat when another e-mail opens (DEC-274).
+    /// `chatThreadID` is the e-mail that went with the chat's latest question,
+    /// nil for an empty or general chat; `isGeneral` is the context chip off.
+    /// A busy chat (an answer or a confirm card) waits for the next change.
+    static func startsNewChat(chatThreadID: String?, openedThreadID: String?,
+                              isBusy: Bool, isGeneral: Bool) -> Bool {
+        guard !isBusy, !isGeneral, let chatThreadID, let openedThreadID else { return false }
+        return chatThreadID != openedThreadID
+    }
+
     static func truncatedThreadContext(markdown: String, headChars: Int, tailChars: Int) -> String {
         guard markdown.count > headChars + tailChars else { return markdown }
         let head = markdown.prefix(headChars)
