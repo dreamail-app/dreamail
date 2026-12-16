@@ -113,20 +113,35 @@ final class AttachmentStripUITests: XCTestCase {
         assertAllTilesReachable(app, "narrow pane")
     }
 
-    /// Hover shows the preview and download buttons of a tile; a long name
-    /// is cut at the end and the tile exposes the full name. Nothing is
-    /// clicked: t13's attachments have no bytes in the demo.
+    /// A long name is cut at the end and the tile exposes the full name
+    /// (t13). Hover shows the eye, download and Drive buttons and leaving
+    /// hides them, read from the tile's value ("shown"/"hidden"): the
+    /// buttons always exist, at opacity 0 when hidden. Under an HTML body
+    /// (t17), with the pane scrolled. Nothing is clicked.
     func testTileOffersHoverActionsAndTheFullName() {
         let app = launch()
         openT13(app)
-        let tile = tiles(app).first
-        XCTAssertNotNil(tile)
-        guard let tile else { return }
-        XCTAssertTrue(tile.label.contains("PEOPLEWAREAI_Quarterly_Business_Review_Final_Version.pdf"),
-                      "the accessibility label carries the full name: \(tile.label)")
+        let first = tiles(app).first
+        XCTAssertNotNil(first)
+        guard let first else { return }
+        XCTAssertTrue(first.label.contains("PEOPLEWAREAI_Quarterly_Business_Review_Final_Version.pdf"),
+                      "the accessibility label carries the full name: \(first.label)")
+
+        openThread("t17", app)
+        let tile = element("attachmentTile", in: app)
+        let header = element("attachmentsHeader", in: app)
+        let shown = { (tile.value as? String) == "shown" }
+        // Off the tile first: in the compact layout the pane opens under
+        // the pointer that clicked the row.
+        header.hover()
+        XCTAssertTrue(UITestWait.until(5) { (tile.value as? String) == "hidden" },
+                      "no buttons before the hover: \(String(describing: tile.value))")
+        app.readingPanePoint().scroll(byDeltaX: 0, deltaY: -2000)
+        XCTAssertTrue(tile.staysInPlace(), "the tile is in place")
         tile.hover()
-        XCTAssertTrue(element("attachmentPreview", in: app).appears(timeout: 3))
-        XCTAssertTrue(element("attachmentDownload", in: app).appears(timeout: 3))
+        XCTAssertTrue(UITestWait.until(3, shown), "hover shows the buttons")
+        header.hover()
+        XCTAssertTrue(UITestWait.until(3) { !shown() }, "leaving the tile hides them")
     }
 
     /// Download (#552, DEC-257): no save panel, the file goes straight to
