@@ -170,6 +170,8 @@ extension MailStore {
             if SMTPError.unwrap(wrapped) == .passwordRejected {
                 setPasswordState(.rejected, email: sender.email, accountId: accountId)
             }
+            // Nothing was handed over: no Sent copy to wait for.
+            if SMTPError.unwrap(wrapped) == .unreachable, let messageId { smtpAttemptAt[messageId] = nil }
             throw wrapped
         }
         // Sent. Nothing past this point may throw: the caller would send it again.
