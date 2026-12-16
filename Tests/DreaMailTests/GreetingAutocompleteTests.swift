@@ -495,4 +495,76 @@ final class GreetingAutocompleteTests: XCTestCase {
         XCTAssertEqual(lang(nil, "", ["de-DE"]), .english)
         XCTAssertEqual(lang(nil, "", []), .english)
     }
+
+    // MARK: - typed opener word + habit default
+
+    private func it(_ typed: String, _ name: String = "Giovanna") -> GreetingAutocomplete.Suggestion? {
+        GreetingAutocomplete.suggestion(
+            authoredBody: typed, caretUTF16: (typed as NSString).length,
+            firstName: name, language: .italian)
+    }
+
+    func testTypedItalianWordCompletesWithName() {
+        XCTAssertEqual(it("Cara ")?.full, "Cara Giovanna, ")
+        XCTAssertEqual(it("Cara ")?.ghost, "Giovanna, ")
+        XCTAssertEqual(it("Caro ")?.full, "Caro Giovanna, ")
+        XCTAssertEqual(it("Salve ")?.full, "Salve Giovanna, ")
+        XCTAssertEqual(it("Cara Gio")?.ghost, "vanna, ")
+    }
+
+    func testTypedEnglishWordCompletesWithName() {
+        let s = GreetingAutocomplete.suggestion(
+            authoredBody: "Dear ", caretUTF16: 5, firstName: "Alice")
+        XCTAssertEqual(s?.full, "Dear Alice, ")
+        let g = GreetingAutocomplete.suggestion(
+            authoredBody: "Good m", caretUTF16: 6, firstName: "Alice")
+        XCTAssertEqual(g?.full, "Good morning Alice, ")
+    }
+
+    func testPrefixCompletesOnlyWhenUnambiguous() {
+        XCTAssertEqual(it("Cara")?.full, "Cara Giovanna, ")
+        XCTAssertNil(it("Car"))  // Cara/Caro/Care/Cari: gender is never guessed
+        XCTAssertEqual(it("Carissimo")?.full, "Carissimo Giovanna, ")
+    }
+
+    func testTypedWordKeepsGenderAndRoleMailboxGetsNoName() {
+        XCTAssertEqual(it("Caro ")?.full, "Caro Giovanna, ")
+        XCTAssertNil(it("Cara ", "Backoffice"))
+    }
+
+    func testHabitOpenerFromLastSentMail() {
+        XCTAssertEqual(GreetingAutocomplete.habitOpener(
+            ofSentMail: "Cara Giovanna, ti scrivo per", firstName: "Giovanna"), "Cara")
+        XCTAssertNil(GreetingAutocomplete.habitOpener(
+            ofSentMail: "Ciao Marco, ti scrivo", firstName: "Giovanna"))
+        XCTAssertNil(GreetingAutocomplete.habitOpener(
+            ofSentMail: "Cara Giovannaa, x", firstName: "Giovanna"))
+        XCTAssertNil(GreetingAutocomplete.habitOpener(ofSentMail: nil, firstName: "Giovanna"))
+    }
+
+    func testEmptyBodyUsesHabitOpenerElseTone() {
+        let habit = GreetingAutocomplete.suggestion(
+            authoredBody: "", caretUTF16: 0, firstName: "Giovanna",
+            language: .italian, habitOpener: "Cara")
+        XCTAssertEqual(habit?.full, "Cara Giovanna, ")
+        let plain = GreetingAutocomplete.suggestion(
+            authoredBody: "", caretUTF16: 0, firstName: "Giovanna",
+            language: .italian, habitOpener: nil)
+        XCTAssertEqual(plain?.full, "Ciao Giovanna, ")
+    }
+
+    func testAbbreviatedAndEgregioOpeners() {
+        for w in ["Gent.mo", "Gent.ma", "Gent.mi", "Gent.me", "Egregio", "Egregia"] {
+            XCTAssertEqual(it(w + " ")?.full, "\(w) Giovanna, ", w)
+            XCTAssertEqual(GreetingAutocomplete.habitOpener(
+                ofSentMail: "\(w) Giovanna, la scrivo", firstName: "Giovanna"), w)
+            let empty = GreetingAutocomplete.suggestion(
+                authoredBody: "", caretUTF16: 0, firstName: "Giovanna",
+                language: .italian, habitOpener: w)
+            XCTAssertEqual(empty?.full, "\(w) Giovanna, ")
+        }
+        XCTAssertEqual(it("Gent.ma")?.full, "Gent.ma Giovanna, ")
+        XCTAssertNil(it("Gent."))  // gender unknown: wait for the rest
+        XCTAssertEqual(it("Gent")?.full, "Gentile Giovanna, ")
+    }
 }
