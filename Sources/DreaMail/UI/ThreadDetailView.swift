@@ -296,7 +296,13 @@ struct ThreadDetailView: View {
                             .font(.system(size: 19 * fontScale, weight: .semibold))
                             .textSelection(.enabled)
                             .accessibilityIdentifier("threadSubject")
-                        if showImportanceMarkers { importanceMarker }
+                        if showImportanceMarkers {
+                            // The shape has no text baseline, so it would sit on the
+                            // baseline and look raised: centre it on the first line's
+                            // cap height (about 0.7 em) instead.
+                            importanceMarker
+                                .alignmentGuide(.firstTextBaseline) { $0.height / 2 + 0.35 * 19 * fontScale }
+                        }
                         Spacer(minLength: 0)
                     }
                         .padding(.horizontal)
