@@ -39,14 +39,15 @@ enum PreSendCheck: Equatable {
     /// The checks to ask, in order. `authoredText` is what the user wrote:
     /// no quote, no signature, no forwarded block. `hasFiles`: a file is
     /// attached (a Drive link in the text counts too). `subject` as it
-    /// stands; a reply's or forward's is the original's and does not count.
+    /// stands; a reply's or forward's is the original's and does not count,
+    /// nor does it with a link in the text (the file may be shared there).
     static func checks(subject: String, authoredText: String, hasFiles: Bool) -> [PreSendCheck] {
         var result: [PreSendCheck] = []
         if subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             result.append(.subject)
         }
         if !hasFiles, DriveClient.fileIds(inBody: authoredText).isEmpty,
-           mentionsAttachment(authoredText) || subjectAnnouncesFile(subject) {
+           mentionsAttachment(authoredText) || (!hasLink(authoredText) && subjectAnnouncesFile(subject)) {
             result.append(.attachment)
         }
         let open = SnippetExpander.placeholders(in: authoredText).filter(\.known).map { "{\($0.name)}" }
@@ -58,10 +59,12 @@ enum PreSendCheck: Equatable {
     /// four words before it in its clause ("no attachment", "senza allegato",
     /// "non allego"). An Italian elision ("l'allegato") counts by any part
     /// between apostrophes ("senz'allegato" is negated); negations keep the whole token. Lines starting with ">" are quoted, not written.
-    /// Or a document being sent (`sendsDocument`, DEC-272).
+    /// Or a document being sent (`sendsDocument`, DEC-272), unless the text
+    /// has a link: "ecco il documento: https://…" shares it.
     /// shortcut: two languages and a word window, not parsing; add a
     /// language by adding its words here.
     static func mentionsAttachment(_ text: String) -> Bool {
+        let linked = hasLink(text)
         for words in clauses(text) {
             for (i, word) in words.enumerated() {
                 let parts = word.split(separator: "'").map(String.init)
@@ -69,25 +72,29 @@ enum PreSendCheck: Equatable {
                       !parts.dropLast().contains(where: { $0 == "senz" || $0 == "nessun" }) else { continue }
                 if !words[max(0, i - 4)..<i].contains(where: isNegation) { return true }
             }
-            if sendsDocument(words) { return true }
+            if !linked, sendsDocument(words) { return true }
         }
         return false
     }
 
     /// The subject the user wrote ("Re:" and "Fwd:" ones are the
     /// original's): the body's rules, or a document named on its own
-    /// ("Documenti da firmare", "Contract"), not negated, not in a question.
+    /// ("Documenti da firmare", "PDF del preventivo"). A subject is one short
+    /// line: a question, a negation, a later word or a request anywhere in
+    /// it ("PDF non ricevuto", "Richiesta documenti") means no file now.
     static func subjectAnnouncesFile(_ subject: String) -> Bool {
         let start = subject.trimmingCharacters(in: .whitespaces).lowercased()
         guard !["re:", "fwd:", "fw:"].contains(where: start.hasPrefix) else { return false }
         if mentionsAttachment(subject) { return true }
         guard !subject.contains("?") else { return false }
-        return clauses(subject).contains { words in
-            words.indices.contains { i in
-                subjectDocuments.contains { words[i...].starts(with: $0) }
-                    && !words[max(0, i - 4)..<i].contains(where: isNegation)
-            }
-        }
+        let words = clauses(subject).flatMap { $0 }
+        guard !words.contains(where: { isNegation($0) || laterWords.contains($0) || requestWords.contains($0) })
+        else { return false }
+        return words.indices.contains { i in subjectDocuments.contains { words[i...].starts(with: $0) } }
+    }
+
+    private static func hasLink(_ text: String) -> Bool {
+        text.range(of: #"(?i)(https?://|www\.)\S"#, options: .regularExpression) != nil
     }
 
     /// The written clauses of `text` as words: links out, case and accents
@@ -104,8 +111,8 @@ enum PreSendCheck: Equatable {
     }
 
     /// A sending phrase ("ti mando", "ecco il", "here is") with a document
-    /// within the next three words, before any "al", "alla"… ("in calce al
-    /// modulo" is where to sign); no negation from four words before the
+    /// within the next three words, before any "al", "col", "nel"… ("in calce
+    /// al modulo" is where to sign); no negation from four words before the
     /// phrase to the document, no later word in the clause ("ti mando il
     /// file domani").
     private static func sendsDocument(_ words: [String]) -> Bool {
@@ -126,24 +133,33 @@ enum PreSendCheck: Equatable {
 
     // Documents that announce a file alone in a subject.
     private static let subjectDocuments: [[String]] = [
-        "documento", "documenti", "pdf", "modulo", "moduli", "contratto", "contratti", "scansione", "scansioni",
-        "document", "documents", "contract", "contracts",
+        "documento", "documenti", "pdf", "scansione", "scansioni", "document", "documents",
     ].map { [$0] } + [["da", "firmare"]]
 
-    // Also documents after a sending phrase; too generic alone ("file server", "sign up").
+    // Also documents after a sending phrase; a subject topic alone ("Rinnovo contratto",
+    // "Lezione modulo 2", "File server down").
     private static let documents: [[String]] = subjectDocuments + [
-        "file", "files", "form", "forms", "scan", "scans", "signed", "firmato", "firmata", "firmati", "firmate",
-    ].map { [$0] } + [["to", "sign"]]
+        "modulo", "moduli", "contratto", "contratti", "contract", "contracts", "file", "files", "form", "forms",
+        "scan", "scans", "signed", "firmato", "firmata", "firmati", "firmate",
+    ].map { [$0] }
 
     private static let sendingPhrases: [[String]] = [
         "ti mando", "vi mando", "ti invio", "vi invio", "ecco il", "ecco lo", "ecco la", "ecco i", "ecco gli",
         "ecco le", "trovi qui", "in calce", "here is", "here are", "here's", "please find", "sending you",
     ].map { $0.split(separator: " ").map(String.init) }
 
-    private static let placePrepositions: Set<String> = ["al", "alla", "allo", "ai", "agli", "alle"]
+    private static let placePrepositions: Set<String> = [
+        "al", "alla", "allo", "ai", "agli", "alle", "col", "nel", "nella", "sul", "sulla",
+    ]
 
     private static let laterWords: Set<String> = [
-        "domani", "dopodomani", "stasera", "tardi", "presto", "tomorrow", "tonight", "later", "soon",
+        "domani", "dopodomani", "stasera", "tardi", "presto", "dopo", "poi", "appena", "quando", "prossima",
+        "prossimo", "tomorrow", "tonight", "later", "soon", "next", "when", "once",
+    ]
+
+    // A subject asking for a document, not sending one.
+    private static let requestWords: Set<String> = [
+        "richiesta", "mancanti", "mancano", "servono", "request", "missing", "needed",
     ]
 
     private static func isKeyword(_ w: String) -> Bool {
