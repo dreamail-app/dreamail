@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Gmail's attachment strip under a message: a header line ("N
@@ -210,6 +211,9 @@ struct MessageAttachmentChip: View {
     /// and while the Drive popover is up. Hidden by opacity, not removed,
     /// so Tab still reaches them.
     private var revealed: Bool { hovering || focus != nil || drivePopover.wrappedValue || drive == .saving }
+    private static let exposesReveal = ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
+    /// UI tests read whether the hover buttons show; no VoiceOver noise otherwise.
+    private var revealValue: String { Self.exposesReveal ? (revealed ? "shown" : "hidden") : "" }
 
     // Typed values and the two helpers below keep `body` small: as one
     // expression it ran over the type checker's time limit (Xcode 27.3).
@@ -229,6 +233,7 @@ struct MessageAttachmentChip: View {
             filename: filename, sizeText: sizeText))
         .accessibilityHint("Opens the preview")
         .accessibilityIdentifier("attachmentTile")
+        .accessibilityValue(revealValue)
         // The hover buttons below are hidden by opacity, so VoiceOver
         // reaches the same actions here.
         .accessibilityAction(named: "Quick Look", onQuickLook)
@@ -237,7 +242,9 @@ struct MessageAttachmentChip: View {
         .overlay(alignment: .trailing) { hoverButtons }
         .background(Color.secondary.opacity(0.1),
                     in: RoundedRectangle(cornerRadius: MessageAttachmentChipLayout.cornerRadius))
-        .onHover { hovering = $0 }
+        // Not `.onHover`: under an HTML body in the scrolled reading pane it
+        // never fired while clicks still worked (0.13.0, owner).
+        .background(PointerTrackingArea { hovering = $0 })
         .contextMenu {
             Button("Quick Look", action: onQuickLook)
             Button("Open", action: onOpen)
@@ -308,5 +315,53 @@ struct MessageAttachmentChip: View {
         .help(help)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
+    }
+}
+
+/// Reports the pointer entering and leaving the view it backs. An AppKit
+/// tracking area in the view's visible rect, which AppKit recomputes at each
+/// event, so it follows a tile moved by scrolling or by the body above it
+/// resizing. Clicks pass through to the views above.
+private struct PointerTrackingArea: NSViewRepresentable {
+    let onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ view: TrackingView, context: Context) {
+        view.onChange = onChange
+    }
+
+    final class TrackingView: NSView {
+        var onChange: ((Bool) -> Void)?
+        private var tracking: NSTrackingArea?
+        private var inside = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(rect: .zero,
+                                      options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        // Not forwarded: these are this area's own events, and SwiftUI gets its own.
+        override func mouseEntered(with event: NSEvent) { report(true) }
+        // A tile that arrived under a resting pointer: the first move inside.
+        override func mouseMoved(with event: NSEvent) { report(true) }
+        override func mouseExited(with event: NSEvent) { report(false) }
+
+        private func report(_ value: Bool) {
+            guard value != inside else { return }
+            inside = value
+            onChange?(value)
+        }
     }
 }
