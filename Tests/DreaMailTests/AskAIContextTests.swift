@@ -762,6 +762,26 @@ final class AskAIContextTests: XCTestCase {
             .content.contains("output limit"))
     }
 
+    // MARK: - A new chat per e-mail (DEC-274)
+
+    private func startsNewChat(chat: String? = "a@example.com:t1", opened: String? = "a@example.com:t2",
+                               isBusy: Bool = false, isGeneral: Bool = false) -> Bool {
+        AskAIContext.startsNewChat(chatThreadID: chat, openedThreadID: opened,
+                                   isBusy: isBusy, isGeneral: isGeneral)
+    }
+
+    func testAChatAboutOneEmailGivesWayWhenAnotherOpens() {
+        XCTAssertTrue(startsNewChat(), "another e-mail")
+    }
+
+    func testTheChatStaysOtherwise() {
+        XCTAssertFalse(startsNewChat(opened: "a@example.com:t1"), "the same e-mail again")
+        XCTAssertFalse(startsNewChat(opened: nil), "back to the list or another folder, nothing open")
+        XCTAssertFalse(startsNewChat(chat: nil), "an empty or general chat, or one reopened from history")
+        XCTAssertFalse(startsNewChat(isGeneral: true), "the context chip is off")
+        XCTAssertFalse(startsNewChat(isBusy: true), "an answer or a confirm card is pending")
+    }
+
     // MARK: - Context budgeting
 
     func testContextMessageSkipsSecondBudgetPass() {

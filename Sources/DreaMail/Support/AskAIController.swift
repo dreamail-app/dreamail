@@ -123,6 +123,9 @@ final class AskAIController {
     /// The last request of this chat, to tell an append from an edit
     /// (DEC-271). Nil in a new or reloaded chat.
     @ObservationIgnored private var lastRequest: AskAIContext.SentRequest?
+    /// The e-mail that went with the latest question, nil when none did. In
+    /// memory only: a chat reopened from history is general (DEC-274).
+    @ObservationIgnored private var chatThreadID: String?
     /// Revisions and transient snapshots already in history. A reply arriving
     /// during a chat refreshes its context on the next turn.
     @ObservationIgnored private var injectedThreadRevisions: [String: ThreadContentRevision] = [:]
@@ -295,6 +298,7 @@ final class AskAIController {
         bubbles = []
         history = []
         lastRequest = nil
+        chatThreadID = nil
         injectedThreadRevisions = [:]
         injectedThreadContexts = [:]
         attachedThreads = []
@@ -306,6 +310,16 @@ final class AskAIController {
         let assignment = LLMProviderStore.assignment(for: .askAI)
         providerID = assignment.providerID
         modelID = assignment.model
+    }
+
+    /// A chat about one e-mail gives way to a new chat when another e-mail
+    /// opens, as in Gmail; the old one stays in Recent (DEC-274). A confirm
+    /// card waits inside a running turn, so `isRunning` covers it.
+    func startNewChatIfAnotherEmail(openedThreadID: String?) {
+        guard AskAIContext.startsNewChat(
+            chatThreadID: chatThreadID, openedThreadID: openedThreadID,
+            isBusy: isRunning, isGeneral: !includeSelectedThread) else { return }
+        newConversation()
     }
 
     /// Starts a fresh conversation on the Handle-with-AI model and sends
@@ -354,6 +368,7 @@ final class AskAIController {
         // Its thinking was made with context that is not stored: the next
         // request drops it (DEC-271).
         lastRequest = nil
+        chatThreadID = nil
         injectedThreadRevisions = [:]
         injectedThreadContexts = [:]
         attachedThreads = []
@@ -479,6 +494,8 @@ final class AskAIController {
         if let currentThread { provenance.noteThread(accountId: currentThread.accountId) }
         if shouldAppendUser {
             unsentUserText = nil
+            // Only a new question carries a selection note; Retry re-runs the old one.
+            chatThreadID = currentThread?.id
             await ensureConversation(firstUserText: userText)
             await appendUser(userText, currentThread: currentThread)
         }
