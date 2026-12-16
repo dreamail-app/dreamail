@@ -5,8 +5,10 @@ import XCTest
 final class SettingsWindowUITests: XCTestCase {
     private let account = "you@example.com"
 
-    private func launch(alias: Bool = false, sidebar: Bool = false, extra: [String] = []) -> XCUIApplication {
+    private func launch(alias: Bool = false, sidebar: Bool = false, extra: [String] = [],
+                        env: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchEnvironment.merge(env) { $1 }
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
@@ -376,6 +378,95 @@ final class SettingsWindowUITests: XCTestCase {
         for id in ["diagnostics.copy", "diagnostics.save", "diagnostics.send"] {
             XCTAssertTrue(element(id, in: settings).isEnabled, id)
         }
+    }
+
+    /// The hang records in the report: start and duration (#544).
+    private func hangRecords(_ text: String) -> [(start: Date, duration: Double)] {
+        let iso = ISO8601DateFormatter()
+        return text.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: " ")
+            guard parts.count >= 3, parts[1] == "HANG", parts[2].hasPrefix("duration="),
+                  parts[2].hasSuffix("s"), let start = iso.date(from: String(parts[0])),
+                  let duration = Double(parts[2].dropFirst("duration=".count).dropLast()) else { return nil }
+            return (start, duration)
+        }
+    }
+
+    /// Settings → Diagnostics with the report shown; retried, since a click
+    /// sent while the main thread is blocked can be lost.
+    private func openDiagnostics(_ app: XCUIApplication) -> (settings: XCUIElement, report: XCUIElement) {
+        let settings = openSettings(app)
+        let pane = element("settings.pane.diagnostics", in: settings)
+        XCTAssertTrue(pane.appears(timeout: 15))
+        let report = element("diagnostics.report", in: settings)
+        XCTAssertTrue(waitUntil(timeout: 20) {
+            if !report.exists { pane.click() }
+            return report.waitForExistence(timeout: 2)
+        }, "the Diagnostics pane did not open")
+        return (settings, report)
+    }
+
+    /// A forced 5 s hang (Debug builds only, #544) appears in the report as
+    /// a record of this launch, with its duration and no address. Not the
+    /// launch pass: the forced hang starts 1 s after the launch pass ends.
+    func testDiagnosticsShowsAForcedHang() {
+        let launched = Date().addingTimeInterval(-1)
+        let app = launch(env: ["DREAMAIL_DEBUG_HANG_SECONDS": "5"])
+        // Let the hang (1 s after the launch pass, 5 s long) pass first.
+        RunLoop.current.run(until: launched.addingTimeInterval(10))
+        let (settings, report) = openDiagnostics(app)
+        func text() -> String { (report.value as? String ?? "") + report.label }
+        // Records from earlier runs of the UI-test app may be there too.
+        func forcedHang() -> Bool {
+            hangRecords(text()).contains {
+                $0.start >= launched.addingTimeInterval(2) && $0.duration >= 5 && $0.duration < 8
+            }
+        }
+        let refresh = element("diagnostics.refresh", in: settings)
+        XCTAssertTrue(waitUntil(timeout: 30) {
+            if forcedHang() { return true }
+            if refresh.isHittable { refresh.click() }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            return forcedHang()
+        }, "no hang record of this launch in: \(text())")
+        XCTAssertFalse(text().contains("@"), "an address in the report: \(text())")
+    }
+
+    /// Waiting in a nested run loop is no hang (#544): a menu held open, a
+    /// live window resize and a modal Save panel, each past the 3 s
+    /// threshold, leave no record.
+    func testWaitingInMenusResizeAndPanelsIsNoHang() {
+        let app = launch()
+        let window = app.windows.firstMatch
+        let began = Date()
+        let menu = app.menuBars.menuBarItems.element(boundBy: 1)
+        XCTAssertTrue(menu.appears(timeout: 5))
+        menu.click()
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+            .withOffset(CGVector(dx: -3, dy: -3))
+        let before = window.frame
+        // `drag(to:)` with a slow move and a hold after it: 4 s and more of
+        // live resize.
+        corner.click(forDuration: XCUICoordinate.dragHold,
+                     thenDragTo: corner.withOffset(CGVector(dx: -200, dy: -120)),
+                     withVelocity: .slow, thenHoldForDuration: 4)
+        XCTAssertNotEqual(window.frame.size, before.size, "the window did not resize")
+        let (settings, report) = openDiagnostics(app)
+        let save = element("diagnostics.save", in: settings)
+        XCTAssertTrue(waitUntil(timeout: 10) { save.isEnabled })
+        save.click()
+        // `runModal()`: its own dialog, not a sheet.
+        XCTAssertTrue(app.dialogs.firstMatch.appears(timeout: 10), "the Save panel shows")
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        element("diagnostics.refresh", in: settings).click()
+        func text() -> String { (report.value as? String ?? "") + report.label }
+        XCTAssertTrue(waitUntil(timeout: 10) { text().contains("Hangs") }, text())
+        let records = hangRecords(text()).filter { $0.start >= began.addingTimeInterval(-1) }
+        XCTAssertTrue(records.isEmpty, "waiting counted as a hang: \(records) in \(text())")
     }
 
     /// Settings → General: Export settings… and Import settings… (#499).

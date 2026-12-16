@@ -11,7 +11,8 @@ import Foundation
 ///   reason tokens), never their localized description;
 /// - AI providers by kind only, no label, URL, model or key;
 /// - log lines are kept only in the shape `DiagnosticLog` writes (a
-///   timestamp, then a known kind) and then pass `scrub`.
+///   timestamp, then a known kind) and then pass `scrub`; so are the hang
+///   records (`HangLog`).
 /// The report is never sent by the app: the user copies, saves or mails it.
 enum DiagnosticsReport {
     /// How many log lines the report keeps, newest last.
@@ -53,6 +54,8 @@ enum DiagnosticsReport {
         var accounts: [Account]
         /// Raw lines of the diagnostic log, oldest first.
         var logLines: [String]
+        /// Lines of `HangLog`, oldest first.
+        var hangLines: [String] = []
         var now: Date
         var salt: String = DiagnosticLog.accountSalt
     }
@@ -77,6 +80,14 @@ enum DiagnosticsReport {
         out.append("Accounts: \(input.accounts.count)")
         for account in input.accounts {
             out.append(contentsOf: lines(for: account, input: input))
+        }
+        out.append("")
+        let hangs = logTail(input.hangLines, kinds: [Substring(HangLog.kind)], limit: HangLog.keep)
+        if hangs.isEmpty {
+            out.append("Hangs: none recorded")
+        } else {
+            out.append("Hangs (last \(hangs.count), main thread blocked \(Int(HangLog.threshold)) s or more):")
+            out.append(contentsOf: hangs)
         }
         out.append("")
         let log = logTail(input.logLines)
@@ -129,13 +140,14 @@ enum DiagnosticsReport {
     /// The last `logLineLimit` lines in `DiagnosticLog`'s shape: its header,
     /// or an ISO timestamp followed by one of the kinds it writes. Anything
     /// else (a line from an older format, a torn write) is dropped whole.
-    static func logTail(_ lines: [String]) -> [String] {
-        let kinds: Set<Substring> = ["GMAIL-HTTP", "SYNC-FAIL", "CONTACTS-SYNC-FAIL", "REMOTE-IMAGES"]
+    static func logTail(_ lines: [String],
+                        kinds: Set<Substring> = ["GMAIL-HTTP", "SYNC-FAIL", "CONTACTS-SYNC-FAIL", "REMOTE-IMAGES"],
+                        limit: Int = logLineLimit) -> [String] {
         let iso = ISO8601DateFormatter()
         // Newest first and stop at the limit: the two files can hold
         // thousands of lines, and this runs on the main actor.
         var kept: [String] = []
-        for line in lines.reversed() where kept.count < logLineLimit {
+        for line in lines.reversed() where kept.count < limit {
             if line.hasPrefix(DiagnosticLog.headerPrefix) { kept.append(line); continue }
             let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
             if parts.count >= 2, kinds.contains(parts[1]), iso.date(from: String(parts[0])) != nil {
