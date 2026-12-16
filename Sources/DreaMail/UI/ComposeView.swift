@@ -266,6 +266,9 @@ struct ComposeView: View {
     /// Snippet of the latest mail with the first recipient (new message only),
     /// keyed by that address so a subject edit does not query again.
     @State private var greetingRecentMail: (email: String, text: String?)?
+    /// Snippet of the user's last sent mail to the first recipient, keyed by
+    /// that address; read once per recipient (its greeting word is the habit).
+    @State private var greetingHabit: (email: String, text: String?)?
     @AppStorage(GreetingAutocomplete.settingKey) private var greetingSuggestions = true
     /// Debounced "save soon" timer (typing).
     @State private var autosaveTask: Task<Void, Never>?
@@ -3460,8 +3463,17 @@ struct ComposeView: View {
     /// New message only: greeting language from the latest local mail with the
     /// first recipient, else the subject, else the Mac's language.
     private func refreshNewMessageGreetingLanguage() async {
-        guard original == nil else { return }
         let email = greetingFirstRecipientEmail
+        if greetingHabit?.email != email {
+            let pool = store.db
+            let sent: String? = email.isEmpty ? nil : try? await pool.read { db in
+                try RecipientMailbox.mostRecentMessage(
+                    db: db, addresses: [email], sentOnly: true)?["snippet"]
+            }
+            if Task.isCancelled { return }
+            greetingHabit = (email, sent)
+        }
+        guard original == nil else { return }
         if greetingRecentMail?.email != email {
             let pool = store.db
             let text: String? = email.isEmpty ? nil : try? await pool.read { db in
@@ -3524,7 +3536,12 @@ struct ComposeView: View {
             firstName: greetingRecipientFirstName,
             fullName: greetingRecipientFullName,
             tone: greetingTone,
-            language: greetingLanguage)
+            language: greetingLanguage,
+            habitGreeting: greetingHabit?.email == greetingFirstRecipientEmail
+                ? GreetingAutocomplete.habitGreeting(
+                    ofSentMail: greetingHabit?.text, firstName: greetingRecipientFirstName,
+                    fullName: greetingRecipientFullName)
+                : nil)
     }
 
     /// Grey suffix passed into the body editor (empty when no suggestion).
