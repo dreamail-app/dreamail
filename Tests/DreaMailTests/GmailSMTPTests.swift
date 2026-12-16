@@ -451,24 +451,24 @@ final class SMTPSendAuthorizationTests: XCTestCase {
 
 /// DEC-270: an address's own server, STARTTLS on 587 and a password.
 final class OwnServerSMTPTests: XCTestCase {
-    private let login = SMTPLogin.password(user: "fabio", password: "pw-7f3a")
+    private let login = SMTPLogin.password(user: "ada", password: "pw-7f3a")
 
     /// A provider's server: STARTTLS only before TLS, AUTH after it.
     private func server(auth: String = "AUTH PLAIN LOGIN",
                         _ custom: @escaping (String) -> String? = { _ in nil }) -> FakeSMTPServer {
         var tls = false
-        return FakeSMTPServer(greeting: "220 smtp.uniba.it ESMTP\r\n") { line in
+        return FakeSMTPServer(greeting: "220 smtp.example.edu ESMTP\r\n") { line in
             if let reply = custom(line) { return reply }
             switch line {
             case let l where l.hasPrefix("EHLO"):
-                return tls ? "250-smtp.uniba.it\r\n250-8BITMIME\r\n250 \(auth)\r\n"
-                           : "250-smtp.uniba.it\r\n250 STARTTLS\r\n"
+                return tls ? "250-smtp.example.edu\r\n250-8BITMIME\r\n250 \(auth)\r\n"
+                           : "250-smtp.example.edu\r\n250 STARTTLS\r\n"
             case "STARTTLS":
                 tls = true
                 return "220 2.0.0 Ready to start TLS\r\n"
             case let l where l.hasPrefix("AUTH PLAIN"): return "235 2.7.0 Authentication successful\r\n"
             case "AUTH LOGIN": return "334 VXNlcm5hbWU6\r\n"
-            case Data("fabio".utf8).base64EncodedString(): return "334 UGFzc3dvcmQ6\r\n"
+            case Data("ada".utf8).base64EncodedString(): return "334 UGFzc3dvcmQ6\r\n"
             case Data("pw-7f3a".utf8).base64EncodedString(): return "235 2.7.0 OK\r\n"
             default: return gmail(line)
             }
@@ -476,7 +476,7 @@ final class OwnServerSMTPTests: XCTestCase {
     }
 
     private let raw = Data([
-        "From: Fabio <fabio.calefato@uniba.it>",
+        "From: Ada <alias@example.edu>",
         "To: bob@example.org",
         "Bcc: hidden@example.net,",
         " other@example.com",
@@ -490,15 +490,15 @@ final class OwnServerSMTPTests: XCTestCase {
         try await GmailSMTP.send(raw: raw, login: login, startTLS: true, over: fake)
         XCTAssertEqual(fake.commands, [
             "EHLO [127.0.0.1]", "STARTTLS", "<STARTTLS>", "EHLO [127.0.0.1]",
-            "AUTH PLAIN " + GmailSMTP.plain(user: "fabio", password: "pw-7f3a"),
-            "MAIL FROM:<fabio.calefato@uniba.it>",
+            "AUTH PLAIN " + GmailSMTP.plain(user: "ada", password: "pw-7f3a"),
+            "MAIL FROM:<alias@example.edu>",
             "RCPT TO:<bob@example.org>", "RCPT TO:<hidden@example.net>", "RCPT TO:<other@example.com>",
             "DATA", "QUIT",
         ])
         let payload = String(decoding: fake.dataPayload, as: UTF8.self)
         XCTAssertFalse(payload.contains("Bcc"))
         XCTAssertFalse(payload.contains("hidden@example.net"))
-        XCTAssertTrue(payload.hasPrefix("From: Fabio <fabio.calefato@uniba.it>\r\nTo: bob@example.org\r\nSubject: Hi"))
+        XCTAssertTrue(payload.hasPrefix("From: Ada <alias@example.edu>\r\nTo: bob@example.org\r\nSubject: Hi"))
         XCTAssertTrue(fake.closed)
     }
 
@@ -559,7 +559,7 @@ final class OwnServerSMTPTests: XCTestCase {
 
     func testRemovingBccKeepsEveryOtherByte() {
         let text = String(decoding: GmailSMTP.removingBccHeader(raw), as: UTF8.self)
-        XCTAssertEqual(text, "From: Fabio <fabio.calefato@uniba.it>\r\nTo: bob@example.org\r\nSubject: Hi\r\n\r\nbody")
+        XCTAssertEqual(text, "From: Ada <alias@example.edu>\r\nTo: bob@example.org\r\nSubject: Hi\r\n\r\nbody")
         // A body line that looks like a header stays.
         let body = Data("To: a@b.c\r\n\r\nBcc: not a header\r\n".utf8)
         XCTAssertEqual(GmailSMTP.removingBccHeader(body), body)
@@ -574,7 +574,7 @@ final class OwnServerSMTPTests: XCTestCase {
     }
 
     func testOwnServerErrorsKeepTheirPolicyAndNameTheServer() {
-        let wrap = { (e: SMTPError) in OwnServerError(error: e, host: "smtp.uniba.it", domain: "uniba.it") }
+        let wrap = { (e: SMTPError) in OwnServerError(error: e, host: "smtp.example.edu", domain: "example.edu") }
         XCTAssertEqual(RemoteFailureKind.classify(wrap(.temporary(451, ""))), .retryable)
         XCTAssertEqual(RemoteFailureKind.classify(wrap(.rejected(550, ""))), .permanent)
         XCTAssertEqual(SMTPError.unwrap(wrap(.outcomeUnknown)), .outcomeUnknown)
@@ -583,8 +583,8 @@ final class OwnServerSMTPTests: XCTestCase {
                        .hold(.password))
         XCTAssertFalse(ScheduledSendPolicy.Hold.password.blocksAccount)
         XCTAssertEqual(wrap(.passwordRejected).errorDescription,
-                       "uniba.it rejected the password. Enter it again in Settings ▸ Accounts.")
-        XCTAssertTrue(wrap(.rejected(550, "no")).errorDescription?.hasPrefix("smtp.uniba.it refused") == true)
+                       "example.edu rejected the password. Enter it again in Settings ▸ Accounts.")
+        XCTAssertTrue(wrap(.rejected(550, "no")).errorDescription?.hasPrefix("smtp.example.edu refused") == true)
     }
 
     func testStreamTransportMapsTLSFailures() {

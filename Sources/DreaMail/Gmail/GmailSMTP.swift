@@ -440,9 +440,9 @@ enum SMTPError: LocalizedError, Equatable {
 /// server's name rather than Gmail's.
 struct OwnServerError: LocalizedError, Equatable {
     let error: SMTPError
-    /// The server, e.g. "smtp.uniba.it".
+    /// The server, e.g. "smtp.example.edu".
     let host: String
-    /// The address's domain, e.g. "uniba.it".
+    /// The address's domain, e.g. "example.edu".
     let domain: String
 
     var errorDescription: String? {

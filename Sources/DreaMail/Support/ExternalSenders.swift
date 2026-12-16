@@ -31,7 +31,7 @@ struct ExternalSender: Codable, Hashable, Identifiable {
 
     var id: String { email.lowercased() }
 
-    /// "uniba.it" for fabio@uniba.it.
+    /// "example.edu" for alias@example.edu.
     var domain: String { String(email.split(separator: "@").last ?? "").lowercased() }
 
     /// Gmail's own words for the connection.
