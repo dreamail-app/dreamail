@@ -401,8 +401,6 @@ About and in **Settings → Support**.
 ## Credits
 
 DreaMail contains code from [MishMail](https://github.com/ronboger/mishmail).
-Returning freed memory to macOS after peaks follows the design of
-[Nimbra](https://github.com/nimbra-mail/desktop) (MIT, Copyright (c) 2026 Luan Gjokaj).
 
 Gmail, Google Chat, Google Calendar and Google Contacts are trademarks of
 Google LLC. DreaMail is not affiliated with Google.

@@ -7,6 +7,54 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-16
+
+- **Freezes are recorded on your Mac.** When the window stops responding
+  for 3 seconds or more, DreaMail notes when it happened and for how long
+  (the 5 most recent), and Settings → Diagnostics shows them in the report.
+  The record holds only the time, the duration and the app and macOS
+  versions; nothing is sent unless you copy, save or send the report.
+
+- **A sound for new Google Chat messages.** Settings → Appearance → Google Chat
+  has "Play a sound for new Chat messages" (off by default) and a choice of
+  macOS sounds, played once when you pick one. One sound per batch of new
+  messages from others, never a banner. Silent for your own messages, the
+  conversation you are looking at, a locked screen, presenting, and at launch.
+
+- **Select all conversations, as in Gmail.** With every row of the list
+  checked, a banner offers "Select all N conversations in Inbox" (or in the
+  label, or "about N" in a search). Archive, Delete, Mark as read or unread,
+  Spam, Important, Label as and Move to then act on every conversation of the
+  view, after a "Confirm bulk action" prompt, including those not downloaded
+  to this Mac. A progress line with Cancel shows long runs; conversations that
+  could not be changed are counted. There is no Undo for these, as in Gmail;
+  Delete moves to the Trash, never a permanent delete.
+
+- **Checks before sending, as in Gmail.** Send, Send + archive and Schedule send
+  ask first when the subject is empty, or when your text says "attached" (or
+  "allegato", in English or Italian) and no file is attached. A snippet
+  placeholder such as `{first_name}` left in the text is flagged too. You can
+  always send anyway.
+
+- **Attachments download straight to Downloads.** Downloading an attachment,
+  all of a message's attachments or a message no longer opens a save panel:
+  the file goes to Downloads, as Gmail does in the browser, with a
+  `name (1).pdf` name when the file already exists. The notice has "Show in
+  Finder". Settings → General → Downloads lets you choose another folder or
+  turn on "Ask where to save each file"; "Save As…" stays in the attachment's
+  menu.
+
+- **External recipient warning for Google Workspace accounts.** As in Gmail,
+  recipients outside your organization get an orange chip with an icon, and
+  one line above the recipients says so ("ada@example.org is outside your
+  organization", or "2 recipients are outside your organization"). It is only
+  a warning: Send is never blocked. Personal Gmail accounts are unchanged.
+
+- **New mail plays the default sound.** Notifications for new mail, and the
+  notch pill, now play the macOS alert sound unless you turn sounds off for
+  DreaMail in System Settings → Notifications. A batch of mail that arrives
+  together, for example after the Mac wakes, rings once.
+
 ## [0.12.5] - 2026-12-15
 
 - **OpenPGP passphrase remembered for as long as you choose.** DreaMail now

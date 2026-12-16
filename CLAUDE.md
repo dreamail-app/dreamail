@@ -31,6 +31,16 @@ doubt between two tiers, it uses the stricter one and says which it chose.
 | Standard | Everything else. | Opus, medium effort | `ponytail-review` in `full` mode and the security audit, in parallel. | Regular pull request, merged on green CI. |
 
 - `ponytail-review` runs in `full` mode, no longer `ultra`.
+- Reviews are independent: an agent that did not write the change runs
+  `ponytail-review` and, for Standard, the security audit, by invoking the
+  skills (criteria applied by hand do not count). It gets the branch and
+  the diff, not the author's report, and reports to the orchestrator.
+- The orchestrator relays every finding to the author agent. Must fix and
+  Should fix are always fixed. Nice to have is fixed when it is small and
+  safe; otherwise the agent says why, and the orchestrator tells the owner
+  what was left out.
+- A fix commit that adds new logic gets a review of that delta, by the
+  same reviewer, before the branch goes on a train.
 - A Simple change is still checked after the merge: the next push run on
   `main` that finishes must be green (a later push cancels an earlier run),
   and a red run is fixed at once.
