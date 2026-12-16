@@ -68,7 +68,9 @@ enum DemoLLM {
         }
         let asked = last.text.lowercased()
         if asked.contains("attachment"), offered.contains(AskAIAttachmentText.toolName),
-           let thread = messages.first?.text.firstMatch(of: #/local thread id (\S+),/#)?.1 {
+           // The newest selection note (`AskAIContext.selectionNote`).
+           let thread = messages.reversed().lazy
+            .compactMap({ $0.text.firstMatch(of: #/local thread id (\S+),/#)?.1 }).first {
             return [.toolCall(LLMToolCall(id: "demo-attachments", name: AskAIAttachmentText.toolName,
                                           argumentsJSON: #"{"thread_id":"\#(thread)"}"#)),
                     .done(stopReason: "tool_use", usage: nil)]
