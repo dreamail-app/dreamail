@@ -21,13 +21,22 @@ enum ScheduledSendPolicy {
         /// Google's permission to send it over SMTP (DEC-104). Waits until
         /// the user allows it again.
         case sendPermission
+        /// The address's own SMTP server refused its password (DEC-270).
+        /// Waits, without trying the server again, until the user enters it
+        /// again.
+        case password
+        /// An address's own SMTP server could not be reached (DEC-270):
+        /// retried on the backoff, given up like `retry`. Only that
+        /// address's messages wait; Gmail may be reachable.
+        case unreachable(host: String)
 
         /// Whether later rows of the same account are skipped this sweep.
         /// A rejection is about one message; a missing permission for signed or encrypted mail
-        /// only about the account's signed or encrypted messages, not its others. The
+        /// only about the account's signed or encrypted messages, and a
+        /// refused password only about that address's, not the others. The
         /// other two are about the account and would fail the same way for
         /// each of its rows.
-        var blocksAccount: Bool { self != .rejected && self != .sendPermission }
+        var blocksAccount: Bool { self == .signIn || self == .retry }
     }
 
     struct HoldState: Equatable {
@@ -62,6 +71,10 @@ enum ScheduledSendPolicy {
                        failingSince: Date?, now: Date = Date()) -> Action {
         let handBack: Action = composeIsOpen ? .hold(.rejected) : .restoreToCompose
         if needsSendPermission(error) { return .hold(.sendPermission) }
+        if SMTPError.unwrap(error) == .passwordRejected { return .hold(.password) }
+        if let own = error as? OwnServerError, own.error == .unreachable {
+            return gaveUp(failingSince: failingSince, now: now) ? handBack : .hold(.unreachable(host: own.host))
+        }
         switch RemoteFailureKind.classify(error) {
         case .offline: return .stopSweep
         case .reauth: return .hold(.signIn)
@@ -149,6 +162,10 @@ enum ScheduledSendPolicy {
             return ("Not sent — edit to fix", "exclamationmark.triangle")
         case .sendPermission:
             return ("Waiting for permission to send signed or encrypted mail", "lock.trianglebadge.exclamationmark")
+        case .password:
+            return ("Waiting for the address’s SMTP password", "key")
+        case .unreachable(let host):
+            return ("\(host) can’t be reached — retrying", "arrow.clockwise")
         }
     }
 }

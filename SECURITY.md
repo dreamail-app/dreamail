@@ -284,6 +284,28 @@ it belongs to that same account. Without it nothing reaches the People API
 - **No revocation at Google**, as for Calendar: disconnecting deletes the
   token and the contacts here only.
 
+## Sending through an address's own mail server
+
+An address of another provider that a Gmail account sends as can go out
+through that provider's own SMTP server (DEC-270), once its password is
+saved in Settings → Accounts. Without a password nothing changes.
+
+- **Stored:** the address, its name, server, port, security and user name
+  in DreaMail's preferences (`externalSenders.<account>`), prefilled from
+  Gmail's verified "Send mail as" addresses; the password only in the
+  Keychain (`smtpPassword.<account>/<address>/<server>:<port>`), on this Mac
+  only. The password is bound to its server: a changed server, port,
+  security or user name drops it, so it never goes to another host. Neither
+  is in exported settings. Removing the address or the account deletes
+  both.
+- **Connection:** TLS 1.2 or later with the system's trust evaluation and no
+  override: implicit TLS on 465, or STARTTLS on 587. DreaMail never signs in
+  before TLS: a server that refuses STARTTLS, or sends bytes in the clear
+  after accepting it, gets no password.
+- **Never logged:** not the password, the message or the server's replies.
+- **Copy in Sent:** the message sent is filed in the Gmail account with
+  `messages.insert` (`gmail.modify`, already granted at sign-in).
+
 ## What deleting means
 
 When mail leaves DreaMail's local cache (a message deleted or trashed and

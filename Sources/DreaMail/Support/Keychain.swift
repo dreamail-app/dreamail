@@ -85,6 +85,25 @@ enum Keychain {
         deleteReportingStatus(key)
     }
 
+    /// Deletes every item of this app whose name starts with `prefix`, so
+    /// none is left behind when the list that named them is gone.
+    static func deleteAll(prefix: String) {
+        // "" would match every secret of the app.
+        guard !prefix.isEmpty else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecReturnAttributes as String: true,
+        ]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let items = result as? [[String: Any]] else { return }
+        for case let name as String in items.map({ $0[kSecAttrAccount as String] }) where name.hasPrefix(prefix) {
+            delete(name)
+        }
+    }
+
     /// Like `delete`, with the result: `errSecSuccess` or
     /// `errSecItemNotFound` both mean the item is gone.
     @discardableResult

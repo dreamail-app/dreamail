@@ -172,6 +172,11 @@ final class SettingsBackupTests: XCTestCase {
                           "mcp.token", "llm.providers", LLMProviderStore.keychainKey(for: UUID()),
                           LLMProviderStore.oauthKeychainKey(for: UUID()), "ollama.url",
                           SMTPSendAuthorization.keychainKey(accountId: "a@x.com"), "pgp.secretKey",
+                          // DEC-270: an address's SMTP password, and its server list.
+                          ExternalSenders.passwordKey(accountId: "a@x.com", sender: ExternalSender(
+                              email: "a@uni.example", displayName: "", host: "smtp.uni.example", port: 587,
+                              security: .startTLS, username: "a")),
+                          ExternalSenders.defaultsKey(accountId: "a@x.com"),
                           SenderImpersonation.looksSafeKey, "recentSearches"]
         for key in secretKeys {
             defaults.set(marker, forKey: key)
