@@ -20,6 +20,14 @@ struct SignaturePreview: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> WKWebView {
+        let view = Self.webView(coordinator: context.coordinator)
+        context.coordinator.load(html, into: view)
+        return view
+    }
+
+    /// The page view, wired to `coordinator`; outside `makeNSView` so a test
+    /// can build it.
+    static func webView(coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -27,11 +35,15 @@ struct SignaturePreview: NSViewRepresentable {
         config.userContentController.addUserScript(WKUserScript(
             source: HTMLBodyDarkMode.applyContrastJS, injectionTime: .atDocumentEnd,
             forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(
+            source: SignaturePreviewDocument.heightReportJS, injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true))
+        config.userContentController.add(coordinator,
+                                         name: SignaturePreviewDocument.heightHandlerName)
         let view = PreviewWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = context.coordinator
+        view.navigationDelegate = coordinator
         view.setValue(false, forKey: "drawsBackground")
         view.setAccessibilityElement(false)
-        context.coordinator.load(html, into: view)
         return view
     }
 
@@ -40,7 +52,7 @@ struct SignaturePreview: NSViewRepresentable {
         context.coordinator.load(html, into: view)
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var parent: SignaturePreview
         private var loaded: String?
 
@@ -63,13 +75,13 @@ struct SignaturePreview: NSViewRepresentable {
             decisionHandler(initial ? .allow : .cancel)
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            // The body's own height (not the viewport's), so it can shrink.
-            webView.evaluateJavaScript("Math.ceil(document.body.getBoundingClientRect().height)") { [weak self] value, _ in
-                guard let self, let h = value as? Double else { return }
-                let next = min(CGFloat(h), self.parent.maxHeight)
-                if abs(next - self.parent.height) > 0.5 { self.parent.height = next }
-            }
+        /// Measured once at load, the height went stale when the width
+        /// changed later, and the page scrolled inside its frame.
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let h = message.body as? Double else { return }
+            let next = min(CGFloat(h), parent.maxHeight)
+            if abs(next - parent.height) > 0.5 { parent.height = next }
         }
     }
 }
@@ -93,13 +105,15 @@ struct SignaturePreviewBox: View {
 
 /// The signature in the compose window: shown once, as it is sent, with
 /// no label and no frame, as plain text on the card's own surface (Gmail).
-/// Read-only; its content's height between `minHeight` and `maxHeight`, as
-/// the card's room allows, scrolling inside past that.
+/// Read-only; its content's height down to `minHeight` as the card's room
+/// allows, scrolling inside past that (no scroll bar drawn).
 struct ComposeSignatureBlock: View {
     let html: String
     /// The signature's text, for VoiceOver: it is not in the editor.
     let text: String
-    static let maxHeight: CGFloat = 240
+    /// Only a guard: the whole signature shows, as in Gmail, where the card
+    /// has room (240 cut a tall one with no sign of the rest).
+    static let maxHeight: CGFloat = 2000
     /// About three lines.
     static let minHeight: CGFloat = 60
     @State private var height: CGFloat = 40
