@@ -47,6 +47,61 @@ final class PreSendChecksTests: XCTestCase {
                        "a Drive link counts as an attachment")
     }
 
+    private func asks(subject: String, _ text: String, files: Bool = false) -> Bool {
+        PreSendCheck.checks(subject: subject, authoredText: text, hasFiles: files).contains(.attachment)
+    }
+
+    /// The reported case (DEC-272): the subject names the documents, the
+    /// body names none; the signature does not count.
+    func testDocumentsToSignInTheSubject() {
+        let head = "Ciao Marco,\nCompleta i campi in fondo e rimandameli\nGrazie"
+            + "\n\n-- \nAnna Bianchi\nUfficio acquisti\nwww.example.com"
+        let written = ComposeSignature.authoredText(ofHead: head)
+        XCTAssertFalse(written.contains("Anna"), "the signature is cut")
+        XCTAssertTrue(asks(subject: "Documenti da firmare", written))
+        XCTAssertFalse(asks(subject: "Documenti da firmare", written, files: true))
+        XCTAssertFalse(asks(subject: "Firme", written), "the body alone names no document")
+    }
+
+    func testSubjectAlone() {
+        for subject in ["Contratto", "Moduli per l'iscrizione", "Scansione passaporto", "Da firmare entro venerdì",
+                        "PDF del preventivo", "Signed contract", "Documents for Anna", "Fattura in allegato",
+                        "See attached", "Ti mando il file"] {
+            XCTAssertTrue(asks(subject: subject, "Ciao"), subject)
+        }
+        for subject in ["Re: Documenti da firmare", "RE: Contract", "Fwd: Contratto", "Fw: PDF",
+                        "Quale contratto?", "Nessun documento", "File server down", "Contact form",
+                        "Pranzo", "Firma qui sotto"] {
+            XCTAssertFalse(asks(subject: subject, "Ciao"), subject)
+        }
+    }
+
+    func testDocumentSentInTheBody() {
+        for text in ["Ciao Marco, ti mando il file", "Ecco la scansione del modulo", "Vi invio copia del contratto",
+                     "Trovi qui il modulo compilato", "In calce il documento", "Ti invio firmato il contratto",
+                     "Here is the signed form", "Here's the PDF", "Please find the contract below",
+                     "Sending you the scan"] {
+            XCTAssertTrue(asks(text), text)
+        }
+        for text in ["Ti ho mandato il file ieri, l'hai ricevuto?", "Firma qui sotto per conferma",
+                     "Il documento è pronto, te lo mando domani", "Ti mando il documento domani",
+                     "Non ti mando il file", "Metti la firma in calce al modulo", "Il contratto va bene",
+                     "Ti mando un saluto e un abbraccio dal mare, il file lo vediamo", "Please sign the form",
+                     "Here is what I think about the contract", "I'm sending you the file tomorrow",
+                     "Ecco il motivo per cui il file non si apre"] {
+            XCTAssertFalse(asks(text), text)
+        }
+    }
+
+    /// A reply: the quote carried the file, the subject is the original's.
+    func testReplyQuoteAndSubjectDoNotCount() {
+        let text = "Ti ho mandato il file ieri, l'hai ricevuto?\n\n> Ti mando il file in allegato\n> Anna"
+        XCTAssertFalse(asks(subject: "Re: Contratto da firmare", text))
+        let signature = "Grazie\n\n-- \nMarco Rossi\nEcco il pdf del catalogo: www.example.com/catalogo"
+        XCTAssertTrue(asks(signature), "the signature would ask if it counted")
+        XCTAssertFalse(asks(ComposeSignature.authoredText(ofHead: signature)))
+    }
+
     func testSubject() {
         XCTAssertEqual(PreSendCheck.checks(subject: "  ", authoredText: "Hello", hasFiles: false),
                        [.subject])
