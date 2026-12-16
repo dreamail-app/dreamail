@@ -1,6 +1,6 @@
 import XCTest
 
-/// Ask AI starts a new chat when another e-mail is selected, as Gmail drops
+/// Ask AI starts a new chat when another e-mail opens, as Gmail drops
 /// its side-panel chat (DEC-274), in a build with the AI switch on (CI's
 /// Chat job). The UI-test build's fake model answers "I can't do that here."
 final class AskAINewChatUITests: XCTestCase {
@@ -33,7 +33,14 @@ final class AskAINewChatUITests: XCTestCase {
         // A running turn keeps its chat: wait for the turn to end.
         XCTAssertTrue(UITestWait.until(10) { input.isEnabled }, "the turn ended")
 
+        // With Ask AI open the mailbox is compact: the conversation replaces
+        // the list, so go back to it first (`ConversationKeysUITests.showList`).
+        let back = app.buttons.matching(identifier: "compactBackButton").firstMatch
+        if back.exists { back.click() }
+        XCTAssertTrue(answer.exists, "back to the list keeps the chat")
+        XCTAssertTrue(row("t2").appears(timeout: 5), "demo t2 is in the list")
         row("t2").click()
         XCTAssertTrue(UITestWait.until(5) { !answer.exists }, "opening t2 starts a new, empty chat")
+        XCTAssertTrue(input.exists, "Ask AI is still open")
     }
 }

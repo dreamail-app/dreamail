@@ -312,14 +312,13 @@ final class AskAIController {
         modelID = assignment.model
     }
 
-    /// A chat about one e-mail gives way to a new chat when another e-mail is
-    /// selected, as in Gmail; the old one stays in Recent (DEC-274). A confirm
+    /// A chat about one e-mail gives way to a new chat when another e-mail
+    /// opens, as in Gmail; the old one stays in Recent (DEC-274). A confirm
     /// card waits inside a running turn, so `isRunning` covers it.
-    func startNewChatIfAnotherEmail(selectedThreadID: String?) {
+    func startNewChatIfAnotherEmail(openedThreadID: String?) {
         guard AskAIContext.startsNewChat(
-            chatThreadID: chatThreadID, selectedThreadID: selectedThreadID,
-            hasMessages: !bubbles.isEmpty, isBusy: isRunning,
-            isGeneral: !includeSelectedThread) else { return }
+            chatThreadID: chatThreadID, openedThreadID: openedThreadID,
+            isBusy: isRunning, isGeneral: !includeSelectedThread) else { return }
         newConversation()
     }
 

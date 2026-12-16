@@ -764,22 +764,20 @@ final class AskAIContextTests: XCTestCase {
 
     // MARK: - A new chat per e-mail (DEC-274)
 
-    private func startsNewChat(chat: String? = "a@example.com:t1", selected: String? = "a@example.com:t2",
-                               hasMessages: Bool = true, isBusy: Bool = false,
-                               isGeneral: Bool = false) -> Bool {
-        AskAIContext.startsNewChat(chatThreadID: chat, selectedThreadID: selected,
-                                   hasMessages: hasMessages, isBusy: isBusy, isGeneral: isGeneral)
+    private func startsNewChat(chat: String? = "a@example.com:t1", opened: String? = "a@example.com:t2",
+                               isBusy: Bool = false, isGeneral: Bool = false) -> Bool {
+        AskAIContext.startsNewChat(chatThreadID: chat, openedThreadID: opened,
+                                   isBusy: isBusy, isGeneral: isGeneral)
     }
 
-    func testAChatAboutOneEmailGivesWayWhenAnotherIsSelected() {
+    func testAChatAboutOneEmailGivesWayWhenAnotherOpens() {
         XCTAssertTrue(startsNewChat(), "another e-mail")
     }
 
     func testTheChatStaysOtherwise() {
-        XCTAssertFalse(startsNewChat(hasMessages: false), "an empty chat")
-        XCTAssertFalse(startsNewChat(selected: "a@example.com:t1"), "the same e-mail again")
-        XCTAssertFalse(startsNewChat(selected: nil), "back to the list, nothing selected")
-        XCTAssertFalse(startsNewChat(chat: nil), "a general chat, or one reopened from history")
+        XCTAssertFalse(startsNewChat(opened: "a@example.com:t1"), "the same e-mail again")
+        XCTAssertFalse(startsNewChat(opened: nil), "back to the list or another folder, nothing open")
+        XCTAssertFalse(startsNewChat(chat: nil), "an empty or general chat, or one reopened from history")
         XCTAssertFalse(startsNewChat(isGeneral: true), "the context chip is off")
         XCTAssertFalse(startsNewChat(isBusy: true), "an answer or a confirm card is pending")
     }
