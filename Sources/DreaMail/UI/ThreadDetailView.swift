@@ -1660,7 +1660,7 @@ struct ThreadDetailView: View {
                                        LabelChipSearch.query(labelId: chip.id, name: chip.name))
                                },
                                remove: {
-                                   // The Inbox x is Gmail's archive (undo, mark read,
+                                   // The Inbox x is Gmail's archive (undo,
                                    // selection advance); the others remove the label,
                                    // with Undo.
                                    if chip.id == "INBOX" {
