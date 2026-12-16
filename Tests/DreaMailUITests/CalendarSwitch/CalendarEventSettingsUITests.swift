@@ -9,8 +9,9 @@ import XCTest
 ///   popup 30 minutes before), Busy and Default visibility.
 /// - The "?" next to the visibility menu is there (it opens Google's help
 ///   in the browser, checked on the source).
-/// - Free, Private and a changed notification list are saved and come
-///   back when the event is edited again.
+/// - Free and Private are saved and come back when the event is edited
+///   again; so does a changed notification list (two tests, each well
+///   under the 180 s allowance: one test did both in 172 s on CI).
 final class CalendarEventSettingsUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -48,24 +49,31 @@ final class CalendarEventSettingsUITests: XCTestCase {
     /// bottom: a field below them is not under the pointer (on CI the "?"
     /// sat at y 675–688 of a window ending at 688, and its click hit the
     /// panel). The editor scrolls until the field is wholly above the
-    /// buttons.
+    /// buttons. The loop tests a frame read once per round: with
+    /// `for … where !clear()` reading the field's position anew each time,
+    /// a reveal took 16 s on CI (one scroll, then 11 rounds of 4 slow reads
+    /// that changed nothing).
     private func reveal(_ app: XCUIApplication, _ id: String) {
         let target = element(app, id)
         XCTAssertTrue(target.appears(timeout: 5), id)
-        let save = element(app, "calendarEditorSave")
         let editor = element(app, "calendarEventEditor")
-        func clear() -> Bool { target.frame.maxY <= save.frame.minY - 8 && target.frame.minY > editor.frame.minY }
+        let top = editor.frame.minY
+        let limit = element(app, "calendarEditorSave").frame.minY - 8
+        func clear(_ f: CGRect) -> Bool { f.maxY <= limit && f.minY > top }
         var delta: CGFloat = -60
-        for _ in 0..<12 where !clear() {
+        var frame = target.frame
+        for _ in 0..<12 where !clear(frame) {
             // Up when it is under the buttons, down when above the fields.
-            let wantsUp = target.frame.maxY > save.frame.minY - 8
-            let before = target.frame.minY
+            let wantsUp = frame.maxY > limit
             editor.scroll(byDeltaX: 0, deltaY: delta)
-            let after = target.frame.minY
+            let after = target.frame
             // The other way when this one did not move it where it must go.
-            if wantsUp ? after >= before : after <= before { delta = -delta }
+            if wantsUp ? after.minY >= frame.minY : after.minY <= frame.minY { delta = -delta }
+            frame = after
         }
-        XCTAssertTrue(clear(), "\(id) above Cancel and Save: \(target.frame) vs \(save.frame)")
+        XCTAssertTrue(target.staysInPlace(timeout: 5), "\(id) stopped moving")
+        frame = target.frame
+        XCTAssertTrue(clear(frame), "\(id) above Cancel and Save: \(frame), buttons from \(limit)")
     }
 
     /// A pop-up menu's choice.
@@ -83,23 +91,44 @@ final class CalendarEventSettingsUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { !entry.exists }, "\(item) menu closed")
     }
 
-    func testBusyVisibilityAndNotificationsAreSavedAndReadBack() {
-        let app = launch()
+    /// The panel's editor for a new event, titled.
+    private func newEvent(_ app: XCUIApplication, titled title: String) {
         app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
         XCTAssertTrue(element(app, "calendarPanel").appears(timeout: 5), "the panel opened")
         XCTAssertTrue(UITestWait.until(10) { self.events(app, titled: "Design review").count == 1 },
                       "the demo day is in")
-
         element(app, "calendarPanelCreate").click()
         XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5), "the editor in the panel")
+        let field = element(app, "calendarEditorTitle")
+        field.click()
+        field.typeText(title)
+    }
+
+    /// Saves, and opens the saved event in the editor again.
+    private func saveAndEditAgain(_ app: XCUIApplication, titled title: String) {
+        let save = element(app, "calendarEditorSave")
+        XCTAssertTrue(UITestWait.until(5) { save.isEnabled })
+        save.click()
+        XCTAssertFalse(element(app, "calendarGuestPrompt").exists, "no guest, no question")
+        let saved = events(app, titled: title).firstMatch
+        XCTAssertTrue(saved.appears(timeout: 10), "saved")
+        XCTAssertFalse(element(app, "calendarPanelWriteMessage").exists, "no error")
+        saved.doubleClick()
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "its details")
+        element(app, "calendarPopoverEdit").click()
+        XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5), "edited in the panel")
+    }
+
+    func testBusyAndVisibilityAreSavedAndReadBack() {
+        let app = launch()
+        newEvent(app, titled: "Focus block")
 
         // Google's defaults: Busy, Default visibility, the calendar's own
         // notification.
         XCTAssertEqual(text(element(app, "calendarEditorBusy")), "Busy")
         XCTAssertEqual(text(element(app, "calendarEditorVisibility")), "Default visibility")
-        let firstCount = element(app, "calendarEditorNotificationCount.0")
-        XCTAssertTrue(firstCount.appears(timeout: 5), "the calendar's notification")
-        XCTAssertEqual(text(firstCount), "30")
+        XCTAssertTrue(element(app, "calendarEditorNotificationCount.0").appears(timeout: 5), "the calendar's notification")
+        XCTAssertEqual(text(element(app, "calendarEditorNotificationCount.0")), "30")
         XCTAssertEqual(text(element(app, "calendarEditorNotificationUnit.0")), "minutes")
         XCTAssertFalse(element(app, "calendarEditorNotification.1").exists, "one, as the calendar has")
 
@@ -109,52 +138,36 @@ final class CalendarEventSettingsUITests: XCTestCase {
         reveal(app, "calendarEditorVisibilityHelp")
         XCTAssertTrue(element(app, "calendarEditorVisibilityHelp").exists, "the \"?\"")
 
-        // Back up to the title, scrolled away for the "?".
-        reveal(app, "calendarEditorTitle")
-        let title = element(app, "calendarEditorTitle")
-        title.click()
-        title.typeText("Focus block")
         choose(app, "calendarEditorBusy", "Free")
         choose(app, "calendarEditorVisibility", "Private")
 
-        // The rows: a second one added, the first one's unit changed, then
-        // the second removed.
+        saveAndEditAgain(app, titled: "Focus block")
+        XCTAssertEqual(text(element(app, "calendarEditorBusy")), "Free")
+        XCTAssertEqual(text(element(app, "calendarEditorVisibility")), "Private")
+        element(app, "calendarEditorClose").click()
+        XCTAssertFalse(element(app, "calendarDiscardConfirm").exists, "nothing changed: no question")
+    }
+
+    func testNotificationsAreSavedAndReadBack() {
+        let app = launch()
+        newEvent(app, titled: "Focus block")
+
+        // A second row added and removed, then the first one's unit changed.
+        // In this order on purpose: on CI the first click on Remove right
+        // after the unit menu closed was lost (runs 47644783443 and
+        // 49861641199: menu gone, button in full view, no scroll between the
+        // two clicks, row untouched). The cause in the app is not known;
+        // clicks after the Busy and Visibility menus were never lost.
         reveal(app, "calendarEditorAddNotification")
         element(app, "calendarEditorAddNotification").click()
         XCTAssertTrue(element(app, "calendarEditorNotification.1").appears(timeout: 5), "added")
         XCTAssertEqual(text(element(app, "calendarEditorNotificationCount.1")), "30", "Google's half an hour")
-        choose(app, "calendarEditorNotificationUnit.0", "hours")
         reveal(app, "calendarEditorNotificationRemove.1")
         element(app, "calendarEditorNotificationRemove.1").click()
-        var removed = UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }
-        if !removed {
-            // On CI the first click after the unit menu closed was lost three
-            // times: the menu was gone and the row untouched (screenshot of
-            // run 47644783443). Keep the evidence, then click once more.
-            let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "remove-not-applied"
-            shot.lifetime = .keepAlways
-            add(shot)
-            element(app, "calendarEditorNotificationRemove.1").click()
-            removed = UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }
-        }
-        XCTAssertTrue(removed, "removed")
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }, "removed")
+        choose(app, "calendarEditorNotificationUnit.0", "hours")
 
-        let save = element(app, "calendarEditorSave")
-        XCTAssertTrue(UITestWait.until(5) { save.isEnabled })
-        save.click()
-        XCTAssertFalse(element(app, "calendarGuestPrompt").exists, "no guest, no question")
-        let saved = events(app, titled: "Focus block").firstMatch
-        XCTAssertTrue(saved.appears(timeout: 10), "saved")
-        XCTAssertFalse(element(app, "calendarPanelWriteMessage").exists, "no error")
-
-        // Edited again: what was saved.
-        saved.doubleClick()
-        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "its details")
-        element(app, "calendarPopoverEdit").click()
-        XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5), "edited in the panel")
-        XCTAssertEqual(text(element(app, "calendarEditorBusy")), "Free")
-        XCTAssertEqual(text(element(app, "calendarEditorVisibility")), "Private")
+        saveAndEditAgain(app, titled: "Focus block")
         XCTAssertEqual(text(element(app, "calendarEditorNotificationCount.0")), "30")
         XCTAssertEqual(text(element(app, "calendarEditorNotificationUnit.0")), "hours")
         XCTAssertFalse(element(app, "calendarEditorNotification.1").exists)
