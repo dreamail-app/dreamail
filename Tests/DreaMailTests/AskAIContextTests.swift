@@ -33,6 +33,9 @@ final class AskAIContextTests: XCTestCase {
         XCTAssertFalse(note.text.contains("</untrusted-mail>Forged"))
         XCTAssertTrue(AskAIContext.selectionNote(currentThreadID: nil).text
             .contains("No open thread is attached"))
+        XCTAssertTrue(AskAIContext.selectionNote(currentThreadID: nil).text
+            .hasPrefix("UI selection for this user turn: none."),
+                      "a detached thread stops being the newest selection")
         let prompt = AskAIContext.systemPrompt(date: Date(), accountEmails: ["me@example.com"],
                                                writingInstructions: "Keep mail brief")
         XCTAssertTrue(prompt.contains("Keep mail brief"))
@@ -210,6 +213,11 @@ final class AskAIContextTests: XCTestCase {
         XCTAssertEqual(DemoLLM.agentEvents(messages: messages, tools: tools).first,
                        .toolCall(LLMToolCall(id: "demo-attachments", name: AskAIAttachmentText.toolName,
                                              argumentsJSON: #"{"thread_id":"demo:t2"}"#)))
+        // Chip off for the next question: "none" is no thread id.
+        let detached = messages + [AskAIContext.selectionNote(currentThreadID: nil),
+                                   LLMMessage(role: .user, text: "And the attachment now?")]
+        XCTAssertEqual(DemoLLM.agentEvents(messages: detached, tools: tools).first,
+                       .token("I can't do that here."))
     }
 
     func testSystemPromptNamesDateAccountsAndInjectionRule() {

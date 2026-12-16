@@ -652,7 +652,8 @@ final class AskAIController {
                              tools: tools,
                              threadCharacterBudget: threadCharacterBudget,
                              compactToolMessages: compactToolMessages,
-                             turnUsage: turnUsage)
+                             turnUsage: turnUsage,
+                             retriedWithoutThinking: retriedWithoutThinking)
     }
 
     /// One last answer-only request after the tool cap. The tools stay on the

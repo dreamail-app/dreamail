@@ -42,7 +42,7 @@ enum AskAIContext {
     static func selectionNote(currentThreadID: String?, subject: String = "",
                               account: String = "") -> LLMMessage {
         guard let currentThreadID else {
-            return LLMMessage(role: .user, text: "No open thread is attached for this user turn. Do not assume an earlier thread snapshot is the current selection.")
+            return LLMMessage(role: .user, text: "UI selection for this user turn: none. No open thread is attached for this user turn. Do not assume an earlier thread snapshot is the current selection.")
         }
         return LLMMessage(role: .user, text: """
         UI selection for this user turn: local thread id \(currentThreadID), account \(account).
