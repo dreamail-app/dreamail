@@ -116,9 +116,22 @@ final class ComposeAttachmentListUITests: XCTestCase {
         XCTAssertTrue(card.staysInPlace(), "the card has stopped sliding in")
         assertEveryAttachmentReachable(app, in: card, "reply")
 
-        // The last row is in view after the walk above.
+        // The walk above stops as soon as 8 pt of the last row show; the ×
+        // centre may still sit under the list's clip, and a click there
+        // misses. Scroll until that centre is inside the list, as a user does.
+        let list = card.descendants(matching: .any).matching(identifier: "compose.attachments").firstMatch
         let remove = card.buttons.matching(NSPredicate(format: "label == %@", "Remove \(lastFile)")).firstMatch
-        XCTAssertTrue(remove.exists && remove.isHittable, "the last row has its ×")
+        XCTAssertTrue(remove.exists, "the last row has its ×")
+        func centreShown() -> Bool {
+            list.frame.contains(CGPoint(x: remove.frame.midX, y: remove.frame.midY))
+        }
+        var tries = 0
+        while !centreShown(), tries < 15 {
+            list.scroll(byDeltaX: 0, deltaY: -20)
+            tries += 1
+        }
+        XCTAssertTrue(centreShown(), "× is inside the list: \(remove.frame) in \(list.frame)")
+        XCTAssertTrue(remove.isHittable, "the last row's × can be clicked")
         remove.click()
         let rows = card.descendants(matching: .any).matching(identifier: "compose.attachment")
         XCTAssertTrue(UITestWait.until(5) { rows.count == fileCount - 1 },
