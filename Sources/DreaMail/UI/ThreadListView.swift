@@ -228,8 +228,8 @@ struct ThreadListView: View {
     }
 
     /// Rebuild Priority + group sections and keyboard `displayOrder`.
-    /// When `scrollProxy` is provided, consume a pending star-scroll target and
-    /// scroll the selected row into view at its new place.
+    /// When `scrollProxy` is provided and the selected row moved into or out
+    /// of Priority, scroll it into view at its new place.
     private func recomputeLayout(scrollProxy: ScrollViewProxy? = nil) {
         PerfMetrics.measure(.listGroup, meta: "n=\(store.threads.count)") {
             let visibleThreads = store.selectedView == .drafts
@@ -277,15 +277,17 @@ struct ThreadListView: View {
             store.autoSelectTopThread()
 
             // The selected row moved into or out of Priority (a star from `s`,
-            // a row, the toolbar or a message header, or a later reload):
-            // keep it in view. The list lays the row out a moment after this
-            // pass, so one scrollTo can land short; scroll again a little
-            // later while it stays selected. Centred, not the nearest edge:
-            // the edge is under the pinned section header. A reload that lands after 0.4 s
-            // is not followed; a wheel scroll within 0.4 s is pulled back.
+            // a row, the toolbar or a message header, a background move, or a
+            // reload that moves it between sections): keep it in view. The
+            // list lays the row out a moment after this pass, so one scrollTo
+            // can land short; scroll again later while it stays selected.
+            // Entering Priority centres the row: the nearest edge is under the
+            // pinned section header. Leaving it takes the nearest edge, to move
+            // the list no more than needed. A late re-layout with no section
+            // change is not followed; a wheel scroll within 0.4 s is pulled back.
+            let nowPriority = selected.map { id in priority.contains { $0.id == id } }
             if let proxy = scrollProxy, let id = selected,
-               wasPriority != priority.contains(where: { $0.id == id }),
-               flatDisplayOrder.contains(id) {
+               wasPriority != nowPriority, flatDisplayOrder.contains(id) {
                 for delay in [0, 0.15, 0.4] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                         guard store.selectedThreadId == id,
@@ -293,7 +295,7 @@ struct ThreadListView: View {
                         var t = Transaction()
                         t.disablesAnimations = true
                         withTransaction(t) {
-                            proxy.scrollTo(id, anchor: .center)
+                            proxy.scrollTo(id, anchor: nowPriority == true ? .center : nil)
                         }
                     }
                 }

@@ -141,6 +141,23 @@ final class PriorityStarSelectionUITests: XCTestCase {
         assertJGoesDown(app, from: "t7")
     }
 
+    /// Wheel-scroll the list down until the Priority rows are off screen while t6
+    /// is still visible, so t6's new place in Priority is above the visible area.
+    private func scrollListPastPriority(_ app: XCUIApplication) {
+        let window = app.windows.firstMatch.frame
+        func visible(_ id: String) -> Bool {
+            layout(app).rows.first { $0.id == id }.map { window.contains($0.frame) } ?? false
+        }
+        var tries = 0
+        while visible("t1"), tries < 8 {
+            app.threadListPoint()?.scroll(byDeltaX: 0, deltaY: -60)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            tries += 1
+        }
+        XCTAssertFalse(visible("t1"), "the list scrolled past Priority")
+        XCTAssertTrue(visible("t6"), "t6 is still on screen")
+    }
+
     /// Star t6 (not in Priority, far down): it jumps up, still selected.
     private func star(_ way: Way) {
         let app = launch(rowButtons: way == .rowStar)
@@ -149,6 +166,7 @@ final class PriorityStarSelectionUITests: XCTestCase {
         row(app, "t6").click()
         let title = "Reminder: Board sync at 2pm"
         XCTAssertEqual(subject(app), title)
+        if way == .headerStar { scrollListPastPriority(app) }
         shot(app, "before")
         press(app, "t6", way)
         assertSettled(app, "t6", title: title)
