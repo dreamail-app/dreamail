@@ -51,6 +51,29 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertNotNil(prefix("Ciao,\nfate pure.\nGrazie,\nci vediamo domani alle dieci"))
     }
 
+    /// Owner's report 2026-12-16: after "Grazie, resto a tua disposizione."
+    /// and "- F" a ghost "Nel caso in cui serva altro…" was glued to the F.
+    /// A dash and a name, or a closing sentence and a name, sign off.
+    func testNoRequestAfterADashNameOrAClosingSentence() {
+        func prefix(_ text: String) -> String? {
+            InlineSuggestions.requestPrefix(text: text, caretUTF16: (text as NSString).length)
+        }
+        let owner = "Caro Goffredo,\n\nCome da accordi, ecco le informazioni per il nuovo contratto:\n"
+            + "Decorrenza: 1 gennaio 2027\nDurata: 12 mesi\nCanone mensile: 450 euro\n\n"
+            + "Grazie, resto a tua disposizione.\n- F"
+        XCTAssertNil(prefix(owner))
+        XCTAssertNil(prefix("Caro Goffredo,\n\nTi mando il file come da accordi.\n- F"))
+        XCTAssertNil(prefix("Hi Anna,\n\nSee you Monday.\n-- Fabio"))
+        XCTAssertNil(prefix("Caro Goffredo,\n\nTi mando il file.\nGrazie, resto a tua disposizione.\nFabio"))
+        XCTAssertNil(prefix("Hi Anna,\n\nSee you Monday.\nThanks, talk soon.\n— F"))
+        XCTAssertNil(prefix("Ciao Marco,\n\nTi mando il file.\nGrazie mille e a presto.\nFabio"))
+        // Ordinary text still asks: a sentence that opens with "Grazie", a
+        // line after a closing sentence that is not a name, a list.
+        XCTAssertNotNil(prefix("Caro Goffredo,\nGrazie per il file, ti scrivo domani"))
+        XCTAssertNotNil(prefix("Caro Goffredo,\nGrazie, ho ricevuto il file.\nPer quanto riguarda"))
+        XCTAssertNotNil(prefix("Ecco i punti:\n- Contratto\n- Fattura"))
+    }
+
     func testPrefixIsCappedBeforeTheCaret() {
         let long = String(repeating: "word ", count: 1_000) + "ending"
         let prefix = InlineSuggestions.requestPrefix(text: long, caretUTF16: (long as NSString).length)
@@ -82,6 +105,18 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertEqual(InlineSuggestions.cleaned(" sure it works", prefix: "I'm"), " sure it works")
         XCTAssertEqual(InlineSuggestions.cleaned(" per la riunione di domani", prefix: draft),
                        " per la riunione di domani")
+    }
+
+    /// With no space, a suggestion finishes the word before the caret; a
+    /// new capitalised word glued to it (owner's "- FNel caso…") is dropped.
+    func testCleanedDropsANewWordGluedToAPartialWord() {
+        XCTAssertEqual(InlineSuggestions.cleaned("Nel caso in cui serva altro, fammi sapere.",
+                                                 prefix: "Grazie, resto a tua disposizione.\n- F"), "")
+        XCTAssertEqual(InlineSuggestions.cleaned("zie mille", prefix: "Ciao Marco,\nGra"), "zie mille")
+        XCTAssertEqual(InlineSuggestions.cleaned("to di fornitura", prefix: "Ti mando il contrat"),
+                       "to di fornitura")
+        XCTAssertEqual(InlineSuggestions.cleaned(" Nel caso serva altro", prefix: "Ecco il file"),
+                       " Nel caso serva altro")
     }
 
     /// Model output is untrusted: no bidi overrides, zero-width or control

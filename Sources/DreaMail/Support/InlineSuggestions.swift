@@ -68,7 +68,7 @@ enum InlineSuggestions {
         return String(head.suffix(prefixLimit))
     }
 
-    /// Closing lines, compared lowercased without trailing punctuation.
+    /// Closings, compared lowercased with the start of a line.
     static let closings: Set<String> = [
         "ciao", "grazie", "grazie mille", "grazie ancora", "saluti", "cari saluti",
         "un saluto", "un caro saluto", "cordiali saluti", "distinti saluti", "cordialmente",
@@ -78,20 +78,45 @@ enum InlineSuggestions {
         "yours sincerely", "yours", "all the best", "talk soon", "take care", "love",
     ]
 
-    /// True when the text ends with a closing line ("Ciao,", "Best,") and at
-    /// most two short name lines after it ("- F"). A closing on the first
-    /// line is a greeting ("Ciao,\nvolevo…"), not a sign-off.
+    /// True when the text ends with a dash and a name ("- F", "-- Fabio",
+    /// "— F."), or with a closing line ("Ciao,", "Best,", "Grazie, resto a
+    /// tua disposizione.") then a name line and at most two more short
+    /// lines. A closing on the first line is a greeting ("Ciao,\nvolevo…"),
+    /// not a sign-off.
     static func endsWithSignOff(_ head: String) -> Bool {
         let lines = head.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
+        guard let last = lines.last else { return false }
+        func dashed(_ line: String?) -> Bool { line?.first.map { "-–—".contains($0) } == true }
+        // Dash lines in a row are a list ("- Contratto\n- Fattura"), not a sign-off.
+        if dashed(last), isName(last), !dashed(lines.dropLast().last) { return true }
         for back in 1...3 where back < lines.count {
-            let name = lines[(lines.count - back)...]
-            guard name.allSatisfy({ $0.split(separator: " ").count <= 3 }) else { return false }
-            let line = lines[lines.count - back - 1].lowercased()
-                .trimmingCharacters(in: CharacterSet(charactersIn: ",.!;: "))
-            if closings.contains(line) { return lines.count - back - 1 > 0 }
+            let closing = lines.count - back - 1
+            guard lines[(closing + 1)...].allSatisfy({ $0.split(separator: " ").count <= 3 })
+            else { return false }
+            if opensWithClosing(lines[closing]) { return closing > 0 && isName(lines[closing + 1]) }
         }
         return false
+    }
+
+    /// A closing alone ("Grazie,") or as the first clause of its line
+    /// ("Grazie, resto a tua disposizione.", "Grazie mille e a presto.").
+    /// "Grazie per il file" is not one.
+    static func opensWithClosing(_ line: String) -> Bool {
+        let line = line.lowercased()
+        return closings.contains { closing in
+            guard line.hasPrefix(closing) else { return false }
+            let rest = line.dropFirst(closing.count)
+            return rest.first.map { ",.!;:".contains($0) } ?? true
+                || rest.hasPrefix(" e ") || rest.hasPrefix(" and ")
+        }
+    }
+
+    /// One to three capitalised words or initials ("Fabio", "F.", "Fabio
+    /// C."), maybe after a dash: "Per quanto riguarda" is text, not a name.
+    static func isName(_ line: String) -> Bool {
+        line.range(of: #"^(?:--?|[–—])?\s*\p{Lu}[\p{L}.'’-]*(?:\s+\p{Lu}[\p{L}.'’-]*){0,2}$"#,
+                   options: .regularExpression) != nil
     }
 
     /// Greeting completion keeps priority over a writing suggestion.
@@ -117,6 +142,10 @@ enum InlineSuggestions {
         // The limit only bounds the work; the cut at a word follows.
         var text = ChatText.line(first, limit: maxSuggestionLength * 4)
         guard !text.isEmpty, !isCommentary(text, prefix: prefix) else { return "" }
+        // With no space, the text must finish the word before the caret
+        // ("contrat" → "to"); a capital starts a new one, glued ("F" → "Nel caso").
+        let partialWord = prefix.last.map { $0.isLetter || $0.isNumber } == true
+        if partialWord, first.first?.isWhitespace != true, text.first?.isUppercase == true { return "" }
         if text.count > maxSuggestionLength {
             let cut = text.prefix(maxSuggestionLength)
             text = cut.lastIndex(of: " ").map { String(cut[..<$0]) } ?? String(cut)
