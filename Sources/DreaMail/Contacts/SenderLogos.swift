@@ -14,7 +14,7 @@ import Observation
 // per domain. Off in the demo, in Spam, with remote images on "Ask each
 // time" and with the setting off. Nothing here is logged.
 
-/// The setting (Settings → Appearance → Remote images).
+/// The setting (Settings → General → Remote images).
 enum SenderLogoSettings {
     static let defaultsKey = "showSenderLogos"
     /// Gmail shows them.
