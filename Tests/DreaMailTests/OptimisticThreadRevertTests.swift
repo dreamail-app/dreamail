@@ -44,7 +44,6 @@ final class OptimisticThreadRevertTests: XCTestCase {
         let before = try thread(q)
         var archived = before
         archived.inInbox = false
-        archived.isUnread = false
         archived.labelIds = "UNREAD"
         try q.write { db in
             try OptimisticThreadWrite.updateChangedColumns(db, from: before, to: archived)
@@ -58,8 +57,7 @@ final class OptimisticThreadRevertTests: XCTestCase {
         let before = try thread(q)
         var archived = before
         archived.inInbox = false
-        archived.isUnread = false
-        archived.labelIds = ""
+        archived.labelIds = "UNREAD"
         try q.write { db in
             try OptimisticThreadWrite.updateChangedColumns(db, from: before, to: archived)
             try OptimisticThreadWrite.rederiveOrDelete(db, threadId: self.threadId, accountId: self.account)

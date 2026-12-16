@@ -52,15 +52,17 @@ final class ThreadUndoTests: XCTestCase {
         try q.write { db in
             try OptimisticThreadWrite.updateChangedColumns(db, from: original, to: plan.acted)
         }
-        XCTAssertFalse(try thread(q).inInbox)
+        let archived = try thread(q)
+        XCTAssertFalse(archived.inInbox)
+        // Archive keeps the read state, as Gmail web (DEC-264).
+        XCTAssertTrue(archived.isUnread)
         try q.write { db in
             try OptimisticThreadWrite.updateChangedColumns(db, from: plan.acted, to: plan.restored)
         }
         let row = try thread(q)
         XCTAssertTrue(row.inInbox)
-        // Undo-archive stays read, as in Gmail.
-        XCTAssertFalse(row.isUnread)
-        XCTAssertEqual(plan.actRemote, .modify(remove: ["INBOX", "UNREAD"]))
+        XCTAssertTrue(row.isUnread)
+        XCTAssertEqual(plan.actRemote, .modify(remove: ["INBOX"]))
         XCTAssertEqual(plan.undoRemote, .modify(add: ["INBOX"]))
     }
 
