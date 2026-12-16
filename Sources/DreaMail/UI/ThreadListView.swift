@@ -2729,13 +2729,12 @@ struct ThreadRow: View, Equatable {
                         .foregroundStyle(inked(.secondary, emphasis: 0.8))
                 }
             }
-            .padding(.trailing, 4)
+            .padding(.trailing, model.display.isEncrypted || model.display.isSigned ? 4 : 0)
             .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
             // Outside the open overlay: it would swallow the tooltip.
             pgpIcons
             // Lowest priority, so the name keeps the width up to the icon.
             Color.clear.frame(maxWidth: .infinity, minHeight: 1)
-                .padding(.leading, 4)
                 .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
                 .layoutPriority(-1)
         }
