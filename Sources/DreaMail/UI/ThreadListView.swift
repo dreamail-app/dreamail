@@ -278,12 +278,19 @@ struct ThreadListView: View {
             if let proxy = scrollProxy,
                let targetId = store.consumeStarScrollTarget(),
                flatDisplayOrder.contains(targetId) {
-                // After the layout pass so the row's identity exists.
-                DispatchQueue.main.async {
-                    var t = Transaction()
-                    t.disablesAnimations = true
-                    withTransaction(t) {
-                        proxy.scrollTo(targetId, anchor: nil)
+                // The list lays the moved row out a moment after this pass, and
+                // the ~140 ms reconciliation reload can move rows again: a single
+                // scrollTo then lands on the old place (seen when the row's own
+                // star was clicked). Scroll again while the row stays selected.
+                for delay in [0, 0.15, 0.4] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        guard store.selectedThreadId == targetId,
+                              flatDisplayOrder.contains(targetId) else { return }
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) {
+                            proxy.scrollTo(targetId, anchor: nil)
+                        }
                     }
                 }
             }
