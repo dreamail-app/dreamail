@@ -44,8 +44,8 @@ enum ThreadRowHoverAction: String, CaseIterable {
 /// not spam), trash; read/unread, snooze; move to, label as; then the app's
 /// own star (Gmail keeps "Add star" under More). `SelectionBarState.actions`
 /// picks one of each pair. The glyphs are `ThreadRowMenuItem`'s (one action,
-/// one glyph, DEC-088); spam has no menu item and keeps the conversation
-/// toolbar's glyphs. `flag` is the state the click acts on (see
+/// one glyph, DEC-088); spam keeps the conversation toolbar's glyphs, which
+/// the row menu reads too. `flag` is the state the click acts on (see
 /// `SelectionBarState`). The raw value is the UI-test id.
 enum SelectionBarAction: String, CaseIterable {
     case archive, moveToInbox, reportSpam, notSpam, trash, toggleRead, snooze, moveTo, labelAs, star
