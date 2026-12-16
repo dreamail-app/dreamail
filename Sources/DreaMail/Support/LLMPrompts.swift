@@ -95,10 +95,11 @@ enum LLMPrompts {
         """
     }
 
-    /// Owner's decision 5 (5 December 2026): drafts and edits follow the
-    /// conversation's language and register.
+    /// Owner's decision 5 (5 December 2026): new text follows the
+    /// conversation's language and register. A rewrite or a continuation
+    /// keeps the draft's own language (DEC-273).
     static let languageAndRegisterRule = """
-    Language and register: write in the language of the conversation; with no conversation, in the language of the user's earlier messages to these recipients, else of the user's request. When editing text, keep its language. Match the register of the conversation and of the user's earlier messages to the same recipients (formal or friendly), unless the operation asks for another tone. Follow that language's conventions for greetings, forms of address and closings. In Italian, agree the greeting with the recipients' gender and number (Caro Marco, Cara Giulia, Cari colleghi, Care colleghe; formally Gentile or Gentili), use "tu" or "Lei" as the conversation does, and when a gender is unclear prefer a neutral form (Gentile, Ciao, Buongiorno). In English, use "Dear" formally and "Hi" in a friendly register.
+    Language and register: when editing, rewriting or continuing a draft, keep the draft's own language and never translate it, even when the conversation, the user's earlier messages or the request are in another language; in a draft that mixes languages, keep each part's language. Translate only when the user's request explicitly asks for it. For new text, write in the language of the conversation; with no conversation, in the language of the user's earlier messages to these recipients, else of the user's request. A "Write in:" line in the request sets the language of new text. Match the register of the conversation and of the user's earlier messages to the same recipients (formal or friendly), unless the operation asks for another tone. Follow that language's conventions for greetings, forms of address and closings. In Italian, agree the greeting with the recipients' gender and number (Caro Marco, Cara Giulia, Cari colleghi, Care colleghe; formally Gentile or Gentili), use "tu" or "Lei" as the conversation does, and when a gender is unclear prefer a neutral form (Gentile, Ciao, Buongiorno). In English, use "Dear" formally and "Hi" in a friendly register.
     """
 
     /// Help me write's Refine and Polish operations on the authored text.
@@ -120,7 +121,7 @@ enum LLMPrompts {
             case .polish:
                 return "fix grammar, spelling and flow; keep the meaning, language, register and length"
             case .formalize:
-                return "make the tone more formal (in Italian, address the reader with Lei and use formal greetings and closings)"
+                return "make the tone more formal (if the text is in Italian, address the reader with Lei and use formal greetings and closings)"
             case .friendly:
                 return "make the tone friendlier and warmer; keep the form of address the conversation uses"
             case .shorten:
@@ -139,6 +140,7 @@ enum LLMPrompts {
             ?? "refine: \(instruction)"
         return """
         Operation: \(operation)
+        Keep the language of the draft below, and in a mixed draft each part's own language. Never translate, unless the operation asks for a translation.
         Rewrite the whole text below and return only the new version.\(style)
         Text to edit:
         \(untrustedMail(text))
@@ -153,7 +155,9 @@ enum LLMPrompts {
     /// messages may quote others, so they are untrusted data too.
     static func styleContext(hint: HelpMeWrite.StyleHint, pastMessages: [String]) -> String {
         var lines: [String] = []
-        if let language = hint.language { lines.append("Write in: \(language)") }
+        if let language = hint.language {
+            lines.append(hint.keepsDraftLanguage ? "The draft is in \(language)." : "Write in: \(language)")
+        }
         if let register = hint.register {
             lines.append("Register of the conversation: \(register == .formal ? "formal" : "friendly, informal")")
         }
@@ -163,7 +167,8 @@ enum LLMPrompts {
             .map { $0.count > pastMessageCharacterLimit
                 ? String($0.prefix(pastMessageCharacterLimit)) + " […]" : $0 }
         if !past.isEmpty {
-            lines.append("The user's earlier messages to these recipients. Use them only for tone and wording; never take other people's names, facts, dates, amounts or topics from them:\n"
+            let use = hint.keepsDraftLanguage ? "only for tone and wording, never for language" : "only for tone and wording"
+            lines.append("The user's earlier messages to these recipients. Use them \(use); never take other people's names, facts, dates, amounts or topics from them:\n"
                          + untrustedMail(past.joined(separator: "\n---\n")))
         }
         return lines.isEmpty ? "" : "\n" + lines.joined(separator: "\n")
