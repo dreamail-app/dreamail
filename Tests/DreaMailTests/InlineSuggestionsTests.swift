@@ -67,11 +67,61 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertNil(prefix("Caro Goffredo,\n\nTi mando il file.\nGrazie, resto a tua disposizione.\nFabio"))
         XCTAssertNil(prefix("Hi Anna,\n\nSee you Monday.\nThanks, talk soon.\n— F"))
         XCTAssertNil(prefix("Ciao Marco,\n\nTi mando il file.\nGrazie mille e a presto.\nFabio"))
+        // After a bare closing any short lines sign off, names or not (C-425).
+        XCTAssertNil(prefix("See you Monday.\nBest regards,\nThe Acme team"))
+        XCTAssertNil(prefix("Ti mando il file.\nCiao,\nfabio"))
+        XCTAssertNil(prefix("Ecco il file.\nCordiali saluti,\nil team DreaMail"))
+        XCTAssertNil(prefix("Ci vediamo.\nSaluti,\nMarco D'Angelo"))
         // Ordinary text still asks: a sentence that opens with "Grazie", a
         // line after a closing sentence that is not a name, a list.
         XCTAssertNotNil(prefix("Caro Goffredo,\nGrazie per il file, ti scrivo domani"))
         XCTAssertNotNil(prefix("Caro Goffredo,\nGrazie, ho ricevuto il file.\nPer quanto riguarda"))
-        XCTAssertNotNil(prefix("Ecco i punti:\n- Contratto\n- Fattura"))
+        XCTAssertNotNil(prefix("Ciao Marco,\nGrazie, ricevuto.\nL'allegato"))
+        XCTAssertNotNil(prefix("Hi John,\nThanks, that works for me.\nI'm"))
+        XCTAssertNotNil(prefix("Ho controllato i documenti\n- Contratto\n- Fattura"))
+    }
+
+    /// Owner's report 2026-12-16: on "importo: 5000€ lordi" the ghost made
+    /// up a sentence. Data lines get no suggestion; prose does.
+    func testNoRequestOnADataLine() {
+        func prefix(_ text: String) -> String? {
+            InlineSuggestions.requestPrefix(text: text, caretUTF16: (text as NSString).length)
+        }
+        XCTAssertNil(prefix("Caro Goffredo,\nimporto: 5000€ lordi"))
+        XCTAssertNil(prefix("Caro Goffredo,\nscadenza: 31/01/2027"))
+        XCTAssertNil(prefix("Caro Goffredo,\nCF STCMCL03C18A662P"))
+        XCTAssertNil(prefix("Caro Goffredo,\nTel. 080 5443270"))
+        XCTAssertNil(prefix("Caro Goffredo,\nDati:\nMario Rossi\nnato a Bari"))
+        XCTAssertNil(prefix("Ecco i punti:\n- Contratto"))
+        // Prose, a time, a colon after a sentence, a long line under a header.
+        XCTAssertNotNil(prefix("Caro Goffredo,\nCome da accordi, ecco le informazioni per"))
+        XCTAssertNotNil(prefix("Ci vediamo alle 15:30 davanti"))
+        XCTAssertNotNil(prefix("Ci vediamo il 12 marzo alle"))
+        XCTAssertNotNil(prefix("Ok. Ecco i dati che mi hai chiesto: il"))
+        XCTAssertNotNil(prefix("Ti spiego il motivo:\nil fornitore ha cambiato i prezzi e"))
+    }
+
+    /// Mid-draft the model sees only the text above the caret and starts a
+    /// new paragraph: no request while more of the mail follows. Blank
+    /// lines, a sign-off, the signature and the quote below do not count.
+    func testNoRequestWithMoreOfTheMailBelow() {
+        func prefix(_ text: String, after marker: String) -> String? {
+            let end = NSMaxRange((text as NSString).range(of: marker))
+            return InlineSuggestions.requestPrefix(text: text, caretUTF16: end)
+        }
+        let owner = "Caro Goffredo,\n\nCome da accordi, ecco le informazioni per il nuovo contratto:\n"
+            + "importo: 5000€ lordi\nDati:\nMario Rossi\nCF STCMCL03C18A662P\n\n"
+            + "Grazie, resto a tua disposizione.\n- F"
+        XCTAssertNil(prefix(owner, after: "lordi"))
+        XCTAssertNil(prefix("Caro Goffredo,\nTi scrivo per il contratto\n\nCome da accordi, ecco i dati.",
+                            after: "contratto"))
+        XCTAssertNil(prefix("Ciao Marco,\nTi mando il file\nHo aggiunto le note.\nCiao,\nFabio", after: "file"))
+        let reply = "Ciao Marco,\nTi mando il file\n\nGrazie,\nFabio\n\n-- \nFabio Calefato\n\n"
+            + "On Mon, 1 Dec 2026 at 10:00, Anna <anna@example.com> wrote:\n> Ciao\n> come va?"
+        XCTAssertEqual(prefix(reply, after: "file"), "Ciao Marco,\nTi mando il file")
+        XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file\n\nGrazie, resto a tua disposizione.\n- F",
+                               after: "file"))
+        XCTAssertNotNil(prefix("Ciao Marco,\nTi mando il file\n- F", after: "file"))
     }
 
     func testPrefixIsCappedBeforeTheCaret() {
@@ -287,6 +337,11 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Register of the conversation: formal"), prompt)
         XCTAssertTrue(prompt.contains("Recipients: Giulia Bianchi <giulia@example.com>"))
         XCTAssertTrue(prompt.contains("Distinti saluti"), "the earlier message goes along for style")
+        // Style only: Haiku once copied names and topics from them.
+        XCTAssertTrue(prompt.contains("Use them only for tone and wording; never take names, facts, "
+                                      + "dates, amounts or topics from them:\n<untrusted-mail>"), prompt)
+        XCTAssertTrue(LLMPrompts.inlineSuggestionSystemPrompt.contains(
+            "never take names, facts, dates, amounts or topics from the user's earlier messages"))
     }
 
     func testItalianFriendlyThread() {

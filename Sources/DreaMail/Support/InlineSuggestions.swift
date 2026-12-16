@@ -65,7 +65,51 @@ enum InlineSuggestions {
         guard head.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 else { return nil }
         // A signed-off mail has nothing to continue (as in Gmail).
         guard ComposeSignature.lastDelimiter(in: head) == nil, !endsWithSignOff(head) else { return nil }
+        guard !endsInData(head) else { return nil }
+        // Mid-draft the model sees only the text above and starts a new
+        // paragraph: stay quiet, as Gmail does.
+        guard !hasMailBelow(ns.substring(from: caretUTF16)) else { return nil }
         return String(head.suffix(prefixLimit))
+    }
+
+    /// True when the text after the caret holds more of the mail: more
+    /// than blank lines, a sign-off ("Grazie,\nFabio", "- F"), the
+    /// signature block and the quoted original.
+    static func hasMailBelow(_ tail: String) -> Bool {
+        var tail = tail
+        if let quote = ComposeQuote.quoteStart(in: tail) { tail = String(tail[..<quote]) }
+        if let signature = ComposeSignature.lastDelimiter(in: tail) {
+            tail = String(tail[..<signature.blockStart])
+        }
+        let lines = tail.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix(">") }
+        guard let first = lines.first else { return false }
+        // The sign-off must start right below: "." stands for the text above it.
+        let signOff = lines.count <= 4 && (lines.count == 1 || opensWithClosing(first))
+            && endsWithSignOff(".\n" + lines.joined(separator: "\n"))
+        return !signOff
+    }
+
+    /// True when the caret's line is data, not prose: a guess there is
+    /// noise. "importo: 5000€ lordi", "CF STCMCL03C18A662P", or a short line
+    /// under a "…:" line ("Dati:\nMario Rossi").
+    static func endsInData(_ head: String) -> Bool {
+        let lines = head.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let line = lines.last ?? ""
+        let words = line.split(separator: " ")
+        // A short "label: value" line; after a sentence it is prose ("Ok. Ecco i dati: il").
+        if words.count <= 6, let colon = line.range(of: ": "),
+           line.distance(from: line.startIndex, to: colon.lowerBound) <= 25,
+           !line[..<colon.lowerBound].contains(where: { ".!?".contains($0) }) { return true }
+        // Mostly numbers and codes.
+        if words.filter({ $0.contains(where: \.isNumber) }).count * 2 >= words.count { return true }
+        // Short lines right under a "…:" line.
+        guard words.count <= 4 else { return false }
+        for above in lines.dropLast().reversed() {
+            if above.hasSuffix(":") { return true }
+            if above.isEmpty || above.split(separator: " ").count > 4 { return false }
+        }
+        return false
     }
 
     /// Closings, compared lowercased with the start of a line.
@@ -79,10 +123,11 @@ enum InlineSuggestions {
     ]
 
     /// True when the text ends with a dash and a name ("- F", "-- Fabio",
-    /// "— F."), or with a closing line ("Ciao,", "Best,", "Grazie, resto a
-    /// tua disposizione.") then a name line and at most two more short
-    /// lines. A closing on the first line is a greeting ("Ciao,\nvolevo…"),
-    /// not a sign-off.
+    /// "— F."), or with a closing and at most three short lines after it
+    /// ("Ciao,\n- F", "Best,\nThe Acme team"). A closing that opens a
+    /// sentence ("Grazie, resto a tua disposizione.") needs a name on the
+    /// next line. A closing on the first line is a greeting
+    /// ("Ciao,\nvolevo…"), not a sign-off.
     static func endsWithSignOff(_ head: String) -> Bool {
         let lines = head.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
@@ -94,7 +139,10 @@ enum InlineSuggestions {
             let closing = lines.count - back - 1
             guard lines[(closing + 1)...].allSatisfy({ $0.split(separator: " ").count <= 3 })
             else { return false }
-            if opensWithClosing(lines[closing]) { return closing > 0 && isName(lines[closing + 1]) }
+            guard opensWithClosing(lines[closing]) else { continue }
+            let exact = closings.contains(lines[closing].lowercased()
+                .trimmingCharacters(in: CharacterSet(charactersIn: ",.!;: ")))
+            return closing > 0 && (exact || isName(lines[closing + 1]))
         }
         return false
     }
@@ -112,11 +160,12 @@ enum InlineSuggestions {
         }
     }
 
-    /// One to three capitalised words or initials ("Fabio", "F.", "Fabio
-    /// C."), maybe after a dash: "Per quanto riguarda" is text, not a name.
+    /// One to three capitalised words or initials ("Fabio", "F.", "D'Angelo"),
+    /// maybe after a dash: "Per quanto riguarda" and "L'allegato" are text.
     static func isName(_ line: String) -> Bool {
-        line.range(of: #"^(?:--?|[–—])?\s*\p{Lu}[\p{L}.'’-]*(?:\s+\p{Lu}[\p{L}.'’-]*){0,2}$"#,
-                   options: .regularExpression) != nil
+        let word = #"\p{Lu}(?:[\p{L}.-]|['’]\p{Lu})*"#
+        return line.range(of: #"^(?:--?|[–—])?\s*"# + word + #"(?:\s+"# + word + "){0,2}$",
+                          options: .regularExpression) != nil
     }
 
     /// Greeting completion keeps priority over a writing suggestion.
