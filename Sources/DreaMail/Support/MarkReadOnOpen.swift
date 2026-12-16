@@ -46,8 +46,8 @@ enum MarkReadDelay: String, CaseIterable {
 /// leaving the thread before the delay aborts. Outside the reading pane
 /// (full window, centered card, a narrow window) the conversation was
 /// opened, not previewed: Gmail's full view marks it read at once,
-/// whatever the reading-pane setting. Explicit actions like archive (`e`)
-/// mark read immediately on the store path instead.
+/// whatever the reading-pane setting. Archive (`e`) does not mark read
+/// (DEC-264): mail archived before the delay stays unread, as in Gmail.
 enum MarkReadOnOpen {
     /// How long the conversation must stay on screen before it is marked
     /// read; nil means it is not marked read by being shown.
