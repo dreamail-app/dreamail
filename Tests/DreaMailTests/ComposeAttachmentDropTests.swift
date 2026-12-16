@@ -83,7 +83,7 @@ final class ComposeAttachmentDropTests: XCTestCase {
             added: [], skippedDuplicate: 0, failedReads: 2)
         XCTAssertEqual(
             ComposeAttachmentDrop.dropStatusMessage(merge: merge, attempted: 2),
-            "Couldn't read the dropped files.")
+            "Couldn't read the files.")
     }
 
     func testDropStatusPartialFailures() {
@@ -160,6 +160,20 @@ final class ComposeAttachmentDropTests: XCTestCase {
             $0.setString("Quarterly report, see below", forType: .string)
         }) { pb in
             XCTAssertNil(ComposeAttachmentDrop.pastedAttachment(from: pb))
+        }
+    }
+
+    /// A spreadsheet cell (Numbers, Excel) comes with a picture and rich
+    /// text: a cell holding a link, or an empty one, still pastes as text.
+    func testSpreadsheetCellWithALinkPastesText() {
+        for text in ["https://example.com", "\n"] {
+            withPasteboard({
+                $0.setData(Self.png(), forType: .png)
+                $0.setString("<table><tr><td>\(text)</td></tr></table>", forType: .html)
+                $0.setString(text, forType: .string)
+            }) { pb in
+                XCTAssertNil(ComposeAttachmentDrop.pastedAttachment(from: pb), text)
+            }
         }
     }
 

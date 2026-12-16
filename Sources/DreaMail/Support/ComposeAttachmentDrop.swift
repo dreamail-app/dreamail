@@ -43,14 +43,18 @@ enum ComposeAttachmentDrop {
     static func pastedAttachment(from pasteboard: NSPasteboard) -> PastedAttachment? {
         let urls = fileURLs(from: pasteboard)
         if !urls.isEmpty { return .files(urls) }
-        guard let type = pasteboard.availableType(from: pastedImageTypes),
-              let data = pasteboard.data(forType: type) else { return nil }
-        if let text = pasteboard.string(forType: .string), !isImageOnlyText(text) { return nil }
+        guard let type = pasteboard.availableType(from: pastedImageTypes) else { return nil }
+        // Text first: the image of a large spreadsheet range is rendered on
+        // demand, and a text paste must not wait for it. Rich text (a
+        // spreadsheet cell, a document) is text even when it is only a link.
+        if let text = pasteboard.string(forType: .string),
+           pasteboard.availableType(from: [.html, .rtf]) != nil || !isImageOnlyText(text) { return nil }
+        guard let data = pasteboard.data(forType: type) else { return nil }
         return .image(data, type)
     }
 
     /// Text that only stands for the image: none, an attachment character,
-    /// or one web address (a browser's Copy Image adds the image's URL).
+    /// or one web address (Safari's Copy Image adds the image's URL).
     private static func isImageOnlyText(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines
             .union(CharacterSet(charactersIn: "\u{FFFC}")))
@@ -118,12 +122,12 @@ enum ComposeAttachmentDrop {
         return FilenameMerge(added: added, skippedDuplicate: skipped, failedReads: failedReads)
     }
 
-    /// User-facing note when some dropped files couldn't be attached.
+    /// User-facing note when some dropped or pasted files couldn't be attached.
     /// Nil when everything added cleanly.
     static func dropStatusMessage(merge: FilenameMerge, attempted: Int) -> String? {
         guard attempted > 0 else { return nil }
         if merge.added.isEmpty, merge.failedReads == attempted {
-            return "Couldn't read the dropped file\(attempted == 1 ? "" : "s")."
+            return "Couldn't read the file\(attempted == 1 ? "" : "s")."
         }
         if merge.added.isEmpty, merge.skippedDuplicate == attempted {
             return attempted == 1

@@ -1246,16 +1246,15 @@ struct ComposeView: View {
     /// A pasted image (screenshot, Copy Image): an attachment named as
     /// Gmail names it; the body has no inline images.
     private func ingestPastedImage(_ data: Data, type: NSPasteboard.PasteboardType) {
-        let name = ComposeAttachmentDrop.pastedImageName(
-            taken: Set(restoredAttachments.map(\.filename) + attachmentURLs.map(\.lastPathComponent)))
-        ingestAttachments(attempted: 1) {
+        ingestAttachments(attempted: 1, namesPastedImage: true) {
             guard let png = ComposeAttachmentDrop.pngData(data, type: type) else { return ([], 1) }
-            return ([.init(filename: name, mimeType: "image/png", data: png)], 0)
+            return ([.init(filename: "image.png", mimeType: "image/png", data: png)], 0)
         }
     }
 
     private func ingestAttachments(
         attempted: Int,
+        namesPastedImage: Bool = false,
         load: @escaping @Sendable () -> (loaded: [MIMEBuilder.Attachment], failed: Int)
     ) {
         // Detached: ComposeView is MainActor; don't inherit it for the reads.
@@ -1272,13 +1271,19 @@ struct ComposeView: View {
                 }
                 let existingNames = Set(restoredAttachments.map(\.filename)
                     + attachmentURLs.map(\.lastPathComponent))
+                // Named against the chips as they are now, so two quick
+                // pastes do not both become image.png.
+                let incoming = !namesPastedImage ? loadedSnapshot : loadedSnapshot.map {
+                    MIMEBuilder.Attachment(filename: ComposeAttachmentDrop.pastedImageName(taken: existingNames),
+                                           mimeType: $0.mimeType, data: $0.data)
+                }
                 let merge = ComposeAttachmentDrop.mergeNewFilenames(
                     existing: existingNames,
-                    incoming: loadedSnapshot.map(\.filename),
+                    incoming: incoming.map(\.filename),
                     failedReads: failedSnapshot)
                 // First occurrence of each new name wins (loaded order preserved).
                 var pending = Set(merge.added)
-                for att in loadedSnapshot where pending.contains(att.filename) {
+                for att in incoming where pending.contains(att.filename) {
                     restoredAttachments.append(att)
                     pending.remove(att.filename)
                 }
