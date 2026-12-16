@@ -27,6 +27,11 @@ struct SignaturePreview: NSViewRepresentable {
         config.userContentController.addUserScript(WKUserScript(
             source: HTMLBodyDarkMode.applyContrastJS, injectionTime: .atDocumentEnd,
             forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(
+            source: SignaturePreviewDocument.heightReportJS, injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true))
+        config.userContentController.add(context.coordinator,
+                                         name: SignaturePreviewDocument.heightHandlerName)
         let view = PreviewWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.setValue(false, forKey: "drawsBackground")
@@ -40,7 +45,7 @@ struct SignaturePreview: NSViewRepresentable {
         context.coordinator.load(html, into: view)
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var parent: SignaturePreview
         private var loaded: String?
 
@@ -63,13 +68,13 @@ struct SignaturePreview: NSViewRepresentable {
             decisionHandler(initial ? .allow : .cancel)
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            // The body's own height (not the viewport's), so it can shrink.
-            webView.evaluateJavaScript("Math.ceil(document.body.getBoundingClientRect().height)") { [weak self] value, _ in
-                guard let self, let h = value as? Double else { return }
-                let next = min(CGFloat(h), self.parent.maxHeight)
-                if abs(next - self.parent.height) > 0.5 { self.parent.height = next }
-            }
+        /// Measured once at load, the height went stale when the width
+        /// changed later, and the page scrolled inside its frame.
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let h = message.body as? Double else { return }
+            let next = min(CGFloat(h), parent.maxHeight)
+            if abs(next - parent.height) > 0.5 { parent.height = next }
         }
     }
 }
@@ -94,7 +99,7 @@ struct SignaturePreviewBox: View {
 /// The signature in the compose window: shown once, as it is sent, with
 /// no label and no frame, as plain text on the card's own surface (Gmail).
 /// Read-only; its content's height between `minHeight` and `maxHeight`, as
-/// the card's room allows, scrolling inside past that.
+/// the card's room allows, scrolling inside past that (no scroll bar drawn).
 struct ComposeSignatureBlock: View {
     let html: String
     /// The signature's text, for VoiceOver: it is not in the editor.
