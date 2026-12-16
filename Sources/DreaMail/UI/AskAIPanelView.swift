@@ -63,6 +63,7 @@ struct AskAIPanelView: View {
             composer
         }
         .background(Color.mailContent)
+        .background(AskAINewChatObserver(controller: controller))
         .task { await refreshConversations() }
         .onAppear { refreshProviderConfig() }
         .task {
@@ -945,6 +946,24 @@ struct AskAIPanelView: View {
 
     private func refreshConversations() async {
         conversations = await controller.listConversations()
+    }
+}
+
+/// Starts a new chat when another e-mail is selected (DEC-274). A zero-size
+/// child, like ContentView's `ListFocusObserver`, so a focus move (↓ / j)
+/// does not re-run the panel body. `initial: true` runs the check each time
+/// the panel is shown, so a selection made while it was closed counts too.
+private struct AskAINewChatObserver: View {
+    @EnvironmentObject private var listFocus: ListFocusState
+    let controller: AskAIController
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: listFocus.id, initial: true) { _, id in
+                controller.startNewChatIfAnotherEmail(selectedThreadID: id)
+            }
     }
 }
 
