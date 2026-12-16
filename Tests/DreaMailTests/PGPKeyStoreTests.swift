@@ -72,7 +72,7 @@ final class PGPKeyStoreTests: XCTestCase {
         try q.read { db in
             XCTAssertTrue(try AppDatabase.migrator.appliedIdentifiers(db).contains("v62"))
             XCTAssertEqual(try db.columns(in: "pgpKey").map(\.name),
-                           ["accountId", "fingerprint", "certificate", "hasSecretKey", "addedAt"])
+                           ["accountId", "fingerprint", "certificate", "hasSecretKey", "addedAt", "verifiedAt"])
         }
     }
 
@@ -269,6 +269,102 @@ final class PGPKeyStoreTests: XCTestCase {
         passphrases.forgetAll()
         XCTAssertNil(passphrases.passphrase(accountId: a))
         XCTAssertNil(passphrases.passphrase(accountId: b))
+    }
+
+    // MARK: - "Verified by you" (DEC-268)
+
+    private func verified(_ q: DatabaseQueue, _ account: String) throws -> Set<PGPKeyReference> {
+        try q.read { try PGPKeyTable.verifiedKeys($0, accountId: account) }
+    }
+
+    private func mark(_ q: DatabaseQueue, _ account: String, _ key: PGPKeyReference, _ on: Bool) throws {
+        try q.write { try PGPKeyTable.setVerified($0, accountId: account, key: key, on) }
+    }
+
+    func testAMarkIsBoundToTheFullFingerprintAndTheAccount() async throws {
+        let q = try makeDB()
+        try await store(a, q, MemorySecretKeys()).addCertificates([PGPArmoredKey(key: k1, armored: cert("1")),
+                                                                   PGPArmoredKey(key: k2, armored: cert("2"))])
+        try await store(b, q, MemorySecretKeys()).addCertificates([PGPArmoredKey(key: k1, armored: cert("1"))])
+        // Written spaced and lowercase: the same full fingerprint.
+        try mark(q, a, PGPKeyReference(fingerprint: "aaaa 1111"), true)
+        XCTAssertEqual(try verified(q, a), [k1])
+        XCTAssertEqual(try verified(q, b), [], "another account's copy is not marked")
+        // A prefix (a short key ID) names no stored key and marks nothing.
+        try mark(q, a, PGPKeyReference(fingerprint: "BBBB"), true)
+        XCTAssertEqual(try verified(q, a), [k1])
+        try mark(q, a, k1, false)
+        XCTAssertEqual(try verified(q, a), [])
+    }
+
+    /// Two keys that state the same user ID: marking one leaves the other
+    /// unverified. Nothing reads the user IDs.
+    func testADifferentKeyWithTheSameUserIDIsNotVerified() async throws {
+        let q = try makeDB()
+        try await store(a, q, MemorySecretKeys()).addCertificates([PGPArmoredKey(key: k1, armored: cert("1")),
+                                                                   PGPArmoredKey(key: k2, armored: cert("2"))])
+        try mark(q, a, k1, true)
+        let t1 = try await q.read { try PGPKeyTable.trust($0, accountId: self.a, key: self.k1) }
+        let t2 = try await q.read { try PGPKeyTable.trust($0, accountId: self.a, key: self.k2) }
+        XCTAssertEqual(t1, .verifiedByYou)
+        XCTAssertEqual(t2, .unverified)
+        let same = ["Alice <alice@example.org>"]
+        let one = PGPKeySummary(key: k1, userIDs: same, hasSecretKey: false, created: nil, expires: nil, validity: .valid)
+        let other = PGPKeySummary(key: k2, userIDs: same, hasSecretKey: false, created: nil, expires: nil, validity: .valid)
+        let marked = try verified(q, a)
+        XCTAssertEqual(PGPDisplay.trust(one, identities: [:], verified: marked), .verifiedByYou)
+        XCTAssertEqual(PGPDisplay.trust(other, identities: [:], verified: marked), .unverified)
+    }
+
+    /// The popover's rule: own (secret half and a sending address), marked,
+    /// unmarked, and a key the account does not store.
+    func testTrustOfAStoredKeyForThePopover() async throws {
+        let q = try makeDB()
+        let storeA = store(a, q, MemorySecretKeys())
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1")),
+                                          PGPArmoredKey(key: k2, armored: cert("2"))])
+        try await storeA.addSecretKeys([PGPArmoredKey(key: k1, armored: secret("1"))])
+        func trust(_ key: PGPKeyReference) throws -> PGPKeyTrust? {
+            try q.read { try PGPKeyTable.trust($0, accountId: self.a, key: key) }
+        }
+        XCTAssertEqual(try trust(k1), .unverified, "secret key without a sending address")
+        try await q.write { try PGPIdentityTable.set($0, accountId: self.a, address: "a@x.com", key: self.k1) }
+        XCTAssertEqual(try trust(k1), .own)
+        XCTAssertEqual(try trust(k2), .unverified)
+        try mark(q, a, k2, true)
+        XCTAssertEqual(try trust(k2), .verifiedByYou)
+        XCTAssertNil(try trust(PGPKeyReference(fingerprint: "CCCC3333")), "not stored")
+    }
+
+    /// A re-import of the same fingerprint with the same user IDs (a new
+    /// expiry, a new subkey) keeps the mark; one that brings a user ID the
+    /// stored copy lacked drops it. Deleting the key drops it too, so
+    /// importing it again starts unverified.
+    func testAMarkGoesWithItsKey() async throws {
+        let q = try makeDB()
+        let storeA = store(a, q, MemorySecretKeys())
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1"))])
+        try mark(q, a, k1, true)
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1 renewed"))])
+        XCTAssertEqual(try verified(q, a), [k1], "same user IDs keep the mark")
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1 payroll"), addsUserIDs: true)])
+        XCTAssertEqual(try verified(q, a), [], "a new user ID drops the mark")
+        try mark(q, a, k1, true)
+        try await storeA.remove(k1)
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1"))])
+        XCTAssertEqual(try verified(q, a), [])
+    }
+
+    func testRemovingTheAccountDropsItsMarks() async throws {
+        let q = try makeDB()
+        try await store(a, q, MemorySecretKeys()).addCertificates([PGPArmoredKey(key: k1, armored: cert("1"))])
+        try mark(q, a, k1, true)
+        try await q.write { try AccountLifecycle.purgeAccount($0, id: self.a) }
+        try await q.write { db in
+            try Account(id: self.a, displayName: self.a, historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+        }
+        try await store(a, q, MemorySecretKeys()).addCertificates([PGPArmoredKey(key: k1, armored: cert("1"))])
+        XCTAssertEqual(try verified(q, a), [])
     }
 
     func testDeletingAKeyRemovesBothHalvesAndThePassphrase() async throws {
