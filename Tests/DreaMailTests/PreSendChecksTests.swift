@@ -27,6 +27,19 @@ final class PreSendChecksTests: XCTestCase {
         XCTAssertTrue(asks("Not now. See attached."), "so does a full stop")
     }
 
+    func testItalianElisions() {
+        for text in ["ecco l'allegato che ti dovevo", "ecco l’allegato", "il testo dell'allegato",
+                     "come nell'allegato", "vedi all'allegato", "un'allegata", "c'è l'allegato",
+                     "Check the attachment's second page", "senz'altro ti mando l'allegato"] {
+            XCTAssertTrue(asks(text), text)
+        }
+        for text in ["non ti mando l'allegato", "senza l'allegato", "non c'è l'allegato",
+                     "senz'allegato", "nessun'allegata", "l'allegation"] {
+            XCTAssertFalse(asks(text), text)
+        }
+        XCTAssertTrue(asks("I don't know, see attached"), "a comma ends the negation")
+    }
+
     func testQuotedLinesAndFilesAndDriveChip() {
         XCTAssertFalse(asks("Thanks\n> see attached\n"), "a quoted line is not written")
         XCTAssertFalse(asks("see attached", files: true))
