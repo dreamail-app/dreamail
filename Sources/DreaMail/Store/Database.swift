@@ -3343,6 +3343,11 @@ final class AppDatabase: @unchecked Sendable {
             try SenderLogoStore.createTable(db)
             try db.alter(table: "message") { t in t.add(column: "senderBimiDomain", .text) }
         }
+        // v106: "Verified by you" on someone else's OpenPGP key, bound to its
+        // full fingerprint (DEC-268).
+        m.registerMigration("v106") { db in
+            try PGPKeyTable.addVerifiedColumn(db)
+        }
         return m
     }
 }

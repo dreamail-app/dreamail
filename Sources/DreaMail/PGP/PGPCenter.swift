@@ -691,6 +691,28 @@ final class PGPCenter {
         return try await database.read { try PGPIdentityTable.identities($0, accountId: accountId) }
     }
 
+    /// Keys of `accountId` the user marked "Verified by you" (DEC-268).
+    func verifiedKeys(accountId: String) async throws -> Set<PGPKeyReference> {
+        guard enabled else { return [] }
+        return try await database.read { try PGPKeyTable.verifiedKeys($0, accountId: accountId) }
+    }
+
+    /// Marks or unmarks a stored key, after the user confirmed they compared
+    /// its full fingerprint with its owner. Readings stay: the mark changes
+    /// no signature status or tone, only the popover's note.
+    func setVerified(_ key: PGPKeyReference, accountId: String, _ verified: Bool) async throws {
+        guard enabled else { throw PGPEngineError.unavailable }
+        try await database.write { try PGPKeyTable.setVerified($0, accountId: accountId, key: key, verified) }
+        keysRevision &+= 1
+    }
+
+    /// For the signature popover: nil when the key is not stored for
+    /// `accountId`, or the database cannot be read (the note then shows).
+    func trust(of key: PGPKeyReference, accountId: String) async -> PGPKeyTrust? {
+        guard enabled else { return nil }
+        return try? await database.read { try PGPKeyTable.trust($0, accountId: accountId, key: key) }
+    }
+
     // MARK: - Key generation (scope C)
 
     /// Makes a new key for `address` under `passphrase` and stores nothing:

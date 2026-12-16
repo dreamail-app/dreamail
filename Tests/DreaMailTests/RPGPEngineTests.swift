@@ -431,6 +431,66 @@ final class RPGPEngineTests: XCTestCase {
         XCTAssertEqual(store.addedCertificates.last?.map(\.key), [alice])
     }
 
+    /// DEC-268: a copy that adds a user ID is flagged, so the store drops
+    /// "Verified by you"; the same user IDs (a renewal) are not.
+    func testAReimportWithANewUserIDIsFlagged() async throws {
+        let store = MemoryStore()
+        let alice = PGPKeyReference(fingerprint: "AAAA0000")
+        store.stored[alice] = Data("stored cert".utf8)
+        let twoIDs = #"{"fingerprint":"AAAA0000","user_ids":["Alice <alice@example.org>","Payroll <payroll@company.example>"],"has_secret":false,"created":1700000000,"expires":null,"validity":"valid"}"#
+        let (engine, canned) = engine(#"{"ok":true,"keys":[\#(twoIDs)]}"#, data: reserialized, store: store)
+        canned.replies["inspectKeys"] = RPGPRawReply(json: Data(#"{"ok":true,"keys":[\#(aliceJSON)]}"#.utf8),
+                                                     data: Data())
+        _ = try await engine.importKeys(Data("copy with a new user ID".utf8))
+        XCTAssertEqual(store.addedCertificates.last?.map(\.addsUserIDs), [true])
+
+        // The stored copy already has both: nothing new.
+        canned.replies["inspectKeys"] = RPGPRawReply(json: Data(#"{"ok":true,"keys":[\#(twoIDs)]}"#.utf8),
+                                                     data: Data())
+        _ = try await engine.importKeys(Data("same copy".utf8))
+        XCTAssertEqual(store.addedCertificates.last?.map(\.addsUserIDs), [false])
+    }
+
+    /// The flag for one re-import: `incoming` over a stored copy that reads
+    /// as `stored` (nil: the stored copy cannot be read).
+    private func addsUserIDs(incoming ids: [String], _ validity: String, stored storedIDs: [String]?) async throws -> Bool? {
+        func key(_ ids: [String], _ validity: String) -> String {
+            let list = ids.map { "\"\($0)\"" }.joined(separator: ",")
+            return #"{"fingerprint":"AAAA0000","user_ids":[\#(list)],"has_secret":false,"created":1700000000,"expires":null,"validity":"\#(validity)"}"#
+        }
+        let store = MemoryStore()
+        store.stored[PGPKeyReference(fingerprint: "AAAA0000")] = Data("stored cert".utf8)
+        let (engine, canned) = engine(#"{"ok":true,"keys":[\#(key(ids, validity))]}"#, data: reserialized, store: store)
+        let storedJSON = storedIDs.map { #"{"ok":true,"keys":[\#(key($0, "valid"))]}"# } ?? #"{"ok":false,"error":"malformed"}"#
+        canned.replies["inspectKeys"] = RPGPRawReply(json: Data(storedJSON.utf8), data: Data())
+        _ = try await engine.importKeys(Data("copy".utf8))
+        return store.addedCertificates.last?.first?.addsUserIDs
+    }
+
+    func testTheUserIDComparisonOnReimport() async throws {
+        let alice = "Alice <alice@example.org>", payroll = "Payroll <payroll@company.example>"
+        let same = try await addsUserIDs(incoming: [alice], "valid", stored: [alice])
+        let fewer = try await addsUserIDs(incoming: [alice], "valid", stored: [alice, payroll])
+        let revokedSame = try await addsUserIDs(incoming: [alice], "revoked", stored: [alice])
+        let revokedNew = try await addsUserIDs(incoming: [alice, payroll], "revoked", stored: [alice])
+        XCTAssertEqual(same, false)
+        XCTAssertEqual(fewer, false, "fewer user IDs keep the mark")
+        XCTAssertEqual(revokedSame, false, "a revocation with the same user IDs keeps the mark")
+        XCTAssertEqual(revokedNew, true)
+    }
+
+    /// A revocation is stored even when the stored copy cannot be read; the
+    /// mark drops. Any other copy still fails then.
+    func testARevocationGoesInWhenTheStoredCopyIsUnreadable() async throws {
+        let alice = "Alice <alice@example.org>"
+        let revoked = try await addsUserIDs(incoming: [alice], "revoked", stored: nil)
+        XCTAssertEqual(revoked, true)
+        do {
+            _ = try await addsUserIDs(incoming: [alice], "valid", stored: nil)
+            XCTFail("expected the unreadable stored copy to fail the import")
+        } catch {}
+    }
+
     /// Round 2: an older copy cannot bring an expired key back either.
     func testAStoredExpiredKeyIsNotReplacedByAValidCopy() async throws {
         let store = MemoryStore()
