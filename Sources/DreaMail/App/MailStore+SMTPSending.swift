@@ -164,11 +164,13 @@ extension MailStore {
             if let messageId { smtpAttemptAt[messageId] = Date() }
             try await GmailSMTP.send(raw: message, login: .password(user: sender.username, password: password),
                                      startTLS: sender.security == .startTLS, over: transport)
-        } catch let error as SMTPError {
-            if error == .passwordRejected {
+        } catch {
+            // That server's failure, not the Mac's: never "offline".
+            let wrapped = OwnServerError.wrapping(error, host: sender.host, domain: sender.domain)
+            if SMTPError.unwrap(wrapped) == .passwordRejected {
                 setPasswordState(.rejected, email: sender.email, accountId: accountId)
             }
-            throw OwnServerError(error: error, host: sender.host, domain: sender.domain)
+            throw wrapped
         }
         // Sent. Nothing past this point may throw: the caller would send it again.
         return await fileSentCopy(message, accountId: accountId, threadId: threadId)

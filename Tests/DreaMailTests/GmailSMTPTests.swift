@@ -584,7 +584,32 @@ final class OwnServerSMTPTests: XCTestCase {
         XCTAssertFalse(ScheduledSendPolicy.Hold.password.blocksAccount)
         XCTAssertEqual(wrap(.passwordRejected).errorDescription,
                        "example.edu rejected the password. Enter it again in Settings ▸ Accounts.")
-        XCTAssertTrue(wrap(.rejected(550, "no")).errorDescription?.hasPrefix("smtp.example.edu refused") == true)
+        XCTAssertEqual(wrap(.rejected(550, "no")).errorDescription, "smtp.example.edu refused the message (550 no).")
+        XCTAssertEqual(wrap(.tls).errorDescription, "A secure connection to smtp.example.edu couldn’t be made.")
+        // Only DreaMail's own copy could be in Sent: said as it is.
+        XCTAssertTrue(wrap(.outcomeUnknown).errorDescription?.hasSuffix("it may arrive twice.") == true)
+        XCTAssertTrue(wrap(.outcomeUnknown).retryNotice.hasSuffix("it may arrive twice"))
+        XCTAssertEqual(wrap(.temporary(451, "")).retryNotice, "Not sent yet — DreaMail tries again")
+    }
+
+    func testAnUnreachableOwnServerIsNotTheMacBeingOffline() {
+        let wrapped = OwnServerError.wrapping(URLError(.cannotConnectToHost), host: "smtp.example.edu",
+                                              domain: "example.edu")
+        XCTAssertEqual(wrapped as? OwnServerError,
+                       OwnServerError(error: .unreachable, host: "smtp.example.edu", domain: "example.edu"))
+        XCTAssertFalse(OfflinePolicy.shouldDefer(wrapped))
+        XCTAssertEqual(RemoteFailureKind.classify(wrapped), .retryable)
+        XCTAssertTrue(SMTPError.unwrap(wrapped)?.isTemporary == true)
+        // Held for that account, given up after the usual window.
+        XCTAssertEqual(ScheduledSendPolicy.action(afterSendFailure: wrapped, composeIsOpen: false,
+                                                  failingSince: nil), .hold(.retry))
+        XCTAssertEqual((wrapped as? OwnServerError)?.errorDescription,
+                       "smtp.example.edu can’t be reached. It will be tried again.")
+        // No network at all: offline, as for Gmail.
+        let offline = OwnServerError.wrapping(URLError(.notConnectedToInternet), host: "h", domain: "d")
+        XCTAssertEqual(RemoteFailureKind.classify(offline), .offline)
+        XCTAssertEqual(OwnServerError.wrapping(SMTPError.tls, host: "h", domain: "d") as? OwnServerError,
+                       OwnServerError(error: .tls, host: "h", domain: "d"))
     }
 
     func testStreamTransportMapsTLSFailures() {

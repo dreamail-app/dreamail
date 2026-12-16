@@ -147,7 +147,9 @@ private struct ExternalSenderEditor: View {
             // As in Gmail: the port follows the choice.
             .onChange(of: sender.security) { sender.port = sender.security == .tls ? 465 : 587 }
             HStack {
-                if !isNew {
+                // Gmail still lists it: it would come back. "Remove Password"
+                // sends it through Gmail instead.
+                if !isNew && !(store.gmailListedSenders[accountId] ?? []).contains(sender.id) {
                     Button("Delete Address", role: .destructive) {
                         store.removeExternalSender(email: sender.email, accountId: accountId)
                         dismiss()

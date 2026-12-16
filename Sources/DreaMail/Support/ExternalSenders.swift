@@ -50,7 +50,8 @@ struct ExternalSender: Codable, Hashable, Identifiable {
     /// A server name, a port and a user name DreaMail can use: the host is
     /// letters, digits, dots and hyphens only.
     var isUsable: Bool {
-        GmailSMTP.isPlainAddress(email) && port > 0 && !username.isEmpty
+        // "/" ends the address in its Keychain names (`passwordPrefix`).
+        GmailSMTP.isPlainAddress(email) && !email.contains("/") && port > 0 && !username.isEmpty
             && !host.isEmpty && host.count <= 253
             && host.unicodeScalars.allSatisfy {
                 CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "." || $0 == "-"

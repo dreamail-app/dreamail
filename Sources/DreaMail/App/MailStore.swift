@@ -129,6 +129,10 @@ final class MailStore {
     /// Addresses of other providers each account sends through their own
     /// SMTP server, by account (DEC-270). Mirrors `ExternalSenders`' defaults.
     var externalSenders: [String: [ExternalSender]] = [:]
+    /// The addresses of `externalSenders` Gmail's last fetched "Send mail as"
+    /// still lists, by account: the prefill would bring them back, so
+    /// Settings offers no "Delete Address" for them. In memory only.
+    var gmailListedSenders: [String: Set<String>] = [:]
     var labelsByAccount: [String: [LabelRow]] = [:] {
         didSet { rebuildLabelIndexes() }
     }
@@ -2936,6 +2940,9 @@ struct ComposeRequest: Identifiable {
                     return unsaved
                 }
             setExternalSenders(kept, accountId: id)
+            if !rows.isEmpty {
+                gmailListedSenders[id] = Set(ExternalSenders.prefilled([], from: rows).map(\.id))
+            }
             byAccount[id] = ExternalSenders.identities(
                 SendIdentityResolver.identities(accountId: id, senderName: senderName, sendAs: rows),
                 adding: kept, accountId: id)

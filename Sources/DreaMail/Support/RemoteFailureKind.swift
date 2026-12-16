@@ -27,7 +27,7 @@ enum RemoteFailureKind: Equatable {
         // any other refusal will not.
         if let smtp = SMTPError.unwrap(error) {
             switch smtp {
-            case .temporary, .protocolError, .tls, .outcomeUnknown: return .retryable
+            case .temporary, .protocolError, .tls, .outcomeUnknown, .unreachable: return .retryable
             default: return .permanent
             }
         }

@@ -88,6 +88,8 @@ enum Keychain {
     /// Deletes every item of this app whose name starts with `prefix`, so
     /// none is left behind when the list that named them is gone.
     static func deleteAll(prefix: String) {
+        // "" would match every secret of the app.
+        guard !prefix.isEmpty else { return }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

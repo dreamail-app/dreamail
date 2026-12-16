@@ -205,15 +205,16 @@ extension MailStore {
         return window?.message
     }
 
-    private enum SendOutcome {
+    private enum SendOutcome: Equatable {
         case sent
         /// No network: the caller decides where the message waits.
         case deferredOffline
         /// Gmail rejected it; the message is back in compose with the error.
         case failed
-        /// Gmail's SMTP server said "later" (4xx) to an OpenPGP message:
-        /// it waits in Scheduled and is tried again (DEC-104).
-        case deferredRetry
+        /// An SMTP server said "later" (4xx), or the outcome is unknown, or
+        /// an address's own server is out of reach: it waits in Scheduled
+        /// and is tried again (DEC-104, DEC-270), with this notice.
+        case deferredRetry(notice: String)
     }
 
     /// Undo window elapsed. Offline, the message moves to the Scheduled list
@@ -229,8 +230,8 @@ extension MailStore {
             break
         case .deferredOffline:
             queueSendForReconnect(p)
-        case .deferredRetry:
-            queueSendForReconnect(p, notice: Self.smtpRetryNotice)
+        case .deferredRetry(let notice):
+            queueSendForReconnect(p, notice: notice)
         }
     }
 
@@ -247,7 +248,7 @@ extension MailStore {
             // over: kept in Scheduled, whose sweep checks Sent before any
             // new try. Never back into compose, where it could go twice.
             if let smtp = SMTPError.unwrap(error), smtp.isTemporary || smtp == .outcomeUnknown {
-                return .deferredRetry
+                return .deferredRetry(notice: (error as? OwnServerError)?.retryNotice ?? Self.smtpRetryNotice)
             }
             restoreFailedSend(p, error: error)
             return .failed

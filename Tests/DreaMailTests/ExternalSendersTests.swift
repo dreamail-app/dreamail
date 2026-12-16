@@ -68,6 +68,9 @@ final class ExternalSendersTests: XCTestCase {
         XCTAssertFalse(manual.isUsable)
         manual.host = "smtp.x-1.example"
         XCTAssertTrue(manual.isUsable)
+        // "/" ends the address in its Keychain names.
+        manual.email = "a@x.example/z"
+        XCTAssertFalse(manual.isUsable)
     }
 
     // MARK: Routing

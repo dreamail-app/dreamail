@@ -382,16 +382,23 @@ enum SMTPError: LocalizedError, Equatable {
     /// An address's own server refused its password (535, or 534 for "an
     /// app password is needed"). Only the user can fix it (DEC-270).
     case passwordRejected
+    /// An address's own server could not be reached before the message was
+    /// handed over, while Gmail may well be (DEC-270): tried again later,
+    /// never "offline" for the whole app.
+    case unreachable
 
     static func reply(_ reply: SMTPReply) -> SMTPError {
         (400..<500).contains(reply.code) ? .temporary(reply.code, reply.summary)
                                          : .rejected(reply.code, reply.summary)
     }
 
-    /// 4xx: the message waits in Scheduled and is tried again.
+    /// 4xx, or an own server out of reach: the message waits in Scheduled
+    /// and is tried again.
     var isTemporary: Bool {
-        if case .temporary = self { return true }
-        return false
+        switch self {
+        case .temporary, .unreachable: return true
+        default: return false
+        }
     }
 
     /// A definite answer from the server (4xx or 5xx).
@@ -426,6 +433,8 @@ enum SMTPError: LocalizedError, Equatable {
             return "Bcc can’t be used with a signed or encrypted message."
         case .passwordRejected:
             return "The mail server rejected the password."
+        case .unreachable:
+            return "The mail server can’t be reached. It will be tried again."
         }
     }
 
@@ -449,21 +458,42 @@ struct OwnServerError: LocalizedError, Equatable {
         switch error {
         case .passwordRejected:
             return "\(domain) rejected the password. Enter it again in Settings ▸ Accounts."
-        case .temporary(let code, let text):
-            return "\(host) couldn’t take the message right now (\(code) \(text)). It will be tried again."
-        case .rejected(let code, let text):
-            return "\(host) refused the message (\(code) \(text))."
-        case .protocolError:
-            return "\(host) answered in an unexpected way."
         case .outcomeUnknown:
-            return "The connection to \(host) broke while the message was being sent. DreaMail checks Sent before trying again."
-        case .unsupportedServer:
-            return "\(host) doesn’t offer a sign-in DreaMail can use (password over TLS)."
-        case .tls:
-            return "A secure connection to \(host) couldn’t be made."
+            // Only DreaMail's own copy could be in Sent: nothing to check.
+            return "The connection to \(host) broke while the message was being sent. It will be sent again, so it may arrive twice."
         default:
-            return error.errorDescription
+            // Gmail's texts, with this server's name.
+            return error.errorDescription.map { text in
+                ["Gmail’s mail server", "The mail server", "Gmail"].reduce(text) {
+                    $0.replacingOccurrences(of: $1, with: host)
+                }
+            }
         }
+    }
+
+    /// The notice when the message waits in Scheduled for another try.
+    var retryNotice: String {
+        error == .outcomeUnknown ? "Not sent yet — DreaMail sends it again; it may arrive twice"
+                                 : "Not sent yet — DreaMail tries again"
+    }
+
+    /// What a send through `host` threw, as the send policies must read it:
+    /// an SMTP error with the server's name; a network failure before the
+    /// message was handed over as `unreachable` (that server only), unless
+    /// the Mac has no network at all; anything else as it is.
+    static func wrapping(_ error: Error, host: String, domain: String) -> Error {
+        if let smtp = error as? SMTPError { return OwnServerError(error: smtp, host: host, domain: domain) }
+        if TransientNetworkError.isTransient(error), (error as? URLError)?.code != .notConnectedToInternet {
+            return OwnServerError(error: .unreachable, host: host, domain: domain)
+        }
+        return error
+    }
+}
+
+extension Duration {
+    /// As the seconds Dispatch and URLSession take.
+    var timeInterval: TimeInterval {
+        Double(components.seconds) + Double(components.attoseconds) / 1e18
     }
 }
 
@@ -657,9 +687,7 @@ final class NWSMTPTransport: SMTPTransport, @unchecked Sendable {
                     done = true
                     continuation.resume(with: result)
                 }
-                let seconds = Double(timeout.components.seconds)
-                    + Double(timeout.components.attoseconds) / 1e18
-                self.queue.asyncAfter(deadline: .now() + seconds) {
+                self.queue.asyncAfter(deadline: .now() + timeout.timeInterval) {
                     guard !done else { return }
                     self.connection.cancel()
                     finish(.failure(URLError(.timedOut)))
@@ -704,41 +732,53 @@ final class NWSMTPTransport: SMTPTransport, @unchecked Sendable {
 final class StreamSMTPTransport: SMTPTransport, @unchecked Sendable {
     private let session: URLSession
     private let task: URLSessionStreamTask
+    /// From STARTTLS to the first reply over TLS: any failure is the
+    /// handshake's, whatever its error domain, never "offline".
+    private var handshaking = false
 
     init(host: String, port: UInt16) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
+        // Above every wait of `SMTPSession` (2 minutes for the final reply,
+        // `dataTimeout` for a large message): its own deadlines decide.
+        configuration.timeoutIntervalForRequest = 300
+        configuration.timeoutIntervalForResource = 7_200
         session = URLSession(configuration: configuration)
         task = session.streamTask(withHostName: host, port: Int(port))
         task.resume()
     }
 
     func send(_ data: Data, timeout: Duration) async throws {
-        do { try await task.write(data, timeout: Self.seconds(timeout)) } catch { throw Self.map(error) }
+        do {
+            try await task.write(data, timeout: timeout.timeInterval)
+        } catch {
+            throw handshaking ? SMTPError.tls : Self.map(error)
+        }
     }
 
     func receive(maxLength: Int, timeout: Duration) async throws -> Data {
         do {
             let (data, _) = try await task.readData(ofMinLength: 1, maxLength: maxLength,
-                                                    timeout: Self.seconds(timeout))
+                                                    timeout: timeout.timeInterval)
             // Nothing: the server closed its side.
-            return data ?? Data()
+            guard let data, !data.isEmpty else { return Data() }
+            handshaking = false
+            return data
         } catch {
-            throw Self.map(error)
+            throw handshaking ? SMTPError.tls : Self.map(error)
         }
     }
 
     /// The handshake runs before the next read or write, which fails with
     /// `SMTPError.tls` when it does not succeed.
-    func startTLS() async throws { task.startSecureConnection() }
+    func startTLS() async throws {
+        handshaking = true
+        task.startSecureConnection()
+    }
 
     func close() {
         task.cancel()
         session.invalidateAndCancel()
-    }
-
-    private static func seconds(_ duration: Duration) -> TimeInterval {
-        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
 
     /// TLS and certificate failures as `SMTPError.tls`; the rest as the URL
