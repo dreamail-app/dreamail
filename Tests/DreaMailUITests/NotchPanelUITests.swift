@@ -138,7 +138,7 @@ final class NotchPanelUITests: XCTestCase {
         app.typeKey(",", modifierFlags: .command)
         let settings = app.windows.matching(NSPredicate(format: "title CONTAINS 'Settings'")).firstMatch
         XCTAssertTrue(settings.appears(timeout: 5))
-        let pane = element(app, "settings.pane.appearance")
+        let pane = element(app, "settings.pane.general")
         XCTAssertTrue(pane.appears(timeout: 5))
         pane.click()
         let button = element(app, "settings.testNotification")
@@ -164,7 +164,7 @@ final class NotchPanelUITests: XCTestCase {
         XCTAssertTrue(element(app, "threadRow.you@example.com:t1").appears(timeout: 10),
                       "demo inbox should load")
         app.typeKey(",", modifierFlags: .command)
-        let pane = element(app, "settings.pane.appearance")
+        let pane = element(app, "settings.pane.general")
         XCTAssertTrue(pane.appears(timeout: 5))
         pane.click()
         let button = element(app, "settings.testNotification")

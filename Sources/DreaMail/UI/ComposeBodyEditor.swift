@@ -54,7 +54,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
     /// Settings' signature editor only: compose leaves it nil and pastes
     /// plain text.
     var onRichPaste: ((NSPasteboard) -> Bool)? = nil
-    /// System spelling / grammar checks (Settings ▸ Appearance ▸ Spelling).
+    /// System spelling / grammar checks (Settings ▸ General ▸ Spelling).
     @AppStorage(ComposeSpellCheck.spellingKey) private var spellCheck = true
     @AppStorage(ComposeSpellCheck.grammarKey) private var grammarCheck = true
     @AppStorage(ComposeSpellLanguages.storageKey) private var spellLanguages = ""

@@ -1272,6 +1272,31 @@ private struct SnippetEditor: View {
 
 /// System integration (default email reader, etc.) — not look-and-feel.
 struct GeneralSettings: View {
+    @AppStorage(ImportanceMarkers.indicatorsKey) private var showPersonalIndicators = ImportanceMarkers.indicatorsDefault
+    @AppStorage("badgeScope") private var badgeScopeRaw = MailStore.BadgeScope.all.rawValue
+    @AppStorage(NotchDisplays.storageKey) private var notchDisplaysRaw = NotchDisplays.main.rawValue
+    @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
+    @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
+    @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = false
+    @AppStorage(NotificationActions.deleteAfterCopyKey) private var deleteCodeMails = false
+    /// Read when "Send test notification" is clicked: anything but allowed
+    /// alerts is said there, with a way to System Settings.
+    @State private var testAuthorization: NotificationAuthorization?
+    /// Unset follows `RemoteImagePolicy.defaultPolicy`.
+    @AppStorage(RemoteImagePolicy.defaultsKey) private var remoteImagePolicyRaw =
+        RemoteImagePolicy.defaultPolicy.rawValue
+    @AppStorage(SenderLogoSettings.defaultsKey) private var showSenderLogos = SenderLogoSettings.defaultValue
+    @AppStorage(TrackingPixels.defaultsKey) private var blockTrackingPixels = true
+    @AppStorage(ChatLinkPreviews.enabledKey) private var chatLinkPreviews = true
+    @AppStorage(ChatSound.enabledKey) private var chatSoundOn = false
+    @AppStorage(ChatSound.nameKey) private var chatSoundName = ChatSound.defaultName
+    @AppStorage(ComposeSpellCheck.spellingKey) private var composeSpellCheck = true
+    @AppStorage(GreetingAutocomplete.settingKey) private var greetingSuggestions = true
+    @AppStorage(SavedFileReveal.settingKey) private var showSavedInFinder = false
+    @AppStorage(DownloadFolder.askKey) private var askWhereToSave = false
+    /// Read only to redraw the folder's name when it changes.
+    @AppStorage(DownloadFolder.bookmarkKey) private var downloadFolderBookmark: Data?
+    @AppStorage(ComposeSpellCheck.grammarKey) private var composeGrammarCheck = true
     /// Lazy: don't hit LaunchServices on every view construction.
     @State private var isDefaultMailApp = false
     @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = false
@@ -1280,6 +1305,24 @@ struct GeneralSettings: View {
     /// The checked file waiting for "Import" in the confirmation.
     @State private var pendingImport: SettingsBackup.Plan?
     @State private var backupStatus: String?
+
+    /// "Change…": the browser's download location. Picking Downloads goes
+    /// back to the default; any other folder is kept as a bookmark.
+    private func chooseDownloadFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = DownloadFolder.chosenFolder() ?? DownloadFolder.downloads
+        panel.prompt = "Choose"
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        do {
+            try DownloadFolder.choose(folder)
+        } catch {
+            store.lastError = "Couldn't keep that folder: \(error.localizedDescription)"
+        }
+    }
 
     var body: some View {
         PaneScaffold(title: "General") {
@@ -1305,8 +1348,146 @@ struct GeneralSettings: View {
                 Section {
                     Text("Whether notifications show sender and subject is set for each account, in Accounts.")
                         .foregroundStyle(.secondary)
+                    Picker("Notification style", selection: $notificationStyleRaw) {
+                        ForEach(NotificationStyle.allCases) { style in
+                            Text(style == .system ? "\(style.title) (default)" : style.title)
+                                .tag(style.rawValue)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.notificationStyle")
+                    if notificationStyleRaw == NotificationStyle.notch.rawValue {
+                        Picker("Show on", selection: $notchDisplaysRaw) {
+                            ForEach(NotchDisplays.allCases) { mode in
+                                Text(mode == .main ? "\(mode.title) (default)" : mode.title)
+                                    .tag(mode.rawValue)
+                            }
+                        }
+                        .accessibilityIdentifier("settings.notchDisplays")
+                    }
+                    if notificationStyleRaw == NotificationStyle.notch.rawValue,
+                       NotchCenter.targets().isEmpty {
+                        Text("No built-in display is on now, so new mail uses macOS notifications.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings.notificationStyle.fallback")
+                    }
+                    Button("Send test notification") {
+                        store.sendTestNotification()
+                        Task { testAuthorization = await Notifier.authorization() }
+                    }
+                    .accessibilityIdentifier("settings.testNotification")
+                    if let testAuthorization, testAuthorization != .allowed(alerts: true) {
+                        HStack {
+                            Text("DreaMail's notifications are \(testAuthorization.label): new mail shows no alert.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.testNotification.blocked")
+                            Spacer()
+                            Button("Open System Settings") { Notifier.openNotificationSettings() }
+                                .controlSize(.small)
+                        }
+                    }
+                    Toggle("Copy sign-in codes as they arrive", isOn: $autoCopyCodes)
+                        .accessibilityIdentifier("settings.autoCopyCodes")
+                    Toggle("Delete code mails after copying", isOn: $deleteCodeMails)
+                        .help("Copy code moves the mail to Trash; a code copied as it arrives, after 10 minutes.")
+                        .accessibilityIdentifier("settings.deleteCodeMails")
+                    if ChatFeatures.isEnabled {
+                        Toggle("Play a sound for new Chat messages", isOn: $chatSoundOn)
+                            .accessibilityIdentifier("settings.chat.sound")
+                        Picker("Sound", selection: $chatSoundName) {
+                            ForEach(ChatSound.available, id: \.self) { Text($0).tag($0) }
+                        }
+                        .disabled(!chatSoundOn)
+                        .accessibilityIdentifier("settings.chat.soundName")
+                        .onChange(of: chatSoundName) { ChatSound.preview(chatSoundName) }
+                    }
                 } header: {
                     Text("Notifications")
+                } footer: {
+                    Text("Notch shows new mail as a pill at the top of the screen, also during Focus. Copied sign-in codes go to the clipboard, hidden from clipboard managers that honour it.\(ChatFeatures.isEnabled ? " The Chat sound plays with no banner; turn it off for Focus." : "")")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Picker("Unread badge counts", selection: $badgeScopeRaw) {
+                        Text("All accounts").tag(MailStore.BadgeScope.all.rawValue)
+                        Text("Focused inbox").tag(MailStore.BadgeScope.focused.rawValue)
+                        ForEach(store.accounts) { account in
+                            Text(AccountLabelColor.title(account) == account.id
+                                 ? account.id
+                                 : "\(AccountLabelColor.title(account)) — \(account.id)")
+                                .tag(MailStore.BadgeScope.account(account.id).rawValue)
+                        }
+                    }
+                    .onChange(of: badgeScopeRaw) { store.refreshBadge() }
+                    DockBadgeStatusRow()
+                } header: {
+                    Text("Dock badge")
+                } footer: {
+                    Text("What the red unread count on the app icon covers.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Show in menu bar", isOn: $showMenuBarExtra)
+                        .accessibilityIdentifier("settings.showMenuBarExtra")
+                        .onChange(of: showMenuBarExtra) { store.refreshMenuBar() }
+                } header: {
+                    Text("Menu bar")
+                } footer: {
+                    Text("Shows unread mail and the latest sign-in code, also with no window open. Accounts that hide sender and subject show only “New mail”.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    Picker("Load remote images", selection: $remoteImagePolicyRaw) {
+                        ForEach(RemoteImagePolicy.allCases) { policy in
+                            Text(policy.title).tag(policy.rawValue)
+                        }
+                    }
+                } header: {
+                    Text("Remote images")
+                } footer: {
+                    Text(RemoteImagePolicy.from(raw: remoteImagePolicyRaw).footer
+                         + " " + RemoteImagePolicy.alwaysBlockedNote)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Block tracking pixels", isOn: $blockTrackingPixels)
+                        .accessibilityIdentifier("settings.blockTrackingPixels")
+                        // Bodies already prepared keep the old choice: drop them.
+                        .onChange(of: blockTrackingPixels) { store.releaseMemoryUnderPressure() }
+                } footer: {
+                    Text("Tiny, hidden and known tracking images are never fetched, so senders can't tell you opened a message. Applies to conversations opened after the change.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Show sender logos", isOn: $showSenderLogos)
+                        .disabled(RemoteImagePolicy.from(raw: remoteImagePolicyRaw) == .ask)
+                        .accessibilityIdentifier("settings.senderLogos")
+                } footer: {
+                    Text("Shows a brand's logo (BIMI) as the avatar, as in Gmail. This Mac fetches it from the sender's server, which learns your IP address and that its mail was shown.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                // Shown in the demo too: its Chat panel has a link card.
+                if ChatFeatures.isEnabled {
+                    Section {
+                        Toggle("Show link previews", isOn: $chatLinkPreviews)
+                            .accessibilityIdentifier("settings.chat.linkPreviews")
+                    } header: {
+                        Text("Google Chat")
+                    } footer: {
+                        Text("A card with the page's title and image under a link. This Mac contacts the linked site, which learns your IP address and that the message was read.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    Toggle("Show personal level indicators", isOn: $showPersonalIndicators)
+                        .accessibilityIdentifier("settings.personalLevelIndicators")
+                } footer: {
+                    Text("› marks mail sent to you and others, » mail sent only to you.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
                     // Gmail's Settings → General → "Send and Archive".
@@ -1320,6 +1501,50 @@ struct GeneralSettings: View {
                     Text("Send & Archive sends your reply and archives the conversation.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Section {
+                    LabeledContent("Save attachments to") {
+                        HStack(spacing: 8) {
+                            Text(DownloadFolder.displayName())
+                                .foregroundStyle(.secondary)
+                                .id(downloadFolderBookmark) // redrawn when the folder changes
+                                .accessibilityIdentifier("settings.downloadFolder")
+                            Button("Change…") { chooseDownloadFolder() }
+                                .accessibilityIdentifier("settings.downloadFolder.change")
+                        }
+                    }
+                    Toggle("Ask where to save each file", isOn: $askWhereToSave)
+                        .accessibilityIdentifier("settings.askWhereToSave")
+                    Toggle("Show saved files in Finder", isOn: $showSavedInFinder)
+                        .accessibilityIdentifier("settings.showSavedInFinder")
+                } header: {
+                    Text("Downloads")
+                } footer: {
+                    Text("Save As… in an attachment's menu always asks.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Greeting suggestions", isOn: $greetingSuggestions)
+                        .accessibilityIdentifier("settings.greetingSuggestions")
+                } header: {
+                    Text("Greeting")
+                } footer: {
+                    Text("Suggests a greeting in grey in a reply; press Tab to accept. Works on this Mac, with no AI.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Check spelling while typing", isOn: $composeSpellCheck)
+                    Toggle("Check grammar with spelling", isOn: $composeGrammarCheck)
+                        .disabled(!composeSpellCheck)
+                    ComposeSpellLanguageSettings(enabled: composeSpellCheck)
+                } header: {
+                    Text("Spelling and grammar")
+                } footer: {
+                    Text("Uses the macOS spell checker on this Mac. Right-click an underlined word for suggestions.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
                 // Gmail keeps settings in the Google account and has no such
                 // file; DreaMail keeps many on this Mac (DEC-243).
                 Section {
@@ -1408,18 +1633,8 @@ struct AppearanceSettings: View {
     @AppStorage("fontScale") private var fontScale = 1.0
     @AppStorage(ListDensity.storageKey) private var listDensityRaw = ListDensity.comfortable.rawValue
     @AppStorage(ImportanceMarkers.markersKey) private var showImportanceMarkers = ImportanceMarkers.markersDefault
-    @AppStorage(ImportanceMarkers.indicatorsKey) private var showPersonalIndicators = ImportanceMarkers.indicatorsDefault
     @AppStorage(SidebarDensity.storageKey) private var sidebarDensityRaw =
         SidebarDensity.comfortable.rawValue
-    @AppStorage("badgeScope") private var badgeScopeRaw = MailStore.BadgeScope.all.rawValue
-    @AppStorage(NotchDisplays.storageKey) private var notchDisplaysRaw = NotchDisplays.main.rawValue
-    @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
-    @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
-    @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = false
-    @AppStorage(NotificationActions.deleteAfterCopyKey) private var deleteCodeMails = false
-    /// Read when "Send test notification" is clicked: anything but allowed
-    /// alerts is said there, with a way to System Settings.
-    @State private var testAuthorization: NotificationAuthorization?
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
     @AppStorage("vipAlwaysPins") private var vipAlwaysPins = true
     /// Days of recency for Priority hoist; 0 = all starred. Default 7.
@@ -1430,50 +1645,17 @@ struct AppearanceSettings: View {
         MarkReadDelay.defaultDelay.rawValue
     @AppStorage(ThreadOpenStyle.storageKey) private var threadOpenStyleRaw =
         ThreadOpenStyle.defaultStyle.rawValue
-    /// Unset follows `RemoteImagePolicy.defaultPolicy`.
-    @AppStorage(RemoteImagePolicy.defaultsKey) private var remoteImagePolicyRaw =
-        RemoteImagePolicy.defaultPolicy.rawValue
-    @AppStorage(SenderLogoSettings.defaultsKey) private var showSenderLogos = SenderLogoSettings.defaultValue
-    @AppStorage(TrackingPixels.defaultsKey) private var blockTrackingPixels = true
-    @AppStorage(ChatLinkPreviews.enabledKey) private var chatLinkPreviews = true
-    @AppStorage(ChatSound.enabledKey) private var chatSoundOn = false
-    @AppStorage(ChatSound.nameKey) private var chatSoundName = ChatSound.defaultName
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
     /// Comma-separated raw values of compose footer / format buttons the user hid.
     @AppStorage(ComposeToolbarVisibility.storageKey) private var composeToolbarHidden = ""
     @AppStorage(ComposeToolbarVisibility.orderKey) private var composeToolbarOrder = ""
     @State private var draggingToolbarItem: String?
-    @AppStorage(ComposeSpellCheck.spellingKey) private var composeSpellCheck = true
-    @AppStorage(GreetingAutocomplete.settingKey) private var greetingSuggestions = true
-    @AppStorage(SavedFileReveal.settingKey) private var showSavedInFinder = false
-    @AppStorage(DownloadFolder.askKey) private var askWhereToSave = false
-    /// Read only to redraw the folder's name when it changes.
-    @AppStorage(DownloadFolder.bookmarkKey) private var downloadFolderBookmark: Data?
-    @AppStorage(ComposeSpellCheck.grammarKey) private var composeGrammarCheck = true
     @AppStorage(AccountRail.showAddAccountKey) private var showAddAccountInRail =
         AccountRail.showAddAccountDefault
     @State private var showVIPManager = false
 
     private var priorityMode: PrioritySplit.Mode {
         PrioritySplit.Mode(rawValue: priorityModeRaw) ?? .starred
-    }
-
-    /// "Change…": the browser's download location. Picking Downloads goes
-    /// back to the default; any other folder is kept as a bookmark.
-    private func chooseDownloadFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = DownloadFolder.chosenFolder() ?? DownloadFolder.downloads
-        panel.prompt = "Choose"
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
-        do {
-            try DownloadFolder.choose(folder)
-        } catch {
-            store.lastError = "Couldn't keep that folder: \(error.localizedDescription)"
-        }
     }
 
     /// Keyboard / VoiceOver move of one Compose toolbar row.
@@ -1613,11 +1795,6 @@ struct AppearanceSettings: View {
                 Section {
                     Toggle("Show importance markers", isOn: $showImportanceMarkers)
                         .accessibilityIdentifier("settings.importanceMarkers")
-                    Toggle("Show personal level indicators", isOn: $showPersonalIndicators)
-                        .accessibilityIdentifier("settings.personalLevelIndicators")
-                } footer: {
-                    Text("› marks mail sent to you and others, » mail sent only to you.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
 
                 Section {
@@ -1647,59 +1824,6 @@ struct AppearanceSettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
-                Section {
-                    Picker("Load remote images", selection: $remoteImagePolicyRaw) {
-                        ForEach(RemoteImagePolicy.allCases) { policy in
-                            Text(policy.title).tag(policy.rawValue)
-                        }
-                    }
-                } header: {
-                    Text("Remote images")
-                } footer: {
-                    Text(RemoteImagePolicy.from(raw: remoteImagePolicyRaw).footer
-                         + " " + RemoteImagePolicy.alwaysBlockedNote)
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section {
-                    Toggle("Block tracking pixels", isOn: $blockTrackingPixels)
-                        .accessibilityIdentifier("settings.blockTrackingPixels")
-                        // Bodies already prepared keep the old choice: drop them.
-                        .onChange(of: blockTrackingPixels) { store.releaseMemoryUnderPressure() }
-                } footer: {
-                    Text("Tiny, hidden and known tracking images are never fetched, so senders can't tell you opened a message. Applies to conversations opened after the change.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section {
-                    Toggle("Show sender logos", isOn: $showSenderLogos)
-                        .disabled(RemoteImagePolicy.from(raw: remoteImagePolicyRaw) == .ask)
-                        .accessibilityIdentifier("settings.senderLogos")
-                } footer: {
-                    Text("Shows a brand's logo (BIMI) as the avatar, as in Gmail. This Mac fetches it from the sender's server, which learns your IP address and that its mail was shown.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                // Shown in the demo too: its Chat panel has a link card.
-                if ChatFeatures.isEnabled {
-                    Section {
-                        Toggle("Show link previews", isOn: $chatLinkPreviews)
-                            .accessibilityIdentifier("settings.chat.linkPreviews")
-                        Toggle("Play a sound for new Chat messages", isOn: $chatSoundOn)
-                            .accessibilityIdentifier("settings.chat.sound")
-                        Picker("Sound", selection: $chatSoundName) {
-                            ForEach(ChatSound.available, id: \.self) { Text($0).tag($0) }
-                        }
-                        .disabled(!chatSoundOn)
-                        .accessibilityIdentifier("settings.chat.soundName")
-                        .onChange(of: chatSoundName) { ChatSound.preview(chatSoundName) }
-                    } header: {
-                        Text("Google Chat")
-                    } footer: {
-                        Text("A card with the page's title and image under a link. This Mac contacts the linked site, which learns your IP address and that the message was read. The sound plays only, with no notification; turn it off for Focus.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
 
                 Section {
                     ForEach(ComposeToolbarVisibility.settingsItems(
@@ -1754,130 +1878,6 @@ struct AppearanceSettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
-                Section {
-                    LabeledContent("Save attachments to") {
-                        HStack(spacing: 8) {
-                            Text(DownloadFolder.displayName())
-                                .foregroundStyle(.secondary)
-                                .id(downloadFolderBookmark) // redrawn when the folder changes
-                                .accessibilityIdentifier("settings.downloadFolder")
-                            Button("Change…") { chooseDownloadFolder() }
-                                .accessibilityIdentifier("settings.downloadFolder.change")
-                        }
-                    }
-                    Toggle("Ask where to save each file", isOn: $askWhereToSave)
-                        .accessibilityIdentifier("settings.askWhereToSave")
-                    Toggle("Show saved files in Finder", isOn: $showSavedInFinder)
-                        .accessibilityIdentifier("settings.showSavedInFinder")
-                } header: {
-                    Text("Downloads")
-                } footer: {
-                    Text("Save As… in an attachment's menu always asks.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section {
-                    Toggle("Greeting suggestions", isOn: $greetingSuggestions)
-                        .accessibilityIdentifier("settings.greetingSuggestions")
-                } header: {
-                    Text("Greeting")
-                } footer: {
-                    Text("Suggests a greeting in grey in a reply; press Tab to accept. Works on this Mac, with no AI.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section {
-                    Toggle("Check spelling while typing", isOn: $composeSpellCheck)
-                    Toggle("Check grammar with spelling", isOn: $composeGrammarCheck)
-                        .disabled(!composeSpellCheck)
-                    ComposeSpellLanguageSettings(enabled: composeSpellCheck)
-                } header: {
-                    Text("Spelling and grammar")
-                } footer: {
-                    Text("Uses the macOS spell checker on this Mac. Right-click an underlined word for suggestions.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section {
-                    Picker("Notification style", selection: $notificationStyleRaw) {
-                        ForEach(NotificationStyle.allCases) { style in
-                            Text(style == .system ? "\(style.title) (default)" : style.title)
-                                .tag(style.rawValue)
-                        }
-                    }
-                    .accessibilityIdentifier("settings.notificationStyle")
-                    if notificationStyleRaw == NotificationStyle.notch.rawValue {
-                        Picker("Show on", selection: $notchDisplaysRaw) {
-                            ForEach(NotchDisplays.allCases) { mode in
-                                Text(mode == .main ? "\(mode.title) (default)" : mode.title)
-                                    .tag(mode.rawValue)
-                            }
-                        }
-                        .accessibilityIdentifier("settings.notchDisplays")
-                    }
-                    if notificationStyleRaw == NotificationStyle.notch.rawValue,
-                       NotchCenter.targets().isEmpty {
-                        Text("No built-in display is on now, so new mail uses macOS notifications.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("settings.notificationStyle.fallback")
-                    }
-                    Button("Send test notification") {
-                        store.sendTestNotification()
-                        Task { testAuthorization = await Notifier.authorization() }
-                    }
-                    .accessibilityIdentifier("settings.testNotification")
-                    if let testAuthorization, testAuthorization != .allowed(alerts: true) {
-                        HStack {
-                            Text("DreaMail's notifications are \(testAuthorization.label): new mail shows no alert.")
-                                .font(.caption).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("settings.testNotification.blocked")
-                            Spacer()
-                            Button("Open System Settings") { Notifier.openNotificationSettings() }
-                                .controlSize(.small)
-                        }
-                    }
-                    Toggle("Copy sign-in codes as they arrive", isOn: $autoCopyCodes)
-                        .accessibilityIdentifier("settings.autoCopyCodes")
-                    Toggle("Delete code mails after copying", isOn: $deleteCodeMails)
-                        .help("Copy code moves the mail to Trash; a code copied as it arrives, after 10 minutes.")
-                        .accessibilityIdentifier("settings.deleteCodeMails")
-                } header: {
-                    Text("New mail notifications")
-                } footer: {
-                    Text("Notch shows new mail as a pill at the top of the screen, also during Focus. Copied sign-in codes go to the clipboard, hidden from clipboard managers that honour it.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section {
-                    Picker("Unread badge counts", selection: $badgeScopeRaw) {
-                        Text("All accounts").tag(MailStore.BadgeScope.all.rawValue)
-                        Text("Focused inbox").tag(MailStore.BadgeScope.focused.rawValue)
-                        ForEach(store.accounts) { account in
-                            Text(AccountLabelColor.title(account) == account.id
-                                 ? account.id
-                                 : "\(AccountLabelColor.title(account)) — \(account.id)")
-                                .tag(MailStore.BadgeScope.account(account.id).rawValue)
-                        }
-                    }
-                    .onChange(of: badgeScopeRaw) { store.refreshBadge() }
-                    DockBadgeStatusRow()
-                } header: {
-                    Text("Dock badge")
-                } footer: {
-                    Text("What the red unread count on the app icon covers.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-
-                Section {
-                    Toggle("Show in menu bar", isOn: $showMenuBarExtra)
-                        .accessibilityIdentifier("settings.showMenuBarExtra")
-                        .onChange(of: showMenuBarExtra) { store.refreshMenuBar() }
-                } header: {
-                    Text("Menu bar")
-                } footer: {
-                    Text("Shows unread mail and the latest sign-in code, also with no window open. Accounts that hide sender and subject show only “New mail”.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
             }
             .formStyle(.grouped)
         }

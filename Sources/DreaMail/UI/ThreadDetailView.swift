@@ -2143,7 +2143,7 @@ struct DraftMessageCard: View {
 struct MessageCard: View {
     @Environment(MailStore.self) var store
     @AppStorage("fontScale") private var fontScale = 1.0
-    /// Settings → Appearance. Unset follows `RemoteImagePolicy.defaultPolicy`.
+    /// Settings → General. Unset follows `RemoteImagePolicy.defaultPolicy`.
     @AppStorage(RemoteImagePolicy.defaultsKey) private var remoteImagePolicyRaw =
         RemoteImagePolicy.defaultPolicy.rawValue
     @AppStorage(SenderLogoSettings.defaultsKey) private var showSenderLogos = SenderLogoSettings.defaultValue
@@ -2809,7 +2809,7 @@ struct MessageCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize()
-                    .help("Tracking pixels blocked (\(trackers)): hidden images that tell the sender when you open a message. DreaMail removed them without contacting the sender. Turn this off in Settings → Appearance.")
+                    .help("Tracking pixels blocked (\(trackers)): hidden images that tell the sender when you open a message. DreaMail removed them without contacting the sender. Turn this off in Settings → General.")
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Tracking pixels blocked (\(trackers))")
                     .accessibilityIdentifier("messageTrackersBlocked")
@@ -2841,7 +2841,7 @@ struct MessageCard: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .help("Remote images can track opens. Click for this message; menu for the whole conversation (Spam messages still need their own click). The image policy is in Settings → Appearance.")
+                .help("Remote images can track opens. Click for this message; menu for the whole conversation (Spam messages still need their own click). The image policy is in Settings → General.")
             }
             if inTrash {
                 // Deleted: no reply, reply all or forward; only restore.

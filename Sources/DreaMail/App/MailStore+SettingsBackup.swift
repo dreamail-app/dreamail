@@ -30,7 +30,7 @@ extension MailStore {
         reloadSnippets()
         reloadSavedViews()
         reloadSignatures()
-        // What the Appearance pane does on change, which is not on screen here.
+        // What Settings does on change, which is not on screen here.
         AppTheme.apply(.from(raw: UserDefaults.standard.string(forKey: AppTheme.storageKey) ?? ""))
         refreshBadge()
         refreshMenuBar()
