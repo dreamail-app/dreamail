@@ -102,13 +102,18 @@ struct RPGPEngine: OpenPGPEngine {
         var summaries: [PGPKeySummary] = []
         let now = unixNow
         for (block, key) in zip(blocks, keys) {
-            if key.validity != .revoked, let stored = try await store.certificate(block.key) {
+            var block = block
+            if let stored = try await store.certificate(block.key) {
                 let reply = try await call { $0.inspectKeys(stored, now) }
-                if let old = try RPGPReply.decode(reply.json).keys?.first(where: { $0.key == block.key }),
+                let old = try RPGPReply.decode(reply.json).keys?.first(where: { $0.key == block.key })
+                if key.validity != .revoked, let old,
                    old.validity == .revoked || (old.validity == .expired && key.validity == .valid) {
                     summaries.append(old)
                     continue
                 }
+                // "Verified by you" (DEC-268) covers the user IDs the user
+                // saw: a copy that brings another one drops the mark.
+                block.addsUserIDs = !Set(key.userIDs).isSubset(of: old?.userIDs ?? [])
             }
             kept.append(block)
             summaries.append(key)
@@ -239,6 +244,8 @@ enum PGPEngines {
 struct PGPArmoredKey: Sendable, Equatable {
     let key: PGPKeyReference
     let armored: Data
+    /// A re-import whose user IDs the stored copy did not all have.
+    var addsUserIDs = false
 }
 
 /// Splits concatenated armored blocks (the library's own output) at their

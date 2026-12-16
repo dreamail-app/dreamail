@@ -31,8 +31,6 @@ struct PGPKeySettings: View {
     @State private var deleting: PGPKeySummary?
     /// Keys the user marked "Verified by you" (DEC-268).
     @State private var verified: Set<PGPKeyReference> = []
-    /// The key whose "Mark as verified…" confirmation is open.
-    @State private var verifying: PGPKeyReference?
     @State private var expanded: Set<PGPKeyReference> = []
     /// A file read and inspected, waiting for the user to confirm.
     @State private var reviewing: PendingImport?
@@ -253,7 +251,6 @@ struct PGPKeySettings: View {
                  ? "The key and its secret half are removed from this Mac. Mail encrypted to it can no longer be read here."
                  : "Signatures by this key will read “Can’t verify” again.")
         }
-        .pgpVerifyConfirmation($verifying) { key in Task { await setVerified(key, true) } }
     }
 
     @ViewBuilder
@@ -364,12 +361,14 @@ struct PGPKeySettings: View {
                     case .own:
                         EmptyView()
                     case .unverified:
-                        Text("User IDs are stated by the key; nobody has verified them. Compare the fingerprint with its owner.")
+                        Text(PGPDisplay.unverifiedNote)
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                         // The mark does not stand in for validity: a revoked
                         // or expired key is not offered it.
                         if key.validity == .valid {
-                            Button("Mark as verified…") { verifying = key.key }
+                            Button("Mark as verified…") {
+                                if PGPVerifyConfirmation.confirm(key.key) { Task { await setVerified(key.key, true) } }
+                            }
                                 .accessibilityIdentifier("settings.openPGP.key.markVerified")
                         }
                     case .verifiedByYou:
@@ -994,19 +993,20 @@ private struct PGPKeyGenerationSheet: View {
     }
 }
 
-extension View {
-    /// "Mark as verified…" (DEC-268), as Thunderbird's "I've verified in
-    /// person this key has the correct fingerprint": the full fingerprint,
-    /// and the user confirms they compared it with the key's owner.
-    func pgpVerifyConfirmation(_ key: Binding<PGPKeyReference?>,
-                               onConfirm: @escaping (PGPKeyReference) -> Void) -> some View {
-        alert("Mark this key as verified?",
-              isPresented: Binding(get: { key.wrappedValue != nil }, set: { if !$0 { key.wrappedValue = nil } }),
-              presenting: key.wrappedValue) { reference in
-            Button("I compared it") { onConfirm(reference) }
-            Button("Cancel", role: .cancel) {}
-        } message: { reference in
-            Text("\(PGPDisplay.grouped(reference.fingerprint))\n\nConfirm only if you compared this fingerprint with the key’s owner, in person or over another channel you trust.")
-        }
+/// "Mark as verified…" (DEC-268), as Thunderbird's "I've verified in
+/// person this key has the correct fingerprint": the full fingerprint, and
+/// the user confirms they compared it with the key's owner. An AppKit alert,
+/// so it also opens from the signature popover; Cancel is the default
+/// button, so Return does not confirm.
+enum PGPVerifyConfirmation {
+    @MainActor static func confirm(_ key: PGPKeyReference) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Mark this key as verified?"
+        alert.informativeText = PGPDisplay.grouped(key.fingerprint)
+            + "\n\nConfirm only if you compared this fingerprint with the key’s owner, "
+            + "in person or over another channel you trust."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "I compared it")
+        return alert.runModal() == .alertSecondButtonReturn
     }
 }

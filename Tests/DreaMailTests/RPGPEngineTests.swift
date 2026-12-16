@@ -431,6 +431,26 @@ final class RPGPEngineTests: XCTestCase {
         XCTAssertEqual(store.addedCertificates.last?.map(\.key), [alice])
     }
 
+    /// DEC-268: a copy that adds a user ID is flagged, so the store drops
+    /// "Verified by you"; the same user IDs (a renewal) are not.
+    func testAReimportWithANewUserIDIsFlagged() async throws {
+        let store = MemoryStore()
+        let alice = PGPKeyReference(fingerprint: "AAAA0000")
+        store.stored[alice] = Data("stored cert".utf8)
+        let twoIDs = #"{"fingerprint":"AAAA0000","user_ids":["Alice <alice@example.org>","Payroll <payroll@company.example>"],"has_secret":false,"created":1700000000,"expires":null,"validity":"valid"}"#
+        let (engine, canned) = engine(#"{"ok":true,"keys":[\#(twoIDs)]}"#, data: reserialized, store: store)
+        canned.replies["inspectKeys"] = RPGPRawReply(json: Data(#"{"ok":true,"keys":[\#(aliceJSON)]}"#.utf8),
+                                                     data: Data())
+        _ = try await engine.importKeys(Data("copy with a new user ID".utf8))
+        XCTAssertEqual(store.addedCertificates.last?.map(\.addsUserIDs), [true])
+
+        // The stored copy already has both: nothing new.
+        canned.replies["inspectKeys"] = RPGPRawReply(json: Data(#"{"ok":true,"keys":[\#(twoIDs)]}"#.utf8),
+                                                     data: Data())
+        _ = try await engine.importKeys(Data("same copy".utf8))
+        XCTAssertEqual(store.addedCertificates.last?.map(\.addsUserIDs), [false])
+    }
+
     /// Round 2: an older copy cannot bring an expired key back either.
     func testAStoredExpiredKeyIsNotReplacedByAValidCopy() async throws {
         let store = MemoryStore()

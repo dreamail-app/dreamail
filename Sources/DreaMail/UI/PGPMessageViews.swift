@@ -77,7 +77,6 @@ private struct PGPDetailsView: View {
     @Environment(MailStore.self) private var store
     /// Each signer's key as stored for the account (DEC-268); nil until read.
     @State private var trust: [PGPKeyReference: PGPKeyTrust]?
-    @State private var verifying: PGPKeyReference?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -133,9 +132,22 @@ private struct PGPDetailsView: View {
             }
             trust = read
         }
-        .pgpVerifyConfirmation($verifying) { key in
-            let account = accountId
-            Task { try? await store.openPGP.setVerified(key, accountId: account, true) }
+    }
+
+    /// The popover closes when the alert opens, so a failure is told in an
+    /// alert too, not in the popover.
+    private func verify(_ key: PGPKeyReference) {
+        guard PGPVerifyConfirmation.confirm(key) else { return }
+        let account = accountId, center = store.openPGP
+        Task {
+            do {
+                try await center.setVerified(key, accountId: account, true)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "The key could not be marked as verified."
+                alert.informativeText = "Try again from Settings → OpenPGP keys."
+                alert.runModal()
+            }
         }
     }
 
@@ -152,10 +164,11 @@ private struct PGPDetailsView: View {
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .accessibilityIdentifier("messagePGPVerifiedByYou")
         case .unverified?, nil:
-            Text("Name and address come from the key itself. To be sure it is theirs, compare the fingerprint with the sender.")
+            Text(PGPDisplay.unverifiedNote)
                 .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if trust != nil, line.status == .valid {
-                Button("Verify…") { verifying = PGPKeyReference(fingerprint: line.keyIdentifier) }
+                Button("Verify…") { verify(PGPKeyReference(fingerprint: line.keyIdentifier)) }
                     .accessibilityIdentifier("messagePGPVerifyKey")
             }
         }

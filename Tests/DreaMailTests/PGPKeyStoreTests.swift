@@ -336,15 +336,20 @@ final class PGPKeyStoreTests: XCTestCase {
         XCTAssertNil(try trust(PGPKeyReference(fingerprint: "CCCC3333")), "not stored")
     }
 
-    /// A re-import of the same fingerprint keeps the mark; deleting the key
-    /// drops it, so importing it again starts unverified.
+    /// A re-import of the same fingerprint with the same user IDs (a new
+    /// expiry, a new subkey) keeps the mark; one that brings a user ID the
+    /// stored copy lacked drops it. Deleting the key drops it too, so
+    /// importing it again starts unverified.
     func testAMarkGoesWithItsKey() async throws {
         let q = try makeDB()
         let storeA = store(a, q, MemorySecretKeys())
         try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1"))])
         try mark(q, a, k1, true)
-        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1 updated"))])
-        XCTAssertEqual(try verified(q, a), [k1])
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1 renewed"))])
+        XCTAssertEqual(try verified(q, a), [k1], "same user IDs keep the mark")
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1 payroll"), addsUserIDs: true)])
+        XCTAssertEqual(try verified(q, a), [], "a new user ID drops the mark")
+        try mark(q, a, k1, true)
         try await storeA.remove(k1)
         try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1"))])
         XCTAssertEqual(try verified(q, a), [])

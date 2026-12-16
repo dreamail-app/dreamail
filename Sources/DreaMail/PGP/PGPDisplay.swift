@@ -522,6 +522,10 @@ enum PGPDisplay {
               verified: verified.contains(key.key))
     }
 
+    /// Shown under someone else's key until the user marks it verified.
+    static let unverifiedNote =
+        "Name and address come from the key itself. To be sure it is theirs, compare the fingerprint with the sender."
+
     static func trust(ownSecret: Bool, bound: Bool, verified: Bool) -> PGPKeyTrust {
         if ownSecret && bound { return .own }
         return verified ? .verifiedByYou : .unverified

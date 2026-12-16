@@ -441,7 +441,8 @@ struct DatabasePGPKeyStore: PGPKeyStore {
         }
     }
 
-    /// Adds or replaces each certificate; a stored secret half stays.
+    /// Adds or replaces each certificate; a stored secret half stays, and
+    /// so does "Verified by you" unless the copy brings new user IDs.
     func addCertificates(_ keys: [PGPArmoredKey]) async throws {
         let account = accountId
         try await database.write { db in
@@ -449,8 +450,9 @@ struct DatabasePGPKeyStore: PGPKeyStore {
                 try db.execute(sql: """
                     INSERT INTO pgpKey (accountId, fingerprint, certificate, hasSecretKey, addedAt)
                     VALUES (?, ?, ?, 0, ?)
-                    ON CONFLICT(accountId, fingerprint) DO UPDATE SET certificate = excluded.certificate
-                    """, arguments: [account, key.key.fingerprint, key.armored, Date()])
+                    ON CONFLICT(accountId, fingerprint) DO UPDATE SET certificate = excluded.certificate,
+                        verifiedAt = CASE WHEN ? THEN NULL ELSE verifiedAt END
+                    """, arguments: [account, key.key.fingerprint, key.armored, Date(), key.addsUserIDs])
             }
         }
     }
