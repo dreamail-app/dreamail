@@ -93,17 +93,47 @@ enum HelpMeWrite {
     struct StyleHint: Equatable {
         var language: String?
         var register: Register?
+        /// A rewrite or a continuation of the draft: `language` is the
+        /// draft's own, and the earlier messages give tone only.
+        var keepsDraftLanguage = false
     }
 
-    /// Language from the conversation first, then the user's earlier
-    /// messages to the recipients, then the user's own notes. Register from
-    /// the conversation and the earlier messages together, else the notes.
+    /// For new text. Language from the conversation first, then the user's
+    /// earlier messages to the recipients, then the user's own notes.
+    /// Register from the conversation and the earlier messages together,
+    /// else the notes.
     static func styleHint(conversation: String, pastMessages: String,
                           notes: String) -> StyleHint {
         let language = [conversation, pastMessages, notes].lazy
             .compactMap(languageName).first
         let register = register(of: conversation + "\n" + pastMessages) ?? register(of: notes)
         return StyleHint(language: language, register: register)
+    }
+
+    /// Help me write's hint: a rewrite (Polish, a Refine preset, Refine
+    /// after a version) keeps the draft's language (DEC-273); Create, also
+    /// from notes, follows the conversation (DEC-138).
+    static func hint(refining: Bool, draft: String, instruction: String,
+                     conversation: String, pastMessages: String) -> StyleHint {
+        refining
+            ? draftHint(draft: draft, conversation: conversation, pastMessages: pastMessages)
+            : styleHint(conversation: conversation, pastMessages: pastMessages,
+                        notes: instruction + "\n" + draft)
+    }
+
+    /// Names read as another language until about the 7th word ("Hi
+    /// Francesca Bianchi, I" reads as Catalan).
+    static let draftLanguageMinWords = 8
+
+    /// For a rewrite (Polish, Refine) or a continuation (writing
+    /// suggestions) of `draft`: the language is the draft's own, never the
+    /// conversation's or the earlier messages' (DEC-273). Nil language when
+    /// the draft is too short to tell.
+    static func draftHint(draft: String, conversation: String,
+                          pastMessages: String) -> StyleHint {
+        StyleHint(language: wordCount(draft) >= draftLanguageMinWords ? languageName(draft) : nil,
+                  register: register(of: conversation + "\n" + pastMessages) ?? register(of: draft),
+                  keepsDraftLanguage: true)
     }
 
     /// English name of the dominant language ("Italian"), nil when the text
