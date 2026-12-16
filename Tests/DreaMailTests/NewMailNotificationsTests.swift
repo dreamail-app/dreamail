@@ -147,6 +147,10 @@ final class NewMailNotificationsTests: XCTestCase {
         XCTAssertTrue(NewMailNotifications.hasBlockedSender(
             fromEmail: "carol@example.com", allFromEmails: "carol@example.com b@y.com",
             own: own["a@x.com"]!, isBlocked: { $0 == "b@y.com" }))
+        // A spaced address (spoofed `B < b@y.com >`) is still b@'s own.
+        XCTAssertFalse(NewMailNotifications.hasBlockedSender(
+            fromEmail: " b@y.com ", allFromEmails: " b@y.com ", own: own["b@y.com"]!,
+            isBlocked: { $0.trimmingCharacters(in: .whitespaces) == "b@y.com" }))
     }
 
     func testArchivedReadTrashedAndSpamDoNotNotify() {
