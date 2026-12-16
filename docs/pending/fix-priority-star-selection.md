@@ -18,4 +18,4 @@
 
 ## docs/registro-decisioni.md: Versioni
 
-| 2026-12-16 | **1.86** | Nessuna nuova DEC: corretta la selezione dopo stella/rimozione stella con Priorità attiva (sostituisce C-440 con C-460). |
+| 2026-12-16 | **1.92** | Nessuna nuova DEC: corretta la selezione dopo stella/rimozione stella con Priorità attiva (sostituisce C-440 con C-460). |
