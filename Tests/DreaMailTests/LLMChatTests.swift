@@ -280,6 +280,18 @@ final class LLMChatTests: XCTestCase {
         XCTAssertFalse(LLMHostedThinking.usesAdaptive("claude-sonnet-4-5"))
     }
 
+    /// DEC-271: only these drop thinking after a history edit.
+    func testOnlyPreservedThinkingModelsBindThinkingToTheConversation() {
+        for model in ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5",
+                      "claude-fable-5-1", "claude-fable-5-2", "claude-mythos-5-2"] {
+            XCTAssertTrue(LLMHostedThinking.bindsThinkingToConversation(model), model)
+        }
+        for model in ["claude-sonnet-5", "claude-opus-5", "claude-opus-4-8",
+                      "claude-sonnet-4-6", "claude-haiku-4-5", "gpt-5.5", "llama3.2"] {
+            XCTAssertFalse(LLMHostedThinking.bindsThinkingToConversation(model), model)
+        }
+    }
+
     func testStopReasonsHaveVisibleNotices() {
         XCTAssertEqual(LLMStopReason.notice(for: "max_tokens"),
                        "Answer cut off at the length limit.")
