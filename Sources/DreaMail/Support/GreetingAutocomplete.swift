@@ -64,11 +64,12 @@ enum GreetingAutocomplete {
         let words = [Language.english, .italian].flatMap {
             openers(for: .neutral, language: $0) + typedOpeners(for: $0)
         }
+        let lower = head.lowercased()
         for name in [fullName, firstName].map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
         where !name.isEmpty {
             for word in words {
                 let greeting = word + " " + name
-                guard head.lowercased().hasPrefix(greeting.lowercased()) else { continue }
+                guard lower.hasPrefix(greeting.lowercased()) else { continue }
                 if head.dropFirst(greeting.count).first?.isLetter ?? false { continue }
                 return greeting
             }

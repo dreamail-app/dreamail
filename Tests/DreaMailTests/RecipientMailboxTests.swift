@@ -98,8 +98,9 @@ final class RecipientMailboxTests: XCTestCase {
         let q = try makeDB()
         let now = Date()
         try q.write { db in
-            try seed(db, account: work, gmailId: "s1", from: "Dana <dana@brightloop.io>",
-                     to: "Me <work@x.com>", date: now, snippet: "incoming")
+            try seed(db, account: work, gmailId: "s1", from: "Bob <bob@x.com>",
+                     to: "Dana <dana@brightloop.io>, Me <work@x.com>",
+                     date: now, snippet: "incoming")
             try seed(db, account: work, gmailId: "s2", from: "Me <work@x.com>",
                      to: "Bob <bob@x.com>", cc: "dana@brightloop.io",
                      date: now.addingTimeInterval(-60), labels: "SENT", snippet: "cc only")

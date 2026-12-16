@@ -18,7 +18,7 @@
 
 ## docs/registro-decisioni.md: Decisioni
 
-| DEC-269 | **Saluto: parola digitata e abitudine con il destinatario** | Scritta una parola di apertura (Cara, Caro, Care, Cari, Carissima/o, Gentilissima/o, Gent.mo/ma/mi/me, Egregio/a, Buonasera, Salve; Dear, Good morning, Good afternoon) il testo grigio la completa con il nome; il genere lo sceglie chi scrive, mai dedotto, e un prefisso ambiguo ("Car") non propone nulla. A corpo vuoto l'apertura è quella dell'ultima mail inviata allo stesso primo destinatario, se inizia con una qualsiasi parola di apertura (anche Ciao, Buongiorno, Gentile, Hi, Hey, Hello, in entrambe le lingue) seguita dal suo nome o dal nome e cognome, scritto come l'ha scritto l'utente (lettura locale, una per destinatario), come i suggerimenti personali di Gmail; altrimenti restano lingua e tono di DEC-246. Precisa DEC-246. |
+| DEC-269 | **Saluto: parola digitata e abitudine con il destinatario** | Scritta una parola di apertura (Cara, Caro, Care, Cari, Carissima/o, Gentilissima/o, Gent.mo/ma/mi/me, Egregio/a, Buonasera, Salve; Dear, Good morning, Good afternoon) il testo grigio la completa con il nome; il genere lo sceglie chi scrive, mai dedotto, e un prefisso ambiguo ("Car") non propone nulla. A corpo vuoto l'apertura è quella dell'ultima mail inviata allo stesso primo destinatario, se inizia con una qualsiasi parola di apertura (anche Ciao, Buongiorno, Gentile, Hi, Hey, Hello, in entrambe le lingue) seguita dal suo nome o dal nome e cognome, con il nome completo del contatto o il nome, come nell'ultima mail (lettura locale, una per destinatario), come i suggerimenti personali di Gmail; altrimenti restano lingua e tono di DEC-246. Precisa DEC-246. |
 
 ## docs/registro-decisioni.md: Versioni
 
