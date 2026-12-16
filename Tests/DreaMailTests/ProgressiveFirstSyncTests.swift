@@ -4,7 +4,7 @@ import GRDB
 /// The first sync shows mail as it is stored, and the user can act on it
 /// meanwhile: edits made during the pass survive the pages that follow.
 final class LocalThreadEditsTests: XCTestCase {
-    private let archive = RemoteThreadChange.modify(remove: ["INBOX", "UNREAD"])
+    private let archive = ThreadUndo.remote(.archive)
 
     func testNothingIsRecordedWhileNoPassRuns() {
         let edits = LocalThreadEdits()
@@ -87,7 +87,7 @@ final class BackfillDeriveWithLocalEditsTests: XCTestCase {
 
     /// Page 1 stores the newest message; the user archives the thread; page 2
     /// brings an older message downloaded before Gmail took the archive. The
-    /// re-derive keeps the thread archived and read, with both messages.
+    /// re-derive keeps the thread archived and unread, with both messages.
     func testArchiveDuringThePassIsNotUndoneByALaterPage() throws {
         let q = try makeDB()
         try q.write { db in
@@ -109,7 +109,7 @@ final class BackfillDeriveWithLocalEditsTests: XCTestCase {
         }
         let t = try thread(q)
         XCTAssertFalse(t.inInbox, "the archive stays")
-        XCTAssertFalse(t.isUnread)
+        XCTAssertTrue(t.isUnread, "archive keeps the read state (DEC-264)")
         XCTAssertEqual(t.messageCount, 2, "the older message still joins the thread")
 
         // Message rows keep Gmail's last known labels: a refused edit
@@ -155,8 +155,8 @@ final class BackfillDeriveWithLocalEditsTests: XCTestCase {
                                  date: edit.addingTimeInterval(60), unread: true)
         let result = SyncEngine.applyingLocalEdits(
             [.init(change: ThreadUndo.remote(.archive), at: edit)], to: [after, before])
-        XCTAssertEqual(result.map(\.labelIds), ["INBOX UNREAD", ""])
-        XCTAssertEqual(result.map(\.isUnread), [true, false])
+        XCTAssertEqual(result.map(\.labelIds), ["INBOX UNREAD", "UNREAD"])
+        XCTAssertEqual(result.map(\.isUnread), [true, true])
     }
 
     /// Messages and their thread rows commit together: a pass stopped after

@@ -30,10 +30,8 @@ enum ThreadUndo {
     static func apply(_ action: Action, _ t: inout MailThread) {
         switch action {
         case .archive:
-            // Archive always marks read: selection advance cancels the
-            // reading-pane dwell timer, and Gmail treats the thread as seen.
+            // Inbox only: the read state stays, as in Gmail web (DEC-264).
             t.inInbox = false
-            t.isUnread = false
         case .trash:
             // Keep labelIds and the denormalized flags coherent so search
             // filters on inTrash and labelIds-based UI agree.
@@ -60,7 +58,7 @@ enum ThreadUndo {
 
     static func remote(_ action: Action) -> RemoteThreadChange {
         switch action {
-        case .archive: return .modify(remove: ["INBOX", "UNREAD"])
+        case .archive: return .modify(remove: ["INBOX"])
         case .trash: return .trash
         case .spam: return .modify(add: ["SPAM"], remove: ["INBOX"])
         case .notSpam: return .modify(add: ["INBOX"], remove: ["SPAM"])
@@ -76,10 +74,7 @@ enum ThreadUndo {
         let inbox: Set<String> = wasInInbox ? ["INBOX"] : []
         switch action {
         case .archive:
-            // Undo restores the inbox only; the thread stays read (matches
-            // Gmail's undo-archive).
             t.inInbox = wasInInbox
-            t.isUnread = false
         case .trash:
             t.applyLabelMutation(add: inbox, remove: ["TRASH"])
         case .spam:

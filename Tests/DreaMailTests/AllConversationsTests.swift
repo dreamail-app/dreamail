@@ -111,7 +111,7 @@ final class AllConversationsTests: XCTestCase {
 
     func testDeleteMovesToTrashNeverAPermanentDelete() {
         XCTAssertEqual(A.Action.trash.remote, .trash)
-        XCTAssertEqual(A.Action.archive.remote, .modify(remove: ["INBOX", "UNREAD"]))
+        XCTAssertEqual(A.Action.archive.remote, .modify(remove: ["INBOX"]))
         XCTAssertEqual(A.Action.markUnread.remote, .modify(add: ["UNREAD"]))
     }
 
@@ -125,7 +125,7 @@ final class AllConversationsTests: XCTestCase {
         XCTAssertTrue(thread.isUnread)
         A.applyLocally(A.Action.archive.remote, to: &thread)
         XCTAssertFalse(thread.inInbox)
-        XCTAssertFalse(thread.isUnread)
+        XCTAssertTrue(thread.isUnread, "archive keeps the read state (DEC-264)")
     }
 
     // MARK: - Listing and run
