@@ -475,7 +475,8 @@ extension MailStore {
             hide: inboxBadgeHideCategories,
             categoryRowsOff: categoryRowsOff,
             modes: mailNotificationModes(),
-            isBlocked: { self.isBlocked($0) })
+            isBlocked: { self.isBlocked($0) },
+            ownAddresses: { self.ownAddresses(accountId: $0) })
         guard !fresh.isEmpty else { return }
         let (newThreads, detailAccounts) = (try? await pool.read { db in
             (try MailThread.filter(fresh.contains(Column("id")))

@@ -1544,7 +1544,11 @@ final class MailStore {
                     arguments: StatementArguments(args))
             }) ?? []
         }
-        for thread in hits {
+        // The SQL matches any blocked address; a thread's own account and
+        // aliases never count against it (`hasBlockedSender`).
+        for thread in hits where NewMailNotifications.hasBlockedSender(
+            fromEmail: thread.fromEmail, allFromEmails: thread.allFromEmails,
+            own: ownAddresses(accountId: thread.accountId), isBlocked: { isBlocked($0) }) {
             mutateThread(thread, remote: .modify(add: ["SPAM"], remove: ["INBOX"])) { t in
                 // Same path as markSpam — preserves tab-category denorm and
                 // keeps labelIds / inSpam / inInbox coherent.
