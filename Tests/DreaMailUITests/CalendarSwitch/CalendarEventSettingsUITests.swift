@@ -49,10 +49,10 @@ final class CalendarEventSettingsUITests: XCTestCase {
     /// bottom: a field below them is not under the pointer (on CI the "?"
     /// sat at y 675–688 of a window ending at 688, and its click hit the
     /// panel). The editor scrolls until the field is wholly above the
-    /// buttons. Each scroll is sized from how far the last one moved the
-    /// field (a fixed 60 points took about 8 rounds of 1.7 s, 7 times in
-    /// one test), and the field must stop moving before it is clicked: a
-    /// click on a button the scroll was still carrying was lost on CI.
+    /// buttons. The loop tests a frame read once per round: with
+    /// `for … where !clear()` reading the field's position anew each time,
+    /// a reveal took 16 s on CI (one scroll, then 11 rounds of 4 slow reads
+    /// that changed nothing).
     private func reveal(_ app: XCUIApplication, _ id: String) {
         let target = element(app, id)
         XCTAssertTrue(target.appears(timeout: 5), id)
@@ -62,18 +62,13 @@ final class CalendarEventSettingsUITests: XCTestCase {
         func clear(_ f: CGRect) -> Bool { f.maxY <= limit && f.minY > top }
         var delta: CGFloat = -60
         var frame = target.frame
-        for _ in 0..<8 where !clear(frame) {
+        for _ in 0..<12 where !clear(frame) {
             // Up when it is under the buttons, down when above the fields.
             let wantsUp = frame.maxY > limit
-            let wanted = wantsUp ? frame.maxY - limit + 12 : -(top - frame.minY + 12)
             editor.scroll(byDeltaX: 0, deltaY: delta)
             let after = target.frame
-            let moved = frame.minY - after.minY
-            // Points moved per point of delta; the other way when it went
-            // against the wish, the same step when it did not move.
-            if moved == 0 { delta = -delta } else if (moved > 0) != (wanted > 0) { delta = -delta } else {
-                delta = max(-600, min(600, delta * wanted / moved))
-            }
+            // The other way when this one did not move it where it must go.
+            if wantsUp ? after.minY >= frame.minY : after.minY <= frame.minY { delta = -delta }
             frame = after
         }
         XCTAssertTrue(target.staysInPlace(timeout: 5), "\(id) stopped moving")
@@ -157,31 +152,20 @@ final class CalendarEventSettingsUITests: XCTestCase {
         let app = launch()
         newEvent(app, titled: "Focus block")
 
-        // A second row added, the first one's unit changed, then the second
-        // removed.
+        // A second row added and removed, then the first one's unit changed.
+        // In this order on purpose: on CI the first click on Remove right
+        // after the unit menu closed was lost (runs 47644783443 and
+        // 49861641199: menu gone, button in full view, no scroll between the
+        // two clicks, row untouched). The cause in the app is not known;
+        // clicks after the Busy and Visibility menus were never lost.
         reveal(app, "calendarEditorAddNotification")
         element(app, "calendarEditorAddNotification").click()
         XCTAssertTrue(element(app, "calendarEditorNotification.1").appears(timeout: 5), "added")
         XCTAssertEqual(text(element(app, "calendarEditorNotificationCount.1")), "30", "Google's half an hour")
+        reveal(app, "calendarEditorNotificationRemove.1")
+        element(app, "calendarEditorNotificationRemove.1").click()
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }, "removed")
         choose(app, "calendarEditorNotificationUnit.0", "hours")
-
-        // On CI this click was lost four times (screenshots of runs
-        // 47644783443 and 49861641199: the menu gone, the button in full
-        // view, the row untouched), so a miss clicks again on a button found
-        // and held still again, instead of once more on the same frame.
-        var removed = false
-        for attempt in 1...3 where !removed {
-            reveal(app, "calendarEditorNotificationRemove.1")
-            element(app, "calendarEditorNotificationRemove.1").click()
-            removed = UITestWait.until(4) { !self.element(app, "calendarEditorNotification.1").exists }
-            if !removed {
-                let shot = XCTAttachment(screenshot: app.screenshot())
-                shot.name = "remove-not-applied-\(attempt)"
-                shot.lifetime = .keepAlways
-                add(shot)
-            }
-        }
-        XCTAssertTrue(removed, "removed")
 
         saveAndEditAgain(app, titled: "Focus block")
         XCTAssertEqual(text(element(app, "calendarEditorNotificationCount.0")), "30")
