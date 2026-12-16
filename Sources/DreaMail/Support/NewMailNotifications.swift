@@ -109,7 +109,8 @@ struct NewMailNotifications {
                         hide: Set<String> = [],
                         categoryRowsOff: Set<String> = [],
                         modes: [String: MailNotificationMode] = [:],
-                        isBlocked: (String) -> Bool) -> [String] {
+                        isBlocked: (String) -> Bool,
+                        ownAddresses: (String) -> Set<String> = { _ in [] }) -> [String] {
         guard isSeeded else {
             seed(current.filter { Self.isEligible($0, now: now) })
             return []
@@ -124,9 +125,11 @@ struct NewMailNotifications {
                let cutoff = backlogBefore[Self.accountId(ofThread: c.id)], inbound < cutoff {
                 continue
             }
-            if demoMode || Self.hasBlockedSender(c, isBlocked: isBlocked)
+            let account = Self.accountId(ofThread: c.id)
+            if demoMode || Self.hasBlockedSender(fromEmail: c.fromEmail, allFromEmails: c.allFromEmails,
+                                                 own: ownAddresses(account), isBlocked: isBlocked)
                 || Self.isHidden(c, hide: hide, categoryRowsOff: categoryRowsOff) { continue }
-            let mode = modes[Self.accountId(ofThread: c.id)] ?? .all
+            let mode = modes[account] ?? .all
             guard mode.allows(labelIds: c.labelIds) else { continue }
             ids.append(c.id)
         }
@@ -140,11 +143,18 @@ struct NewMailNotifications {
         knownInbound[c.id] = max(knownInbound[c.id] ?? inbound, inbound)
     }
 
-    /// Any-message match, like `MailStore.applyBlocklist`.
-    private static func hasBlockedSender(_ c: Candidate,
-                                         isBlocked: (String) -> Bool) -> Bool {
-        if isBlocked(c.fromEmail) { return true }
-        return c.allFromEmails.split(separator: " ").contains { isBlocked(String($0)) }
+    /// Any-message match, shared with `MailStore.applyBlocklist`. `own`: the
+    /// thread's account and its aliases, never blocked there: blocking
+    /// another of the user's accounts from one mailbox leaves that account's
+    /// own conversations alone, as Gmail's block is per account.
+    static func hasBlockedSender(fromEmail: String, allFromEmails: String, own: Set<String>,
+                                 isBlocked: (String) -> Bool) -> Bool {
+        // Trimmed and lowercased as `MailStore.isBlocked` reads the address.
+        func matches(_ e: String) -> Bool {
+            !own.contains(e.trimmingCharacters(in: .whitespaces).lowercased()) && isBlocked(e)
+        }
+        if matches(fromEmail) { return true }
+        return allFromEmails.split(separator: " ").contains { matches(String($0)) }
     }
 
     // MARK: - Read

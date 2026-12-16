@@ -387,9 +387,8 @@ private struct MoreMenuContent: View {
             // Block is the local equivalent (From → Spam on sight).
             let blockEmail = thread.fromEmail
             if !blockEmail.isEmpty,
-               !store.accounts.contains(where: {
-                   $0.id.lowercased() == blockEmail.lowercased()
-               }) {
+               !store.ownAddresses(accountId: thread.accountId)
+                   .contains(blockEmail.lowercased()) {
                 if store.isBlocked(blockEmail) {
                     Button {
                         store.unblockSender(blockEmail)

@@ -39,6 +39,13 @@ enum ContactMiner {
         return set
     }
 
+    /// One account's own addresses: its primary and its send-as aliases,
+    /// not the other linked accounts' (Gmail's "you" is the viewing account).
+    static func ownAddresses(accountId: String, identities: [SendIdentity]) -> Set<String> {
+        ownAddresses(accountIds: [accountId],
+                     aliasEmails: identities.filter { $0.accountId == accountId }.map(\.email))
+    }
+
     /// Spam and deleted mail are not evidence that the user knows a sender.
     /// Gmail can cache both kinds of messages locally, and mining their headers
     /// turns unsolicited senders into compose suggestions. Match whole label
