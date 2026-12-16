@@ -2534,7 +2534,7 @@ struct ThreadRow: View, Equatable {
     }
 
     /// Wide list, one line:
-    /// [check] [star] [dot] sender  subject  snippet…  [ai] [labels] [icons] date|actions
+    /// [check] [star] [dot] sender  subject  snippet…  [ai] [labels] [clip] date|actions
     private var singleLineRow: some View {
         HStack(alignment: .center, spacing: 8) {
             checkButton
@@ -2580,7 +2580,7 @@ struct ThreadRow: View, Equatable {
     }
 
     /// Narrow list, Gmail's three lines:
-    /// [check] [marker] [dot] sender             [icons] date|actions
+    /// [check] [marker] [dot] sender [pgp]        [clip] date|actions
     ///                        subject…                  [star]
     ///                        snippet…        [ai] [labels]
     /// The marker leads the sender line, as in Gmail; the star sits in the
@@ -2721,6 +2721,7 @@ struct ThreadRow: View, Equatable {
                     .font(.system(size: 11.5 * fontScale).monospacedDigit())
                     .foregroundStyle(inked(.secondary, emphasis: 0.8))
             }
+            pgpIcons
         }
     }
 
@@ -2775,8 +2776,9 @@ struct ThreadRow: View, Equatable {
         }
     }
 
-    /// Padlock, seal, paperclip and reminder bell, before the date.
-    @ViewBuilder private var statusIcons: some View {
+    /// Padlock or seal, right after the sender name (Gmail's sender-line
+    /// markers). Rigid, so a long name truncates before them.
+    @ViewBuilder private var pgpIcons: some View {
         if model.display.isEncrypted {
             // From the MIME structure alone, never a signature verdict.
             Image(systemName: "lock.fill")
@@ -2792,6 +2794,10 @@ struct ThreadRow: View, Equatable {
                 .accessibilityLabel(signedText)
                 .accessibilityIdentifier("threadRowSigned")
         }
+    }
+
+    /// Paperclip and reminder bell, before the date.
+    @ViewBuilder private var statusIcons: some View {
         if thread.hasAttachment {
             // Gmail: the hover actions take the paperclip's place too.
             Image(systemName: "paperclip")
