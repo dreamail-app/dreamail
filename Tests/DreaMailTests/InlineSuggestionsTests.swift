@@ -58,13 +58,13 @@ final class InlineSuggestionsTests: XCTestCase {
         func prefix(_ text: String) -> String? {
             InlineSuggestions.requestPrefix(text: text, caretUTF16: (text as NSString).length)
         }
-        let owner = "Caro Goffredo,\n\nCome da accordi, ecco le informazioni per il nuovo contratto:\n"
+        let owner = "Caro Marco,\n\nCome da accordi, ecco le informazioni per il nuovo contratto:\n"
             + "Decorrenza: 1 gennaio 2027\nDurata: 12 mesi\nCanone mensile: 450 euro\n\n"
             + "Grazie, resto a tua disposizione.\n- F"
         XCTAssertNil(prefix(owner))
-        XCTAssertNil(prefix("Caro Goffredo,\n\nTi mando il file come da accordi.\n- F"))
+        XCTAssertNil(prefix("Caro Marco,\n\nTi mando il file come da accordi.\n- F"))
         XCTAssertNil(prefix("Hi Anna,\n\nSee you Monday.\n-- Fabio"))
-        XCTAssertNil(prefix("Caro Goffredo,\n\nTi mando il file.\nGrazie, resto a tua disposizione.\nFabio"))
+        XCTAssertNil(prefix("Caro Marco,\n\nTi mando il file.\nGrazie, resto a tua disposizione.\nFabio"))
         XCTAssertNil(prefix("Hi Anna,\n\nSee you Monday.\nThanks, talk soon.\n— F"))
         XCTAssertNil(prefix("Ciao Marco,\n\nTi mando il file.\nGrazie mille e a presto.\nFabio"))
         // After a bare closing any short lines sign off, names or not (C-425).
@@ -74,27 +74,27 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertNil(prefix("Ci vediamo.\nSaluti,\nMarco D'Angelo"))
         // Ordinary text still asks: a sentence that opens with "Grazie", a
         // line after a closing sentence that is not a name, a list.
-        XCTAssertNotNil(prefix("Caro Goffredo,\nGrazie per il file, ti scrivo domani"))
-        XCTAssertNotNil(prefix("Caro Goffredo,\nGrazie, ho ricevuto il file.\nPer quanto riguarda"))
+        XCTAssertNotNil(prefix("Caro Marco,\nGrazie per il file, ti scrivo domani"))
+        XCTAssertNotNil(prefix("Caro Marco,\nGrazie, ho ricevuto il file.\nPer quanto riguarda"))
         XCTAssertNotNil(prefix("Ciao Marco,\nGrazie, ricevuto.\nL'allegato"))
         XCTAssertNotNil(prefix("Hi John,\nThanks, that works for me.\nI'm"))
         XCTAssertNotNil(prefix("Ho controllato i documenti\n- Contratto\n- Fattura"))
     }
 
-    /// Owner's report 2026-12-16: on "importo: 5000€ lordi" the ghost made
+    /// Owner's report 2026-12-16: on "importo: 1000€ lordi" the ghost made
     /// up a sentence. Data lines get no suggestion; prose does.
     func testNoRequestOnADataLine() {
         func prefix(_ text: String) -> String? {
             InlineSuggestions.requestPrefix(text: text, caretUTF16: (text as NSString).length)
         }
-        XCTAssertNil(prefix("Caro Goffredo,\nimporto: 5000€ lordi"))
-        XCTAssertNil(prefix("Caro Goffredo,\nscadenza: 31/01/2027"))
-        XCTAssertNil(prefix("Caro Goffredo,\nCF STCMCL03C18A662P"))
-        XCTAssertNil(prefix("Caro Goffredo,\nTel. 080 5443270"))
-        XCTAssertNil(prefix("Caro Goffredo,\nDati:\nMario Rossi\nnato a Bari"))
+        XCTAssertNil(prefix("Caro Marco,\nimporto: 1000€ lordi"))
+        XCTAssertNil(prefix("Caro Marco,\nscadenza: 31/01/2027"))
+        XCTAssertNil(prefix("Caro Marco,\nCF RSSMRA80A01H501U"))
+        XCTAssertNil(prefix("Caro Marco,\nTel. 02 0000000"))
+        XCTAssertNil(prefix("Caro Marco,\nDati:\nMario Rossi\nnato a Bari"))
         XCTAssertNil(prefix("Ecco i punti:\n- Contratto"))
         // Prose, a time, a colon after a sentence, a long line under a header.
-        XCTAssertNotNil(prefix("Caro Goffredo,\nCome da accordi, ecco le informazioni per"))
+        XCTAssertNotNil(prefix("Caro Marco,\nCome da accordi, ecco le informazioni per"))
         XCTAssertNotNil(prefix("Ci vediamo alle 15:30 davanti"))
         XCTAssertNotNil(prefix("Ci vediamo il 12 marzo alle"))
         XCTAssertNotNil(prefix("Ok. Ecco i dati che mi hai chiesto: il"))
@@ -115,11 +115,11 @@ final class InlineSuggestionsTests: XCTestCase {
             let end = NSMaxRange((text as NSString).range(of: marker))
             return InlineSuggestions.requestPrefix(text: text, caretUTF16: end)
         }
-        let owner = "Caro Goffredo,\n\nCome da accordi, ecco le informazioni per il nuovo contratto:\n"
-            + "importo: 5000€ lordi\nDati:\nMario Rossi\nCF STCMCL03C18A662P\n\n"
+        let owner = "Caro Marco,\n\nCome da accordi, ecco le informazioni per il nuovo contratto:\n"
+            + "importo: 1000€ lordi\nDati:\nMario Rossi\nCF RSSMRA80A01H501U\n\n"
             + "Grazie, resto a tua disposizione.\n- F"
         XCTAssertNil(prefix(owner, after: "lordi"))
-        XCTAssertNil(prefix("Caro Goffredo,\nTi scrivo per il contratto\n\nCome da accordi, ecco i dati.",
+        XCTAssertNil(prefix("Caro Marco,\nTi scrivo per il contratto\n\nCome da accordi, ecco i dati.",
                             after: "contratto"))
         XCTAssertNil(prefix("Ciao Marco,\nTi mando il file\nHo aggiunto le note.\nCiao,\nFabio", after: "file"))
         let reply = "Ciao Marco,\nTi mando il file\n\nGrazie,\nFabio\n\n-- \nFabio Calefato\n\n"

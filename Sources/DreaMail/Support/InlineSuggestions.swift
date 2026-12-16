@@ -91,7 +91,7 @@ enum InlineSuggestions {
     }
 
     /// True when the caret's line is data, not prose: a guess there is
-    /// noise. "importo: 5000€ lordi", "CF STCMCL03C18A662P", or a short line
+    /// noise. "importo: 1000€ lordi", "CF RSSMRA80A01H501U", or a short line
     /// under a "…:" line ("Dati:\nMario Rossi").
     static func endsInData(_ head: String) -> Bool {
         let lines = head.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
