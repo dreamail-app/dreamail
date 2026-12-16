@@ -39,6 +39,44 @@ enum GreetingAutocomplete {
     /// local (no AI), unlike Gmail's Smart Compose-bound one.
     static let settingKey = "compose.greetingSuggestions"
 
+    /// Further opener words completed with the name once typed. The user
+    /// picks the gender ("Cara"/"Caro"); the code never guesses it.
+    static func typedOpeners(for language: Language) -> [String] {
+        switch language {
+        case .english: return ["Dear", "Good morning", "Good afternoon"]
+        case .italian:
+            return ["Cara", "Caro", "Care", "Cari", "Carissima", "Carissimo",
+                    "Gentilissima", "Gentilissimo", "Gent.mo", "Gent.ma", "Gent.mi", "Gent.me",
+                    "Egregio", "Egregia", "Buonasera", "Salve"]
+        }
+    }
+
+    /// Openers that take the full name, as "Gentile" does.
+    private static let formalOpeners = ["Gentil", "Gent.", "Egreg"]
+
+    /// The greeting the user's last sent mail to this person opened with,
+    /// as written ("Cara Giovanna", "Gentile Giovanna Castellano"): any opener
+    /// word of either language followed by the full or the first name. nil
+    /// when it opens otherwise.
+    static func habitGreeting(ofSentMail text: String?, firstName: String,
+                              fullName: String = "") -> String? {
+        let head = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = [Language.english, .italian].flatMap {
+            openers(for: .neutral, language: $0) + typedOpeners(for: $0)
+        }
+        let lower = head.lowercased()
+        for name in [fullName, firstName].map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+        where !name.isEmpty {
+            for word in words {
+                let greeting = word + " " + name
+                guard lower.hasPrefix(greeting.lowercased()) else { continue }
+                if head.dropFirst(greeting.count).first?.isLetter ?? false { continue }
+                return greeting
+            }
+        }
+        return nil
+    }
+
     /// Openers ordered for a tone and language: empty body + ambiguous
     /// `"H"`/`"He"`/`"C"` pick the first match in this list. Every opener of
     /// the language stays in every tone so a typed prefix always completes.
@@ -339,8 +377,9 @@ enum GreetingAutocomplete {
         let full = fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         let formalName = isUsablePersonName(full) ? full : name
         // Trailing space so Tab leaves the caret ready to keep typing.
-        return openers(for: tone, language: language).map { opener in
-            let wantsFull = opener == "Gentile" || (opener == "Buongiorno" && tone == .formal)
+        let words = openers(for: tone, language: language) + typedOpeners(for: language)
+        return words.map { opener in
+            let wantsFull = formalOpeners.contains(where: opener.hasPrefix) || (opener.hasPrefix("Buon") && tone == .formal)
             return "\(opener) \(wantsFull ? formalName : name), "
         }
     }
@@ -354,10 +393,13 @@ enum GreetingAutocomplete {
                            firstName: String,
                            fullName: String = "",
                            tone: Tone = .neutral,
-                           language: Language = .english) -> Suggestion? {
+                           language: Language = .english,
+                           habitGreeting: String? = nil) -> Suggestion? {
         let templates = templates(
             firstName: firstName, fullName: fullName, tone: tone, language: language)
-        guard let preferred = templates.first else { return nil }
+        guard var preferred = templates.first else { return nil }
+        // The user's own opener with this person beats the tone default.
+        if let habitGreeting { preferred = habitGreeting + ", " }
 
         // Greetings are a single line at the top of the message.
         guard !authoredBody.contains("\n") else { return nil }
@@ -374,11 +416,15 @@ enum GreetingAutocomplete {
         }
 
         let typedLower = authoredBody.lowercased()
-        // First matching opener in tone preference order.
-        guard let full = templates.first(where: {
+        let matches = templates.filter {
             let lower = $0.lowercased()
             return lower.hasPrefix(typedLower) && lower != typedLower
-        }) else { return nil }
+        }
+        // Tone openers: first in preference order. Typed-only words (Cara,
+        // Dear…) complete only when unambiguous, so gender is never guessed.
+        let toneCount = openers(for: tone, language: language).count
+        let toneMatch = matches.first { templates.firstIndex(of: $0).map { $0 < toneCount } ?? false }
+        guard let full = toneMatch ?? (matches.count == 1 ? matches[0] : nil) else { return nil }
 
         let typedLen = ns.length
         let fullNS = full as NSString
