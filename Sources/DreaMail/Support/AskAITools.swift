@@ -494,23 +494,22 @@ enum AskAITools {
     static func cappedCombiningMarks(_ text: String, keep: Int = 3) -> String {
         var out = ""
         for character in text {
-            let scalars = Array(character.unicodeScalars)
-            let marks = scalars.dropFirst().filter {
-                switch $0.properties.generalCategory {
-                case .nonspacingMark, .enclosingMark, .spacingMark: return true
-                default: return false
-                }
-            }
-            guard marks.count > keep else { out.append(character); continue }
+            // One pass, counting as it goes: a flood is tens of thousands of marks.
             var kept = 0
-            for (index, scalar) in scalars.enumerated() {
-                if index > 0, marks.contains(scalar) {
-                    guard kept < keep else { continue }
+            var dropped = 0
+            for (index, scalar) in character.unicodeScalars.enumerated() {
+                let isMark: Bool
+                switch scalar.properties.generalCategory {
+                case .nonspacingMark, .enclosingMark, .spacingMark: isMark = index > 0
+                default: isMark = false
+                }
+                if isMark {
+                    guard kept < keep else { dropped += 1; continue }
                     kept += 1
                 }
                 out.unicodeScalars.append(scalar)
             }
-            out += "⟨+\(marks.count - keep) marks⟩"
+            if dropped > 0 { out += "⟨+\(dropped) marks⟩" }
         }
         return out
     }
@@ -575,12 +574,19 @@ enum AskAITools {
     private static let quoteLimit = 60
 
     /// Mail and the model set these values: one line on the card (a line
-    /// break could draw a fake second line) and no stack of combining marks.
+    /// break could draw a fake second line), no stack of combining marks,
+    /// and format characters shown as markers (a direction override would
+    /// reverse the rest of the line). The card reveals its text again; the
+    /// markers hold no format character, so that changes nothing.
     private static func quoted(_ value: String) -> String {
         let flat = cappedCombiningMarks(String(String.UnicodeScalarView(value.unicodeScalars.map {
             CharacterSet.newlines.contains($0) || $0.properties.generalCategory == .control ? " " : $0
         })))
-        guard flat.count > quoteLimit else { return "“\(flat)”" }
-        return "“\(flat.prefix(quoteLimit))…”"
+        // Cut by characters, then by scalars: invisible format characters
+        // can make one character of any length.
+        let cut = String(String.UnicodeScalarView(
+            String(flat.prefix(quoteLimit)).unicodeScalars.prefix(quoteLimit * 2)))
+        let more = cut.unicodeScalars.count < flat.unicodeScalars.count ? "…" : ""
+        return "“\(revealedInvisibleCharacters(cut))\(more)”"
     }
 }
