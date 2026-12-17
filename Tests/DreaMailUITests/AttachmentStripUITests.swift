@@ -139,8 +139,33 @@ final class AttachmentStripUITests: XCTestCase {
                       "no buttons before the hover: \(String(describing: tile.value))")
         app.readingPanePoint().scroll(byDeltaX: 0, deltaY: -2000)
         XCTAssertTrue(tile.staysInPlace(), "the tile is in place")
-        tile.hover()
+        tile.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).hover()
         XCTAssertTrue(UITestWait.until(3, shown), "hover shows the buttons")
+        // Fixed point (.assumeInside): scroll the tile out from under a still
+        // pointer and back. The pointer sits on a window point, so the
+        // scroll does not move it; where CI rests it does not matter.
+        let window = app.windows.firstMatch
+        let tileFrame = tile.frame
+        let point = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: tileFrame.minX + tileFrame.width * 0.3 - window.frame.minX,
+            dy: tileFrame.midY - window.frame.minY))
+        // The pane sits at one end after the -2000 scroll above: go the way
+        // it can, then come back the same distance. A pane whose content
+        // fits the window (a tall local screen: the pane does not scroll
+        // 200 pt, probed at 40 to 200 pt) cannot move the tile, so there is
+        // no step to take; CI's shorter window scrolls it.
+        var out: CGFloat = 200
+        point.scroll(byDeltaX: 0, deltaY: out)
+        if !UITestWait.until(2, { abs(tile.frame.minY - tileFrame.minY) > 1 }) {
+            out = -200
+            point.scroll(byDeltaX: 0, deltaY: out)
+        }
+        if abs(tile.frame.minY - tileFrame.minY) > 1 {
+            point.scroll(byDeltaX: 0, deltaY: -out)
+            XCTAssertTrue(UITestWait.until(3) { abs(tile.frame.minY - tileFrame.minY) <= 1 },
+                          "the tile is back under the pointer")
+        }
+        XCTAssertTrue(UITestWait.until(3, shown), "the buttons show again under a still pointer")
         header.hover()
         XCTAssertTrue(UITestWait.until(3) { !shown() }, "leaving the tile hides them")
     }

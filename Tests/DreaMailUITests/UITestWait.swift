@@ -108,15 +108,18 @@ extension XCTestCase {
                                 record name: String) -> Bool {
         let tag = app.descendants(matching: .helpTag).firstMatch
         let away = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        // One more pass on a miss: on the runner the tag right after the
-        // toggle's click sometimes never comes (run 47558398575); the
-        // button must still show one.
+        // Up to three passes: on the runner the tag sometimes never comes
+        // (runs 47558398575, 49684445555). Each pass leaves the button, comes
+        // back through a point beside its centre and then moves to the
+        // centre: a real pointer move over the button restarts macOS's
+        // tooltip delay, and the pointer ends where the tag belongs.
         var appeared = false
-        for _ in 0..<2 where !appeared {
+        for _ in 0..<3 where !appeared {
             away.hover()
             _ = tag.waitForNonExistence(timeout: 5)
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).hover()
             button.hover()
-            appeared = tag.appears(timeout: 5)
+            appeared = tag.appears(timeout: 6)
         }
         let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         shot.name = "tooltip, \(name)"

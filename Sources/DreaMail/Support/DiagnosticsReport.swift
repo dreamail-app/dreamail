@@ -147,7 +147,7 @@ enum DiagnosticsReport {
                         limit: Int = logLineLimit) -> [String] {
         let iso = ISO8601DateFormatter()
         // Newest first and stop at the limit: the two files can hold
-        // thousands of lines, and this runs on the main actor.
+        // thousands of lines.
         var kept: [String] = []
         for line in lines.reversed() where kept.count < limit {
             if line.hasPrefix(DiagnosticLog.headerPrefix) { kept.append(line); continue }

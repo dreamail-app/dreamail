@@ -371,7 +371,8 @@ final class SettingsWindowUITests: XCTestCase {
         let report = element("diagnostics.report", in: settings)
         XCTAssertTrue(report.appears(timeout: 5))
         func text() -> String { (report.value as? String ?? "") + report.label }
-        XCTAssertTrue(waitUntil(timeout: 10) { text().contains("acct-") },
+        // A loaded CI runner showed "Building the report…" for over 10 s.
+        XCTAssertTrue(waitUntil(timeout: 30) { text().contains("acct-") },
                       "the report lists the accounts by tag: \(text())")
         XCTAssertTrue(text().contains("DreaMail diagnostics report"))
         XCTAssertFalse(text().contains("@"), "an address in the report: \(text())")

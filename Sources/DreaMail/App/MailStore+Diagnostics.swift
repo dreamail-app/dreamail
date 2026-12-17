@@ -37,7 +37,7 @@ extension MailStore {
         #if arch(arm64)
         appleSilicon = true
         #endif
-        return DiagnosticsReport.build(.init(
+        let input = DiagnosticsReport.Input(
             version: info?["CFBundleShortVersionString"] as? String ?? "?",
             build: info?["CFBundleVersion"] as? String ?? "?",
             commit: (info?["DreaMailCommit"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "?",
@@ -53,6 +53,9 @@ extension MailStore {
             accounts: rows,
             logLines: logLines,
             hangLines: hangLines,
-            now: now))
+            now: now)
+        // Off the main actor: the log tail and the redaction of up to
+        // thousands of lines must not wait for a busy main thread.
+        return await Task.detached { DiagnosticsReport.build(input) }.value
     }
 }
