@@ -520,6 +520,7 @@ final class AskAIController {
             var streamedText = ""
             var calls: [LLMToolCall] = []
             var thinkingBlocks: [LLMThinkingBlock] = []
+            var blockOrder: [LLMBlockKind] = []
             var usage: LLMUsage?
             var stopNotice: String?
             var toolPlan = AskAIContext.ToolRunPlan.run
@@ -535,6 +536,7 @@ final class AskAIController {
                 for try await event in await modelStream(
                     messages: request, tools: tools, config: config,
                     model: wireModel) {
+                    LLMBlockKind.note(event, in: &blockOrder)
                     switch event {
                     case .token(let token):
                         streamedText += token
@@ -563,11 +565,12 @@ final class AskAIController {
                 flushBufferedBubble()
                 markInterrupted(bubbleID)
                 await recordAskAIUsage(turnUsage, config: config, model: wireModel)
+                let kept = AskAIContext.keptOnStop(thinking: thinkingBlocks, order: blockOrder)
                 await persistTurn(assistantText: streamedText, calls: [],
                                   results: nil, usage: usage,
-                                  thinkingBlocks: thinkingBlocks)
+                                  thinkingBlocks: kept.thinking)
                 appendToHistory(assistantText: streamedText, calls: [],
-                                thinkingBlocks: thinkingBlocks)
+                                thinkingBlocks: kept.thinking, blockOrder: kept.order)
                 return
             } catch let error where !retriedWithoutThinking && AskAIContext.rejectsThinking(error) {
                 retriedWithoutThinking = true
@@ -583,11 +586,12 @@ final class AskAIController {
             if let stopNotice { appendStopNotice(bubbleID, stopNotice) }
             if Task.isCancelled {
                 markInterrupted(bubbleID)
+                let kept = AskAIContext.keptOnStop(thinking: thinkingBlocks, order: blockOrder)
                 await persistTurn(assistantText: streamedText, calls: [],
                                   results: nil, usage: usage,
-                                  thinkingBlocks: thinkingBlocks)
+                                  thinkingBlocks: kept.thinking)
                 appendToHistory(assistantText: streamedText, calls: [],
-                                thinkingBlocks: thinkingBlocks)
+                                thinkingBlocks: kept.thinking, blockOrder: kept.order)
                 await recordAskAIUsage(turnUsage, config: config, model: wireModel)
                 return
             }
@@ -607,7 +611,7 @@ final class AskAIController {
                                   results: nil, usage: usage,
                                   thinkingBlocks: thinkingBlocks)
                 appendToHistory(assistantText: streamedText, calls: [],
-                                thinkingBlocks: thinkingBlocks)
+                                thinkingBlocks: thinkingBlocks, blockOrder: blockOrder)
                 finishTurnChrome(bubbleID)
                 await recordAskAIUsage(turnUsage, config: config, model: wireModel)
                 return
@@ -647,7 +651,7 @@ final class AskAIController {
                               results: results, usage: usage,
                               thinkingBlocks: thinkingBlocks)
             appendToHistory(assistantText: streamedText, calls: calls, results: results,
-                            thinkingBlocks: thinkingBlocks)
+                            thinkingBlocks: thinkingBlocks, blockOrder: blockOrder)
             if Task.isCancelled {
                 markInterrupted(bubbleID)
                 await recordAskAIUsage(turnUsage, config: config, model: wireModel)
@@ -687,6 +691,7 @@ final class AskAIController {
         let bubbleID = beginAssistantBubble()
         var text = ""
         var thinkingBlocks: [LLMThinkingBlock] = []
+        var blockOrder: [LLMBlockKind] = []
         var usage: LLMUsage?
         var aggregate = turnUsage
         var stopNotice: String?
@@ -697,6 +702,7 @@ final class AskAIController {
             for try await event in await modelStream(
                 messages: request, tools: tools, config: config, model: model,
                 toolChoiceNone: true) {
+                LLMBlockKind.note(event, in: &blockOrder)
                 switch event {
                 case .token(let token):
                     text += token
@@ -744,7 +750,8 @@ final class AskAIController {
         } else {
             await persistTurn(assistantText: text, calls: [], results: nil,
                               usage: usage, thinkingBlocks: thinkingBlocks)
-            appendToHistory(assistantText: text, calls: [], thinkingBlocks: thinkingBlocks)
+            appendToHistory(assistantText: text, calls: [], thinkingBlocks: thinkingBlocks,
+                            blockOrder: blockOrder)
             finishTurnChrome(bubbleID)
         }
         await recordAskAIUsage(aggregate, config: config, model: model)
@@ -893,8 +900,16 @@ final class AskAIController {
     /// Shows the confirm card and parks until the user answers.
     private func requestConfirmation(for call: LLMToolCall) async -> ConfirmDecision {
         if Task.isCancelled { return .declined }
+        // A summary card names the thread by its subject, not its id.
+        var threadSubject: String?
+        if let threadId = AskAITools.summaryThreadID(toolName: call.name,
+                                                     argumentsJSON: call.argumentsJSON) {
+            threadSubject = try? await AppDatabase.shared.dbPool.read { db in
+                try MailThread.fetchOne(db, key: threadId)?.subject
+            }
+        }
         let fallback = AskAITools.confirmContent(
-            toolName: call.name, argumentsJSON: call.argumentsJSON)
+            toolName: call.name, argumentsJSON: call.argumentsJSON, threadSubject: threadSubject)
         var summary = fallback.summary
         var bodyPreview = fallback.bodyPreview
         var fingerprint: String?
@@ -1102,6 +1117,7 @@ final class AskAIController {
             let budget = currentProviderConfig()?.kind == .ollama
                 ? LLMPrompts.localThreadContextBudget
                 : LLMPrompts.hostedThreadContextBudget
+            let files = store.attachments(forMessageIds: bodies.map(\.id))
             // Budgeted once here. `contextMessage` must not budget again: its
             // markdown pass would re-split the text and cut the newest message.
             let context = AskAIContext.contextMessage(
@@ -1109,7 +1125,11 @@ final class AskAIController {
                 threadMarkdown: LLMPrompts.threadContext(
                     subject: subjects[id] ?? "", messages: bodies,
                     characterBudget: budget),
-                characterBudget: nil)
+                characterBudget: nil,
+                // The files Gmail lists (not the images the body shows inline).
+                attachments: bodies.flatMap {
+                    CIDImageInliner.listed(files[$0.id] ?? [], html: $0.bodyHTML)
+                })
             history = AskAIContext.removingContext(injectedThreadContexts[id], from: history)
             injectedThreadContexts[id] = context
             injectedThreadRevisions[id] = revisions[id]
@@ -1128,11 +1148,13 @@ final class AskAIController {
     /// The guard lives here so no caller can bypass it.
     private func appendToHistory(assistantText: String, calls: [LLMToolCall],
                                 results: [LLMToolResult]? = nil,
-                                thinkingBlocks: [LLMThinkingBlock] = []) {
+                                thinkingBlocks: [LLMThinkingBlock] = [],
+                                blockOrder: [LLMBlockKind]) {
         guard AskAIContext.hasSendableAssistantContent(
             text: assistantText, calls: calls) else { return }
         history.append(LLMMessage(role: .assistant, text: assistantText,
-                                  toolCalls: calls, thinkingBlocks: thinkingBlocks))
+                                  toolCalls: calls, thinkingBlocks: thinkingBlocks,
+                                  blockOrder: blockOrder))
         if let results, !results.isEmpty {
             history.append(LLMMessage(role: .tool, text: "", toolResults: results))
         }
