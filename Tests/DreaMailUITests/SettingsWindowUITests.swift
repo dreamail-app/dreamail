@@ -497,6 +497,32 @@ final class SettingsWindowUITests: XCTestCase {
         XCTAssertEqual(hide.value as? Int, before)
     }
 
+    /// Settings → General: "Open DreaMail at login" is off by default and
+    /// turns on; with a fake that needs approval, the approval line shows.
+    /// The app swaps in a fake under DREAMAIL_UI_TEST: nothing is registered.
+    func testOpenAtLoginToggleAndApprovalLine() {
+        for approval in [false, true] {
+            let app = launch(env: approval ? ["DREAMAIL_FAKE_LOGIN_ITEM": "approval"] : [:])
+            let settings = openSettings(app)
+            let pane = element("settings.pane.general", in: settings)
+            XCTAssertTrue(pane.appears(timeout: 5))
+            pane.click()
+            let toggle = element("settings.openAtLogin", in: settings)
+            XCTAssertTrue(toggle.appears(timeout: 5))
+            let line = element("settings.openAtLogin.approval", in: settings)
+            if approval {
+                XCTAssertTrue(line.appears(timeout: 5), "approval line shows")
+                XCTAssertTrue(element("settings.openAtLogin.openSettings", in: settings).exists)
+            } else {
+                XCTAssertEqual(toggle.value as? Int, 0, "off by default")
+                toggle.click()
+                XCTAssertTrue(waitUntil { toggle.value as? Int == 1 }, "turns on")
+                XCTAssertFalse(line.exists)
+            }
+            app.terminate()
+        }
+    }
+
     /// Settings → Support: the three buttons and the three links, all present.
     /// Nothing is clicked: the links open external pages.
     func testSupportPaneShowsItsButtons() {
