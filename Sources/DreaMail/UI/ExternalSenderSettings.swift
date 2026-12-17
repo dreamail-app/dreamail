@@ -52,7 +52,10 @@ private struct ExternalSenderRow: View {
                 .font(.caption)
                 .foregroundStyle(sender.password == .rejected ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
             HStack {
-                SecureField(sender.password == .notSaved ? "Password" : "New password", text: $password)
+                SecureField("", text: $password, prompt: Text(sender.password == .notSaved ? "Password" : "New password"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 140)
                     .textContentType(.password)
                     .onSubmit(save)
                     .accessibilityLabel("SMTP password for \(sender.email)")
@@ -77,7 +80,7 @@ private struct ExternalSenderRow: View {
 
     private var status: String {
         switch sender.password {
-        case .notSaved: return "No password: mail goes through Gmail."
+        case .notSaved: return "Sent by Gmail with its \"Send mail as\" setting. Add the password to send from DreaMail through this server (Gmail stops sending as other providers' addresses in January 2027)."
         case .saved: return "Password saved."
         case .rejected: return "\(sender.domain) rejected the password. Enter it again."
         }
