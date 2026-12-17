@@ -254,7 +254,7 @@ actor SyncEngine {
             let report = try await refetchListedLocals(
                 search: "filename:eml", limit: windowLimit, progress: progress,
                 label: "Updated attached messages on",
-                needsRefetch: Self.filterGmailIdsNeedingEmbeddedRepair)
+                needsRefetch: { try Self.filterGmailIdsNeedingEmbeddedRepair($0, accountId: $1, listed: $2) })
             try await deriveThreads(for: report.touchedKeys)
             if report.completedCleanly {
                 UserDefaults.standard.set(true, forKey: embeddedKey)
@@ -1543,7 +1543,7 @@ actor SyncEngine {
         try await refetchListedLocals(
             search: "has:attachment", limit: limit, progress: progress,
             label: "Repaired attachments on",
-            needsRefetch: Self.filterGmailIdsNeedingAttachmentRepair)
+            needsRefetch: { try Self.filterGmailIdsNeedingAttachmentRepair($0, accountId: $1, listed: $2) })
     }
 
     /// UserDefaults key for the one-shot attached-message repair.
