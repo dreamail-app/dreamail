@@ -1308,6 +1308,7 @@ struct GeneralSettings: View {
     /// The checked file waiting for "Import" in the confirmation.
     @State private var pendingImport: SettingsBackup.Plan?
     @State private var backupStatus: String?
+    @State private var loginItem = LoginItemModel()
 
     /// "Change…": the browser's download location. Picking Downloads goes
     /// back to the default; any other folder is kept as a bookmark.
@@ -1346,6 +1347,29 @@ struct GeneralSettings: View {
                     Text("Default email app")
                 } footer: {
                     Text("Email links in browsers and other apps open a new message in \(DefaultMailClient.appDisplayName).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    Toggle("Open DreaMail at login", isOn: Binding(
+                        get: { loginItem.isOn }, set: { loginItem.set($0) }))
+                        .accessibilityIdentifier("settings.openAtLogin")
+                    if loginItem.state == .requiresApproval {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Allow DreaMail in System Settings → General → Login Items & Extensions.")
+                                .accessibilityIdentifier("settings.openAtLogin.approval")
+                            Spacer()
+                            Button("Open Login Items") { loginItem.openLoginItemsSettings() }
+                                .accessibilityIdentifier("settings.openAtLogin.openSettings")
+                        }
+                    }
+                    if let message = loginItem.errorMessage {
+                        Text(message).foregroundStyle(.red)
+                            .accessibilityIdentifier("settings.openAtLogin.error")
+                    }
+                } header: {
+                    Text("Startup")
+                } footer: {
+                    Text("Scheduled sends and notifications need DreaMail running.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {
@@ -1605,11 +1629,13 @@ struct GeneralSettings: View {
         } message: { plan in
             Text(plan.summary.joined(separator: "\n"))
         }
-        .onAppear { isDefaultMailApp = DefaultMailClient.isDefault }
-        // Re-check after changing the default in Apple Mail (or another app).
+        .onAppear { isDefaultMailApp = DefaultMailClient.isDefault; loginItem.refresh() }
+        // Re-check after changing the default in Apple Mail (or another app),
+        // or after removing DreaMail from Login Items.
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.didBecomeActiveNotification)) { _ in
             isDefaultMailApp = DefaultMailClient.isDefault
+            loginItem.refresh()
         }
     }
 
