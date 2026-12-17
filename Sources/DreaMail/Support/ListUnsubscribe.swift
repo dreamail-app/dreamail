@@ -258,7 +258,7 @@ enum ListUnsubscribe {
     /// between (rebinding) is not caught.
     static func performOneClick(
         _ url: URL, session: URLSession = ListUnsubscribe.session,
-        resolve: @escaping @Sendable (String) async -> [[UInt8]]? = RemoteImageHostPolicy.resolveLive
+        resolve: @escaping @Sendable (String) async -> [[UInt8]]? = { await RemoteImageHostPolicy.resolveLive($0) }
     ) async throws {
         guard let req = oneClickRequest(url: url), let host = url.host,
               await RemoteImageHostPolicy.hostIsReachable(host, resolve: resolve) else {
