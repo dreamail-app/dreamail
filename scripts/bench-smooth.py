@@ -3,7 +3,7 @@
 
   scripts/bench-smooth.py run              this tree: build, run, print the table
   scripts/bench-smooth.py compare REF      REF (branch or sha) and this tree,
-                                           back to back; exit 1 on a regression
+                                           interleaved; exit 1 on a regression
 
 Run it through `make bench-smooth` / `make bench-smooth-compare REF=...`.
 A local tool, never a CI job: XCUITest takes over the desktop, so run one at
@@ -18,11 +18,15 @@ Metrics, per scenario:
 - p50, p99: nearest-rank percentiles of the frame intervals, in ms.
 - dropped: intervals longer than 1.5 x the display's refresh interval
   (one long interval counts once, however many refreshes it spans).
-Regression (compare): p99, or the share of dropped intervals, more than 10%
-worse than REF's. The share, not the count: a run's length varies. Noise
-floors: p99 must also be worse by at least one refresh interval (it moves in
-whole refreshes), and the share by at least 0.5 percentage points (from a
-REF with no drop, one drop is not a regression).
+Compare runs each tree --runs times (default 3), interleaved REF, this, REF,
+this, ..., and judges the medians. Regression: the median p99, or the median
+share of dropped intervals, more than 10% worse than REF's. The share, not
+the count: a run's length varies. It must also be worse by more than a noise
+floor: at least one refresh interval for p99 (it moves in whole refreshes),
+0.5 percentage points for the share (from a REF with no drop, one drop is not
+a regression), and in both cases 1.5 times the larger max-min spread of the
+two trees' runs, so a loaded machine, which widens the spread, raises its own
+floor. The spreads are printed under each table.
 
 The build is the Debug configuration (the recorder is compiled out of
 Release) with Swift optimisation on (-O). Every DREAMAIL_* switch of
@@ -48,6 +52,9 @@ UI_TEST_BUNDLE_ID = "io.github.bateman.DreaMail.uitest"
 DROP_FACTOR = 1.5
 WORSE = 1.10
 SHARE_FLOOR = 0.005
+# A regression must exceed this many times the spread of the repeated runs.
+NOISE_K = 1.5
+DEFAULT_RUNS = 3
 # Every DREAMAIL_* setting of Config/Signing.xcconfig, the same for both trees.
 SWITCHES = ["DREAMAIL_CALENDAR=YES", "DREAMAIL_CHAT=YES", "DREAMAIL_AI_FEATURES=YES",
             "DREAMAIL_PGP=YES", "DREAMAIL_UPDATE_CHANNEL=", "DREAMAIL_BUILD_NUMBER=0",
@@ -83,19 +90,62 @@ def parse(log):
     return results
 
 
+def median(values):
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def spread(values):
+    return max(values) - min(values)
+
+
 def regressions(old, new):
-    """Messages for each metric more than 10% worse in `new` than in `old`,
-    and worse by more than its noise floor."""
+    """`old`, `new`: scenario -> list of stats, one per run. Messages for each
+    metric whose median is more than 10% worse in `new`, and worse by more than
+    its noise floor: the fixed one (a refresh interval for p99, 0.5 points for
+    the share) or NOISE_K times the larger spread (max - min) of the two
+    sets of runs, whichever is greater."""
     found = []
     for name in sorted(old.keys() & new.keys()):
-        floors = {"p99": new[name]["refresh_ms"], "dropped_share": SHARE_FLOOR}
+        floors = {"p99": new[name][0]["refresh_ms"], "dropped_share": SHARE_FLOOR}
         for metric, floor in floors.items():
-            before, after = old[name][metric], new[name][metric]
-            if after > before * WORSE and after - before >= floor:
-                found.append(f"{name}: {metric} {before:.3f} -> {after:.3f}")
+            before = [r[metric] for r in old[name]]
+            after = [r[metric] for r in new[name]]
+            noise = NOISE_K * max(spread(before), spread(after))
+            b, a = median(before), median(after)
+            if a > b * WORSE and a - b >= max(floor, noise):
+                found.append(f"{name}: {metric} median {b:.3f} -> {a:.3f} (noise floor {max(floor, noise):.3f})")
     for name in sorted(old.keys() - new.keys()):
         found.append(f"{name}: measured in REF only")
     return found
+
+
+def spreads(results):
+    """Per scenario, the min-max range of p99 and of the dropped share over the runs."""
+    return {name: (spread([r["p99"] for r in runs]), spread([r["dropped_share"] for r in runs]))
+            for name, runs in results.items()}
+
+
+def merge(runs):
+    """A list of per-run {scenario: stats} -> {scenario: [stats, ...]}."""
+    merged = {}
+    for run_results in runs:
+        for name, s in run_results.items():
+            merged.setdefault(name, []).append(s)
+    return merged
+
+
+def median_table(results, title):
+    """The table of the per-scenario median runs, plus the spread of each metric."""
+    med = {n: {**runs[0], "p50": median([r["p50"] for r in runs]), "p99": median([r["p99"] for r in runs]),
+               "dropped_share": median([r["dropped_share"] for r in runs]),
+               "dropped": round(median([r["dropped"] for r in runs]))} for n, runs in results.items()}
+    lines = [table(med, f"{title} (median of {max(len(r) for r in results.values())} runs)"),
+             "  spread over the runs (max - min): p99 / dropped share"]
+    for name, (p99, share) in sorted(spreads(results).items()):
+        lines.append(f"  {name:<22}{p99:>7.2f} ms / {share:.1%}")
+    return "\n".join(lines)
 
 
 def table(results, title):
@@ -152,6 +202,8 @@ def run(_args):
 
 
 def compare(args):
+    if args.runs < 1:
+        raise SystemExit("--runs must be at least 1")
     if args.ref.startswith("-"):
         raise SystemExit(f"not a branch or sha: {args.ref}")
     with tempfile.TemporaryDirectory(prefix="bench-smooth-") as tmp:
@@ -165,20 +217,23 @@ def compare(args):
                 raise SystemExit(f"{args.ref} predates the benchmark ({BENCH_SOURCE} is missing)")
             gen(ref_src)
             ref_dd, this_dd = build(ref_src, "ref"), build(REPO, "this")
-            # --this-first swaps the order, to see whether running second costs.
+            # A B A B ...: load that drifts during the session hits both trees alike.
+            # --this-first starts with this tree, to see whether running first costs.
+            trees = [("ref", ref_src, ref_dd), ("this", REPO, this_dd)]
             if args.this_first:
-                new = measure(REPO, this_dd, "this")
-                old = measure(ref_src, ref_dd, "ref")
-            else:
-                old = measure(ref_src, ref_dd, "ref")
-                new = measure(REPO, this_dd, "this")
+                trees.reverse()
+            runs = {"ref": [], "this": []}
+            for i in range(args.runs):
+                for label, src, dd in trees:
+                    runs[label].append(measure(src, dd, f"{label} {i + 1}/{args.runs}"))
+            old, new = merge(runs["ref"]), merge(runs["this"])
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", str(ref_src)],
                            cwd=REPO, capture_output=True)
             shutil.rmtree(REPO / "build" / "bench-smooth.noindex" / "ref", ignore_errors=True)
-    print(table(old, f"REF {args.ref}"))
+    print(median_table(old, f"REF {args.ref}"))
     print()
-    print(table(new, "this tree"))
+    print(median_table(new, "this tree"))
     found = regressions(old, new)
     print()
     print("\n".join(["more than 10% worse:"] + found) if found else "no metric more than 10% worse")
@@ -191,6 +246,7 @@ def main(argv):
     sub.add_parser("run").set_defaults(func=run)
     cmp = sub.add_parser("compare")
     cmp.add_argument("ref")
+    cmp.add_argument("--runs", type=int, default=DEFAULT_RUNS, help="runs per tree, interleaved")
     cmp.add_argument("--this-first", action="store_true", help="run this tree before REF")
     cmp.set_defaults(func=compare)
     args = parser.parse_args(argv)

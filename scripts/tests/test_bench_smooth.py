@@ -52,33 +52,59 @@ class StatsTests(unittest.TestCase):
 
 
 class RegressionTests(unittest.TestCase):
-    def result(self, p99, share, refresh=8.33):
-        return {"p99": p99, "dropped_share": share, "refresh_ms": refresh}
+    def runs(self, p99s, shares=None, refresh=8.33):
+        shares = shares or [0.0] * len(p99s)
+        return [{"p99": p, "dropped_share": d, "refresh_ms": refresh} for p, d in zip(p99s, shares)]
 
-    def test_ten_percent_is_the_limit(self):
-        old = {"scroll": self.result(80.0, 0.10)}
-        self.assertEqual(bench.regressions(old, {"scroll": self.result(88.0, 0.11)}), [])
-        found = bench.regressions(old, {"scroll": self.result(88.4, 0.10)})
+    def check(self, old, new, **kw):
+        return bench.regressions({"scroll": self.runs(old, **kw)}, {"scroll": self.runs(new, **kw)})
+
+    def test_median_and_spread(self):
+        self.assertEqual(bench.median([3, 1, 2]), 2)
+        self.assertEqual(bench.median([4, 1, 2, 3]), 2.5)
+        self.assertEqual(bench.spread([3, 1, 2]), 2)
+
+    def test_noisy_self_compare_passes(self):
+        # The failure that motivated this: p99 23.7 vs 33.0 ms on identical code.
+        self.assertEqual(self.check([23.7, 33.0, 25.0], [33.0, 24.0, 41.0]), [])
+        self.assertEqual(self.check([23.7, 33.0, 25.0], [33.0, 33.0, 23.7]), [])
+
+    def test_clear_regression_fails(self):
+        found = self.check([20.0, 21.0, 20.5], [40.0, 41.0, 39.0])
         self.assertEqual(len(found), 1)
         self.assertIn("p99", found[0])
-        found = bench.regressions(old, {"scroll": self.result(10.0, 0.111)})
-        self.assertEqual(len(found), 1)
+        self.assertIn("noise floor", found[0])
+
+    def test_small_real_regression_above_the_floor_fails(self):
+        # 20 -> 30 ms (+50%), tight runs: above one refresh and above 1.5 x spread (0.6).
+        self.assertEqual(len(self.check([20.0, 20.2, 20.4], [30.0, 30.2, 30.4])), 1)
+
+    def test_ten_percent_and_floors(self):
+        # Within 10%: not flagged. Over 10% but within one refresh: not flagged.
+        self.assertEqual(self.check([80.0] * 3, [88.0] * 3), [])
+        self.assertEqual(self.check([16.66] * 3, [24.5] * 3), [])
+        self.assertEqual(len(self.check([16.66] * 3, [25.5] * 3)), 1)
+        # Share: one drop in 1,000 frames is under 0.5 points, one in 100 is over.
+        self.assertEqual(self.check([16.66] * 3, [16.66] * 3, shares=[0.0] * 3), [])
+        old = {"s": self.runs([16.66] * 3, [0.0] * 3)}
+        self.assertEqual(bench.regressions(old, {"s": self.runs([16.66] * 3, [0.001] * 3)}), [])
+        found = bench.regressions(old, {"s": self.runs([16.66] * 3, [0.01] * 3)})
         self.assertIn("dropped_share", found[0])
 
-    def test_noise_floors(self):
-        # p99 one refresh step up (16.7 -> 25 ms at 120 Hz) is +50% but within one refresh: not flagged.
-        old = {"scroll": self.result(16.66, 0.0)}
-        self.assertEqual(bench.regressions(old, {"scroll": self.result(24.5, 0.0)}), [])
-        self.assertEqual(len(bench.regressions(old, {"scroll": self.result(25.5, 0.0)})), 1)
-        # From no drop, one drop in 1,000 frames is under 0.5 points; one in 100 is over.
-        self.assertEqual(bench.regressions(old, {"scroll": self.result(16.66, 0.001)}), [])
-        self.assertEqual(len(bench.regressions(old, {"scroll": self.result(16.66, 0.01)})), 1)
+    def test_one_outlier_run_does_not_move_the_median(self):
+        self.assertEqual(self.check([20.0, 20.0, 20.0], [20.0, 20.0, 90.0]), [])
 
-    def test_better_or_missing(self):
-        old = {"a": self.result(20.0, 0.1), "b": self.result(20.0, 0.0)}
-        self.assertEqual(bench.regressions(old, {"a": self.result(5.0, 0.0), "b": self.result(20.0, 0.0)}), [])
-        # A scenario that no longer runs is reported, not passed over.
-        self.assertEqual(bench.regressions(old, {"a": self.result(5.0, 0.0)}), ["b: measured in REF only"])
+    def test_missing_scenario_is_reported(self):
+        old = {"a": self.runs([20.0]), "b": self.runs([20.0])}
+        self.assertEqual(bench.regressions(old, {"a": self.runs([5.0])}), ["b: measured in REF only"])
+
+    def test_merge_and_table_show_the_spread(self):
+        s = lambda p: bench.stats([8.3] * 98 + [p, p], 8.33)
+        merged = bench.merge([{"scroll": s(10.0)}, {"scroll": s(30.0)}, {"scroll": s(20.0)}])
+        self.assertEqual(len(merged["scroll"]), 3)
+        out = bench.median_table(merged, "t")
+        self.assertIn("median of 3 runs", out)
+        self.assertIn("20.00 ms", out)
 
     def test_both_trees_get_every_switch_of_the_xcconfig(self):
         xcconfig = (Path(__file__).resolve().parents[2] / "Config" / "Signing.xcconfig").read_text()

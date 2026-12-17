@@ -70,9 +70,12 @@ The app (`FrameIntervalRecorder`, UI-test build with
 `DREAMAIL_BENCH_FRAMES=1` only) records the time between its main-thread
 display-link callbacks; the test reads them through accessibility. p50 and
 p99 are nearest-rank percentiles; a dropped frame is an interval longer
-than 1.5 × the refresh interval. `compare` fails when p99 or the share of
-dropped intervals is more than 10% worse than REF's, and worse by at least
-one refresh interval (p99) or 0.5 percentage points (share) (DEC-260).
+than 1.5 × the refresh interval. `compare` runs each tree 3 times (`--runs N`), interleaved REF, this, REF,
+this, ..., and fails when the median p99 or the median share of dropped
+intervals is more than 10% worse than REF's, and worse by more than a noise
+floor: one refresh interval (p99) or 0.5 percentage points (share), or 1.5
+times the larger max-min spread of the two trees' runs, whichever is greater.
+The spreads are printed under the tables (DEC-260).
 `--this-first` (`python3 scripts/bench-smooth.py compare --this-first REF`)
 runs this tree before REF, to check that the order does not decide.
 
