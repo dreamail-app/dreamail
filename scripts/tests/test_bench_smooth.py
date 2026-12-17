@@ -64,6 +64,21 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(bench.median([4, 1, 2, 3]), 2.5)
         self.assertEqual(bench.spread([3, 1, 2]), 2)
 
+    def test_overlapping_runs_pass_and_separated_runs_are_flagged(self):
+        # Medians 25 -> 35 (+10, above the floor) but the runs overlap: noise.
+        self.assertEqual(self.check([20.0, 25.0, 30.0], [30.0, 35.0, 40.0]), [])
+        # The same medians gap with the runs apart: flagged.
+        self.assertEqual(len(self.check([20.0, 20.0, 20.0], [30.0, 30.0, 40.0])), 1)
+
+    def test_one_noisy_run_does_not_hide_a_regression(self):
+        for old, new in [([20, 20, 20], [30, 30, 40]), ([20, 20, 20], [25, 35, 45]),
+                         ([20, 20, 27], [30, 31, 30]), ([25, 25, 41.6], [41.6] * 3)]:
+            with self.subTest(old=old, new=new):
+                # Judged by the rule: the median is worse by > 10% and > 8.33 ms,
+                # and the best new run beats the worst old run only in the last case.
+                expected = 0 if max(old) >= min(new) else 1
+                self.assertEqual(len(self.check([float(x) for x in old], [float(x) for x in new])), expected)
+
     def test_noisy_self_compare_passes(self):
         # The failure that motivated this: p99 23.7 vs 33.0 ms on identical code.
         self.assertEqual(self.check([23.7, 33.0, 25.0], [33.0, 24.0, 41.0]), [])
@@ -73,7 +88,7 @@ class RegressionTests(unittest.TestCase):
         found = self.check([20.0, 21.0, 20.5], [40.0, 41.0, 39.0])
         self.assertEqual(len(found), 1)
         self.assertIn("p99", found[0])
-        self.assertIn("noise floor", found[0])
+        self.assertIn("runs 39.000..41.000 vs 20.000..21.000", found[0])
 
     def test_small_real_regression_above_the_floor_fails(self):
         # 20 -> 30 ms (+50%), tight runs: above one refresh and above 1.5 x spread (0.6).

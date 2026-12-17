@@ -521,8 +521,9 @@ bench-memory: bench-build
 # Scroll, resize and panel smoothness (DEC-260): p50, p99 and dropped frames
 # per scenario, measured in the UI-test build under XCUITest (it takes over
 # the desktop). bench-smooth-compare REF=<branch|sha> builds REF in a temp
-# worktree, runs both back to back and fails when p99 or the dropped share
-# is more than 10% worse. Local only, never a CI job.
+# worktree, runs both 3 times interleaved (--runs N) and fails when the median
+# p99 or dropped share is more than 10% worse and the runs do not overlap.
+# Local only, never a CI job.
 bench-smooth: gen
 	python3 scripts/bench-smooth.py run
 

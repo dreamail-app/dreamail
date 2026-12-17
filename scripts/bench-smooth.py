@@ -24,9 +24,11 @@ share of dropped intervals, more than 10% worse than REF's. The share, not
 the count: a run's length varies. It must also be worse by more than a noise
 floor: at least one refresh interval for p99 (it moves in whole refreshes),
 0.5 percentage points for the share (from a REF with no drop, one drop is not
-a regression), and in both cases 1.5 times the larger max-min spread of the
-two trees' runs, so a loaded machine, which widens the spread, raises its own
-floor. The spreads are printed under each table.
+a regression); and the runs must not overlap: even the best run of this tree
+is worse than REF's worst. A loaded machine, which widens the runs, therefore
+cannot make identical code fail. One high outlier among REF's runs can still
+hide a regression; --runs 5 narrows that. Each run's table is printed as it
+ends, and the spread of the runs under the medians.
 
 The build is the Debug configuration (the recorder is compiled out of
 Release) with Swift optimisation on (-O). Every DREAMAIL_* switch of
@@ -52,8 +54,6 @@ UI_TEST_BUNDLE_ID = "io.github.bateman.DreaMail.uitest"
 DROP_FACTOR = 1.5
 WORSE = 1.10
 SHARE_FLOOR = 0.005
-# A regression must exceed this many times the spread of the repeated runs.
-NOISE_K = 1.5
 DEFAULT_RUNS = 3
 # Every DREAMAIL_* setting of Config/Signing.xcconfig, the same for both trees.
 SWITCHES = ["DREAMAIL_CALENDAR=YES", "DREAMAIL_CHAT=YES", "DREAMAIL_AI_FEATURES=YES",
@@ -102,20 +102,21 @@ def spread(values):
 
 def regressions(old, new):
     """`old`, `new`: scenario -> list of stats, one per run. Messages for each
-    metric whose median is more than 10% worse in `new`, and worse by more than
-    its noise floor: the fixed one (a refresh interval for p99, 0.5 points for
-    the share) or NOISE_K times the larger spread (max - min) of the two
-    sets of runs, whichever is greater."""
+    metric whose median is more than 10% worse in `new`, worse by at least its
+    fixed floor (a refresh interval for p99, 0.5 points for the share), and
+    whose runs do not overlap REF's: even the best run of `new` is worse than
+    the worst run of `old`. One high outlier among REF's runs can still hide a
+    regression; more runs (--runs 5) narrow that."""
     found = []
     for name in sorted(old.keys() & new.keys()):
         floors = {"p99": new[name][0]["refresh_ms"], "dropped_share": SHARE_FLOOR}
         for metric, floor in floors.items():
             before = [r[metric] for r in old[name]]
             after = [r[metric] for r in new[name]]
-            noise = NOISE_K * max(spread(before), spread(after))
             b, a = median(before), median(after)
-            if a > b * WORSE and a - b >= max(floor, noise):
-                found.append(f"{name}: {metric} median {b:.3f} -> {a:.3f} (noise floor {max(floor, noise):.3f})")
+            if a > b * WORSE and a - b >= floor and min(after) > max(before):
+                found.append(f"{name}: {metric} median {b:.3f} -> {a:.3f} "
+                             f"(runs {min(after):.3f}..{max(after):.3f} vs {min(before):.3f}..{max(before):.3f})")
     for name in sorted(old.keys() - new.keys()):
         found.append(f"{name}: measured in REF only")
     return found
@@ -182,7 +183,7 @@ def measure(src, dd, label):
     subprocess.run(["defaults", "delete", UI_TEST_BUNDLE_ID], capture_output=True)
     print(f"running {label} ...", flush=True)
     done = xcodebuild("test-without-building", src, dd)
-    log = dd / "bench.log"
+    log = dd.parent / f"{dd.name}.log"  # outside dd: the ref folder is deleted at the end
     log.write_text(done.stdout + done.stderr)
     results = parse(done.stdout)
     if done.returncode != 0 or not results:
@@ -226,6 +227,7 @@ def compare(args):
             for i in range(args.runs):
                 for label, src, dd in trees:
                     runs[label].append(measure(src, dd, f"{label} {i + 1}/{args.runs}"))
+                    print(table(runs[label][-1], f"{label} run {i + 1}/{args.runs}"), flush=True)
             old, new = merge(runs["ref"]), merge(runs["this"])
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", str(ref_src)],
