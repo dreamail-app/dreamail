@@ -2,9 +2,9 @@
 
 The fixtures are trimmed answers of the GitHub API: a green pull request
 CI run of this repository and its jobs (run 49625256687), one artifact
-renamed to the `ci-tree-<tree>` form, and the jobs of two dreamail-openpgp
-runs, one whose macOS job was never acquired by a runner (49257790630)
-and one whose jobs ran and failed (49444882475).
+renamed to the `ci-tree-<tree>` form, the root tree of a commit, and the
+jobs of two dreamail-openpgp runs, one whose macOS job was never acquired
+by a runner (49257790630) and one whose jobs ran and failed (49444882475).
 
 Run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
 """
@@ -25,7 +25,9 @@ HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 REPO = "dreamail-app/dreamail"
 TREE = "f86166e78e8a4225def9254cbcefc6ba5bca0494"
-WORKFLOWS = "a3b02dfd062261798de0d3ce71063716c941d48f"  # .github/ in the run's head commit
+WORKFLOWS = "a3b02dfd062261798de0d3ce71063716c941d48f"  # .github/ of the run's head and merge base
+MERGE_BASE = "7aa254f5d7c3d44e13a3401bc45bab76eaf42524"  # the run head's parent, on main
+MAINLINE = ["e" * 40, MERGE_BASE]  # the pushed commit's first-parent history
 
 
 def load(name: str):
@@ -46,15 +48,18 @@ def fixture(name: str):
 class FakeAPI:
     """Answers the paths tree-proof.py asks, from the recorded fixtures."""
 
-    def __init__(self, tree: str = TREE, workflows: str = WORKFLOWS):
+    def __init__(self, tree: str = TREE, head: str = MAINLINE[0], merge_base: str = MERGE_BASE,
+                 workflows: str = WORKFLOWS):
         self.tree = tree
+        self.head = head
+        self.merge_base = merge_base
         self.artifacts = fixture("pr-artifacts.json")
         self.artifacts["artifacts"][0]["name"] = f"ci-tree-{tree}"
         self.run = fixture("pr-run.json")
         self.jobs = fixture("pr-run-jobs.json")
-        self.commit = fixture("pr-head-commit.json")
         self.root = fixture("pr-head-tree.json")
-        next(e for e in self.root["tree"] if e["path"] == ".github")["sha"] = workflows
+        # The .github/ tree id of each commit the API is asked about.
+        self.github = {self.run["head_sha"]: workflows, merge_base: workflows}
         self.paths = []
 
     def __call__(self, path: str) -> dict:
@@ -66,42 +71,57 @@ class FakeAPI:
             return copy.deepcopy(self.run)
         if path == f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100":
             return copy.deepcopy(self.jobs)
-        if path == f"repos/{REPO}/git/commits/{self.run['head_sha']}":
-            return copy.deepcopy(self.commit)
-        if path == f"repos/{REPO}/git/trees/{self.commit['tree']['sha']}":
-            return copy.deepcopy(self.root)
+        if path == f"repos/{REPO}/compare/{self.head}...{self.run['head_sha']}?per_page=1":
+            return {"merge_base_commit": {"sha": self.merge_base}}
+        commit = path.removeprefix(f"repos/{REPO}/git/commits/")
+        if commit in self.github:
+            return {"sha": commit, "tree": {"sha": f"root-of-{commit}"}}
+        commit = path.removeprefix(f"repos/{REPO}/git/trees/root-of-")
+        if commit in self.github:
+            root = copy.deepcopy(self.root)
+            next(e for e in root["tree"] if e["path"] == ".github")["sha"] = self.github[commit]
+            return root
         return {"artifacts": []}
 
 
 class TreeProofTests(unittest.TestCase):
     def test_full_green_pull_request_run_proves_the_tree(self):
-        run_id, reason = tree_proof.find_proof(TREE, WORKFLOWS, REPO, FakeAPI())
+        run_id, reason = tree_proof.find_proof(TREE, MAINLINE, REPO, FakeAPI())
         self.assertEqual(run_id, 49625256687)
         self.assertIn("already proved by run 49625256687", reason)
 
     def test_no_artifact_for_the_tree_is_no_proof(self):
-        run_id, reason = tree_proof.find_proof("0" * 39 + "1", WORKFLOWS, REPO, FakeAPI())
+        run_id, reason = tree_proof.find_proof("0" * 39 + "1", MAINLINE, REPO, FakeAPI())
         self.assertIsNone(run_id)
         self.assertIn("no pull request run", reason)
 
     def test_a_fork_run_is_no_proof(self):
         api = FakeAPI()
         api.run["head_repository"]["full_name"] = "someone/dreamail"
-        run_id, reason = tree_proof.find_proof(TREE, WORKFLOWS, REPO, api)
+        run_id, reason = tree_proof.find_proof(TREE, MAINLINE, REPO, api)
         self.assertIsNone(run_id)
         self.assertIn("fork", reason)
 
-    def test_a_run_with_another_github_tree_is_no_proof(self):
-        # A branch's own workflow could upload any tree record: only main's .github/ counts.
-        run_id, reason = tree_proof.find_proof(TREE, "b" * 40, REPO, FakeAPI())
+    def test_a_branch_that_changed_github_is_no_proof(self):
+        # Its run ran the branch's own workflow, which could upload any tree record.
+        api = FakeAPI()
+        api.github[api.run["head_sha"]] = "b" * 40
+        run_id, reason = tree_proof.find_proof(TREE, MAINLINE, REPO, api)
         self.assertIsNone(run_id)
-        self.assertIn("another .github/", reason)
+        self.assertIn("its branch changed .github/", reason)
+
+    def test_a_merge_base_off_the_first_parent_line_is_no_proof(self):
+        # A branch commit merged into main later: not the main the run merged with.
+        api = FakeAPI(merge_base="d" * 40)
+        run_id, reason = tree_proof.find_proof(TREE, MAINLINE, REPO, api)
+        self.assertIsNone(run_id)
+        self.assertIn("off main's first-parent line", reason)
 
     def test_macos_job_names_on_another_runner_are_no_proof(self):
         api = FakeAPI()
         for job in api.jobs["jobs"]:
             job["labels"] = ["ubuntu-24.04"]
-        run_id, reason = tree_proof.find_proof(TREE, WORKFLOWS, REPO, api)
+        run_id, reason = tree_proof.find_proof(TREE, MAINLINE, REPO, api)
         self.assertIsNone(run_id)
         self.assertIn("not a full CI run", reason)
 
@@ -125,7 +145,7 @@ class TreeProofTests(unittest.TestCase):
         }
         for label, api in cases.items():
             with self.subTest(label):
-                run_id, reason = tree_proof.find_proof(TREE, WORKFLOWS, REPO, api)
+                run_id, reason = tree_proof.find_proof(TREE, MAINLINE, REPO, api)
                 self.assertIsNone(run_id)
                 self.assertIn("not a full CI run", reason)
 
@@ -136,7 +156,7 @@ class TreeProofTests(unittest.TestCase):
             with self.subTest(**{key: value}):
                 api = FakeAPI()
                 api.run[key] = value
-                self.assertIsNone(tree_proof.find_proof(TREE, WORKFLOWS, REPO, api)[0])
+                self.assertIsNone(tree_proof.find_proof(TREE, MAINLINE, REPO, api)[0])
 
     def test_the_recorded_run_is_full(self):
         self.assertTrue(tree_proof.is_full(fixture("pr-run-jobs.json")["jobs"]))
@@ -181,14 +201,64 @@ class TreeProofMainTests(unittest.TestCase):
             os.chdir(cwd)
         return out.getvalue(), err.getvalue()
 
-    def api_for_head(self) -> FakeAPI:
-        return FakeAPI(self.git("rev-parse", "HEAD^{tree}"), self.git("rev-parse", "HEAD:.github"))
+    def api_for(self, tree: str) -> FakeAPI:
+        """A run that recorded TREE; its branch was cut at self.base and left .github/ alone."""
+        return FakeAPI(tree, self.git("rev-parse", "HEAD"), self.base,
+                       self.git("rev-parse", f"{self.base}:.github"))
+
+    def tree_on(self, start: str, *paths: str) -> str:
+        """The tree of START with PATHS changed: what a run merged with START tests."""
+        self.git("switch", "-q", "--detach", start)
+        for path in paths:
+            self.commit(path)
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        self.git("switch", "-q", "main")
+        return tree
 
     def test_proved_tree_prints_the_run(self):
         self.commit("Sources/a.swift")
-        out, err = self.main(self.base, self.api_for_head())
+        out, err = self.main(self.base, self.api_for(self.git("rev-parse", "HEAD^{tree}")))
         self.assertEqual(out, "run=49625256687\n")
         self.assertIn("already proved by run 49625256687", err)
+
+    def test_a_branch_cut_before_a_github_change_proves(self):
+        # Its head has the old .github/, but the merge commit its run tested took
+        # main's new one: that tree is the pushed tree.
+        self.commit(".github/workflows/ci.yml")
+        green = self.git("rev-parse", "HEAD")
+        self.commit("Sources/a.swift")
+        out, err = self.main(green, self.api_for(self.git("rev-parse", "HEAD^{tree}")))
+        self.assertEqual(out, "run=49625256687\n")
+        self.assertIn("already proved by run 49625256687", err)
+
+    def test_a_tree_differing_anywhere_is_no_proof(self):
+        self.commit(".github/workflows/ci.yml")
+        green = self.git("rev-parse", "HEAD")
+        self.commit("Sources/a.swift")
+        cases = {
+            # The run merged with main before the .github/ change landed.
+            "only .github/": self.tree_on(self.base, "Sources/a.swift"),
+            "a source file": self.tree_on(green, "Sources/a.swift", "Sources/b.swift"),
+        }
+        for label, tree in cases.items():
+            with self.subTest(label):
+                out, err = self.main(green, self.api_for(tree))
+                self.assertEqual(out, "")
+                self.assertIn("no pull request run recorded tree", err)
+
+    def test_a_merge_base_merged_into_main_by_a_merge_commit_is_no_proof(self):
+        # A side commit is HEAD's ancestor but not on its first-parent line.
+        self.git("switch", "-q", "--detach", self.base)
+        self.commit("Sources/side.swift")
+        side = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge side", side)
+        self.commit("Sources/a.swift")
+        api = FakeAPI(self.git("rev-parse", "HEAD^{tree}"), self.git("rev-parse", "HEAD"), side,
+                      self.git("rev-parse", f"{side}:.github"))
+        out, err = self.main(self.base, api)
+        self.assertEqual(out, "")
+        self.assertIn("off main's first-parent line", err)
 
     def test_a_change_under_github_is_never_skipped(self):
         self.commit(".github/workflows/ci.yml")
