@@ -1902,7 +1902,7 @@ struct ComposeView: View {
                         .buttonStyle(.plain)
                         .help(request.forward ? "Show forwarded message" : "Show quoted text")
                         .accessibilityLabel(request.forward ? "Show forwarded message" : "Show quoted text")
-                    } else if quoteStartInBody != nil {
+                    } else if quoteCollapsible {
                         // The quote has been inlined; let the user tuck it back
                         // behind the "…" pill (Gmail's collapse control).
                         Button {
@@ -2666,6 +2666,10 @@ struct ComposeView: View {
             setBody(restored.body, caretUTF16: 0)
             meeting = restored.proposal
             restoredAttachments = r.attachments.filter { $0.contentId == nil }
+            // shortcut: after a relaunch (Outbox, recovery copy, scheduled
+            // message) each image's thumbnail is decoded once on the main
+            // thread (a PNG at most 16.7 MP); an undo send finds it cached.
+            // Upgrade: an attachment that loads its image async and swaps it.
             inlineImages = r.attachments.filter { $0.contentId != nil }
             sendLabelIds = r.labelIds
             // As it was sent or scheduled (the mode is kept for the next ones too).
@@ -3242,29 +3246,34 @@ struct ComposeView: View {
             let images = collected.filter { $0.contentId.map { order.contains(CIDImageInliner.normalize($0)) } ?? false }
             await Task.detached { ComposeInlineImages.warm(images) }.value
             await MainActor.run {
+                let wasSaved = contentFingerprint == lastSavedFingerprint
                 // A Gmail draft encrypted by another client is decrypted by
                 // `MailStore.loadAttachments`: its files come in only while
                 // Encrypt is on, never into a save to Gmail.
                 let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }
                 // The draft's images go back in its body (DEC-276); one
-                // the body cannot show, or kept out (decrypted), comes back
-                // as a file or not at all, and its place goes. After a
-                // failed download the places stay: taking them out would
-                // save the draft without its images.
+                // the body cannot show, kept out (decrypted) or not loaded
+                // comes back as a file or not at all, and its place goes.
                 let split = ComposeInlineImages.split(kept, order: draftImageOrder)
                 inlineImages += split.images
                 restoredAttachments.append(contentsOf: split.files)
-                if lastError == nil, !split.dropped.isEmpty {
+                if !split.dropped.isEmpty {
                     let fixed = ComposeInlineImages.removingPlaces(body_, split.dropped, caret: bodyCaretUTF16)
                     setBody(fixed.body, caretUTF16: fixed.caret)
+                    // After a failed download nothing is saved for this: the
+                    // Gmail draft keeps its images until the user edits, as
+                    // it keeps its other files.
+                    if lastError != nil, wasSaved { lastSavedFingerprint = contentFingerprint }
                 }
                 prefilledAttachmentNames = restoredAttachments.map(\.filename)
                 // Surface partial failures too — a 5-message Forward all with
                 // one bad attachment should not look like a clean success.
                 if let lastError {
-                    self.error = collected.isEmpty
+                    let failed = collected.isEmpty
                         ? "Couldn't load the attachments: \(lastError)"
                         : "Some attachments couldn't be loaded: \(lastError)"
+                    self.error = editingDraft == nil ? failed : LLMTaskRunner.withFullStop(failed)
+                        + " What you save or send now goes without them."
                 }
                 loadingAttachments = false
             }
@@ -3459,7 +3468,10 @@ struct ComposeView: View {
     /// and DreaMail's signature below it stay as they are.
     private var authoredHead: String { String(body_[..<authoredHeadEnd]) }
 
-    private var quotePillShown: Bool { !quotedTail.isEmpty || quoteStartInBody != nil }
+    /// An inlined quote holding an image of the body cannot collapse
+    /// (`ComposeQuote.collapsed`): no pill for it.
+    private var quotePillShown: Bool { !quotedTail.isEmpty || quoteCollapsible }
+    private var quoteCollapsible: Bool { ComposeQuote.collapsed(body_) != nil }
 
     /// The Polish chip: Help me write is on and the draft has text to polish.
     private var polishChipShown: Bool {
@@ -4107,7 +4119,9 @@ struct ComposeView: View {
         if let first = toTokens.first ?? (toDraft.contains("@") ? toDraft : nil) {
             (ctx.recipientName, ctx.recipientEmail) = person(from: first, nameByEmail: names)
         }
-        return SnippetExpander.expand(snippet.body, ctx)
+        // A snippet saved from a body with an image keeps U+FFFC: no place
+        // without its image comes back (DEC-276).
+        return SnippetExpander.expand(ComposeInlineImages.withoutPlaces(snippet.body), ctx)
     }
 
     /// email → display name for snippet variables. Original-message headers

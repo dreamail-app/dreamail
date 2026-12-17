@@ -513,7 +513,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
         /// undo step, and the next suggestion pause starts from there).
         func acceptSuggestion() -> Bool {
             guard let textView, textView.ghostText.isEmpty,
-                  let text = suggestions?.accept() else { return false }
+                  let text = suggestions?.accept().map(ComposeInlineImages.withoutPlaces) else { return false }
             // Its own undo step: ⌘Z takes back the suggestion, not the typing.
             textView.breakUndoCoalescing()
             textView.insertText(text, replacementRange: textView.selectedRange())

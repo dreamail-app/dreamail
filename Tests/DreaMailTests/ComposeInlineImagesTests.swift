@@ -336,6 +336,13 @@ final class ComposeInlineImagesTests: XCTestCase {
                                                     contentIds: []).body, "[image: gone.png]")
         XCTAssertEqual(ComposeInlineImages.reopened(body: "a\u{FFFC}b\u{FFFC}", html: "<img src=\"cid:x\">",
                                                     contentIds: ["x"]).body, "a\u{FFFC}b")
+        // Gmail's placeholders win: a U+FFFC quoted from a received mail
+        // gets no image, the image keeps its own place.
+        let quoting = ComposeInlineImages.reopened(
+            body: "Look [image: a.png]\n> see\u{FFFC}this [image: x\u{FFFC}]", html: "<img src=\"cid:a\">",
+            contentIds: ["a"])
+        XCTAssertEqual(quoting.body, "Look \u{FFFC}\n> seethis [image: x]")
+        XCTAssertEqual(quoting.order, ["a"])
     }
 
     /// A reopened draft sent unchanged reuses its HTML, images included;
@@ -403,10 +410,11 @@ final class ComposeInlineImagesTests: XCTestCase {
                                                        split.dropped, caret: 9)
         XCTAssertEqual(fixed.body, "1\u{FFFC}234\u{FFFC}5")
         XCTAssertEqual(fixed.caret, 7)
-        // Only once the files loaded: after a failed download the places
-        // stay, so nothing is saved without the images (finding r3-1).
+        // After a failed download the places go too, but nothing is saved
+        // for it: the Gmail draft keeps its images until the user edits.
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
-        XCTAssertTrue(compose.contains("if lastError == nil, !split.dropped.isEmpty {"))
+        XCTAssertTrue(compose.contains("if lastError != nil, wasSaved { lastSavedFingerprint = contentFingerprint }"))
+        XCTAssertTrue(compose.contains("What you save or send now goes without them."))
         // A save while the files still load keeps every image as it was.
         XCTAssertEqual(ComposeInlineImages.split([a, bad], order: [a.contentId!, "ii_bad"],
                                                  showable: { _ in true }).images.count, 2)
@@ -471,6 +479,13 @@ final class ComposeInlineImagesTests: XCTestCase {
         XCTAssertFalse(compose.contains("if let b = request.prefillBody {"))
         XCTAssertTrue(compose.contains("let generated = ComposeInlineImages.withoutPlaces(version.text)"))
         XCTAssertTrue(compose.contains("let text = ComposeInlineImages.withoutPlaces(suggested)"))
+        // A snippet saved from a body with an image, inserted later.
+        XCTAssertEqual(SnippetExpander.expand(ComposeInlineImages.withoutPlaces("Hi Marco,\n\u{FFFC}\nBye"),
+                                              SnippetExpander.Context()), "Hi Marco,\n\nBye")
+        XCTAssertTrue(compose.contains(
+            "return SnippetExpander.expand(ComposeInlineImages.withoutPlaces(snippet.body), ctx)"))
+        let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
+        XCTAssertTrue(editor.contains("suggestions?.accept().map(ComposeInlineImages.withoutPlaces)"))
     }
 
     /// Help me write's Undo / Redo brings each version back with its images.

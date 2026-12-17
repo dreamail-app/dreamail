@@ -241,9 +241,8 @@ enum ComposeInlineImages {
         guard var draft else { return nil }
         let shown = attachments.compactMap(\.contentId).map(CIDImageInliner.normalize)
         if imageOrder(in: draft.bodyHTML).filter(Set(shown).contains) != shown { draft.bodyHTML = nil }
-        let text = draft.bodyText.contains(placeholder) ? draft.bodyText
-            : reopened(body: draft.bodyText, html: draft.bodyHTML,
-                       contentIds: Set(imageOrder(in: draft.bodyHTML))).body
+        let text = reopened(body: draft.bodyText, html: draft.bodyHTML,
+                            contentIds: Set(imageOrder(in: draft.bodyHTML))).body
         guard text.contains(placeholder) else { return draft }
         draft.bodyText = marked(text)
         return draft
@@ -312,13 +311,16 @@ enum ComposeInlineImages {
     }
 
     /// A draft's body with U+FFFC where each image is, and the Content-IDs
-    /// of those images in order. `contentIds`: the draft's parts. A
-    /// DreaMail draft keeps U+FFFC in its text; one Gmail wrote says
-    /// `[image: name]`. A place without an image is dropped.
+    /// of those images in order. `contentIds`: the draft's parts. A draft
+    /// Gmail wrote says `[image: name]` (DreaMail never writes that in its
+    /// own text): its places come from those, and a U+FFFC in it (quoted
+    /// from a received mail) is dropped. A DreaMail draft keeps U+FFFC in
+    /// its text. A place without an image is dropped.
     static func reopened(body: String, html: String?,
                          contentIds: Set<String>) -> (body: String, order: [String]) {
         let refs = imageOrder(in: html).filter(contentIds.contains)
-        if body.contains(placeholder) {
+        let gmail = gmailPlaceholder.matches(in: body, range: NSRange(location: 0, length: (body as NSString).length))
+        if gmail.isEmpty, body.contains(placeholder) {
             let pieces = body.split(separator: placeholder, omittingEmptySubsequences: false)
             let count = min(pieces.count - 1, refs.count)
             var text = String(pieces[0])
@@ -327,13 +329,16 @@ enum ComposeInlineImages {
             }
             return (text, Array(refs.prefix(count)))
         }
-        let ns = NSMutableString(string: body)
-        let matches = gmailPlaceholder.matches(in: body, range: NSRange(location: 0, length: ns.length))
-        let count = min(matches.count, refs.count)
-        for match in matches.prefix(count).reversed() {
-            ns.replaceCharacters(in: match.range, with: placeholder)
+        let ns = body as NSString
+        let count = min(gmail.count, refs.count)
+        var text = ""
+        var last = 0
+        for (k, match) in gmail.enumerated() {
+            text += withoutPlaces(ns.substring(with: NSRange(location: last, length: match.range.location - last)))
+            text += k < count ? placeholder : withoutPlaces(ns.substring(with: match.range))
+            last = NSMaxRange(match.range)
         }
-        return (ns as String, Array(refs.prefix(count)))
+        return (text + withoutPlaces(ns.substring(from: last)), Array(refs.prefix(count)))
     }
 
     /// A draft's files, loaded with their Content-IDs, as the body's images
