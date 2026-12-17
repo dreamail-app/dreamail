@@ -203,6 +203,24 @@ final class AskAIToolsTests: XCTestCase {
         }
     }
 
+    /// A summary card names the conversation by its subject; the raw id
+    /// shows only when the thread is not stored here.
+    func testSummaryCardsNameTheThreadBySubject() {
+        let set = #"{"thread_id":"a:18c4","summary":"Budget due Friday","model":"m"}"#
+        let named = AskAITools.confirmSummary(toolName: "set_thread_summary", argumentsJSON: set)
+        XCTAssertEqual(AskAITools.confirmContent(toolName: "set_thread_summary", argumentsJSON: set,
+                                                 threadSubject: "Q3 budget").summary,
+                       "Save an AI summary on the conversation “Q3 budget”. “Budget due Friday”")
+        XCTAssertTrue(named.contains("thread a:18c4"), "unknown thread: the id")
+        let clear = #"{"thread_id":" a:18c4 "}"#
+        XCTAssertEqual(AskAITools.confirmContent(toolName: "clear_thread_summary", argumentsJSON: clear,
+                                                 threadSubject: "  ").summary,
+                       "Delete the AI summary on the conversation “(no subject)”.")
+        XCTAssertEqual(AskAITools.summaryThreadID(toolName: "clear_thread_summary", argumentsJSON: clear),
+                       "a:18c4")
+        XCTAssertNil(AskAITools.summaryThreadID(toolName: "remove_vip", argumentsJSON: clear))
+    }
+
     /// The resolved send line names the recipients and the subject — the
     /// confirm card is the last barrier before mail leaves.
     func testSendDraftSummaryNamesRecipientsAndSubject() {

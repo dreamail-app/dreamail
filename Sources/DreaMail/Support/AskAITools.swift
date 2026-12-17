@@ -157,9 +157,12 @@ enum AskAITools {
         confirmContent(toolName: toolName, argumentsJSON: argumentsJSON).summary
     }
 
-    static func confirmContent(toolName: String, argumentsJSON: String) -> ConfirmContent {
+    /// `threadSubject` is the subject of the thread a summary tool names, nil
+    /// when that thread is not stored here: the card then shows its id.
+    static func confirmContent(toolName: String, argumentsJSON: String,
+                               threadSubject: String? = nil) -> ConfirmContent {
         let args = (try? decodeArguments(argumentsJSON)) ?? [:]
-        let summary = specificSummary(toolName: toolName, args: args)
+        let summary = specificSummary(toolName: toolName, args: args, threadSubject: threadSubject)
             ?? "Run the tool \(toolName)."
         let body: String?
         if toolName == "create_draft" {
@@ -173,10 +176,24 @@ enum AskAITools {
             requiresExplicitClick: requiresExplicitClick(toolName))
     }
 
+    /// The thread id of a summary tool's arguments, nil for any other tool.
+    static func summaryThreadID(toolName: String, argumentsJSON: String) -> String? {
+        guard toolName == "set_thread_summary" || toolName == "clear_thread_summary",
+              let args = try? decodeArguments(argumentsJSON) else { return nil }
+        return text(args, "thread_id")
+    }
+
     private static func specificSummary(
         toolName: String,
-        args: [String: JSONValue]
+        args: [String: JSONValue],
+        threadSubject: String?
     ) -> String? {
+        // A summary card names the thread the way the list shows it.
+        let thread = { (id: String) -> String in
+            guard let threadSubject else { return "thread \(id)" }
+            let subject = threadSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "the conversation \(quoted(subject.isEmpty ? "(no subject)" : subject))"
+        }
         switch toolName {
         case "create_draft":
             return createDraftSummary(
@@ -190,7 +207,7 @@ enum AskAITools {
 
         case "set_thread_summary":
             guard let threadId = text(args, "thread_id") else { return nil }
-            var line = "Save an AI summary on thread \(threadId)."
+            var line = "Save an AI summary on \(thread(threadId))."
             if let summary = text(args, "summary") {
                 line += " \(quoted(summary))"
             }
@@ -198,7 +215,7 @@ enum AskAITools {
 
         case "clear_thread_summary":
             guard let threadId = text(args, "thread_id") else { return nil }
-            return "Delete the AI summary on thread \(threadId)."
+            return "Delete the AI summary on \(thread(threadId))."
 
         case "add_vip":
             guard let email = text(args, "email") else { return nil }

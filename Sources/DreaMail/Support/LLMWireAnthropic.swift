@@ -20,16 +20,6 @@ enum AnthropicWire {
                 wireMessages.append(["role": "user",
                                      "content": [["type": "text", "text": message.text]]])
             case .assistant:
-                var content: [[String: Any]] = []
-                for block in message.thinkingBlocks {
-                    if let data = block.redactedData, !data.isEmpty {
-                        content.append(["type": "redacted_thinking", "data": data])
-                    } else if !block.signature.isEmpty {
-                        content.append(["type": "thinking",
-                                        "thinking": block.thinking,
-                                        "signature": block.signature])
-                    }
-                }
                 // The API rejects a text block that is only whitespace, which
                 // models do emit between a thinking block and a tool call.
                 let hasText = !message.text
@@ -41,15 +31,23 @@ enum AnthropicWire {
                     droppedAssistant = true
                     continue
                 }
-                if hasText {
-                    content.append(["type": "text", "text": message.text])
+                var thinking = message.thinkingBlocks.map(thinkingBlock)[...]
+                var text: [String: Any]? = hasText ? ["type": "text", "text": message.text] : nil
+                var calls = message.toolCalls.map(toolUseBlock)[...]
+                // Blocks go back in the order the API returned them: a
+                // thinking block is bound to the blocks before it (DEC-275).
+                var content: [[String: Any]] = []
+                for kind in message.blockOrder ?? [] {
+                    switch kind {
+                    case .thinking: if let block = thinking.popFirst(), let block { content.append(block) }
+                    case .text: if let block = text { content.append(block); text = nil }
+                    case .toolUse: if let block = calls.popFirst() { content.append(block) }
+                    }
                 }
-                for call in message.toolCalls {
-                    let input = (try? JSONSerialization.jsonObject(
-                        with: Data(call.argumentsJSON.utf8))) ?? [:]
-                    content.append(["type": "tool_use", "id": call.id,
-                                    "name": call.name, "input": input])
-                }
+                // Anything the order did not place: thinking, text, tool_use.
+                content += thinking.compactMap { $0 }
+                if let text { content.append(text) }
+                content += calls
                 wireMessages.append(["role": "assistant", "content": content])
             case .tool:
                 if droppedAssistant { continue }
@@ -95,6 +93,21 @@ enum AnthropicWire {
             if toolChoiceNone { body["tool_choice"] = ["type": "none"] }
         }
         return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    /// A replayed thinking block; nil for one Anthropic cannot take back
+    /// (no signature, or another provider's reasoning item).
+    private static func thinkingBlock(_ block: LLMThinkingBlock) -> [String: Any]? {
+        if let data = block.redactedData, !data.isEmpty {
+            return ["type": "redacted_thinking", "data": data]
+        }
+        guard !block.signature.isEmpty else { return nil }
+        return ["type": "thinking", "thinking": block.thinking, "signature": block.signature]
+    }
+
+    private static func toolUseBlock(_ call: LLMToolCall) -> [String: Any] {
+        let input = (try? JSONSerialization.jsonObject(with: Data(call.argumentsJSON.utf8))) ?? [:]
+        return ["type": "tool_use", "id": call.id, "name": call.name, "input": input]
     }
 
     /// Encodes thinking only when this model accepts it. A level on a

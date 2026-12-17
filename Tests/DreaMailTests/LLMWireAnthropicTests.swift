@@ -432,4 +432,64 @@ final class LLMWireAnthropicTests: XCTestCase {
             maxTokens: 4096))
         XCTAssertNil(body["tool_choice"])
     }
+
+    /// Claude 5.5: a progress-update thinking block sits between tool calls.
+    /// The turn goes back in the order it streamed, not thinking first.
+    func testReplayKeepsTheStreamedBlockOrder() throws {
+        var state = AnthropicWire.StreamState()
+        var events: [LLMEvent] = []
+        for line in [
+            #"data: {"type":"content_block_start","content_block":{"type":"thinking","thinking":""}}"#,
+            #"data: {"type":"content_block_delta","delta":{"type":"signature_delta","signature":"sig-a"}}"#,
+            #"data: {"type":"content_block_stop"}"#,
+            #"data: {"type":"content_block_start","content_block":{"type":"tool_use","id":"tu1","name":"search_threads"}}"#,
+            #"data: {"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{}"}}"#,
+            #"data: {"type":"content_block_stop"}"#,
+            #"data: {"type":"content_block_start","content_block":{"type":"thinking","thinking":""}}"#,
+            #"data: {"type":"content_block_delta","delta":{"type":"signature_delta","signature":"sig-b"}}"#,
+            #"data: {"type":"content_block_stop"}"#,
+            #"data: {"type":"content_block_start","content_block":{"type":"text","text":""}}"#,
+            #"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Two "}}"#,
+            #"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"found."}}"#,
+            #"data: {"type":"content_block_stop"}"#,
+        ] { events += state.consume(line: line) }
+        // What the Ask AI loop keeps of the response.
+        var order: [LLMBlockKind] = []
+        var text = ""
+        var thinking: [LLMThinkingBlock] = []
+        var calls: [LLMToolCall] = []
+        for event in events {
+            LLMBlockKind.note(event, in: &order)
+            switch event {
+            case .token(let token): text += token
+            case .thinkingBlock(let block): thinking.append(block)
+            case .toolCall(let call): calls.append(call)
+            default: break
+            }
+        }
+        XCTAssertEqual(order, [.thinking, .toolUse, .thinking, .text])
+        let turn = LLMMessage(role: .assistant, text: text, toolCalls: calls,
+                              thinkingBlocks: thinking, blockOrder: order)
+        func replayed(_ turn: LLMMessage) throws -> [[String: Any]] {
+            let body = try decode(try AnthropicWire.requestBody(
+                model: "claude-haiku-5-5", messages: [LLMMessage(role: .user, text: "q"), turn],
+                tools: [], maxTokens: 4096))
+            return (body["messages"] as! [[String: Any]])[1]["content"] as! [[String: Any]]
+        }
+        let content = try replayed(turn)
+        XCTAssertEqual(content.map { $0["type"] as? String },
+                       ["thinking", "tool_use", "thinking", "text"])
+        XCTAssertEqual(content.compactMap { $0["signature"] as? String }, ["sig-a", "sig-b"])
+        XCTAssertEqual(content[3]["text"] as? String, "Two found.")
+
+        // Thinking dropped (DEC-271): the other blocks keep their order.
+        var stripped = turn
+        stripped.thinkingBlocks = []
+        XCTAssertEqual(try replayed(stripped).map { $0["type"] as? String }, ["tool_use", "text"])
+        // No recorded order (a reloaded chat, another loop): thinking first.
+        var unordered = turn
+        unordered.blockOrder = nil
+        XCTAssertEqual(try replayed(unordered).map { $0["type"] as? String },
+                       ["thinking", "thinking", "text", "tool_use"])
+    }
 }
