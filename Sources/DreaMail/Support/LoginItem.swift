@@ -76,8 +76,8 @@ final class LoginItemModel {
         self.service = service
     }
 
-    /// Shown only while the real state is not what the user asked for: a
-    /// refused-then-approved item (or a state fixed elsewhere) clears it.
+    /// Shown only while the real state is not what the user asked for; `refresh()`
+    /// drops the failure once the state matches it.
     var errorMessage: String? {
         guard let wanted = failedWanted, isOn != wanted else { return nil }
         return wanted ? "Couldn’t turn on opening at login." : "Couldn’t turn off opening at login."
@@ -87,7 +87,11 @@ final class LoginItemModel {
     /// user's request, the approval line says what is still missing.
     var isOn: Bool { state != .disabled }
 
-    func refresh() { state = service.state }
+    func refresh() {
+        state = service.state
+        // The request was met (or moved on): forget the failure for good.
+        if failedWanted == isOn { failedWanted = nil }
+    }
 
     func set(_ on: Bool) {
         failedWanted = nil

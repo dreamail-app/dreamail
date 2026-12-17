@@ -41,6 +41,7 @@ final class LoginItemTests: XCTestCase {
         fake.state = .disabled  // removed in System Settings
         model.refresh()
         XCTAssertFalse(model.isOn)
+        XCTAssertNil(model.errorMessage)
         model.openLoginItemsSettings()
         XCTAssertTrue(fake.openedSettings)
     }
