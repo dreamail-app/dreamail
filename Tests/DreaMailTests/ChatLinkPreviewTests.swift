@@ -259,7 +259,8 @@ final class ChatLinkPreviewTests: XCTestCase {
                      "https://m.youtube.com/watch?v=abcdEFGH_12&si=x1", "https://music.youtube.com/watch?v=abcdEFGH_12",
                      "https://youtu.be/abcdEFGH_12", "https://youtu.be/abcdEFGH_12?si=x1&t=10",
                      "https://www.youtube.com/shorts/abcdEFGH_12", "https://youtube.com/shorts/abcdEFGH_12/?feature=share",
-                     "https://www.youtube.com/watch?v=abcdEFGH_12&list=PL1&index=2"] {
+                     "https://www.youtube.com/watch?v=abcdEFGH_12&list=PL1&index=2",
+                     "https://www.youtube.com/live/abcdEFGH_12?si=x1"] {
             XCTAssertEqual(ChatLinkPreviews.youTubeVideoID(link), Self.videoID, link)
         }
         let typed = ChatLinkPreviews.normalized("HTTPS://WWW.YouTube.COM/watch?v=abcdEFGH_12#t=5")
@@ -288,14 +289,11 @@ final class ChatLinkPreviewTests: XCTestCase {
         XCTAssertEqual(bare, .init(siteName: "YouTube", title: "Only a title", summary: nil, imageURL: nil))
     }
 
-    func testOEmbedThatIsMalformedOversizeOrHostileIsCleanedOrRefused() throws {
+    func testOEmbedThatIsMalformedOrHostileIsCleanedOrRefused() throws {
         for raw in ["", "not json", "[]", "\"Quarterly update\"", "{", "{\"title\":42}", "{\"title\":null}",
                     "{\"title\":[\"Quarterly update\"]}", "{\"title\":\"   \"}", "{\"author_name\":\"Sample Channel\"}"] {
             XCTAssertNil(ChatLinkPreviews.parseOEmbed(Data(raw.utf8)), raw)
         }
-        let padded = Self.oEmbed(#""title":"Quarterly update","pad":""# + String(repeating: "x", count: 20_000) + "\"")
-        XCTAssertGreaterThan(padded.count, ChatLinkPreviews.maxOEmbedBytes)
-        XCTAssertNil(ChatLinkPreviews.parseOEmbed(padded), "past the cap")
         let wrongTypes = try XCTUnwrap(ChatLinkPreviews.parseOEmbed(Self.oEmbed(
             #""title":"Quarterly update","author_name":7,"thumbnail_url":{"url":"https://i.ytimg.com/a.jpg"}"#)))
         XCTAssertNil(wrongTypes.summary)

@@ -229,8 +229,9 @@ enum ChatLinkPreviews {
     ]
 
     /// The video id of a YouTube video link (`watch?v=`, `youtu.be/`,
-    /// `shorts/`, any other parameters), checked as YouTube's 11 characters
-    /// of `[A-Za-z0-9_-]`; nil for any other link, which keeps the page path.
+    /// `shorts/`, `live/`, any other parameters), checked as YouTube's 11
+    /// characters of `[A-Za-z0-9_-]`; nil for any other link, which keeps
+    /// the page path.
     static func youTubeVideoID(_ url: String) -> String? {
         guard let components = URLComponents(string: url), components.scheme?.lowercased() == "https",
               let host = components.host?.lowercased(), youTubeHosts.contains(host) else { return nil }
@@ -240,7 +241,7 @@ enum ChatLinkPreviews {
             id = path.count == 1 ? String(path[0]) : nil
         } else if path == ["watch"] {
             id = components.queryItems?.first { $0.name == "v" }?.value
-        } else if path.count == 2, path[0] == "shorts" {
+        } else if path.count == 2, ["shorts", "live"].contains(path[0]) {
             id = String(path[1])
         } else {
             id = nil
@@ -260,11 +261,10 @@ enum ChatLinkPreviews {
 
     /// The card's fields from YouTube's oEmbed JSON: `title`, the channel
     /// (`author_name`) as the summary, `thumbnail_url` if the remote-image
-    /// rules allow it; the site is YouTube. Nil without a title, for
-    /// anything but a JSON object, or past `maxOEmbedBytes`.
+    /// rules allow it; the site is YouTube. Nil without a title or for
+    /// anything but a JSON object (`download` caps its size).
     static func parseOEmbed(_ data: Data) -> Page? {
-        guard data.count <= maxOEmbedBytes,
-              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let title = (json["title"] as? String).map({ plain($0, limit: titleLimit) }), !title.isEmpty
         else { return nil }
         let channel = (json["author_name"] as? String).map { plain($0, limit: summaryLimit) }
