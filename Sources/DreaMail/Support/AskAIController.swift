@@ -565,11 +565,12 @@ final class AskAIController {
                 flushBufferedBubble()
                 markInterrupted(bubbleID)
                 await recordAskAIUsage(turnUsage, config: config, model: wireModel)
+                let kept = AskAIContext.keptOnStop(thinking: thinkingBlocks, order: blockOrder)
                 await persistTurn(assistantText: streamedText, calls: [],
                                   results: nil, usage: usage,
-                                  thinkingBlocks: thinkingBlocks)
+                                  thinkingBlocks: kept.thinking)
                 appendToHistory(assistantText: streamedText, calls: [],
-                                thinkingBlocks: thinkingBlocks, blockOrder: blockOrder)
+                                thinkingBlocks: kept.thinking, blockOrder: kept.order)
                 return
             } catch let error where !retriedWithoutThinking && AskAIContext.rejectsThinking(error) {
                 retriedWithoutThinking = true
@@ -585,11 +586,12 @@ final class AskAIController {
             if let stopNotice { appendStopNotice(bubbleID, stopNotice) }
             if Task.isCancelled {
                 markInterrupted(bubbleID)
+                let kept = AskAIContext.keptOnStop(thinking: thinkingBlocks, order: blockOrder)
                 await persistTurn(assistantText: streamedText, calls: [],
                                   results: nil, usage: usage,
-                                  thinkingBlocks: thinkingBlocks)
+                                  thinkingBlocks: kept.thinking)
                 appendToHistory(assistantText: streamedText, calls: [],
-                                thinkingBlocks: thinkingBlocks, blockOrder: blockOrder)
+                                thinkingBlocks: kept.thinking, blockOrder: kept.order)
                 await recordAskAIUsage(turnUsage, config: config, model: wireModel)
                 return
             }
@@ -1115,6 +1117,7 @@ final class AskAIController {
             let budget = currentProviderConfig()?.kind == .ollama
                 ? LLMPrompts.localThreadContextBudget
                 : LLMPrompts.hostedThreadContextBudget
+            let files = store.attachments(forMessageIds: bodies.map(\.id))
             // Budgeted once here. `contextMessage` must not budget again: its
             // markdown pass would re-split the text and cut the newest message.
             let context = AskAIContext.contextMessage(
@@ -1125,7 +1128,7 @@ final class AskAIController {
                 characterBudget: nil,
                 // The files Gmail lists (not the images the body shows inline).
                 attachments: bodies.flatMap {
-                    CIDImageInliner.listed(store.attachments(for: $0.id), html: $0.bodyHTML)
+                    CIDImageInliner.listed(files[$0.id] ?? [], html: $0.bodyHTML)
                 })
             history = AskAIContext.removingContext(injectedThreadContexts[id], from: history)
             injectedThreadContexts[id] = context

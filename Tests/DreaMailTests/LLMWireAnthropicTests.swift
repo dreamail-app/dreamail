@@ -486,6 +486,9 @@ final class LLMWireAnthropicTests: XCTestCase {
         var stripped = turn
         stripped.thinkingBlocks = []
         XCTAssertEqual(try replayed(stripped).map { $0["type"] as? String }, ["tool_use", "text"])
+        // Stopped mid-turn: the calls are gone but the order still names them.
+        stripped.toolCalls = []
+        XCTAssertEqual(try replayed(stripped).map { $0["type"] as? String }, ["text"])
         // No recorded order (a reloaded chat, another loop): thinking first.
         var unordered = turn
         unordered.blockOrder = nil

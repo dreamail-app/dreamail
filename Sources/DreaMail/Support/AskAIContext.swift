@@ -98,6 +98,15 @@ enum AskAIContext {
                 droppingThinking(history, from: max(0, start - 1)))
     }
 
+    /// What a stopped response keeps: its text, never its tool calls. A
+    /// thinking block after the first call was bound to that call, so only
+    /// the thinking before it stays.
+    static func keptOnStop(thinking: [LLMThinkingBlock], order: [LLMBlockKind])
+        -> (thinking: [LLMThinkingBlock], order: [LLMBlockKind]) {
+        let kept = Array(order.prefix { $0 != .toolUse })
+        return (Array(thinking.prefix(kept.filter { $0 == .thinking }.count)), kept)
+    }
+
     /// The preserved-thinking 400 (`LLMErrorBody.thinkingRejected`): a model
     /// outside the DEC-271 list, or an edit the comparison cannot see.
     static func rejectsThinking(_ error: Error) -> Bool {
@@ -201,11 +210,12 @@ enum AskAIContext {
     static func attachmentList(_ rows: [AttachmentRow]) -> String {
         guard !rows.isEmpty else { return "" }
         let breaking = CharacterSet.controlCharacters.union(.newlines)
+        // Cut by scalars: one character can carry thousands of combining marks.
         func field(_ value: String) -> String {
-            let flat = String(value.unicodeScalars.map {
-                breaking.contains($0) ? " " : Character($0)
-            }).trimmingCharacters(in: .whitespaces)
-            return flat.count > attachmentFieldLimit ? String(flat.prefix(attachmentFieldLimit)) + "…" : flat
+            let flat = String(String.UnicodeScalarView(value.unicodeScalars.prefix(attachmentFieldLimit).map {
+                breaking.contains($0) ? " " : $0
+            })).trimmingCharacters(in: .whitespaces)
+            return value.unicodeScalars.count > attachmentFieldLimit ? flat + "…" : flat
         }
         var lines = rows.prefix(attachmentListLimit).map { row in
             let size = ByteCountFormatter.string(fromByteCount: Int64(row.size), countStyle: .file)

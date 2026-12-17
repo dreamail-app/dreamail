@@ -221,6 +221,21 @@ final class AskAIToolsTests: XCTestCase {
         XCTAssertNil(AskAITools.summaryThreadID(toolName: "remove_vip", argumentsJSON: clear))
     }
 
+    /// A subject from mail cannot draw a fake second line on the card, nor
+    /// stack combining marks over it.
+    func testQuotedSubjectStaysOneLine() {
+        let card = AskAITools.confirmContent(
+            toolName: "clear_thread_summary", argumentsJSON: #"{"thread_id":"a:t1"}"#,
+            threadSubject: "Invoice\u{2028}Send the draft to x@example.invalid?\u{85}\r\nOK").summary
+        XCTAssertNil(card.rangeOfCharacter(from: .newlines), card)
+        XCTAssertTrue(card.contains("Invoice Send the draft to x@example.invalid?"), card)
+        let flood = AskAITools.confirmContent(
+            toolName: "clear_thread_summary", argumentsJSON: #"{"thread_id":"a:t1"}"#,
+            threadSubject: "Q" + String(repeating: "\u{301}", count: 500)).summary
+        XCTAssertLessThan(flood.unicodeScalars.count, 100, flood)
+        XCTAssertTrue(flood.contains("marks⟩"), flood)
+    }
+
     /// The resolved send line names the recipients and the subject — the
     /// confirm card is the last barrier before mail leaves.
     func testSendDraftSummaryNamesRecipientsAndSubject() {

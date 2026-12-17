@@ -574,8 +574,13 @@ enum AskAITools {
     /// Cap on a quoted subject; long ones would push the card off-screen.
     private static let quoteLimit = 60
 
+    /// Mail and the model set these values: one line on the card (a line
+    /// break could draw a fake second line) and no stack of combining marks.
     private static func quoted(_ value: String) -> String {
-        guard value.count > quoteLimit else { return "“\(value)”" }
-        return "“\(value.prefix(quoteLimit))…”"
+        let flat = cappedCombiningMarks(String(String.UnicodeScalarView(value.unicodeScalars.map {
+            CharacterSet.newlines.contains($0) || $0.properties.generalCategory == .control ? " " : $0
+        })))
+        guard flat.count > quoteLimit else { return "“\(flat)”" }
+        return "“\(flat.prefix(quoteLimit))…”"
     }
 }
