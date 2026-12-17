@@ -443,7 +443,8 @@ enum GreetingAutocomplete {
         let ns = body as NSString
         let headEnd = max(0, min(authoredHeadEndUTF16, ns.length))
         let tail = ns.substring(from: headEnd)
-        let next = suggestion.full + tail
-        return (next, (suggestion.full as NSString).length)
+        // A recipient's name never brings an image place (DEC-276).
+        let full = ComposeInlineImages.withoutPlaces(suggestion.full)
+        return (full + tail, (full as NSString).length)
     }
 }

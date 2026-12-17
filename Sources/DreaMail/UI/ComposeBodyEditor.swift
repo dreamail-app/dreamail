@@ -14,6 +14,9 @@ final class ComposeBodyFormatTarget {
     var forgetUndo: (() -> Void)?
     /// Compose "⋮" → Spell check: the macOS checker over the body.
     var checkSpelling: (() -> Void)?
+    /// Puts images (with a `contentId`) in the body at the caret, as one
+    /// undoable edit (DEC-276).
+    var insertImages: (([MIMEBuilder.Attachment]) -> Void)?
 }
 
 /// Markdown-aware compose body editor.
@@ -54,9 +57,13 @@ struct ComposeBodyEditor: NSViewRepresentable {
     /// Settings' signature editor only: compose leaves it nil and pastes
     /// plain text.
     var onRichPaste: ((NSPasteboard) -> Bool)? = nil
-    /// Files or an image pasted (Finder copy, screenshot): compose attaches
-    /// them. Nil in the signature editor, where a paste is text only.
+    /// Files or an image pasted (Finder copy, screenshot): compose puts an
+    /// image in the body and attaches other files. Nil in the signature
+    /// editor, where a paste is text only.
     var onPastedAttachment: ((ComposeAttachmentDrop.PastedAttachment) -> Void)? = nil
+    /// The body's images in order, one per U+FFFC of `text` (DEC-276).
+    /// Nil in the signature editor, which has none.
+    var inlineImages: Binding<[MIMEBuilder.Attachment]>? = nil
     /// System spelling / grammar checks (Settings ▸ General ▸ Spelling).
     @AppStorage(ComposeSpellCheck.spellingKey) private var spellCheck = true
     @AppStorage(ComposeSpellCheck.grammarKey) private var grammarCheck = true
@@ -120,6 +127,11 @@ struct ComposeBodyEditor: NSViewRepresentable {
         context.coordinator.isProgrammaticUpdate = true
         textView.string = text
         context.coordinator.isProgrammaticUpdate = false
+        context.coordinator.inlineImages = inlineImages
+        context.coordinator.showImages(inlineImages?.wrappedValue ?? [])
+        textView.pastedImages = { [weak coord = context.coordinator] text, ids in
+            ComposeInlineImages.pasted(text, ids: ids, known: coord?.knownImages ?? [:])
+        }
         textView.onFormat = { [weak coord = context.coordinator] action in
             coord?.apply(action)
         }
@@ -208,6 +220,10 @@ struct ComposeBodyEditor: NSViewRepresentable {
             Coordinator.highlight(textView, fontSize: fontSize)
             coord.isProgrammaticUpdate = false
         }
+        // After a rewrite, or images that came from compose (an undone
+        // send, a draft's files loaded): each U+FFFC shows its image.
+        context.coordinator.inlineImages = inlineImages
+        context.coordinator.showImages(inlineImages?.wrappedValue ?? [])
         // Covers programmatic text (a snippet, a prefill) and a font-size
         // change; cheap and silent when the height did not move.
         context.coordinator.reportTextHeight()
@@ -252,6 +268,14 @@ struct ComposeBodyEditor: NSViewRepresentable {
         var onTextHeightChange: ((CGFloat) -> Void)?
         var appliedSpellOptions: ComposeSpellCheck.Options?
         var suggestionSource: InlineSuggestionSource?
+        var inlineImages: Binding<[MIMEBuilder.Attachment]>?
+        /// Every image this body held, by Content-ID: a paste of a copy
+        /// brings one back.
+        private(set) var knownImages: [String: ComposeInlineImageAttachment] = [:]
+        /// The Content-IDs last written to `inlineImages`, in body order.
+        private var publishedImageIds: [String?] = []
+        /// The U+FFFC characters in the text when it was last read.
+        private var publishedPlaceCount = 0
         /// Made on the first edit of an editor that offers suggestions.
         private(set) var suggestions: InlineSuggestionController?
         private var reportedTextHeight: CGFloat = -1
@@ -314,6 +338,9 @@ struct ComposeBodyEditor: NSViewRepresentable {
             formatTarget?.forgetUndo = { [weak self] in
                 self?.textView?.undoManager?.removeAllActions()
             }
+            formatTarget?.insertImages = { [weak self] files in
+                self?.insertImages(files)
+            }
             formatTarget?.checkSpelling = { [weak self] in
                 guard let textView = self?.textView else { return }
                 textView.window?.makeFirstResponder(textView)
@@ -336,6 +363,65 @@ struct ComposeBodyEditor: NSViewRepresentable {
             text.wrappedValue = newText
             Self.highlight(textView, fontSize: fontSize)
             return true
+        }
+
+        private func imageAttachment(for file: MIMEBuilder.Attachment) -> ComposeInlineImageAttachment? {
+            guard let id = file.contentId else { return nil }
+            if let image = knownImages[id] { return image }
+            let image = ComposeInlineImageAttachment(file: file)
+            knownImages[id] = image
+            return image
+        }
+
+        /// `files` on the U+FFFC characters, in order, unless they show
+        /// them already.
+        func showImages(_ files: [MIMEBuilder.Attachment]) {
+            guard let storage = textView?.textStorage else { return }
+            // The text may have been set again: the next edit compares with it.
+            publishedPlaceCount = ComposeInlineImages.placeholderIndexes(in: storage.string).count
+            let ids = files.map(\.contentId)
+            guard ids != ComposeInlineImages.images(in: storage).map(\.file.contentId) else { return }
+            ComposeInlineImages.attach(files.compactMap(imageAttachment(for:)), in: storage)
+            // Compose learns what the text really shows (an image without
+            // a place goes, the order is the text's), outside the update.
+            publishedImageIds = ids
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let textView = self.textView else { return }
+                self.publishImages(textView)
+            }
+        }
+
+        /// Images pasted or dropped: in at the caret, one undo step.
+        func insertImages(_ files: [MIMEBuilder.Attachment]) {
+            guard let textView, let storage = textView.textStorage else { return }
+            let inserted = NSMutableAttributedString()
+            for image in files.compactMap(imageAttachment(for:)) {
+                inserted.append(NSAttributedString(attachment: image))
+            }
+            guard inserted.length > 0 else { return }
+            textView.window?.makeFirstResponder(textView)
+            let range = textView.rangeForUserTextChange
+            guard range.location != NSNotFound,
+                  textView.shouldChangeText(in: range, replacementString: inserted.string) else { return }
+            storage.replaceCharacters(in: range, with: inserted)
+            textView.didChangeText()
+            textView.setSelectedRange(NSRange(location: range.location + inserted.length, length: 0))
+            textView.undoManager?.setActionName("Paste")
+        }
+
+        /// After an edit: U+FFFC left without its image gets it back, and
+        /// compose learns the images now in the body.
+        private func publishImages(_ textView: NSTextView) {
+            guard let storage = textView.textStorage, inlineImages != nil else { return }
+            // Only images the body showed before this edit, in body order.
+            let before = publishedImageIds.compactMap { $0.flatMap { knownImages[$0] } }
+            publishedPlaceCount = ComposeInlineImages.reattachMissing(
+                before, placesBefore: publishedPlaceCount, in: storage)
+            let current = ComposeInlineImages.images(in: storage)
+            let ids = current.map(\.file.contentId)
+            guard ids != publishedImageIds else { return }
+            publishedImageIds = ids
+            inlineImages?.wrappedValue = current.map(\.file)
         }
 
         private func publishCaret(_ textView: NSTextView) {
@@ -363,6 +449,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
             // state mutation inside updateNSView.
             if !isProgrammaticUpdate {
                 text.wrappedValue = textView.string
+                publishImages(textView)
             }
             publishCaret(textView)
             publishSelection(textView)
@@ -426,7 +513,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
         /// undo step, and the next suggestion pause starts from there).
         func acceptSuggestion() -> Bool {
             guard let textView, textView.ghostText.isEmpty,
-                  let text = suggestions?.accept() else { return false }
+                  let text = suggestions?.accept().map(ComposeInlineImages.withoutPlaces) else { return false }
             // Its own undo step: ⌘Z takes back the suggestion, not the typing.
             textView.breakUndoCoalescing()
             textView.insertText(text, replacementRange: textView.selectedRange())
@@ -550,6 +637,12 @@ struct ComposeBodyEditor: NSViewRepresentable {
 
             let full = NSRange(location: 0, length: storage.length)
             storage.beginEditing()
+            // The body's images keep their attachment: setAttributes below
+            // would drop it.
+            var images: [(NSRange, Any)] = []
+            storage.enumerateAttribute(.attachment, in: full) { value, range, _ in
+                if let value { images.append((range, value)) }
+            }
             // Base font/color only — paragraph BiDi + URL isolation are
             // re-applied below so setAttributes does not leave an LTR-only
             // surface after every keystroke.
@@ -557,6 +650,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
                 .font: plain,
                 .foregroundColor: NSColor.labelColor,
             ], range: full)
+            for (range, value) in images { storage.addAttribute(.attachment, value: value, range: range) }
 
             let s = textView.string
             let ns = s as NSString
@@ -754,6 +848,15 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
     var onRichPaste: ((NSPasteboard) -> Bool)?
     /// See `ComposeBodyEditor.onPastedAttachment`.
     var onPastedAttachment: ((ComposeAttachmentDrop.PastedAttachment) -> Void)?
+    /// Pasted or dropped text holding U+FFFC, and the Content-IDs a copy
+    /// from this body named (`imageIdsType`): the text with those images.
+    var pastedImages: ((String, [String]) -> NSAttributedString)?
+    /// Copy, cut and drag of text holding images name them here, so a
+    /// paste in the same body brings them back (DEC-276).
+    static let imageIdsType = NSPasteboard.PasteboardType("io.github.bateman.DreaMail.compose-image-ids")
+    private static let plainTextTypes: Set<NSPasteboard.PasteboardType> = [
+        .string, NSPasteboard.PasteboardType("NSStringPboardType"),
+    ]
     /// Grey ghost suffix after the caret (greeting autocomplete). Drawn only;
     /// never part of `string` / the SwiftUI binding.
     var ghostText: String = "" {
@@ -986,8 +1089,44 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
         guard !urls.isEmpty else {
             return super.performDragOperation(sender)
         }
-        // Never insert file paths / NSTextAttachments into the markdown body.
+        // Never insert file paths into the markdown body. An image goes in
+        // where it was dropped (Gmail), through compose: the caret moves there.
+        if urls.contains(where: ComposeInlineImages.isInlineImageFile) {
+            let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
+            if index != NSNotFound { setSelectedRange(NSRange(location: index, length: 0)) }
+        }
         onFilesDropped?(urls)
+        return true
+    }
+
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard super.writeSelection(to: pboard, types: types) else { return false }
+        guard let storage = textStorage, NSMaxRange(selectedRange()) <= storage.length else { return true }
+        let ids = ComposeInlineImages.images(in: storage.attributedSubstring(from: selectedRange()))
+            .compactMap(\.file.contentId)
+        if !ids.isEmpty {
+            pboard.addTypes([Self.imageIdsType], owner: nil)
+            pboard.setPropertyList(ids, forType: Self.imageIdsType)
+        }
+        return true
+    }
+
+    /// Text with U+FFFC from a paste or a drop: a copy from this body gets
+    /// its images back; any other U+FFFC is dropped, never left bare.
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard Self.plainTextTypes.contains(type), let text = pboard.string(forType: .string),
+              text.contains(ComposeInlineImages.placeholder) else {
+            return super.readSelection(from: pboard, type: type)
+        }
+        let ids = pboard.propertyList(forType: Self.imageIdsType) as? [String] ?? []
+        let pasted = pastedImages?(text, ids)
+            ?? NSAttributedString(string: text.replacingOccurrences(of: ComposeInlineImages.placeholder, with: ""))
+        let range = rangeForUserTextChange
+        guard range.location != NSNotFound, let storage = textStorage,
+              shouldChangeText(in: range, replacementString: pasted.string) else { return false }
+        storage.replaceCharacters(in: range, with: pasted)
+        didChangeText()
+        setSelectedRange(NSRange(location: range.location + pasted.length, length: 0))
         return true
     }
 

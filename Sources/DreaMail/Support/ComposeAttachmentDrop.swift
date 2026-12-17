@@ -22,10 +22,10 @@ enum ComposeAttachmentDrop {
 
     // MARK: - Paste (⌘V, Edit ▸ Paste)
 
-    /// What a paste in the compose body attaches instead of inserting, as
-    /// Gmail: files copied in Finder, or a copied image (a screenshot, Copy
-    /// Image) that brings no text of its own. The body has no inline
-    /// images, so the image becomes a PNG file.
+    /// What a paste in the compose body takes instead of text, as Gmail:
+    /// files copied in Finder, or a copied image (a screenshot, Copy Image)
+    /// that brings no text of its own. Compose puts an image in the body
+    /// (DEC-276) and attaches other files; Chat attaches both.
     enum PastedAttachment: Equatable {
         case files([URL])
         case image(Data, NSPasteboard.PasteboardType)

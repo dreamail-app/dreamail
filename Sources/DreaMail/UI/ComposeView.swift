@@ -75,6 +75,12 @@ struct ComposeView: View {
     /// Attachments carried back from an undone send, or pulled off the
     /// original message on a forward (data already loaded).
     @State private var restoredAttachments: [MIMEBuilder.Attachment] = []
+    /// The body's images (DEC-276), one per U+FFFC of the body, in order;
+    /// each has a `contentId`. Kept in step by the editor.
+    @State private var inlineImages: [MIMEBuilder.Attachment] = []
+    /// A reopened draft: the Content-IDs of its images in body order, for
+    /// its files once they are loaded.
+    @State private var draftImageOrder: [String] = []
     /// Filenames prefilled by a forward — not user-authored content.
     @State private var prefilledAttachmentNames: [String] = []
     /// Original attachments still downloading (forwards) — send waits.
@@ -144,6 +150,9 @@ struct ComposeView: View {
     @State private var helpMeWritePrompt = ""
     @FocusState private var helpMeWriteFocused: Bool
     @State private var helpMeWriteHistory = HelpMeWrite.History()
+    /// The body's images (DEC-276) of each version text that left the
+    /// editor, for Undo / Redo to put back.
+    @State private var helpMeWriteImages: [String: [MIMEBuilder.Attachment]] = [:]
     /// The stop notice (length cut, refusal) of the request in flight.
     @State private var aiStopNotice: String?
     /// The account's earlier messages to the chips, keyed by From and chips.
@@ -530,7 +539,8 @@ struct ComposeView: View {
          bccTokens.joined(separator: ","), subject, outgoingBody,
          outgoingSignatureStyle.storageValue ?? "",
          attachmentURLs.map(\.lastPathComponent).joined(separator: "|"),
-         restoredAttachments.map(\.filename).joined(separator: "|")]
+         restoredAttachments.map(\.filename).joined(separator: "|"),
+         inlineImages.compactMap(\.contentId).joined(separator: "|")]
             .joined(separator: "\u{1e}")
     }
 
@@ -645,7 +655,7 @@ struct ComposeView: View {
         // ✕/Esc doesn't look hung while URLSession waits (N2).
         draftStatus = .saving
         // Best effort on the files: an unreadable pick shouldn't lose the text.
-        let attachments = (try? collectAttachments()) ?? restoredAttachments
+        let attachments = (try? collectAttachments()) ?? restoredAttachments + inlineImages
         let pendingSources = attachmentSourcesStillLoading
         let (apiAccount, identity, to, cc, bcc, subj, body, old) =
             (fromAccountId, fromEmail,
@@ -776,7 +786,11 @@ struct ComposeView: View {
                                        loading sources: [Message]) async -> [MIMEBuilder.Attachment] {
         var atts = attachments
         for source in sources {
-            atts = ((try? await store.loadAttachments(for: source)) ?? []) + atts
+            // A draft's images go back in after the files, in body order,
+            // all of them: this save cannot take a place out of the text.
+            let loaded = (try? await store.loadAttachments(for: source, keepingContentIds: true)) ?? []
+            let split = ComposeInlineImages.split(loaded, order: draftImageOrder, showable: { _ in true })
+            atts = split.files + atts + split.images
         }
         return atts
     }
@@ -802,7 +816,7 @@ struct ComposeView: View {
             return
         }
         draftStatus = .saving
-        let attachments = (try? collectAttachments()) ?? restoredAttachments
+        let attachments = (try? collectAttachments()) ?? restoredAttachments + inlineImages
         let pendingSources = attachmentSourcesStillLoading
         let now = Date()
         var row = encryptedDraft ?? EncryptedDraft(
@@ -948,7 +962,8 @@ struct ComposeView: View {
                 ?? "application/octet-stream"
             attachments.append(.init(filename: url.lastPathComponent, mimeType: mime, data: data))
         }
-        return attachments
+        // The body's images last, in order (DEC-276).
+        return attachments + inlineImages
     }
 
     var body: some View {
@@ -1159,6 +1174,8 @@ struct ComposeView: View {
         .onChange(of: restoredAttachments.map(\.filename).joined(separator: "|")) {
             scheduleAutosave()
         }
+        // An image replaced by another in the same place leaves the text as it was.
+        .onChange(of: inlineImages.compactMap(\.contentId)) { scheduleAutosave() }
         .onChange(of: store.accounts) {
             // Accounts can finish loading after the card appears — backfill From.
             if fromEmail.isEmpty { ensureFromSelection() }
@@ -1246,9 +1263,78 @@ struct ComposeView: View {
         }
     }
 
-    /// A pasted image (screenshot, Copy Image): an attachment named as
-    /// Gmail names it; the body has no inline images.
+    /// Files dropped or pasted on the body: an image goes in at the caret,
+    /// as in Gmail; any other file, or any file in Plain text mode, is
+    /// attached.
+    private func ingestBodyFiles(_ urls: [URL]) {
+        let images = plainTextMode ? [] : urls.filter(ComposeInlineImages.isInlineImageFile)
+        ingestDroppedFiles(urls.filter { !images.contains($0) })
+        guard !images.isEmpty else { return }
+        insertInlineImages(attempted: images.count) {
+            var prepared: [MIMEBuilder.Attachment] = []
+            var refused: [URL] = []
+            for url in images {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                if size <= ComposeInlineImages.messageFilesLimit, let data = try? Data(contentsOf: url),
+                   let image = ComposeInlineImages.prepared(data, name: url.lastPathComponent) {
+                    prepared.append(image)
+                } else {
+                    refused.append(url)
+                }
+            }
+            return (prepared, refused)
+        }
+    }
+
+    /// Images read, sized and drawn off the main actor, then put in at the
+    /// caret while the message's files stay within Gmail's 25 MB. A file
+    /// the body cannot take (too large, not an image it reads) is attached
+    /// instead, as the chips take any file (a Drive link over 25 MB).
+    private func insertInlineImages(
+        attempted: Int,
+        load: @escaping @Sendable () -> (images: [MIMEBuilder.Attachment], refused: [URL])
+    ) {
+        Task { @MainActor in
+            let (loaded, refused) = await Task.detached {
+                let result = load()
+                ComposeInlineImages.warm(result.images)
+                return result
+            }.value
+            // A reopened draft's images take their places first: those are
+            // matched by order, which an image put in meanwhile would shift.
+            while loadingAttachments, !draftImageOrder.isEmpty, !didFinish {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            ingestDroppedFiles(refused)
+            let urlBytes = attachmentURLs.reduce(0) {
+                $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+            }
+            var total = (restoredAttachments + inlineImages).reduce(urlBytes) { $0 + $1.data.count }
+            let fitting = loaded.filter { image in
+                guard total + image.data.count <= ComposeInlineImages.messageFilesLimit else { return false }
+                total += image.data.count
+                return true
+            }
+            if fitting.count < loaded.count {
+                error = "Images and attachments together can be up to 25 MB."
+            } else if loaded.count + refused.count < attempted {
+                error = attempted == 1 ? "Couldn't read the image." : "Some images couldn't be read."
+            }
+            formatTarget.insertImages?(fitting)
+        }
+    }
+
+    /// A pasted image (screenshot, Copy Image): in the body at the caret,
+    /// named as Gmail names it; attached in Plain text mode.
     private func ingestPastedImage(_ data: Data, type: NSPasteboard.PasteboardType) {
+        if !plainTextMode {
+            insertInlineImages(attempted: 1) {
+                (ComposeInlineImages.prepared(data, name: "image.png").map { [$0] } ?? [], [])
+            }
+            return
+        }
         ingestAttachments(attempted: 1, namesPastedImage: true) {
             guard let png = ComposeAttachmentDrop.pngData(data, type: type) else { return ([], 1) }
             return ([.init(filename: "image.png", mimeType: "image/png", data: png)], 0)
@@ -1700,14 +1786,15 @@ struct ComposeView: View {
                               ghostText: greetingGhostText,
                               inlineSuggestions: inlineSuggestionSource,
                               formatTarget: formatTarget, fontSize: 14 * fontScale,
-                              onFilesDropped: { ingestDroppedFiles($0) },
+                              onFilesDropped: { ingestBodyFiles($0) },
                               onTextHeightChange: { bodyTextHeight = $0 },
                               onPastedAttachment: { pasted in
                                   switch pasted {
-                                  case .files(let urls): ingestDroppedFiles(urls)
+                                  case .files(let urls): ingestBodyFiles(urls)
                                   case .image(let data, let type): ingestPastedImage(data, type: type)
                                   }
-                              })
+                              },
+                              inlineImages: $inlineImages)
                 .accessibilityIdentifier("compose.body")
                 .padding(.top, 10)
                 .padding(.bottom, 6)
@@ -1815,7 +1902,7 @@ struct ComposeView: View {
                         .buttonStyle(.plain)
                         .help(request.forward ? "Show forwarded message" : "Show quoted text")
                         .accessibilityLabel(request.forward ? "Show forwarded message" : "Show quoted text")
-                    } else if quoteStartInBody != nil {
+                    } else if quoteCollapsible {
                         // The quote has been inlined; let the user tuck it back
                         // behind the "…" pill (Gmail's collapse control).
                         Button {
@@ -2578,7 +2665,12 @@ struct ComposeView: View {
             let restored = MeetingProposal.extract(from: r.body)
             setBody(restored.body, caretUTF16: 0)
             meeting = restored.proposal
-            restoredAttachments = r.attachments
+            restoredAttachments = r.attachments.filter { $0.contentId == nil }
+            // shortcut: after a relaunch (Outbox, recovery copy, scheduled
+            // message) each image's thumbnail is decoded once on the main
+            // thread (a PNG at most 16.7 MP); an undo send finds it cached.
+            // Upgrade: an attachment that loads its image async and swaps it.
+            inlineImages = r.attachments.filter { $0.contentId != nil }
             sendLabelIds = r.labelIds
             // As it was sent or scheduled (the mode is kept for the next ones too).
             plainTextMode = r.plainText
@@ -2621,7 +2713,12 @@ struct ComposeView: View {
             if !bccTokens.isEmpty { showBcc = true }
             subject = draft.subject
             let saved = MeetingProposal.extract(from: draft.bodyText)
-            setBody(saved.body, caretUTF16: 0)
+            // Its images come back where they were once its files load.
+            let reopened = ComposeInlineImages.reopened(
+                body: saved.body, html: draft.bodyHTML,
+                contentIds: Set(store.attachments(for: draft.id).compactMap(\.contentId)))
+            draftImageOrder = reopened.order
+            setBody(reopened.body, caretUTF16: 0)
             meeting = saved.proposal
             initialBody = ""   // a draft always counts as content
             // The draft's files come back as chips — re-saving keeps them.
@@ -2670,7 +2767,8 @@ struct ComposeView: View {
                 if !bccTokens.isEmpty { showBcc = true }
             }
             if let s = request.prefillSubject { subject = s }
-            if let b = request.prefillBody {
+            // A `mailto:` or Ask AI body has no image places (DEC-276).
+            if let b = request.prefillBody.map(ComposeInlineImages.withoutPlaces) {
                 setBody(b, caretUTF16: 0)
                 // Prefill is not author-typed dirty content for discard prompts.
                 initialBody = b
@@ -2720,7 +2818,7 @@ struct ComposeView: View {
         // cursor lands at the top. Shape must match ReplyComposer.plainQuote
         // exactly so send can upgrade to Gmail-style HTML when untouched.
         prefillQuote(from: [original])
-        if let b = request.prefillBody {
+        if let b = request.prefillBody.map(ComposeInlineImages.withoutPlaces) {
             setBody(b, caretUTF16: (b as NSString).length)
             initialBody = b
         }
@@ -3136,24 +3234,46 @@ struct ComposeView: View {
             var lastError: String?
             for message in sources {
                 do {
-                    collected.append(contentsOf: try await store.loadAttachments(for: message))
+                    collected.append(contentsOf: try await store.loadAttachments(
+                        for: message, keepingContentIds: true))
                 } catch {
                     lastError = error.localizedDescription
                 }
             }
+            // The draft images' copies for the editor, made off the main
+            // actor (a forwarded original's become files).
+            let order = Set(draftImageOrder)
+            let images = collected.filter { $0.contentId.map { order.contains(CIDImageInliner.normalize($0)) } ?? false }
+            await Task.detached { ComposeInlineImages.warm(images) }.value
             await MainActor.run {
+                let wasSaved = contentFingerprint == lastSavedFingerprint
                 // A Gmail draft encrypted by another client is decrypted by
                 // `MailStore.loadAttachments`: its files come in only while
                 // Encrypt is on, never into a save to Gmail.
                 let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }
-                restoredAttachments.append(contentsOf: kept)
+                // The draft's images go back in its body (DEC-276); one
+                // the body cannot show, kept out (decrypted) or not loaded
+                // comes back as a file or not at all, and its place goes.
+                let split = ComposeInlineImages.split(kept, order: draftImageOrder)
+                inlineImages += split.images
+                restoredAttachments.append(contentsOf: split.files)
+                if !split.dropped.isEmpty {
+                    let fixed = ComposeInlineImages.removingPlaces(body_, split.dropped, caret: bodyCaretUTF16)
+                    setBody(fixed.body, caretUTF16: fixed.caret)
+                    // After a failed download nothing is saved for this: the
+                    // Gmail draft keeps its images until the user edits, as
+                    // it keeps its other files.
+                    if lastError != nil, wasSaved { lastSavedFingerprint = contentFingerprint }
+                }
                 prefilledAttachmentNames = restoredAttachments.map(\.filename)
                 // Surface partial failures too — a 5-message Forward all with
                 // one bad attachment should not look like a clean success.
                 if let lastError {
-                    self.error = collected.isEmpty
+                    let failed = collected.isEmpty
                         ? "Couldn't load the attachments: \(lastError)"
                         : "Some attachments couldn't be loaded: \(lastError)"
+                    self.error = editingDraft == nil ? failed : LLMTaskRunner.withFullStop(failed)
+                        + " What you save or send now goes without them."
                 }
                 loadingAttachments = false
             }
@@ -3334,7 +3454,8 @@ struct ComposeView: View {
 
     /// The strip only shows over an empty authored head, so inserting replaces
     /// that head (any whitespace) and keeps the quote/tail untouched.
-    private func insertSuggestedReply(_ text: String) {
+    private func insertSuggestedReply(_ suggested: String) {
+        let text = ComposeInlineImages.withoutPlaces(suggested)
         let tail = String(body_[authoredHeadEnd...])
         setBody(text + tail, caretUTF16: (text as NSString).length)
         withAnimation(.spring(duration: 0.25, bounce: 0)) {
@@ -3347,7 +3468,10 @@ struct ComposeView: View {
     /// and DreaMail's signature below it stay as they are.
     private var authoredHead: String { String(body_[..<authoredHeadEnd]) }
 
-    private var quotePillShown: Bool { !quotedTail.isEmpty || quoteStartInBody != nil }
+    /// An inlined quote holding an image of the body cannot collapse
+    /// (`ComposeQuote.collapsed`): no pill for it.
+    private var quotePillShown: Bool { !quotedTail.isEmpty || quoteCollapsible }
+    private var quoteCollapsible: Bool { ComposeQuote.collapsed(body_) != nil }
 
     /// The Polish chip: Help me write is on and the draft has text to polish.
     private var polishChipShown: Bool {
@@ -3485,7 +3609,8 @@ struct ComposeView: View {
             return
         }
         var version = result
-        let generated = version.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // An AI answer has no image places (DEC-276).
+        let generated = ComposeInlineImages.withoutPlaces(version.text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !generated.isEmpty else {
             error = "The model returned no text. Your text is unchanged."
             return
@@ -3498,6 +3623,10 @@ struct ComposeView: View {
             error = "Your text changed while AI was writing, so nothing was replaced."
             return
         }
+        // The replaced text's images leave with it; Undo brings them back.
+        let gone = ComposeInlineImages.imageIndexes(in: version.range, of: body_).clamped(to: inlineImages.indices)
+        helpMeWriteImages[replaced] = Array(inlineImages[gone])
+        inlineImages.removeSubrange(gone)
         helpMeWriteHistory.add(version.text, replacing: replaced)
         helpMeWritePrompt = ""
         setBody(updated, caretUTF16: version.caretUTF16)
@@ -3512,6 +3641,11 @@ struct ComposeView: View {
         guard let text = back ? helpMeWriteHistory.undo(current: head)
                               : helpMeWriteHistory.redo(current: head) else { return }
         let length = (head as NSString).length
+        // Each version comes back with its own images (DEC-276).
+        let shown = ComposeInlineImages.imageIndexes(in: NSRange(location: 0, length: length), of: body_)
+            .clamped(to: inlineImages.indices)
+        helpMeWriteImages[head] = Array(inlineImages[shown])
+        inlineImages.replaceSubrange(shown, with: helpMeWriteImages[text] ?? [])
         setBody((body_ as NSString).replacingCharacters(in: NSRange(location: 0, length: length), with: text),
                 caretUTF16: (text as NSString).length)
         error = nil
@@ -3985,7 +4119,9 @@ struct ComposeView: View {
         if let first = toTokens.first ?? (toDraft.contains("@") ? toDraft : nil) {
             (ctx.recipientName, ctx.recipientEmail) = person(from: first, nameByEmail: names)
         }
-        return SnippetExpander.expand(snippet.body, ctx)
+        // A snippet saved from a body with an image keeps U+FFFC, and a
+        // name filled in may hold one: no place without its image (DEC-276).
+        return ComposeInlineImages.withoutPlaces(SnippetExpander.expand(snippet.body, ctx))
     }
 
     /// email → display name for snippet variables. Original-message headers
@@ -5199,7 +5335,8 @@ struct ComposeView: View {
         let head = String(body_[..<(quoteStartInBody ?? body_.endIndex)])
         let checks = PreSendCheck.checks(
             subject: subject, authoredText: ComposeSignature.authoredText(ofHead: head),
-            hasFiles: !attachmentURLs.isEmpty || !restoredAttachments.isEmpty || loadingAttachments)
+            hasFiles: !attachmentURLs.isEmpty || !restoredAttachments.isEmpty || !inlineImages.isEmpty
+                || loadingAttachments)
         guard !checks.isEmpty else { return false }
         preSendHeld = kind
         // From the date sheet: asked once it is gone (`scheduleSheetDismissed`).

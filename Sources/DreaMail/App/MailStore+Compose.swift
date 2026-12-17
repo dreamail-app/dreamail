@@ -835,11 +835,6 @@ extension MailStore {
         // No style given (a draft sent as it is): the one the draft was
         // saved with; none recorded anywhere is an earlier build's (#79).
         let style = signatureStyle ?? ComposeSignature.markedStyle(in: draft?.bodyHTML) ?? .legacy
-        let bodyHTML = htmlAlternative(body: body,
-                                       forwardOf: forward ? message : nil,
-                                       replyTo: forward ? nil : message,
-                                       draft: draft, accountId: accountId,
-                                       signatureStyle: style)
         let envelope = MIMEBuilder.Envelope(
             from: fromHeader(accountId: apiAccountId, fromEmail: identityEmail),
             to: to, cc: cc, bcc: bcc, subject: subject,
@@ -849,9 +844,15 @@ extension MailStore {
         // text/plain as Gmail writes it (`label <url>`, `*bold*`, no other
         // markers); the HTML part keeps the formatting. Drafts keep the
         // Markdown (`saveDraft`): they reopen from it.
-        // Plain text mode: text/plain only, as Gmail sends it.
-        let content = MIMEBuilder.Content(bodyText: Markdown.sentPlainText(body, emphasis: plainText ? "" : "*"),
-                                          bodyHTML: plainText ? nil : bodyHTML, attachments: attachments)
+        // Plain text mode: text/plain only, as Gmail sends it. The body's
+        // images (DEC-276) are filled in by `ComposeInlineImages`.
+        let content = ComposeInlineImages.content(
+            for: plainText ? .sendPlainText : .send(emphasis: "*"), body: body, attachments: attachments,
+            draft: draft) { marked, reusable in
+                htmlAlternative(body: marked, forwardOf: forward ? message : nil,
+                                replyTo: forward ? nil : message,
+                                draft: reusable, accountId: accountId, signatureStyle: style)
+            }
         return (envelope, content, apiAccountId, identityEmail)
     }
 
@@ -995,19 +996,21 @@ extension MailStore {
             replyAccountId: threadParent?.accountId,
             draftAccountId: draft?.accountId)
         let identityEmail = fromEmail.isEmpty ? apiAccountId : fromEmail
+        // The text part keeps the body as it is, U+FFFC where each image
+        // is: the draft reopens from it (DEC-276).
         let raw = MIMEBuilder.build(
-            from: fromHeader(accountId: apiAccountId, fromEmail: identityEmail),
-            to: to, cc: cc, bcc: bcc, subject: subject, bodyText: body,
-            bodyHTML: htmlAlternative(body: body,
-                                      forwardOf: forward ? message : nil,
-                                      replyTo: forward ? nil : message,
-                                      draft: draft, accountId: accountId,
-                                      signatureStyle: signatureStyle ?? .legacy,
-                                      marksDraft: true),
-            inReplyTo: threadParent?.messageIdHeader,
-            references: threadParent?.referencesHeader ?? draft?.referencesHeader,
-            attachments: attachments
-        )
+            MIMEBuilder.Envelope(
+                from: fromHeader(accountId: apiAccountId, fromEmail: identityEmail),
+                to: to, cc: cc, bcc: bcc, subject: subject,
+                inReplyTo: threadParent?.messageIdHeader,
+                references: threadParent?.referencesHeader ?? draft?.referencesHeader),
+            ComposeInlineImages.content(
+                for: .draft, body: body, attachments: attachments, draft: draft) { marked, reusable in
+                    htmlAlternative(body: marked, forwardOf: forward ? message : nil,
+                                    replyTo: forward ? nil : message,
+                                    draft: reusable, accountId: accountId,
+                                    signatureStyle: signatureStyle ?? .legacy, marksDraft: true)
+                })
         let gmailThreadId = SendThreading.apiThreadId(
             localThreadId: SendThreading.localThreadId(
                 replyThreadId: threadParent?.threadId,
