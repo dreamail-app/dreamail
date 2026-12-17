@@ -42,6 +42,9 @@ struct AccountAvatarView: View {
     /// What VoiceOver reads instead of "<name> account (photo)": for
     /// avatars that are not an account's (Chat senders).
     var label: String?
+    /// A neutral disc with these letters instead of the account's colored
+    /// initial (the notch pill's sender, when there is no photo).
+    var neutralInitials: String?
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -133,12 +136,15 @@ struct AccountAvatarView: View {
                 .clipShape(Circle())
         } else {
             Circle()
-                .fill(Color.stable(for: key))
+                .fill(neutralInitials == nil ? Color.stable(for: key) : Color.white.opacity(0.22))
                 .frame(width: diameter, height: diameter)
                 .overlay {
-                    Text(String(name.prefix(1)).uppercased())
-                        .font(.system(size: diameter * 0.48, weight: .semibold))
+                    Text(neutralInitials ?? String(name.prefix(1)).uppercased())
+                        .font(.system(size: diameter * (neutralInitials == nil ? 0.48 : 0.375),
+                                      weight: .semibold))
                         .foregroundStyle(.white)
+                        // Smaller and up-left: clears the account badge at the lower right.
+                        .offset(x: neutralInitials == nil ? 0 : -1, y: neutralInitials == nil ? 0 : -1)
                 }
         }
     }

@@ -109,6 +109,10 @@ final class AccountRingStyleTests: XCTestCase {
         XCTAssertTrue(hairline("#0d3472", .dark, .groupedForm))
         XCTAssertFalse(hairline("#ffffff", .dark, .rail))
         XCTAssertFalse(hairline("#ff8d28", .dark, .groupedForm))
+        // The notch pill is black in either appearance.
+        XCTAssertTrue(hairline("#1a1d23", .dark, .notch))
+        XCTAssertTrue(hairline("#000000", .light, .notch))
+        XCTAssertFalse(hairline("#ff8d28", .light, .notch))
     }
 
     func testEveryDefaultColorIsVisibleWithoutAHairlineOnTheRail() {
