@@ -269,11 +269,10 @@ struct ComposeBodyEditor: NSViewRepresentable {
         var appliedSpellOptions: ComposeSpellCheck.Options?
         var suggestionSource: InlineSuggestionSource?
         var inlineImages: Binding<[MIMEBuilder.Attachment]>?
-        /// Every image this body held, by Content-ID, and in the order they
-        /// came: an undo, a move or a paste of a copy brings one back.
+        /// Every image this body held, by Content-ID: a paste of a copy
+        /// brings one back.
         private(set) var knownImages: [String: ComposeInlineImageAttachment] = [:]
-        private var imageOrder: [ComposeInlineImageAttachment] = []
-        /// The Content-IDs last written to `inlineImages`.
+        /// The Content-IDs last written to `inlineImages`, in body order.
         private var publishedImageIds: [String?] = []
         /// Made on the first edit of an editor that offers suggestions.
         private(set) var suggestions: InlineSuggestionController?
@@ -367,9 +366,8 @@ struct ComposeBodyEditor: NSViewRepresentable {
         private func imageAttachment(for file: MIMEBuilder.Attachment) -> ComposeInlineImageAttachment? {
             guard let id = file.contentId else { return nil }
             if let image = knownImages[id] { return image }
-            guard let image = ComposeInlineImageAttachment(file: file) else { return nil }
+            let image = ComposeInlineImageAttachment(file: file)
             knownImages[id] = image
-            imageOrder.append(image)
             return image
         }
 
@@ -411,7 +409,9 @@ struct ComposeBodyEditor: NSViewRepresentable {
         /// compose learns the images now in the body.
         private func publishImages(_ textView: NSTextView) {
             guard let storage = textView.textStorage, inlineImages != nil else { return }
-            if !imageOrder.isEmpty { ComposeInlineImages.reattachMissing(imageOrder, in: storage) }
+            // Only images the body showed before this edit, in body order.
+            let before = publishedImageIds.compactMap { $0.flatMap { knownImages[$0] } }
+            if !before.isEmpty { ComposeInlineImages.reattachMissing(before, in: storage) }
             let current = ComposeInlineImages.images(in: storage)
             let ids = current.map(\.file.contentId)
             guard ids != publishedImageIds else { return }

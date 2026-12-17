@@ -835,13 +835,6 @@ extension MailStore {
         // No style given (a draft sent as it is): the one the draft was
         // saved with; none recorded anywhere is an earlier build's (#79).
         let style = signatureStyle ?? ComposeSignature.markedStyle(in: draft?.bodyHTML) ?? .legacy
-        // The body's images (DEC-276) as tokens the builders keep.
-        let marked = ComposeInlineImages.marked(body)
-        let bodyHTML = htmlAlternative(body: marked,
-                                       forwardOf: forward ? message : nil,
-                                       replyTo: forward ? nil : message,
-                                       draft: ComposeInlineImages.marked(draft), accountId: accountId,
-                                       signatureStyle: style)
         let envelope = MIMEBuilder.Envelope(
             from: fromHeader(accountId: apiAccountId, fromEmail: identityEmail),
             to: to, cc: cc, bcc: bcc, subject: subject,
@@ -851,10 +844,15 @@ extension MailStore {
         // text/plain as Gmail writes it (`label <url>`, `*bold*`, no other
         // markers); the HTML part keeps the formatting. Drafts keep the
         // Markdown (`saveDraft`): they reopen from it.
-        // Plain text mode: text/plain only, as Gmail sends it.
+        // Plain text mode: text/plain only, as Gmail sends it. The body's
+        // images (DEC-276) are filled in by `ComposeInlineImages`.
         let content = ComposeInlineImages.content(
-            text: Markdown.sentPlainText(marked, emphasis: plainText ? "" : "*"),
-            html: plainText ? nil : bodyHTML, attachments: attachments)
+            for: plainText ? .sendPlainText : .send(emphasis: "*"), body: body, attachments: attachments,
+            draft: draft) { marked, reusable in
+                htmlAlternative(body: marked, forwardOf: forward ? message : nil,
+                                replyTo: forward ? nil : message,
+                                draft: reusable, accountId: accountId, signatureStyle: style)
+            }
         return (envelope, content, apiAccountId, identityEmail)
     }
 
@@ -1007,14 +1005,12 @@ extension MailStore {
                 inReplyTo: threadParent?.messageIdHeader,
                 references: threadParent?.referencesHeader ?? draft?.referencesHeader),
             ComposeInlineImages.content(
-                text: body,
-                html: htmlAlternative(body: ComposeInlineImages.marked(body),
-                                      forwardOf: forward ? message : nil,
-                                      replyTo: forward ? nil : message,
-                                      draft: ComposeInlineImages.marked(draft), accountId: accountId,
-                                      signatureStyle: signatureStyle ?? .legacy,
-                                      marksDraft: true),
-                attachments: attachments))
+                for: .draft, body: body, attachments: attachments, draft: draft) { marked, reusable in
+                    htmlAlternative(body: marked, forwardOf: forward ? message : nil,
+                                    replyTo: forward ? nil : message,
+                                    draft: reusable, accountId: accountId,
+                                    signatureStyle: signatureStyle ?? .legacy, marksDraft: true)
+                })
         let gmailThreadId = SendThreading.apiThreadId(
             localThreadId: SendThreading.localThreadId(
                 replyThreadId: threadParent?.threadId,

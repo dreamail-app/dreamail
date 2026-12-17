@@ -14,9 +14,13 @@ enum ComposeInlineImages {
     static let placeholder = "\u{FFFC}"
     /// Longest side an image is sent with: a larger one is scaled down.
     static let maxPixelSide = 4096
-    /// An image of more pixels is refused before it is decoded: decoding
-    /// it would take too much memory.
+    /// An image of more pixels is refused before it is decoded.
     static let maxSourcePixels = 50_000_000
+    /// The body shows a PNG or GIF of at most this many pixels: it decodes
+    /// whole (about 64 MB), maybe on the main thread. JPEG and HEIC decode
+    /// subsampled. A larger one put in is first scaled to `maxPixelSide`,
+    /// off the main thread.
+    static let maxFullDecodePixels = maxPixelSide * maxPixelSide
     /// Longest side of the copy the editor draws.
     static let maxDisplayPixelSide = 1600
     /// Gmail's limit for the files of a message, images of the body included.
@@ -35,17 +39,45 @@ enum ComposeInlineImages {
         "ii_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     }
 
+    /// The types the body shows; a pasted TIFF (a screenshot) only goes in
+    /// re-encoded.
+    private static let shownTypes: Set<String> = [UTType.png.identifier, UTType.jpeg.identifier,
+                                                  UTType.gif.identifier, UTType.heic.identifier]
+
+    /// An image ImageIO may read, as Chat and remote images are checked:
+    /// only a type its leading bytes declare (`ChatAttachments.magicType`,
+    /// or TIFF's) and `allowed` reaches ImageIO, which must read it as that
+    /// type, within the pixel limits, from the header alone (no decode).
+    private static func checked(_ data: Data, allowed: Set<String>, toShow: Bool)
+        -> (source: CGImageSource, type: UTType, size: CGSize)? {
+        let b = [UInt8](data.prefix(4))
+        let tiff = b == [0x49, 0x49, 0x2A, 0x00] || b == [0x4D, 0x4D, 0x00, 0x2A]
+        guard let declared = ChatAttachments.magicType(data) ?? (tiff ? UTType.tiff.identifier : nil),
+              allowed.contains(declared) else { return nil }
+        let options = [kCGImageSourceShouldCache: false,
+                       kCGImageSourceTypeIdentifierHint: declared] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options),
+              let actual = CGImageSourceGetType(source) as String?,
+              actual == declared || (declared == UTType.heic.identifier && actual == UTType.heif.identifier),
+              let type = UTType(actual),
+              let size = pixelSize(source, options) else { return nil }
+        let subsampled = [UTType.jpeg.identifier, UTType.heic.identifier].contains(declared)
+        guard max(size.width, size.height) <= CGFloat(RemoteImageFetchPolicy.maxDimension),
+              Int(size.width) * Int(size.height) <= (toShow && !subsampled ? maxFullDecodePixels : maxSourcePixels)
+        else { return nil }
+        return (source, type, size)
+    }
+
     /// `data` as it goes in the message, named `name`, with a new
     /// Content-ID. PNG, JPEG and GIF go as they are when no side is over
     /// `maxPixelSide`; anything else (a TIFF screenshot, an HEIC photo) or
     /// a larger one is scaled down to it and written as JPEG (a photo) or
-    /// PNG. Nil: not an image, or over `maxSourcePixels`.
+    /// PNG. Nil: not one of those images, or over the pixel limits.
     static func prepared(_ data: Data, name: String) -> MIMEBuilder.Attachment? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let size = pixelSize(source),
-              Int(size.width) * Int(size.height) <= maxSourcePixels,
-              let type = (CGImageSourceGetType(source) as String?).flatMap(UTType.init) else { return nil }
+        guard let (source, type, size) = checked(data, allowed: shownTypes.union([UTType.tiff.identifier]),
+                                                 toShow: false) else { return nil }
         let side = Int(max(size.width, size.height))
+        // Within `maxPixelSide` a side, it is within `maxFullDecodePixels`.
         if side <= maxPixelSide, let kept = [UTType.png, .jpeg, .gif].first(where: { $0 == type }) {
             return file(data, type: kept, name: name)
         }
@@ -69,8 +101,8 @@ enum ComposeInlineImages {
                      data: data, contentId: newContentId())
     }
 
-    private static func pixelSize(_ source: CGImageSource) -> CGSize? {
-        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+    private static func pixelSize(_ source: CGImageSource, _ options: CFDictionary) -> CGSize? {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
               let width = props[kCGImagePropertyPixelWidth] as? Int,
               let height = props[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0 else { return nil }
@@ -89,23 +121,94 @@ enum ComposeInlineImages {
         ] as CFDictionary)
     }
 
+    /// Whether the body can show `file`: the header check alone, no decode.
+    /// A draft's image that fails it goes back as a file.
+    static func isShowable(_ file: MIMEBuilder.Attachment) -> Bool {
+        checked(file.data, allowed: shownTypes, toShow: true) != nil
+    }
+
     /// The copy the editor draws, and the image's size in pixels (its
-    /// natural size in the body).
+    /// natural size in the body). Decodes: call `warm` off the main actor
+    /// first where there can be many.
     static func thumbnail(_ data: Data) -> (image: NSImage, pixelSize: CGSize)? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let size = pixelSize(source),
-              Int(size.width) * Int(size.height) <= maxSourcePixels,
+        guard let (source, _, size) = checked(data, allowed: shownTypes, toShow: true),
               let image = downscaled(source, maxSide: min(Int(max(size.width, size.height)),
                                                        maxDisplayPixelSide)) else { return nil }
         return (NSImage(cgImage: image, size: size), size)
     }
 
+    /// Thumbnails made ahead by Content-ID, for the editor to take.
+    private final class Thumbnails: @unchecked Sendable {
+        final class Entry {
+            let image: NSImage
+            let pixelSize: CGSize
+            init(_ image: NSImage, _ pixelSize: CGSize) { self.image = image; self.pixelSize = pixelSize }
+        }
+        let cache = NSCache<NSString, Entry>()
+    }
+    private static let thumbnails = Thumbnails()
+
+    /// Makes the thumbnails of `files` now (off the main actor), so the
+    /// editor does not decode them while it lays out.
+    static func warm(_ files: [MIMEBuilder.Attachment]) {
+        for file in files {
+            guard let id = file.contentId, thumbnails.cache.object(forKey: id as NSString) == nil,
+                  let made = thumbnail(file.data) else { continue }
+            thumbnails.cache.setObject(.init(made.image, made.pixelSize), forKey: id as NSString)
+        }
+    }
+
+    /// The thumbnail `warm` made, else one made now.
+    static func cachedThumbnail(_ file: MIMEBuilder.Attachment) -> (image: NSImage, pixelSize: CGSize)? {
+        if let id = file.contentId, let entry = thumbnails.cache.object(forKey: id as NSString) {
+            return (entry.image, entry.pixelSize)
+        }
+        return thumbnail(file.data)
+    }
+
     // MARK: - Sending
+
+    /// What a message is built for.
+    enum Purpose {
+        /// A draft: its text part is the body as it is, U+FFFC and all,
+        /// to reopen from.
+        case draft
+        /// A send: Gmail's text part (`Markdown.sentPlainText`).
+        case send(emphasis: String)
+        /// A send in Plain text mode: no HTML, the images as files.
+        case sendPlainText
+    }
+
+    /// The content `MailStore` sends or saves as a draft (DEC-276).
+    /// `attachments`: the files, then the body's images in order. `html`
+    /// makes the HTML part from the marked body and the draft whose HTML
+    /// may be reused (`MailStore.htmlAlternative`).
+    static func content(for purpose: Purpose, body: String, attachments: [MIMEBuilder.Attachment],
+                        draft: Message?,
+                        html: (_ marked: String, _ draft: Message?) -> String?) -> MIMEBuilder.Content {
+        let markedBody = marked(body)
+        let reusable = marked(draft, showing: attachments)
+        switch purpose {
+        case .draft:
+            return content(text: body, html: html(markedBody, reusable), attachments: attachments)
+        case .send(let emphasis):
+            return content(text: Markdown.sentPlainText(markedBody, emphasis: emphasis),
+                           html: html(markedBody, reusable), attachments: attachments)
+        case .sendPlainText:
+            return content(text: Markdown.sentPlainText(markedBody, emphasis: ""), html: nil,
+                           attachments: attachments)
+        }
+    }
+
+    /// Random per launch, so text quoted from a received message can never
+    /// spell a token.
+    private static let nonce = String(UInt64.random(in: .min ... .max), radix: 36)
 
     /// Markdown and the HTML builders drop U+FFFC, so the send path writes
     /// each one as a numbered token they keep as text. The no-break spaces
     /// end a URL typed right before the image.
-    private static let tokenPattern = try! NSRegularExpression(pattern: "\u{00A0}?\u{E000}(\\d+)\u{E001}\u{00A0}?")
+    private static let tokenPattern = try! NSRegularExpression(
+        pattern: "\u{00A0}?\u{E000}\(nonce)-(\\d+)\u{E001}\u{00A0}?")
 
     /// `body` with its k-th image as token k.
     static func marked(_ body: String) -> String {
@@ -113,16 +216,20 @@ enum ComposeInlineImages {
         let pieces = body.split(separator: placeholder, omittingEmptySubsequences: false)
         var out = String(pieces[0])
         for (k, piece) in pieces.dropFirst().enumerated() {
-            out += "\u{00A0}\u{E000}\(k)\u{E001}\u{00A0}" + piece
+            out += "\u{00A0}\u{E000}\(nonce)-\(k)\u{E001}\u{00A0}" + piece
         }
         return out
     }
 
-    /// The draft the HTML may be reused from, its text as it reopened
-    /// (`reopened`) and marked the same way: `OutgoingHTML.base` compares
-    /// it with the body.
-    static func marked(_ draft: Message?) -> Message? {
+    /// The draft whose HTML may be reused (`OutgoingHTML.base` compares its
+    /// text with the body): its text as it reopened (`reopened`), marked
+    /// the same way. Its HTML goes unless it shows the body's images in
+    /// `attachments` in the same order (an image replaced in place, two
+    /// swapped); other `cid:` images it has (a quoted original's) count not.
+    static func marked(_ draft: Message?, showing attachments: [MIMEBuilder.Attachment]) -> Message? {
         guard var draft else { return nil }
+        let shown = attachments.compactMap(\.contentId).map(CIDImageInliner.normalize)
+        if imageOrder(in: draft.bodyHTML).filter(Set(shown).contains) != shown { draft.bodyHTML = nil }
         let text = draft.bodyText.contains(placeholder) ? draft.bodyText
             : reopened(body: draft.bodyText, html: draft.bodyHTML,
                        contentIds: Set(imageOrder(in: draft.bodyHTML))).body
@@ -149,7 +256,8 @@ enum ComposeInlineImages {
     /// and `attachments`: the files, then the body's images in order. Each
     /// image's place gets Gmail's `[image: name]` in the text and an
     /// `<img src="cid:…">` in the HTML; the images the HTML shows go in
-    /// `multipart/related`, each once.
+    /// `multipart/related`, each once. Any other (no HTML in Plain text
+    /// mode, no place left for it) goes as a file, once: never dropped.
     static func content(text: String, html: String?,
                         attachments: [MIMEBuilder.Attachment]) -> MIMEBuilder.Content {
         let images = attachments.filter { $0.contentId != nil }
@@ -165,11 +273,15 @@ enum ComposeInlineImages {
         let plain = filled(text) { k in image(k).map { "[image: \($0.filename)]" } ?? "" }
         let referenced = shown.map(CIDImageInliner.referencedIDs(in:)) ?? []
         var seen = Set<String>()
-        let parts = images.filter {
-            guard let id = $0.contentId else { return false }
-            return referenced.contains(CIDImageInliner.normalize(id)) && seen.insert(id).inserted
-        }
-        return MIMEBuilder.Content(bodyText: plain, bodyHTML: shown, attachments: files,
+        let unique = images.filter { seen.insert($0.contentId ?? "").inserted }
+        let parts = unique.filter { referenced.contains(CIDImageInliner.normalize($0.contentId ?? "")) }
+        let unplaced = unique.filter { !referenced.contains(CIDImageInliner.normalize($0.contentId ?? "")) }
+            .map { image -> MIMEBuilder.Attachment in
+                var file = image
+                file.contentId = nil
+                return file
+            }
+        return MIMEBuilder.Content(bodyText: plain, bodyHTML: shown, attachments: files + unplaced,
                                    inlineImages: parts)
     }
 
@@ -214,18 +326,46 @@ enum ComposeInlineImages {
     }
 
     /// A draft's files, loaded with their Content-IDs, as the body's images
-    /// in `order` and the files left (no Content-ID: attachments).
-    static func split(_ loaded: [MIMEBuilder.Attachment],
-                      order: [String]) -> (images: [MIMEBuilder.Attachment], files: [MIMEBuilder.Attachment]) {
+    /// in `order`, and the files left, without a Content-ID: attachments.
+    /// An image of `order` that is missing or that `showable` refuses goes
+    /// with the files (once), never lost; `dropped` holds its places (the
+    /// k-th of `order`), for `removingPlaces`.
+    static func split(_ loaded: [MIMEBuilder.Attachment], order: [String],
+                      showable: (MIMEBuilder.Attachment) -> Bool = isShowable)
+        -> (images: [MIMEBuilder.Attachment], files: [MIMEBuilder.Attachment], dropped: IndexSet) {
         func id(_ file: MIMEBuilder.Attachment) -> String? { file.contentId.map(CIDImageInliner.normalize) }
-        let images = order.compactMap { want in loaded.first { id($0) == want } }
-        let used = Set(order)
-        let files = loaded.filter { !(id($0).map(used.contains) ?? false) }.map { file -> MIMEBuilder.Attachment in
+        var verdict: [String: Bool] = [:]
+        var images: [MIMEBuilder.Attachment] = []
+        var dropped = IndexSet()
+        for (k, want) in order.enumerated() {
+            guard let file = loaded.first(where: { id($0) == want }) else {
+                dropped.insert(k)
+                continue
+            }
+            let ok = verdict[want] ?? showable(file)
+            verdict[want] = ok
+            if ok { images.append(file) } else { dropped.insert(k) }
+        }
+        let shown = Set(images.compactMap(id))
+        let files = loaded.filter { !(id($0).map(shown.contains) ?? false) }.map { file -> MIMEBuilder.Attachment in
             var file = file
             file.contentId = nil
             return file
         }
-        return (images, files)
+        return (images, files, dropped)
+    }
+
+    /// `body` without the image places `places` (the k-th U+FFFC), and
+    /// `caret` moved back past the ones before it.
+    static func removingPlaces(_ body: String, _ places: IndexSet, caret: Int) -> (body: String, caret: Int) {
+        let ns = NSMutableString(string: body)
+        var caret = caret
+        for index in placeholderIndexes(in: body).enumerated().filter({ places.contains($0.offset) })
+            .map(\.element).reversed() {
+            ns.replaceCharacters(in: NSRange(location: index, length: 1), with: "")
+            if index < caret { caret -= 1 }
+        }
+        return (ns as String, caret)
     }
 
     // MARK: - The editor
@@ -239,9 +379,21 @@ enum ComposeInlineImages {
         return out
     }
 
+    /// UTF-16 offsets of the U+FFFC characters of `text`.
+    private static func placeholderIndexes(in text: String) -> [Int] {
+        let ns = text as NSString
+        var out: [Int] = []
+        var range = NSRange(location: 0, length: ns.length)
+        while true {
+            let found = ns.range(of: placeholder, options: .literal, range: range)
+            guard found.location != NSNotFound else { return out }
+            out.append(found.location)
+            range = NSRange(location: NSMaxRange(found), length: ns.length - NSMaxRange(found))
+        }
+    }
+
     private static func placeholderIndexes(_ text: NSAttributedString) -> [Int] {
-        let ns = text.string as NSString
-        return (0..<ns.length).filter { ns.character(at: $0) == 0xFFFC }
+        placeholderIndexes(in: text.string)
     }
 
     /// Shows `images` on the U+FFFC characters of `storage`: one already
@@ -269,16 +421,25 @@ enum ComposeInlineImages {
         storage.endEditing()
     }
 
-    /// Each U+FFFC without an image gets the next of `known` that is no
-    /// longer in the text: an edit that rewrote the span (a format toggle,
-    /// a move) keeps the character but not its image.
-    static func reattachMissing(_ known: [ComposeInlineImageAttachment], in storage: NSTextStorage) {
+    /// An edit that rewrote a span as plain text (a format toggle, a list)
+    /// keeps U+FFFC but not its image. Each U+FFFC without one gets back,
+    /// in order, the images of `before` (the body's images before the edit,
+    /// in body order) that the text no longer shows; a deleted image is not
+    /// among them.
+    static func reattachMissing(_ before: [ComposeInlineImageAttachment], in storage: NSTextStorage) {
         let bare = placeholderIndexes(storage).filter {
             !(storage.attribute(.attachment, at: $0, effectiveRange: nil) is ComposeInlineImageAttachment)
         }
         guard !bare.isEmpty else { return }
-        let present = Set(images(in: storage).compactMap(\.file.contentId))
-        var missing = known.filter { !present.contains($0.file.contentId ?? "") }.makeIterator()
+        // Counted: an image copied twice may have lost one of its two places.
+        var present: [String: Int] = [:]
+        for image in images(in: storage) { present[image.file.contentId ?? "", default: 0] += 1 }
+        var missing = before.filter { image in
+            let id = image.file.contentId ?? ""
+            guard let left = present[id], left > 0 else { return true }
+            present[id] = left - 1
+            return false
+        }.makeIterator()
         storage.beginEditing()
         for index in bare {
             guard let image = missing.next() else { break }
@@ -309,13 +470,16 @@ final class ComposeInlineImageAttachment: NSTextAttachment {
     let file: MIMEBuilder.Attachment
     private let pixelSize: CGSize
 
-    init?(file: MIMEBuilder.Attachment) {
-        guard let thumbnail = ComposeInlineImages.thumbnail(file.data) else { return nil }
+    /// An image the body cannot show (it should never get here: a draft's
+    /// go back as files first) is drawn as a photo symbol and still sent.
+    init(file: MIMEBuilder.Attachment) {
+        let thumbnail = ComposeInlineImages.cachedThumbnail(file)
         self.file = file
-        pixelSize = thumbnail.pixelSize
+        pixelSize = thumbnail?.pixelSize ?? CGSize(width: 48, height: 48)
         super.init(data: nil, ofType: nil)
-        thumbnail.image.accessibilityDescription = file.filename
-        image = thumbnail.image
+        let shown = thumbnail?.image ?? NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
+        shown?.accessibilityDescription = file.filename
+        image = shown
     }
 
     required init?(coder: NSCoder) { nil }

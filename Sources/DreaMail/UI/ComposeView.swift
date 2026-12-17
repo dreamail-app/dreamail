@@ -783,9 +783,10 @@ struct ComposeView: View {
                                        loading sources: [Message]) async -> [MIMEBuilder.Attachment] {
         var atts = attachments
         for source in sources {
-            // A draft's images go back in after the files, in body order.
+            // A draft's images go back in after the files, in body order,
+            // all of them: this save cannot take a place out of the text.
             let loaded = (try? await store.loadAttachments(for: source, keepingContentIds: true)) ?? []
-            let split = ComposeInlineImages.split(loaded, order: draftImageOrder)
+            let split = ComposeInlineImages.split(loaded, order: draftImageOrder, showable: { _ in true })
             atts = split.files + atts + split.images
         }
         return atts
@@ -1267,40 +1268,56 @@ struct ComposeView: View {
         ingestDroppedFiles(urls.filter { !images.contains($0) })
         guard !images.isEmpty else { return }
         insertInlineImages(attempted: images.count) {
-            images.compactMap { url in
+            var prepared: [MIMEBuilder.Attachment] = []
+            var refused: [URL] = []
+            for url in images {
                 let access = url.startAccessingSecurityScopedResource()
                 defer { if access { url.stopAccessingSecurityScopedResource() } }
                 let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-                guard size <= ComposeInlineImages.messageFilesLimit,
-                      let data = try? Data(contentsOf: url) else { return nil }
-                return ComposeInlineImages.prepared(data, name: url.lastPathComponent)
+                if size <= ComposeInlineImages.messageFilesLimit, let data = try? Data(contentsOf: url),
+                   let image = ComposeInlineImages.prepared(data, name: url.lastPathComponent) {
+                    prepared.append(image)
+                } else {
+                    refused.append(url)
+                }
             }
+            return (prepared, refused)
         }
     }
 
-    /// Images read and sized off the main actor, then put in at the caret
-    /// while the message's files stay within Gmail's 25 MB.
-    private func insertInlineImages(attempted: Int,
-                                    load: @escaping @Sendable () -> [MIMEBuilder.Attachment]) {
-        Task.detached {
-            let loaded = load()
-            await MainActor.run {
-                let urlBytes = attachmentURLs.reduce(0) {
-                    $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
-                }
-                var total = (restoredAttachments + inlineImages).reduce(urlBytes) { $0 + $1.data.count }
-                let fitting = loaded.filter { image in
-                    guard total + image.data.count <= ComposeInlineImages.messageFilesLimit else { return false }
-                    total += image.data.count
-                    return true
-                }
-                if fitting.count < loaded.count {
-                    error = "Images and attachments together can be up to 25 MB."
-                } else if loaded.count < attempted {
-                    error = attempted == 1 ? "Couldn't read the image." : "Some images couldn't be read."
-                }
-                formatTarget.insertImages?(fitting)
+    /// Images read, sized and drawn off the main actor, then put in at the
+    /// caret while the message's files stay within Gmail's 25 MB. A file
+    /// the body cannot take (too large, not an image it reads) is attached
+    /// instead, as the chips take any file (a Drive link over 25 MB).
+    private func insertInlineImages(
+        attempted: Int,
+        load: @escaping @Sendable () -> (images: [MIMEBuilder.Attachment], refused: [URL])
+    ) {
+        Task { @MainActor in
+            let (loaded, refused) = await Task.detached {
+                let result = load()
+                ComposeInlineImages.warm(result.images)
+                return result
+            }.value
+            // A reopened draft's images take their places first: those are
+            // matched by order, which an image put in meanwhile would shift.
+            while loadingAttachments, !didFinish { try? await Task.sleep(for: .milliseconds(100)) }
+            ingestDroppedFiles(refused)
+            let urlBytes = attachmentURLs.reduce(0) {
+                $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
             }
+            var total = (restoredAttachments + inlineImages).reduce(urlBytes) { $0 + $1.data.count }
+            let fitting = loaded.filter { image in
+                guard total + image.data.count <= ComposeInlineImages.messageFilesLimit else { return false }
+                total += image.data.count
+                return true
+            }
+            if fitting.count < loaded.count {
+                error = "Images and attachments together can be up to 25 MB."
+            } else if loaded.count + refused.count < attempted {
+                error = attempted == 1 ? "Couldn't read the image." : "Some images couldn't be read."
+            }
+            formatTarget.insertImages?(fitting)
         }
     }
 
@@ -1309,7 +1326,7 @@ struct ComposeView: View {
     private func ingestPastedImage(_ data: Data, type: NSPasteboard.PasteboardType) {
         if !plainTextMode {
             insertInlineImages(attempted: 1) {
-                ComposeInlineImages.prepared(data, name: "image.png").map { [$0] } ?? []
+                (ComposeInlineImages.prepared(data, name: "image.png").map { [$0] } ?? [], [])
             }
             return
         }
@@ -3213,17 +3230,24 @@ struct ComposeView: View {
                     lastError = error.localizedDescription
                 }
             }
+            // The images' copies for the editor, made off the main actor.
+            let images = collected.filter { $0.contentId != nil }
+            await Task.detached { ComposeInlineImages.warm(images) }.value
             await MainActor.run {
                 // A Gmail draft encrypted by another client is decrypted by
                 // `MailStore.loadAttachments`: its files come in only while
                 // Encrypt is on, never into a save to Gmail.
                 let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }
-                // The draft's images go back in its body (DEC-276).
-                // An image pasted meanwhile keeps its place (the editor
-                // puts these on the places still empty).
+                // The draft's images go back in its body (DEC-276); one
+                // the body cannot show, or that did not load, comes back
+                // as a file and its place goes.
                 let split = ComposeInlineImages.split(kept, order: draftImageOrder)
                 inlineImages += split.images
                 restoredAttachments.append(contentsOf: split.files)
+                if !split.dropped.isEmpty {
+                    let fixed = ComposeInlineImages.removingPlaces(body_, split.dropped, caret: bodyCaretUTF16)
+                    setBody(fixed.body, caretUTF16: fixed.caret)
+                }
                 prefilledAttachmentNames = restoredAttachments.map(\.filename)
                 // Surface partial failures too — a 5-message Forward all with
                 // one bad attachment should not look like a clean success.

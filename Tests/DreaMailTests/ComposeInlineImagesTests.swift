@@ -54,13 +54,39 @@ final class ComposeInlineImagesTests: XCTestCase {
         String(decoding: RawMIME.decodedBody(part, in: raw), as: UTF8.self)
     }
 
-    /// What `MailStore.outgoingMessage` builds for a send.
-    private func sent(_ body: String, attachments: [MIMEBuilder.Attachment]) -> MIMEBuilder.Content {
-        let marked = ComposeInlineImages.marked(body)
-        return ComposeInlineImages.content(text: Markdown.sentPlainText(marked),
-                                           html: OutgoingHTML.base(body: marked, forwardOf: nil, replyTo: nil,
-                                                                   draft: nil, threadMessages: []),
-                                           attachments: attachments)
+    /// What `MailStore.outgoingMessage` (a send) and `saveDraft` (`.draft`)
+    /// build: the entry point both call, `OutgoingHTML` standing in for
+    /// `htmlAlternative` (`testMailStoreBuildsThroughTheOneEntryPoint`).
+    private func built(_ purpose: ComposeInlineImages.Purpose, _ body: String,
+                       attachments: [MIMEBuilder.Attachment], draft: Message? = nil,
+                       replyTo: Message? = nil) -> MIMEBuilder.Content {
+        ComposeInlineImages.content(for: purpose, body: body, attachments: attachments, draft: draft) {
+            OutgoingHTML.base(body: $0, forwardOf: nil, replyTo: replyTo, draft: $1, threadMessages: [])
+        }
+    }
+
+    private func sent(_ body: String, attachments: [MIMEBuilder.Attachment],
+                      draft: Message? = nil) -> MIMEBuilder.Content {
+        built(.send(emphasis: "*"), body, attachments: attachments, draft: draft)
+    }
+
+    private func draftMessage(text: String, html: String?) -> Message {
+        Message(id: "marco@example.edu:d1", accountId: "marco@example.edu", gmailId: "d1",
+                threadId: "marco@example.edu:t1", fromHeader: "marco@example.edu",
+                toHeader: "alias@example.edu", ccHeader: "", bccHeader: "", subject: "Screens",
+                date: Date(), snippet: "", bodyText: text, bodyHTML: html,
+                messageIdHeader: "", referencesHeader: "", labelIds: "DRAFT",
+                isUnread: false, hasAttachment: true)
+    }
+
+    private func reply(html: String, text: String = "What do you see?") -> Message {
+        Message(id: "marco@example.edu:m1", accountId: "marco@example.edu", gmailId: "m1",
+                threadId: "marco@example.edu:t1", fromHeader: "Alias <alias@example.edu>",
+                toHeader: "marco@example.edu", ccHeader: "", bccHeader: "", subject: "Bug",
+                date: Date(timeIntervalSince1970: 1_783_372_500), snippet: "",
+                bodyText: text, bodyHTML: html,
+                messageIdHeader: "<m1@example.edu>", referencesHeader: "", labelIds: "INBOX",
+                isUnread: false, hasAttachment: false)
     }
 
     // MARK: - MIME tree
@@ -128,18 +154,26 @@ final class ComposeInlineImagesTests: XCTestCase {
         let a = pasted()
         let content = sent("one \u{FFFC} two \u{FFFC}", attachments: [a])
         XCTAssertEqual(content.bodyText, "one [image: image.png] two ")
+        // An image without a place goes as a file, never dropped.
         let extra = sent("no image here", attachments: [a])
         XCTAssertTrue(extra.inlineImages.isEmpty)
-        XCTAssertTrue(extra.attachments.isEmpty)
+        XCTAssertEqual(extra.attachments.map(\.data), [a.data])
+        XCTAssertNil(extra.attachments[0].contentId)
     }
 
-    func testPlainTextModeSendsNoImagePart() {
-        let marked = ComposeInlineImages.marked("Hi \u{FFFC}")
-        let content = ComposeInlineImages.content(text: Markdown.sentPlainText(marked, emphasis: ""), html: nil,
-                                                  attachments: [pasted()])
+    /// Plain text mode has no HTML to show images in: each goes as a file
+    /// (once), never dropped. A draft reopened with images while the mode
+    /// is on, or ⌘Z after the conversion, can leave some in the body.
+    func testPlainTextModeSendsTheImagesAsFiles() {
+        let shot = pasted()
+        let content = built(.sendPlainText, "Hi \u{FFFC} and \u{FFFC}", attachments: [shot, shot])
         XCTAssertNil(content.bodyHTML)
         XCTAssertTrue(content.inlineImages.isEmpty)
-        XCTAssertEqual(outline(RawMIME.parse(MIMEBuilder.build(envelope, content))), "text/plain")
+        XCTAssertEqual(content.bodyText, "Hi [image: image.png] and [image: image.png]")
+        XCTAssertEqual(content.attachments.map(\.data), [shot.data])
+        XCTAssertNil(content.attachments[0].contentId)
+        XCTAssertEqual(outline(RawMIME.parse(MIMEBuilder.build(envelope, content))),
+                       "multipart/mixed[text/plain,image/png]")
     }
 
     /// OpenPGP signs and encrypts the whole tree: the entity holds the
@@ -162,19 +196,10 @@ final class ComposeInlineImagesTests: XCTestCase {
     /// A reply with a screenshot: the quote keeps Gmail's HTML, the image
     /// sits in the authored part above it.
     func testReplyKeepsTheImageAboveTheQuote() {
-        let parent = Message(id: "marco@example.edu:m1", accountId: "marco@example.edu", gmailId: "m1",
-                             threadId: "marco@example.edu:t1", fromHeader: "Alias <alias@example.edu>",
-                             toHeader: "marco@example.edu", ccHeader: "", bccHeader: "", subject: "Bug",
-                             date: Date(timeIntervalSince1970: 1_783_372_500), snippet: "",
-                             bodyText: "What do you see?", bodyHTML: "<div dir=\"ltr\">What do you see?</div>",
-                             messageIdHeader: "<m1@example.edu>", referencesHeader: "", labelIds: "INBOX",
-                             isUnread: false, hasAttachment: false)
+        let parent = reply(html: "<div dir=\"ltr\">What do you see?</div>")
         let shot = pasted()
         let body = "This:\n\u{FFFC}\n\n" + ReplyComposer.plainQuote(of: parent)
-        let marked = ComposeInlineImages.marked(body)
-        let html = OutgoingHTML.base(body: marked, forwardOf: nil, replyTo: parent, draft: nil, threadMessages: [])
-        let content = ComposeInlineImages.content(text: Markdown.sentPlainText(marked), html: html,
-                                                  attachments: [shot])
+        let content = built(.send(emphasis: "*"), body, attachments: [shot], replyTo: parent)
         let shown = content.bodyHTML!
         let img = shown.range(of: "<img src=\"cid:\(shot.contentId!)\"")
         let quote = shown.range(of: "gmail_quote")
@@ -231,6 +256,30 @@ final class ComposeInlineImagesTests: XCTestCase {
         XCTAssertNil(ComposeInlineImages.prepared(Data("not an image".utf8), name: "image.png"))
     }
 
+    /// Only PNG, JPEG, GIF, HEIC (and a pasted TIFF) reach ImageIO, which
+    /// must read the bytes as the type they declare (F2). PNG and GIF
+    /// decode whole: over 4096² pixels the body never shows one as it is;
+    /// JPEG decodes subsampled.
+    func testOnlyCheckedBytesReachTheDecoder() {
+        let bmp = image(width: 40, height: 30, as: .bmp)
+        XCTAssertNil(ComposeInlineImages.prepared(bmp, name: "image.png"))
+        XCTAssertNil(ComposeInlineImages.thumbnail(bmp))
+        let lying = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + image(width: 40, height: 30, as: .jpeg)
+        XCTAssertNil(ComposeInlineImages.thumbnail(lying))
+        // A TIFF goes in re-encoded, never shown as it is.
+        XCTAssertNil(ComposeInlineImages.thumbnail(image(width: 40, height: 30, as: .tiff)))
+        // Never shown as it is (a draft's), only once scaled to the cap.
+        let big = image(width: 4200, height: 4100)
+        XCTAssertNil(ComposeInlineImages.thumbnail(big))
+        let scaled = ComposeInlineImages.prepared(big, name: "big.png")!
+        XCTAssertEqual(pixelSize(scaled.data)?.width, CGFloat(ComposeInlineImages.maxPixelSide))
+        XCTAssertTrue(ComposeInlineImages.isShowable(scaled))
+        XCTAssertNotNil(ComposeInlineImages.thumbnail(image(width: 4200, height: 4100, as: .jpeg)))
+        XCTAssertTrue(ComposeInlineImages.isShowable(pasted()))
+        XCTAssertFalse(ComposeInlineImages.isShowable(.init(filename: "image.png", mimeType: "image/png",
+                                                            data: bmp, contentId: "ii_x")))
+    }
+
     func testOnlyImageFilesGoInline() {
         for name in ["a.png", "b.JPG", "c.jpeg", "d.gif", "e.heic"] {
             XCTAssertTrue(ComposeInlineImages.isInlineImageFile(URL(fileURLWithPath: "/tmp/\(name)")), name)
@@ -248,10 +297,7 @@ final class ComposeInlineImagesTests: XCTestCase {
         let shot = pasted()
         let pdf = MIMEBuilder.Attachment(filename: "plan.pdf", mimeType: "application/pdf", data: Data("pdf".utf8))
         let body = "Hi Marco,\n\u{FFFC}\nBye"
-        let html = OutgoingHTML.base(body: ComposeInlineImages.marked(body), forwardOf: nil, replyTo: nil,
-                                     draft: nil, threadMessages: [])
-        let raw = MIMEBuilder.build(envelope, ComposeInlineImages.content(text: body, html: html,
-                                                                         attachments: [pdf, shot]))
+        let raw = MIMEBuilder.build(envelope, built(.draft, body, attachments: [pdf, shot]))
         let parts = leaves(RawMIME.parse(raw))
         let savedText = text(parts[0], in: raw)
         let savedHTML = text(parts[1], in: raw)
@@ -272,7 +318,8 @@ final class ComposeInlineImagesTests: XCTestCase {
         XCTAssertEqual(split.images.map(\.contentId), [shot.contentId])
 
         let storage = NSTextStorage(string: reopened.body)
-        ComposeInlineImages.attach(split.images.compactMap(ComposeInlineImageAttachment.init(file:)), in: storage)
+        XCTAssertTrue(split.dropped.isEmpty)
+        ComposeInlineImages.attach(split.images.map(ComposeInlineImageAttachment.init(file:)), in: storage)
         XCTAssertEqual(ComposeInlineImages.images(in: storage).map(\.file.data), [shot.data])
     }
 
@@ -294,42 +341,112 @@ final class ComposeInlineImagesTests: XCTestCase {
     /// A reopened draft sent unchanged reuses its HTML, images included;
     /// one Gmail web wrote too.
     func testUnchangedDraftReusesItsHTML() {
-        let shot = pasted()
-        var gmail = Message(id: "marco@example.edu:d2", accountId: "marco@example.edu", gmailId: "d2",
-                            threadId: "marco@example.edu:t2", fromHeader: "marco@example.edu",
-                            toHeader: "alias@example.edu", ccHeader: "", bccHeader: "", subject: "Screens",
-                            date: Date(), snippet: "", bodyText: "Look:\n[image: image.png]",
-                            bodyHTML: "<div dir=\"ltr\">Look:<br><img src=\"cid:ii_abc\" alt=\"image.png\"></div>",
-                            messageIdHeader: "", referencesHeader: "", labelIds: "DRAFT",
-                            isUnread: false, hasAttachment: true)
+        var gmail = draftMessage(text: "Look:\n[image: image.png]",
+                                 html: "<div dir=\"ltr\">Look:<br><img src=\"cid:ii_abc\" alt=\"image.png\"></div>")
+        var fromGmail = pasted()
+        fromGmail.contentId = "ii_abc"
         let body = ComposeInlineImages.reopened(body: gmail.bodyText, html: gmail.bodyHTML,
                                                 contentIds: ["ii_abc"]).body
-        XCTAssertEqual(OutgoingHTML.base(body: ComposeInlineImages.marked(body), forwardOf: nil, replyTo: nil,
-                                         draft: ComposeInlineImages.marked(gmail), threadMessages: []),
-                       gmail.bodyHTML)
+        let resent = sent(body, attachments: [fromGmail], draft: gmail)
+        XCTAssertEqual(resent.bodyHTML, gmail.bodyHTML)
+        XCTAssertEqual(resent.inlineImages.map(\.contentId), ["ii_abc"])
         gmail.bodyHTML = nil
-        XCTAssertEqual(ComposeInlineImages.marked(gmail)?.bodyText, "Look:\n[image: image.png]")
+        XCTAssertEqual(ComposeInlineImages.marked(gmail, showing: [])?.bodyText, "Look:\n[image: image.png]")
 
-        let draft = Message(id: "marco@example.edu:d1", accountId: "marco@example.edu", gmailId: "d1",
-                            threadId: "marco@example.edu:t1", fromHeader: "marco@example.edu",
-                            toHeader: "alias@example.edu", ccHeader: "", bccHeader: "", subject: "Screens",
-                            date: Date(), snippet: "", bodyText: "Hi \u{FFFC}",
-                            bodyHTML: "<div dir=\"ltr\">Hi <img src=\"cid:\(shot.contentId!)\"></div>",
-                            messageIdHeader: "", referencesHeader: "", labelIds: "DRAFT",
-                            isUnread: false, hasAttachment: true)
-        let html = OutgoingHTML.base(body: ComposeInlineImages.marked(draft.bodyText), forwardOf: nil,
-                                     replyTo: nil, draft: ComposeInlineImages.marked(draft), threadMessages: [])
-        XCTAssertEqual(html, draft.bodyHTML)
-        let content = ComposeInlineImages.content(text: "", html: html, attachments: [shot])
+        let shot = pasted()
+        let draft = draftMessage(text: "Hi \u{FFFC}",
+                                 html: "<div dir=\"ltr\">Hi <img src=\"cid:\(shot.contentId!)\"></div>")
+        let content = sent(draft.bodyText, attachments: [shot], draft: draft)
+        XCTAssertEqual(content.bodyHTML, draft.bodyHTML)
         XCTAssertEqual(content.inlineImages.map(\.contentId), [shot.contentId])
+    }
+
+    /// The same text with another image in the place (replaced since the
+    /// last save), or two images swapped: the draft's HTML is not reused,
+    /// so the image shown is the one sent, with its part.
+    func testReplacedImageIsTheOneSent() {
+        let a = pasted(), b = pasted()
+        let draft = draftMessage(text: "Hi \u{FFFC}",
+                                 html: "<div dir=\"ltr\">Hi <img src=\"cid:\(a.contentId!)\"></div>")
+        for purpose in [ComposeInlineImages.Purpose.send(emphasis: "*"), .draft] {
+            let content = built(purpose, "Hi \u{FFFC}", attachments: [b], draft: draft)
+            XCTAssertTrue(content.bodyHTML!.contains("cid:\(b.contentId!)"), content.bodyHTML!)
+            XCTAssertFalse(content.bodyHTML!.contains("cid:\(a.contentId!)"))
+            XCTAssertEqual(content.inlineImages.map(\.contentId), [b.contentId])
+        }
+        let two = draftMessage(text: "x \u{FFFC} y \u{FFFC}",
+                               html: "<div>x <img src=\"cid:\(a.contentId!)\"> y <img src=\"cid:\(b.contentId!)\"></div>")
+        let swapped = sent("x \u{FFFC} y \u{FFFC}", attachments: [b, a], draft: two).bodyHTML!
+        XCTAssertLessThan(swapped.range(of: "cid:\(b.contentId!)")!.lowerBound,
+                          swapped.range(of: "cid:\(a.contentId!)")!.lowerBound)
+        // A quoted original's own `cid:` image does not stop the reuse.
+        let quoted = draftMessage(text: "Hi \u{FFFC}",
+                                  html: "<div>Hi <img src=\"cid:\(a.contentId!)\"></div>"
+                                      + "<blockquote><img src=\"cid:logo@example.edu\"></blockquote>")
+        XCTAssertEqual(sent("Hi \u{FFFC}", attachments: [a], draft: quoted).bodyHTML, quoted.bodyHTML)
+    }
+
+    /// A draft's image the body cannot show (bytes no image check accepts),
+    /// or one that did not load, comes back as a file and its place goes.
+    func testDraftImageTheBodyCannotShowComesBackAsAFile() {
+        let a = pasted(), b = pasted()
+        var bad = MIMEBuilder.Attachment(filename: "scan.png", mimeType: "image/png",
+                                         data: Data("not an image".utf8))
+        bad.contentId = "ii_bad"
+        let order = [a.contentId!, "ii_bad", "ii_gone", b.contentId!]
+        let split = ComposeInlineImages.split([a, bad, b], order: order)
+        XCTAssertEqual(split.images.map(\.contentId), [a.contentId, b.contentId])
+        XCTAssertEqual(split.files.map(\.filename), ["scan.png"])
+        XCTAssertNil(split.files[0].contentId)
+        XCTAssertEqual(split.dropped, IndexSet([1, 2]))
+        let fixed = ComposeInlineImages.removingPlaces("1\u{FFFC}2\u{FFFC}3\u{FFFC}4\u{FFFC}5",
+                                                       split.dropped, caret: 9)
+        XCTAssertEqual(fixed.body, "1\u{FFFC}234\u{FFFC}5")
+        XCTAssertEqual(fixed.caret, 7)
+        // A save while the files still load keeps every image as it was.
+        XCTAssertEqual(ComposeInlineImages.split([a, bad], order: [a.contentId!, "ii_bad"],
+                                                 showable: { _ in true }).images.count, 2)
+    }
+
+    // MARK: - Quoted text cannot make image places (F1)
+
+    func testQuotedTextHasNoImagePlaces() {
+        XCTAssertEqual(MessageParser.replyQuotableText(text: "a\u{FFFC}b", html: nil), "ab")
+        XCTAssertEqual(MessageParser.replyQuotableText(
+            text: "", html: "<p>a<span style=\"display:none\">&#xFFFC;</span>b</p>"), "ab")
+        let quote = ReplyComposer.plainQuote(of: reply(html: "<div>see&#xFFFC;this</div>"))
+        XCTAssertFalse(quote.contains("\u{FFFC}"))
+    }
+
+    /// A token spelled inside a quoted original (old form, no nonce) is
+    /// never filled: the user's image shows once, in the authored part.
+    func testQuotedOriginalCannotSpellAToken() {
+        let forged = "\u{00A0}\u{E000}0\u{E001}\u{00A0}"
+        let parent = reply(html: "<div>\(forged)\(forged)</div>", text: forged)
+        let shot = pasted()
+        let body = "Mine \u{FFFC}\n\n" + ReplyComposer.plainQuote(of: parent)
+        let content = built(.send(emphasis: "*"), body, attachments: [shot], replyTo: parent)
+        XCTAssertEqual(content.bodyHTML!.components(separatedBy: "cid:").count, 2, content.bodyHTML!)
+        XCTAssertEqual(content.bodyText.components(separatedBy: "[image:").count, 2, content.bodyText)
+    }
+
+    /// Wiring: `MailStore` builds a send and a draft only through
+    /// `ComposeInlineImages.content(for:)`, which the tests above drive.
+    func testMailStoreBuildsThroughTheOneEntryPoint() throws {
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
+        XCTAssertFalse(store.contains("MIMEBuilder.Content("))
+        XCTAssertTrue(store.contains("for: plainText ? .sendPlainText : .send(emphasis: \"*\"), body: body, attachments: attachments,"))
+        XCTAssertTrue(store.contains("for: .draft, body: body, attachments: attachments, draft: draft) { marked, reusable in"))
+        XCTAssertEqual(store.components(separatedBy: "draft: reusable, accountId: accountId").count, 3)
+        XCTAssertEqual(store.components(separatedBy: "htmlAlternative(body: marked,").count, 3)
     }
 
     // MARK: - Editor text model
 
     func testAttachKeepsShownImagesAndFillsEmptyPlaces() {
-        let a = ComposeInlineImageAttachment(file: pasted())!
-        let b = ComposeInlineImageAttachment(file: pasted())!
-        let c = ComposeInlineImageAttachment(file: pasted())!
+        let a = ComposeInlineImageAttachment(file: pasted())
+        let b = ComposeInlineImageAttachment(file: pasted())
+        let c = ComposeInlineImageAttachment(file: pasted())
         let storage = NSTextStorage(string: "x\u{FFFC}y\u{FFFC}z\u{FFFC}")
         storage.addAttribute(.attachment, value: b, range: NSRange(location: 3, length: 1))
         ComposeInlineImages.attach([b, a, c], in: storage)
@@ -343,8 +460,8 @@ final class ComposeInlineImagesTests: XCTestCase {
     /// A span rewritten as plain text (a format toggle, a move) keeps
     /// U+FFFC but not its image: the image comes back.
     func testReattachMissing() {
-        let a = ComposeInlineImageAttachment(file: pasted())!
-        let b = ComposeInlineImageAttachment(file: pasted())!
+        let a = ComposeInlineImageAttachment(file: pasted())
+        let b = ComposeInlineImageAttachment(file: pasted())
         let storage = NSTextStorage(string: "> \u{FFFC} and \u{FFFC}")
         storage.addAttribute(.attachment, value: b, range: NSRange(location: 8, length: 1))
         ComposeInlineImages.reattachMissing([a, b], in: storage)
@@ -352,8 +469,27 @@ final class ComposeInlineImagesTests: XCTestCase {
                        [a, b].map(\.file.contentId))
     }
 
+    /// A list over the whole body rewrote both places as plain text: they
+    /// get back the images the body showed, in body order; an image
+    /// deleted earlier (`c`, known to the editor) never comes back.
+    func testReattachUsesTheBodyOrderNotDeletedImages() {
+        let c = ComposeInlineImageAttachment(file: pasted())
+        let a = ComposeInlineImageAttachment(file: pasted())
+        let b = ComposeInlineImageAttachment(file: pasted())
+        _ = c
+        let storage = NSTextStorage(string: "- \u{FFFC} x\n- y \u{FFFC}")
+        ComposeInlineImages.reattachMissing([a, b], in: storage)
+        XCTAssertEqual(ComposeInlineImages.images(in: storage).map(\.file.contentId),
+                       [a, b].map(\.file.contentId))
+        // A copy pasted twice: one of its two places lost it.
+        let twice = NSTextStorage(string: "\u{FFFC} \u{FFFC}")
+        twice.addAttribute(.attachment, value: a, range: NSRange(location: 0, length: 1))
+        ComposeInlineImages.reattachMissing([a, a], in: twice)
+        XCTAssertEqual(ComposeInlineImages.images(in: twice).count, 2)
+    }
+
     func testPasteKeepsKnownImagesAndDropsBareCharacters() {
-        let a = ComposeInlineImageAttachment(file: pasted())!
+        let a = ComposeInlineImageAttachment(file: pasted())
         let id = a.file.contentId!
         let copied = ComposeInlineImages.pasted("one \u{FFFC} two", ids: [id], known: [id: a])
         XCTAssertEqual(copied.string, "one \u{FFFC} two")
@@ -364,7 +500,7 @@ final class ComposeInlineImagesTests: XCTestCase {
 
     func testImageFitsTheLineKeepingItsAspect() {
         let a = ComposeInlineImageAttachment(file: ComposeInlineImages.prepared(image(width: 800, height: 400),
-                                                                               name: "image.png")!)!
+                                                                               name: "image.png")!)
         XCTAssertEqual(a.fitted(toWidth: 400).size, CGSize(width: 400, height: 200))
         XCTAssertEqual(a.fitted(toWidth: 2000).size, CGSize(width: 800, height: 400))
     }

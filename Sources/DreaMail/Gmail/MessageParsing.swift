@@ -695,11 +695,13 @@ enum MessageParser {
     /// reading pane displayed, and older synced rows derived `bodyText` from
     /// HTML with a stripper that leaked CSS — falling back to the plain part.
     static func replyQuotableText(text: String, html: String?) -> String {
+        // No U+FFFC: in compose it is where an image of the body stands
+        // (DEC-276), and quoted text must never make one.
         if let html, !html.isEmpty {
-            let t = stripHTML(html)
+            let t = stripHTML(html).replacingOccurrences(of: "\u{FFFC}", with: "")
             if !t.isEmpty { return t }
         }
-        return text
+        return text.replacingOccurrences(of: "\u{FFFC}", with: "")
     }
 
     /// Extracts a display name from a From header like `Jane Doe <jane@x.com>`.
