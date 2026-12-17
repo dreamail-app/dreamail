@@ -209,10 +209,25 @@ final class ChatUploadTests: XCTestCase {
 
     func testTextOnThePasteboardPastesAsText() {
         let shell = ChatShell(demo: true)
-        let board = pasteboard(png: Self.png)
+        let board = pasteboard(Self.png)
         board.setString("caption", forType: .string)
         XCTAssertFalse(shell.attach(pasteboard: board, to: ada))
         XCTAssertNil(shell.uploads[ada])
+    }
+
+    func testImageWithAnImageOnlyStringPastesAsAnImage() async throws {
+        let shell = ChatShell(demo: true)
+        let board = pasteboard(Self.png)
+        board.setString("https://example.com/a.png", forType: .string)
+        try await paste(into: shell, from: board)
+    }
+
+    func testTIFFOnlyPastesAsAnImage() async throws {
+        let shell = ChatShell(demo: true)
+        let tiff = NSBitmapImageRep(data: Self.png)!.tiffRepresentation!
+        try await paste(into: shell, from: pasteboard(tiff, type: .tiff))
+        let file = try XCTUnwrap(shell.uploads[ada]?.first?.file)
+        XCTAssertEqual(try Data(contentsOf: file).prefix(4), Data([0x89, 0x50, 0x4E, 0x47]), "converted to PNG")
     }
 
     /// Chips keep a private copy, not the bytes; the copy goes with the
@@ -314,9 +329,9 @@ final class ChatUploadTests: XCTestCase {
     // MARK: - Helpers
 
     /// ⌘V of the test image: the chip appears once stored off the main actor.
-    private func paste(into shell: ChatShell) async throws {
+    private func paste(into shell: ChatShell, from board: NSPasteboard? = nil) async throws {
         let before = shell.uploads[ada]?.count ?? 0
-        XCTAssertTrue(shell.attach(pasteboard: pasteboard(png: Self.png), to: ada))
+        XCTAssertTrue(shell.attach(pasteboard: board ?? pasteboard(Self.png), to: ada))
         let deadline = Date().addingTimeInterval(5)
         while (shell.uploads[ada]?.count ?? 0) == before, Date() < deadline {
             try await Task.sleep(for: .milliseconds(10))
@@ -331,10 +346,10 @@ final class ChatUploadTests: XCTestCase {
         return rep.representation(using: .png, properties: [:])!
     }()
 
-    private func pasteboard(png: Data) -> NSPasteboard {
+    private func pasteboard(_ data: Data, type: NSPasteboard.PasteboardType = .png) -> NSPasteboard {
         let board = NSPasteboard(name: .init("chat-upload-test-\(UUID().uuidString)"))
         board.clearContents()
-        board.setData(png, forType: .png)
+        board.setData(data, forType: type)
         addTeardownBlock { board.releaseGlobally() }
         return board
     }

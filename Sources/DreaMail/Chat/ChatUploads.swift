@@ -138,24 +138,24 @@ extension ChatShell {
     /// when there are none, and the paste goes on as text. The image is
     /// converted and stored off the main actor.
     func attach(pasteboard: NSPasteboard, to id: String) -> Bool {
-        let urls = ComposeAttachmentDrop.fileURLs(from: pasteboard)
-        if !urls.isEmpty {
-            attach(urls: urls, to: id)
-            return true
+        // Same rule as Compose: what counts as an image paste, and its PNG conversion.
+        switch ComposeAttachmentDrop.pastedAttachment(from: pasteboard) {
+        case nil: return false
+        case .files(let urls): attach(urls: urls, to: id)
+        case .image(let raw, let type): attachImage(raw, type: type, to: id)
         }
-        // Text copied with an image (a web page) pastes as text.
-        guard pasteboard.string(forType: .string) == nil else { return false }
-        let png = pasteboard.data(forType: .png)
-        guard let raw = png ?? pasteboard.data(forType: .tiff) else { return false }
+        return true
+    }
+
+    private func attachImage(_ raw: Data, type: NSPasteboard.PasteboardType, to id: String) {
         Task {
             let read = await Task.detached(priority: .userInitiated) { () -> (ChatUpload, Data?)? in
-                guard let data = png ?? NSBitmapImageRep(data: raw)?.representation(using: .png, properties: [:]),
+                guard let data = ComposeAttachmentDrop.pngData(raw, type: type),
                       let upload = ChatUpload.store(data, name: "image.png", contentType: "image/png") else { return nil }
                 return (upload, Self.thumbnail(of: upload))
             }.value
             if let read { attach(read, to: id) } else { showNotice("Couldn't paste the image.", in: id) }
         }
-        return true
     }
 
     private func attach(_ read: (ChatUpload, Data?), to id: String) {
