@@ -139,7 +139,7 @@ final class AttachmentStripUITests: XCTestCase {
                       "no buttons before the hover: \(String(describing: tile.value))")
         app.readingPanePoint().scroll(byDeltaX: 0, deltaY: -2000)
         XCTAssertTrue(tile.staysInPlace(), "the tile is in place")
-        tile.hover()
+        tile.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).hover()
         XCTAssertTrue(UITestWait.until(3, shown), "hover shows the buttons")
         header.hover()
         XCTAssertTrue(UITestWait.until(3) { !shown() }, "leaving the tile hides them")
