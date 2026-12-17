@@ -695,11 +695,13 @@ enum MessageParser {
     /// reading pane displayed, and older synced rows derived `bodyText` from
     /// HTML with a stripper that leaked CSS — falling back to the plain part.
     static func replyQuotableText(text: String, html: String?) -> String {
+        // No U+FFFC: in compose it is where an image of the body stands
+        // (DEC-276), and quoted text must never make one.
         if let html, !html.isEmpty {
-            let t = stripHTML(html)
+            let t = ComposeInlineImages.withoutPlaces(stripHTML(html))
             if !t.isEmpty { return t }
         }
-        return text
+        return ComposeInlineImages.withoutPlaces(text)
     }
 
     /// Extracts a display name from a From header like `Jane Doe <jane@x.com>`.
@@ -1133,7 +1135,9 @@ enum ComposeQuote {
     /// and the collapsed tail, so that `head + "\n\n" + tail` (how compose
     /// joins them) gives the body back byte for byte: a reopened draft
     /// collapses without changing what is saved or sent. A single newline
-    /// before the quote becomes two. Nil without a quote or with nothing in it.
+    /// before the quote becomes two. Nil without a quote, with nothing in
+    /// it, or with an image of the body in it (U+FFFC, DEC-276): the
+    /// collapsed tail is plain text, the image would be lost.
     static func collapsed(_ body: String) -> (head: String, tail: String)? {
         guard let start = quoteStart(in: body) else { return nil }
         var lower = start
@@ -1142,7 +1146,7 @@ enum ComposeQuote {
         }
         var upper = start
         while upper < body.endIndex, body[upper] == "\n" { upper = body.index(after: upper) }
-        guard upper < body.endIndex else { return nil }
+        guard upper < body.endIndex, !body[upper...].contains("\u{FFFC}") else { return nil }
         let extra = max(body.distance(from: lower, to: upper) - 2, 0)
         return (String(body[..<lower]), String(repeating: "\n", count: extra) + body[upper...])
     }
@@ -1630,6 +1634,10 @@ enum MIMEBuilder {
         /// (DEC-097): removed if the message is to go unencrypted after all.
         /// Nil for every other file, and in rows saved before it existed.
         var fromEncryptedOriginal: Bool? = nil
+        /// An image in the compose body (DEC-276): its Content-ID, without
+        /// angle brackets. It goes in `multipart/related`, shown where the
+        /// HTML says `cid:`. Nil for a file, and in rows saved before it.
+        var contentId: String? = nil
     }
 
     /// Generates once per logical send; callers persist/pass the result across
@@ -1661,6 +1669,10 @@ enum MIMEBuilder {
         /// between the text/plain and text/html parts, as Google advises.
         /// Needs `bodyHTML`.
         var reactionJSON: Data? = nil
+        /// The images the HTML shows through `cid:` (each `contentId` once):
+        /// with the HTML in `multipart/related`, as Gmail sends them.
+        /// Needs `bodyHTML`.
+        var inlineImages: [Attachment] = []
     }
 
     static func build(from: String, to: String, cc: String = "", bcc: String = "",
@@ -1734,6 +1746,7 @@ enum MIMEBuilder {
         // capture `boundary`.
         let mixed: String? = content.attachments.isEmpty ? nil : "pm-\(boundary())"
         let alt: String? = content.bodyHTML == nil ? nil : "pm-alt-\(boundary())"
+        let related: String? = alt == nil || content.inlineImages.isEmpty ? nil : "pm-rel-\(boundary())"
         func base64(_ data: Data) -> String {
             data.base64EncodedString(options: canonical
                 ? [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed]
@@ -1755,6 +1768,21 @@ enum MIMEBuilder {
              "",
              base64(Data(lineBreaks(text).utf8))]
         }
+        // A file's headers and body; an image of the body is inline, named
+        // by its Content-ID.
+        func filePart(_ att: Attachment, inline: Bool) -> [String] {
+            let name = canonical ? encodeHeader(quotable(att.filename)) : quotable(att.filename)
+            var lines = ["Content-Type: \(clean(att.mimeType)); name=\"\(name)\"",
+                         "Content-Disposition: \(inline ? "inline" : "attachment"); filename=\"\(name)\""]
+            if inline, let id = att.contentId {
+                lines.append("Content-ID: <\(quotable(id).filter { $0 != "<" && $0 != ">" })>")
+            }
+            if let embedded = embeddedMessageBody(att, canonical: canonical) {
+                return lines + ["Content-Transfer-Encoding: \(embedded.encoding)", "", embedded.text]
+            }
+            return lines + ["Content-Transfer-Encoding: base64", "", base64(att.data)]
+        }
+
         func bodyLines() -> [String] {
             guard let bodyHTML = content.bodyHTML, let alt else {
                 return bodyPart("text/plain", content.bodyText)
@@ -1771,7 +1799,19 @@ enum MIMEBuilder {
             lines += bodyPart("text/plain", content.bodyText)
             lines += reaction
             lines += ["--\(alt)"]
-            lines += bodyPart("text/html", bodyHTML)
+            // With images: the HTML and the images it shows, in
+            // multipart/related (RFC 2387), the HTML first.
+            if let related {
+                lines += ["Content-Type: multipart/related; boundary=\"\(related)\"", "", "--\(related)"]
+                lines += bodyPart("text/html", bodyHTML)
+                for image in content.inlineImages {
+                    lines.append("--\(related)")
+                    lines += filePart(image, inline: true)
+                }
+                lines += ["--\(related)--"]
+            } else {
+                lines += bodyPart("text/html", bodyHTML)
+            }
             lines += ["--\(alt)--"]
             return lines
         }
@@ -1783,19 +1823,8 @@ enum MIMEBuilder {
         lines.append("--\(mixed)")
         lines.append(contentsOf: bodyLines())
         for att in content.attachments {
-            let name = canonical ? encodeHeader(quotable(att.filename)) : quotable(att.filename)
             lines.append("--\(mixed)")
-            lines.append("Content-Type: \(clean(att.mimeType)); name=\"\(name)\"")
-            lines.append("Content-Disposition: attachment; filename=\"\(name)\"")
-            if let embedded = embeddedMessageBody(att, canonical: canonical) {
-                lines.append("Content-Transfer-Encoding: \(embedded.encoding)")
-                lines.append("")
-                lines.append(embedded.text)
-                continue
-            }
-            lines.append("Content-Transfer-Encoding: base64")
-            lines.append("")
-            lines.append(base64(att.data))
+            lines += filePart(att, inline: false)
         }
         lines.append("--\(mixed)--")
         return lines

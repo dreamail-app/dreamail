@@ -35,12 +35,22 @@ enum SentEcho {
             threadId: threadId, fromHeader: envelope.from,
             toHeader: envelope.to, ccHeader: envelope.cc, bccHeader: envelope.bcc,
             subject: envelope.subject, date: date, snippet: String(snippet.prefix(200)),
-            bodyText: content.bodyText, bodyHTML: content.bodyHTML,
+            bodyText: content.bodyText, bodyHTML: content.bodyHTML.map { shown($0, content.inlineImages) },
             messageIdHeader: envelope.messageId ?? "",
             referencesHeader: envelope.references ?? "",
             labelIds: "SENT", isUnread: false, hasAttachment: !content.attachments.isEmpty,
             // Parsed, no header: the pane asks Gmail for nothing.
             listUnsubscribe: "")
+    }
+
+    /// The body's images (DEC-276) as `data:` URIs: the echo has no parts
+    /// to fetch them from. Left as `cid:` past the persisted-body cap.
+    private static func shown(_ html: String, _ images: [MIMEBuilder.Attachment]) -> String {
+        let parts = Dictionary(images.compactMap { image in
+            image.contentId.map { (CIDImageInliner.normalize($0), (mimeType: image.mimeType, data: image.data)) }
+        }, uniquingKeysWith: { first, _ in first })
+        return CIDImageInliner.inlined(html, parts: parts,
+                                       maxOutputBytes: CIDImageInliner.maxPersistedBodyBytes) ?? html
     }
 
     /// Writes `echo` and re-derives its conversation (snippet, date, "me").
