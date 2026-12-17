@@ -165,6 +165,9 @@ enum ChatDemo {
                 // A link whose preview card comes from `linkTransport`.
                 ChatMessageItem(id: "g3", senderName: "Dee", isOwn: false, senderUser: "users/demoDee", created: ago(35),
                                 text: "Route for Saturday's walk: \(Self.linkPage)"),
+                // A YouTube link: its card comes from the fake oEmbed answer.
+                ChatMessageItem(id: "g4", senderName: "Dee", isOwn: false, senderUser: "users/demoDee", created: ago(33),
+                                text: "Talk from the last meeting: \(Self.videoLink)"),
                 ChatMessageItem(id: "g2", senderName: "Dee", isOwn: false, senderUser: "users/demoDee", created: ago(30),
                                 text: "@You can you bring the seeds?"),
             ],
@@ -273,11 +276,15 @@ enum ChatDemo {
     static let linkImage = "https://trails.example.org/images/lake-loop.png"
     /// The image's green: the UI test finds it in the card.
     static let linkImageSky: (CGFloat, CGFloat, CGFloat) = (0.45, 0.85, 0.35)
+    /// The demo's YouTube link (a made-up id), its fake oEmbed answer's
+    /// thumbnail (DEC-280).
+    static let videoLink = "https://youtu.be/abcdEFGH_12"
+    static let videoThumbnail = "https://i.ytimg.com/vi/abcdEFGH_12/hqdefault.jpg"
 
     /// The fake web for link previews: the page (its image relative, so
-    /// it is resolved as a real one) and the image, drawn here; 404 for
-    /// anything else. Every name "resolves" to a public address. Never the
-    /// network.
+    /// it is resolved as a real one) and the image, the video's oEmbed
+    /// answer and thumbnail, drawn here; 404 for anything else. Every name
+    /// "resolves" to a public address. Never the network.
     static let linkTransport = RemoteImageTransport(fetch: { request, _, _ in
         let url = request.url ?? URL(string: linkPage)!
         func reply(_ status: Int, _ type: String, _ body: Data?) -> (Data, URLResponse) {
@@ -296,6 +303,13 @@ enum ChatDemo {
                 """.utf8))
         case linkImage:
             return reply(200, "image/png", png(sky: linkImageSky, land: (0.15, 0.45, 0.20)))
+        case ChatLinkPreviews.oEmbedURL(videoID: "abcdEFGH_12"):
+            return reply(200, "application/json", Data("""
+                {"title":"Quarterly update","author_name":"Sample Channel","provider_name":"YouTube",
+                 "type":"video","thumbnail_url":"\(videoThumbnail)"}
+                """.utf8))
+        case videoThumbnail:
+            return reply(200, "image/png", png(sky: (0.30, 0.45, 0.85), land: (0.10, 0.20, 0.45)))
         default:
             return reply(404, "text/html", nil)
         }

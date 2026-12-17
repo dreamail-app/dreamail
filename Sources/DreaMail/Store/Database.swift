@@ -3348,6 +3348,11 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v106") { db in
             try PGPKeyTable.addVerifiedColumn(db)
         }
+        // v107: YouTube links now have a card (DEC-280). Stored "no preview"
+        // rows go, so a link already seen is asked again once.
+        m.registerMigration("v107") { db in
+            try db.execute(sql: "DELETE FROM googleChatLinkPreview WHERE title IS NULL")
+        }
         return m
     }
 }

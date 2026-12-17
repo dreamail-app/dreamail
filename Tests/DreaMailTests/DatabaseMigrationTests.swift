@@ -298,6 +298,26 @@ final class DatabaseMigrationTests: XCTestCase {
         XCTAssertEqual(row?.listUnsubscribePost, "")
     }
 
+    /// v107: stored "no preview" rows go, so a YouTube link already seen
+    /// gets its card (DEC-280); cards stay.
+    func testUpgradeToV107DropsStoredNoPreviewRows() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v106")
+        try q.write { db in
+            try Account(id: "ron@x.com", displayName: "P", historyId: nil,
+                        lastSyncAt: nil, senderName: "").save(db)
+            try ChatAccountRecord(accountId: "ron@x.com", userName: "users/1", polledAt: nil, lostAt: nil).insert(db)
+            let rows: [(String, String?)] = [("https://youtu.be/abcdEFGH_12", nil), ("https://news.example.com/a", "Story")]
+            for (url, title) in rows {
+                try ChatLinkPreviewRecord(accountId: "ron@x.com", url: url, fetchedAt: Date(), title: title,
+                                          siteName: nil, summary: nil, imageData: nil, byteCount: 0).insert(db)
+            }
+        }
+        try AppDatabase.migrator.migrate(q)
+        XCTAssertEqual(try q.read { try String.fetchAll($0, sql: "SELECT url FROM googleChatLinkPreview") },
+                       ["https://news.example.com/a"])
+    }
+
     /// Records round-trip through the schema (catches record/column drift).
     func testRecordRoundTrip() throws {
         let q = try DatabaseQueue()
