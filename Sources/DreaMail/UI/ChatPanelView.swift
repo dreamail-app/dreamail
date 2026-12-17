@@ -689,9 +689,11 @@ private struct ChatPanelMessageRow: View {
 
     /// A linked page's card, as Google Chat web's: the site, the title, a
     /// short description and the image; a click opens the link. Loaded
-    /// when the row shows (DEC-147); nothing until there is a preview.
+    /// when the row shows (DEC-147); nothing until there is a preview. A
+    /// YouTube video's thumbnail has a play symbol (DEC-280); no player.
     private func linkPreview(_ url: String) -> some View {
         let shown = shell.linkPreviews[ChatShell.linkPreviewKey(accountId: accountId, url: url)]
+        let isVideo = ChatLinkPreviews.youTubeVideoID(url) != nil
         // The link's real host first, as Google Chat web shows the domain;
         // the page's own site name only beside it.
         let host = ChatLinkPreviews.host(of: url)
@@ -713,6 +715,13 @@ private struct ChatPanelMessageRow: View {
                         if let image = shown.image {
                             Color.clear.frame(width: 64, height: 64)
                                 .overlay(Image(nsImage: image).resizable().scaledToFill())
+                                .overlay {
+                                    if isVideo {
+                                        Image(systemName: "play.circle.fill").font(.title)
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white, .black.opacity(0.6))
+                                    }
+                                }
                                 .clipShape(RoundedRectangle(cornerRadius: PMRadius.sm))
                         }
                     }
@@ -729,7 +738,8 @@ private struct ChatPanelMessageRow: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel([shown.preview.title, site, shown.preview.summary]
                     .compactMap { $0 }.joined(separator: ", "))
-                .accessibilityValue(shown.image == nil ? "" : "With image")
+                .accessibilityValue([isVideo ? "Video" : nil, shown.image == nil ? nil : "With image"]
+                    .compactMap { $0 }.joined(separator: ", "))
                 .accessibilityAddTraits(.isLink)
                 .accessibilityIdentifier("chatPanel.linkPreview")
             } else {
