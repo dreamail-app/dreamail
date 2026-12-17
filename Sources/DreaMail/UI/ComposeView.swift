@@ -4119,9 +4119,9 @@ struct ComposeView: View {
         if let first = toTokens.first ?? (toDraft.contains("@") ? toDraft : nil) {
             (ctx.recipientName, ctx.recipientEmail) = person(from: first, nameByEmail: names)
         }
-        // A snippet saved from a body with an image keeps U+FFFC: no place
-        // without its image comes back (DEC-276).
-        return SnippetExpander.expand(ComposeInlineImages.withoutPlaces(snippet.body), ctx)
+        // A snippet saved from a body with an image keeps U+FFFC, and a
+        // name filled in may hold one: no place without its image (DEC-276).
+        return ComposeInlineImages.withoutPlaces(SnippetExpander.expand(snippet.body, ctx))
     }
 
     /// email → display name for snippet variables. Original-message headers

@@ -311,16 +311,18 @@ enum ComposeInlineImages {
     }
 
     /// A draft's body with U+FFFC where each image is, and the Content-IDs
-    /// of those images in order. `contentIds`: the draft's parts. A draft
-    /// Gmail wrote says `[image: name]` (DreaMail never writes that in its
-    /// own text): its places come from those, and a U+FFFC in it (quoted
-    /// from a received mail) is dropped. A DreaMail draft keeps U+FFFC in
-    /// its text. A place without an image is dropped.
+    /// of those images in order. `contentIds`: the draft's parts. A
+    /// DreaMail draft keeps U+FFFC in its text, one per image (its quote
+    /// may still say `[image: x]`). A draft Gmail wrote says `[image: name]`
+    /// and has no U+FFFC of its own: its places come from those, and a
+    /// U+FFFC in it (quoted from a received mail) is dropped. A place
+    /// without an image is dropped.
     static func reopened(body: String, html: String?,
                          contentIds: Set<String>) -> (body: String, order: [String]) {
         let refs = imageOrder(in: html).filter(contentIds.contains)
         let gmail = gmailPlaceholder.matches(in: body, range: NSRange(location: 0, length: (body as NSString).length))
-        if gmail.isEmpty, body.contains(placeholder) {
+        let places = placeholderIndexes(in: body).count
+        if places > 0, gmail.isEmpty || places == refs.count {
             let pieces = body.split(separator: placeholder, omittingEmptySubsequences: false)
             let count = min(pieces.count - 1, refs.count)
             var text = String(pieces[0])

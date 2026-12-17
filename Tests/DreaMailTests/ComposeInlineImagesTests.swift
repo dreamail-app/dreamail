@@ -343,6 +343,18 @@ final class ComposeInlineImagesTests: XCTestCase {
             contentIds: ["a"])
         XCTAssertEqual(quoting.body, "Look \u{FFFC}\n> seethis [image: x]")
         XCTAssertEqual(quoting.order, ["a"])
+        // A DreaMail draft whose quote says `[image: x]` keeps its images
+        // where they were: one U+FFFC per image.
+        let mine = ComposeInlineImages.reopened(body: "Hi \u{FFFC}\n> see [image: x]",
+                                                html: "<img src=\"cid:a\">", contentIds: ["a"])
+        XCTAssertEqual(mine.body, "Hi \u{FFFC}\n> see [image: x]")
+        XCTAssertEqual(mine.order, ["a"])
+        let two = ComposeInlineImages.reopened(
+            body: "A \u{FFFC} B \u{FFFC}\n> logo [image: logo.png]",
+            html: "<img src=\"cid:a\"><img src=\"cid:b\"><blockquote><img src=\"cid:logo\"></blockquote>",
+            contentIds: ["a", "b"])
+        XCTAssertEqual(two.body, "A \u{FFFC} B \u{FFFC}\n> logo [image: logo.png]")
+        XCTAssertEqual(two.order, ["a", "b"])
     }
 
     /// A reopened draft sent unchanged reuses its HTML, images included;
@@ -480,10 +492,15 @@ final class ComposeInlineImagesTests: XCTestCase {
         XCTAssertTrue(compose.contains("let generated = ComposeInlineImages.withoutPlaces(version.text)"))
         XCTAssertTrue(compose.contains("let text = ComposeInlineImages.withoutPlaces(suggested)"))
         // A snippet saved from a body with an image, inserted later.
-        XCTAssertEqual(SnippetExpander.expand(ComposeInlineImages.withoutPlaces("Hi Marco,\n\u{FFFC}\nBye"),
-                                              SnippetExpander.Context()), "Hi Marco,\n\nBye")
+        // A snippet saved from a body with an image, and a sender-chosen
+        // name, inserted later.
+        var ctx = SnippetExpander.Context()
+        ctx.recipientName = "Marco\u{FFFC}"
+        let expanded = SnippetExpander.expand("Hi {name},\n\u{FFFC}\nBye", ctx)
+        XCTAssertTrue(expanded.contains("Marco"), expanded)
+        XCTAssertFalse(ComposeInlineImages.withoutPlaces(expanded).contains("\u{FFFC}"))
         XCTAssertTrue(compose.contains(
-            "return SnippetExpander.expand(ComposeInlineImages.withoutPlaces(snippet.body), ctx)"))
+            "return ComposeInlineImages.withoutPlaces(SnippetExpander.expand(snippet.body, ctx))"))
         let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
         XCTAssertTrue(editor.contains("suggestions?.accept().map(ComposeInlineImages.withoutPlaces)"))
     }
