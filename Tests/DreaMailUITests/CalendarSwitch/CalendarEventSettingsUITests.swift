@@ -60,24 +60,28 @@ final class CalendarEventSettingsUITests: XCTestCase {
         let top = editor.frame.minY
         let limit = element(app, "calendarEditorSave").frame.minY - 8
         func clear(_ f: CGRect) -> Bool { f.maxY <= limit && f.minY > top }
-        // Which way the wheel moves the fields is learnt from a scroll that
-        // moved them; a scroll that moved nothing (lost: it flipped the
-        // direction before, and a lost round then sent the next ones the
-        // wrong way) is simply repeated.
+        // Sign: which way a negative wheel delta moves the field, learnt from
+        // a real move (more than 1 pt). A zero move (lost) is repeated, not flipped.
         var sign: CGFloat = 1
         var frame = target.frame
-        for _ in 0..<12 where !clear(frame) {
+        var seen = [frame]
+        let deadline = Date().addingTimeInterval(20)
+        while !clear(frame), Date() < deadline {
             // Up when it is under the buttons, down when above the fields.
             let wantsUp = frame.maxY > limit
             editor.scroll(byDeltaX: 0, deltaY: (wantsUp ? -60 : 60) * sign)
+            // Let the scroll settle before the frame is read: a read in
+            // mid-animation can look like a lost scroll.
+            _ = target.staysInPlace(timeout: 1)
             let after = target.frame
             let moved = after.minY - frame.minY
             if abs(moved) > 1, wantsUp ? moved > 0 : moved < 0 { sign = -sign }
             frame = after
+            seen.append(frame)
         }
         XCTAssertTrue(target.staysInPlace(timeout: 5), "\(id) stopped moving")
         frame = target.frame
-        XCTAssertTrue(clear(frame), "\(id) above Cancel and Save: \(frame), buttons from \(limit)")
+        XCTAssertTrue(clear(frame), "\(id) above Cancel and Save: \(frame), buttons from \(limit), frames \(seen)")
     }
 
     /// A pop-up menu's choice.
