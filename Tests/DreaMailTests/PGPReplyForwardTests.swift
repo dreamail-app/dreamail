@@ -208,7 +208,8 @@ final class PGPReplyForwardTests: XCTestCase {
 
     func testTheAppReachesItOnlyThroughTheCenter() throws {
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
-        let load = try section(store, from: "func loadAttachments(for message: Message) async throws -> [MIMEBuilder.Attachment] {",
+        let load = try section(store, from: "func loadAttachments(for message: Message,\n"
+                                   + "                         keepingContentIds: Bool = false) async throws -> [MIMEBuilder.Attachment] {",
                                to: "var out: [MIMEBuilder.Attachment] = []")
         XCTAssertTrue(load.contains("if openPGP.isEncryptedOriginal(message) {"))
         XCTAssertTrue(load.contains("throw PGPReplyQuoteError.notDecrypted"))
@@ -458,8 +459,11 @@ final class PGPReplyForwardTests: XCTestCase {
         let draftFiles = try section(compose, from: "private func prefillAttachments(of messages: [Message]) {",
                                      to: "private func prefillAttachments(of message: Message) {")
         XCTAssertTrue(draftFiles.contains("let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }"))
-        XCTAssertTrue(draftFiles.contains("restoredAttachments.append(contentsOf: kept)"))
+        // Its files and its body images (DEC-276) both come from `kept`.
+        XCTAssertTrue(draftFiles.contains("let split = ComposeInlineImages.split(kept, order: draftImageOrder)"))
+        XCTAssertTrue(draftFiles.contains("restoredAttachments.append(contentsOf: split.files)"))
         XCTAssertFalse(draftFiles.contains("restoredAttachments.append(contentsOf: collected)"))
+        XCTAssertFalse(draftFiles.contains("split(collected"))
         // Kept with the draft on this Mac and with an undone send.
         let persist = try section(compose, from: "private func performEncryptedPersist(silent: Bool) async {",
                                   to: "private func retireEncryptedDraft() {")

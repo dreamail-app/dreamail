@@ -2,11 +2,12 @@ import AppKit
 import XCTest
 
 /// ⌘V in the compose body, as Gmail: an image on the pasteboard (a
-/// screenshot) becomes an attachment, and text still pastes as text.
-/// Owner's bug of 2026-12-16: ⌘V of an image did nothing (the plain-text
-/// body turned Paste off and beeped). Demo data.
+/// screenshot) goes in the body at the caret (DEC-276), not in the
+/// attachment list; Delete takes it out and ⌘Z brings it back; text still
+/// pastes as text. Owner's bug of 2026-12-16: ⌘V of an image did nothing
+/// (the plain-text body turned Paste off and beeped). Demo data.
 final class ComposePasteUITests: XCTestCase {
-    func testPasteAnImageThenText() {
+    func testPasteAnImageInlineThenText() {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -39,9 +40,22 @@ final class ComposePasteUITests: XCTestCase {
         pasteboard.clearContents()
         pasteboard.setData(Self.png(), forType: .png)
         app.typeKey("v", modifierFlags: .command)
-        XCTAssertTrue(app.buttons["Remove image.png"].appears(timeout: 5),
-                      "the pasted image is an attachment")
-        XCTAssertEqual(body.value as? String ?? "", before, "nothing pasted as text")
+        // The image is the body's attachment character, where the caret was.
+        let image = "\u{FFFC}"
+        XCTAssertTrue(UITestWait.until(5) {
+            let value = body.value as? String ?? ""
+            return value.contains(image) && value.replacingOccurrences(of: image, with: "") == before
+        }, "the pasted image is in the body: \(String(describing: body.value))")
+        XCTAssertFalse(app.buttons["Remove image.png"].exists, "the pasted image is not an attachment")
+        XCTAssertFalse(app.descendants(matching: .any)["compose.attachments"].exists,
+                       "the attachment list stays empty")
+
+        app.typeKey(XCUIKeyboardKey.delete, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until(5) { (body.value as? String ?? "") == before },
+                      "Delete takes the image out")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(UITestWait.until(5) { (body.value as? String ?? "").contains(image) },
+                      "⌘Z brings it back")
 
         pasteboard.clearContents()
         pasteboard.setString("Pasted line", forType: .string)
