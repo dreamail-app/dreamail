@@ -119,7 +119,7 @@ extension XCTestCase {
             _ = tag.waitForNonExistence(timeout: 5)
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).hover()
             button.hover()
-            appeared = tag.appears(timeout: 6)
+            appeared = tag.appears(timeout: 4)
         }
         let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         shot.name = "tooltip, \(name)"

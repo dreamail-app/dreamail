@@ -28,10 +28,10 @@ final class ComposeFooterUITests: XCTestCase {
         max(260, hostHeight(app) - 28)
     }
 
-    /// `pinsOptions`: the "⋮" toggles kept to Gmail's defaults (off) for
-    /// this run, whatever an earlier run left; false lets a test flip them.
     private let enUS = Locale(identifier: "en_US")
 
+    /// `pinsOptions`: the "⋮" toggles kept to Gmail's defaults (off) for
+    /// this run, whatever an earlier run left; false lets a test flip them.
     private func launchDemo(pinsOptions: Bool = true, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
@@ -344,8 +344,9 @@ final class ComposeFooterUITests: XCTestCase {
         XCTAssertTrue(confirm.appears(timeout: 5), "Pick date & time opens its dialog")
         // If the minute turned between opening the dialog and this check, the
         // opening minute is past and refused: that is the rule, not a failure.
+        let enabled = confirm.isEnabled
         let sameMinute = Int(Date().timeIntervalSince1970 / 60) == minuteOpened
-        XCTAssertTrue(confirm.isEnabled || !sameMinute, "now, to the minute, can be scheduled")
+        XCTAssertTrue(enabled || !sameMinute, "now, to the minute, can be scheduled")
         // Days before today cannot be picked (when the grid shows yesterday).
         let calendar = Calendar.current
         let yesterday = calendar.date(byAdding: .day, value: -1, to: Date())!
