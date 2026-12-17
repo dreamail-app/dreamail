@@ -51,7 +51,7 @@ startup or memory. There is no CI threshold: the runners are shared.
 
     make bench-smooth                    # this tree: p50, p99, dropped frames
     git fetch origin
-    make bench-smooth-compare REF=origin/main   # REF and this tree, back to back
+    make bench-smooth-compare REF=origin/main   # REF and this tree, interleaved
 
 `scripts/bench-smooth.py` builds the UI-test app (Debug configuration with
 `-O`; every `DREAMAIL_*` switch set on the command line, the same for both
@@ -70,9 +70,13 @@ The app (`FrameIntervalRecorder`, UI-test build with
 `DREAMAIL_BENCH_FRAMES=1` only) records the time between its main-thread
 display-link callbacks; the test reads them through accessibility. p50 and
 p99 are nearest-rank percentiles; a dropped frame is an interval longer
-than 1.5 × the refresh interval. `compare` fails when p99 or the share of
-dropped intervals is more than 10% worse than REF's, and worse by at least
-one refresh interval (p99) or 0.5 percentage points (share) (DEC-260).
+than 1.5 × the refresh interval. `compare` runs each tree 3 times (`--runs N`), interleaved REF, this, REF,
+this, ..., and fails when the median p99 or the median share of dropped
+intervals is more than 10% worse than REF's, worse by at least one refresh
+interval (p99) or 0.5 percentage points (share), and the runs do not
+overlap: even the best run of this tree is worse than REF's worst. One high
+outlier among REF's runs can still hide a regression; `--runs 5` narrows
+that. The spread of the runs is printed under the tables (DEC-260, DEC-279).
 `--this-first` (`python3 scripts/bench-smooth.py compare --this-first REF`)
 runs this tree before REF, to check that the order does not decide.
 
@@ -95,8 +99,8 @@ code, back to back):
 | window resize | 3,959 / 3,948 | 8.33 ms | 8.33 / 8.33 ms | 0.7% / 0.8% |
 | panels open/close | 1,576 / 1,576 | 8.33 ms | 236 / 238 ms | 3.1% / 3.5% |
 
-These samples predate the noise floors: with the bare 10% rule, identical
-code failed on three metrics. With the floors, the panels (+0.4 points) and
-the HTML message (0.2% both) pass; list scroll p99 (+9.3 ms, more than one
-refresh) still fails. Read a failure as "look", and repeat it on a quiet
-machine before calling it a regression.
+These single-run samples predate the repeated runs: with the bare 10% rule
+identical code failed on three metrics, and with the fixed floors list
+scroll p99 (+9.3 ms) still did. Since DEC-279 a compare judges the median of
+3 interleaved runs and flags only runs that do not overlap, so that
+self-compare passes. A failure still deserves a second look.
