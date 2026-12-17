@@ -25,7 +25,7 @@ HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 REPO = "dreamail-app/dreamail"
 TREE = "f86166e78e8a4225def9254cbcefc6ba5bca0494"
-WORKFLOWS = "a3b02dfd062261798de0d3ce71063716c941d48f"  # .github/ in the run's head and its merge base
+WORKFLOWS = "a3b02dfd062261798de0d3ce71063716c941d48f"  # .github/ of the run's head and merge base
 MERGE_BASE = "7aa254f5d7c3d44e13a3401bc45bab76eaf42524"  # the run head's parent, on main
 MAINLINE = ["e" * 40, MERGE_BASE]  # the pushed commit's first-parent history
 
@@ -108,14 +108,14 @@ class TreeProofTests(unittest.TestCase):
         api.github[api.run["head_sha"]] = "b" * 40
         run_id, reason = tree_proof.find_proof(TREE, MAINLINE, REPO, api)
         self.assertIsNone(run_id)
-        self.assertIn("its branch changed", reason)
+        self.assertIn("its branch changed .github/", reason)
 
     def test_a_merge_base_off_the_first_parent_line_is_no_proof(self):
         # A branch commit merged into main later: not the main the run merged with.
         api = FakeAPI(merge_base="d" * 40)
         run_id, reason = tree_proof.find_proof(TREE, MAINLINE, REPO, api)
         self.assertIsNone(run_id)
-        self.assertIn("its branch changed", reason)
+        self.assertIn("off main's first-parent line", reason)
 
     def test_macos_job_names_on_another_runner_are_no_proof(self):
         api = FakeAPI()
@@ -245,6 +245,20 @@ class TreeProofMainTests(unittest.TestCase):
                 out, err = self.main(green, self.api_for(tree))
                 self.assertEqual(out, "")
                 self.assertIn("no pull request run recorded tree", err)
+
+    def test_a_merge_base_merged_into_main_by_a_merge_commit_is_no_proof(self):
+        # A side commit is HEAD's ancestor but not on its first-parent line.
+        self.git("switch", "-q", "--detach", self.base)
+        self.commit("Sources/side.swift")
+        side = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge side", side)
+        self.commit("Sources/a.swift")
+        api = FakeAPI(self.git("rev-parse", "HEAD^{tree}"), self.git("rev-parse", "HEAD"), side,
+                      self.git("rev-parse", f"{side}:.github"))
+        out, err = self.main(self.base, api)
+        self.assertEqual(out, "")
+        self.assertIn("off main's first-parent line", err)
 
     def test_a_change_under_github_is_never_skipped(self):
         self.commit(".github/workflows/ci.yml")

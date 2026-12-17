@@ -95,7 +95,8 @@ def find_proof(tree: str, mainline: list[str], repo: str,
         elif run["head_repository"]["full_name"] != repo or run["repository"]["full_name"] != repo:
             reasons.append(f"run {run_id} is from a fork")
         elif not ran_main_workflows(repo, mainline, run["head_sha"], api):
-            reasons.append(f"run {run_id} ran a .github/ its branch changed")
+            reasons.append(f"run {run_id}: its branch changed .github/ or its merge base"
+                           " is off main's first-parent line")
         elif not is_full(api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]):
             reasons.append(f"run {run_id} is not a full CI run")
         else:
