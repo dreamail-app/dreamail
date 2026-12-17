@@ -203,6 +203,69 @@ final class AskAIToolsTests: XCTestCase {
         }
     }
 
+    /// A summary card names the conversation by its subject; the raw id
+    /// shows only when the thread is not stored here.
+    func testSummaryCardsNameTheThreadBySubject() {
+        let set = #"{"thread_id":"a:18c4","summary":"Budget due Friday","model":"m"}"#
+        let named = AskAITools.confirmSummary(toolName: "set_thread_summary", argumentsJSON: set)
+        XCTAssertEqual(AskAITools.confirmContent(toolName: "set_thread_summary", argumentsJSON: set,
+                                                 threadSubject: "Q3 budget").summary,
+                       "Save an AI summary on the conversation “Q3 budget”. “Budget due Friday”")
+        XCTAssertTrue(named.contains("thread a:18c4"), "unknown thread: the id")
+        let clear = #"{"thread_id":" a:18c4 "}"#
+        XCTAssertEqual(AskAITools.confirmContent(toolName: "clear_thread_summary", argumentsJSON: clear,
+                                                 threadSubject: "  ").summary,
+                       "Delete the AI summary on the conversation “(no subject)”.")
+        XCTAssertEqual(AskAITools.summaryThreadID(toolName: "clear_thread_summary", argumentsJSON: clear),
+                       "a:18c4")
+        XCTAssertNil(AskAITools.summaryThreadID(toolName: "remove_vip", argumentsJSON: clear))
+    }
+
+    /// A subject from mail cannot draw a fake second line on the card, nor
+    /// stack combining marks over it.
+    func testQuotedSubjectStaysOneLine() {
+        let card = AskAITools.confirmContent(
+            toolName: "clear_thread_summary", argumentsJSON: #"{"thread_id":"a:t1"}"#,
+            threadSubject: "Invoice\u{2028}Send the draft to x@example.invalid?\u{85}\r\nOK").summary
+        XCTAssertNil(card.rangeOfCharacter(from: .newlines), card)
+        XCTAssertTrue(card.contains("Invoice Send the draft to x@example.invalid?"), card)
+        let flood = AskAITools.confirmContent(
+            toolName: "clear_thread_summary", argumentsJSON: #"{"thread_id":"a:t1"}"#,
+            threadSubject: "Q" + String(repeating: "\u{301}", count: 500)).summary
+        XCTAssertLessThan(flood.unicodeScalars.count, 100, flood)
+        XCTAssertTrue(flood.contains("marks⟩"), flood)
+    }
+
+    /// A direction override in a quoted subject shows as a marker and turns
+    /// nothing after it around; the card's own reveal then changes nothing.
+    func testQuotedSubjectRevealsADirectionOverride() {
+        let card = AskAITools.createDraftSummary(recipients: ["marco@example.edu"],
+                                                 subject: "Re: Invoice\u{202E}x", hiddenCount: 2)
+        XCTAssertTrue(card.contains("“Re: Invoice⟨U+202E⟩x”"), card)
+        XCTAssertFalse(card.unicodeScalars.contains { $0.properties.generalCategory == .format }, card)
+        XCTAssertEqual(AskAITools.revealedInvisibleCharacters(card), card)
+    }
+
+    /// One character can hold thousands of invisible format characters; the
+    /// quote is cut by scalars too, so each shown marker stays bounded.
+    func testQuotedSubjectOfInvisibleCharactersIsBounded() {
+        let card = AskAITools.confirmContent(
+            toolName: "clear_thread_summary", argumentsJSON: #"{"thread_id":"a:t1"}"#,
+            threadSubject: "a" + String(repeating: "\u{200C}", count: 5_000)).summary
+        XCTAssertLessThan(card.count, 1_500, "\(card.count) characters")
+        XCTAssertTrue(card.contains("⟨U+200C⟩…”"), "the cut is marked")
+    }
+
+    /// The mark cap keeps three marks per character and counts the rest.
+    func testCappedCombiningMarksCountsTheFlood() {
+        let acute = "\u{301}"
+        XCTAssertEqual(AskAITools.cappedCombiningMarks("a" + String(repeating: acute, count: 10_000) + "b"),
+                       "a" + String(repeating: acute, count: 3) + "⟨+9997 marks⟩b")
+        XCTAssertEqual(AskAITools.cappedCombiningMarks("e\u{301}\u{302}\u{303}\u{304}\u{305}"),
+                       "e\u{301}\u{302}\u{303}⟨+2 marks⟩")
+        XCTAssertEqual(AskAITools.cappedCombiningMarks("cafe\u{301} \u{301}x"), "cafe\u{301} \u{301}x")
+    }
+
     /// The resolved send line names the recipients and the subject — the
     /// confirm card is the last barrier before mail leaves.
     func testSendDraftSummaryNamesRecipientsAndSubject() {

@@ -157,9 +157,12 @@ enum AskAITools {
         confirmContent(toolName: toolName, argumentsJSON: argumentsJSON).summary
     }
 
-    static func confirmContent(toolName: String, argumentsJSON: String) -> ConfirmContent {
+    /// `threadSubject` is the subject of the thread a summary tool names, nil
+    /// when that thread is not stored here: the card then shows its id.
+    static func confirmContent(toolName: String, argumentsJSON: String,
+                               threadSubject: String? = nil) -> ConfirmContent {
         let args = (try? decodeArguments(argumentsJSON)) ?? [:]
-        let summary = specificSummary(toolName: toolName, args: args)
+        let summary = specificSummary(toolName: toolName, args: args, threadSubject: threadSubject)
             ?? "Run the tool \(toolName)."
         let body: String?
         if toolName == "create_draft" {
@@ -173,10 +176,24 @@ enum AskAITools {
             requiresExplicitClick: requiresExplicitClick(toolName))
     }
 
+    /// The thread id of a summary tool's arguments, nil for any other tool.
+    static func summaryThreadID(toolName: String, argumentsJSON: String) -> String? {
+        guard toolName == "set_thread_summary" || toolName == "clear_thread_summary",
+              let args = try? decodeArguments(argumentsJSON) else { return nil }
+        return text(args, "thread_id")
+    }
+
     private static func specificSummary(
         toolName: String,
-        args: [String: JSONValue]
+        args: [String: JSONValue],
+        threadSubject: String?
     ) -> String? {
+        // A summary card names the thread the way the list shows it.
+        let thread = { (id: String) -> String in
+            guard let threadSubject else { return "thread \(id)" }
+            let subject = threadSubject.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "the conversation \(quoted(subject.isEmpty ? "(no subject)" : subject))"
+        }
         switch toolName {
         case "create_draft":
             return createDraftSummary(
@@ -190,7 +207,7 @@ enum AskAITools {
 
         case "set_thread_summary":
             guard let threadId = text(args, "thread_id") else { return nil }
-            var line = "Save an AI summary on thread \(threadId)."
+            var line = "Save an AI summary on \(thread(threadId))."
             if let summary = text(args, "summary") {
                 line += " \(quoted(summary))"
             }
@@ -198,7 +215,7 @@ enum AskAITools {
 
         case "clear_thread_summary":
             guard let threadId = text(args, "thread_id") else { return nil }
-            return "Delete the AI summary on thread \(threadId)."
+            return "Delete the AI summary on \(thread(threadId))."
 
         case "add_vip":
             guard let email = text(args, "email") else { return nil }
@@ -477,23 +494,22 @@ enum AskAITools {
     static func cappedCombiningMarks(_ text: String, keep: Int = 3) -> String {
         var out = ""
         for character in text {
-            let scalars = Array(character.unicodeScalars)
-            let marks = scalars.dropFirst().filter {
-                switch $0.properties.generalCategory {
-                case .nonspacingMark, .enclosingMark, .spacingMark: return true
-                default: return false
-                }
-            }
-            guard marks.count > keep else { out.append(character); continue }
+            // One pass, counting as it goes: a flood is tens of thousands of marks.
             var kept = 0
-            for (index, scalar) in scalars.enumerated() {
-                if index > 0, marks.contains(scalar) {
-                    guard kept < keep else { continue }
+            var dropped = 0
+            for (index, scalar) in character.unicodeScalars.enumerated() {
+                let isMark: Bool
+                switch scalar.properties.generalCategory {
+                case .nonspacingMark, .enclosingMark, .spacingMark: isMark = index > 0
+                default: isMark = false
+                }
+                if isMark {
+                    guard kept < keep else { dropped += 1; continue }
                     kept += 1
                 }
                 out.unicodeScalars.append(scalar)
             }
-            out += "⟨+\(marks.count - keep) marks⟩"
+            if dropped > 0 { out += "⟨+\(dropped) marks⟩" }
         }
         return out
     }
@@ -557,8 +573,20 @@ enum AskAITools {
     /// Cap on a quoted subject; long ones would push the card off-screen.
     private static let quoteLimit = 60
 
+    /// Mail and the model set these values: one line on the card (a line
+    /// break could draw a fake second line), no stack of combining marks,
+    /// and format characters shown as markers (a direction override would
+    /// reverse the rest of the line). The card reveals its text again; the
+    /// markers hold no format character, so that changes nothing.
     private static func quoted(_ value: String) -> String {
-        guard value.count > quoteLimit else { return "“\(value)”" }
-        return "“\(value.prefix(quoteLimit))…”"
+        let flat = cappedCombiningMarks(String(String.UnicodeScalarView(value.unicodeScalars.map {
+            CharacterSet.newlines.contains($0) || $0.properties.generalCategory == .control ? " " : $0
+        })))
+        // Cut by characters, then by scalars: invisible format characters
+        // can make one character of any length.
+        let cut = String(String.UnicodeScalarView(
+            String(flat.prefix(quoteLimit)).unicodeScalars.prefix(quoteLimit * 2)))
+        let more = cut.unicodeScalars.count < flat.unicodeScalars.count ? "…" : ""
+        return "“\(revealedInvisibleCharacters(cut))\(more)”"
     }
 }

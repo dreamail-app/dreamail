@@ -294,21 +294,41 @@ struct LLMToolResult: Codable, Equatable, Sendable {
     var isError: Bool
 }
 
+/// One content block of an assistant response, by kind.
+enum LLMBlockKind: String, Codable, Sendable {
+    case thinking, text, toolUse
+
+    /// Notes the block `event` belongs to; consecutive text tokens are one.
+    static func note(_ event: LLMEvent, in order: inout [LLMBlockKind]) {
+        switch event {
+        case .token: if order.last != .text { order.append(.text) }
+        case .thinkingBlock: order.append(.thinking)
+        case .toolCall: order.append(.toolUse)
+        default: break
+        }
+    }
+}
+
 struct LLMMessage: Codable, Equatable, Sendable {
     var role: LLMRole
     var text: String
     var toolCalls: [LLMToolCall] = []
     var toolResults: [LLMToolResult] = []
     var thinkingBlocks: [LLMThinkingBlock] = []
+    /// An assistant turn's blocks in the order the provider returned them;
+    /// thinking, text, tool calls when nil. Claude 5.5 can put a thinking
+    /// block between two tool calls, and it binds what comes before it.
+    var blockOrder: [LLMBlockKind]? = nil
 
     init(role: LLMRole, text: String,
          toolCalls: [LLMToolCall] = [], toolResults: [LLMToolResult] = [],
-         thinkingBlocks: [LLMThinkingBlock] = []) {
+         thinkingBlocks: [LLMThinkingBlock] = [], blockOrder: [LLMBlockKind]? = nil) {
         self.role = role
         self.text = text
         self.toolCalls = toolCalls
         self.toolResults = toolResults
         self.thinkingBlocks = thinkingBlocks
+        self.blockOrder = blockOrder
     }
 }
 

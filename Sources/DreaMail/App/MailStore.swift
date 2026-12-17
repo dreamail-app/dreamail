@@ -4981,6 +4981,15 @@ struct ComposeRequest: Identifiable {
         }) ?? []
     }
 
+    /// The attachment rows of several messages in one read, by message id.
+    func attachments(forMessageIds ids: [String]) -> [String: [AttachmentRow]] {
+        guard !ids.isEmpty else { return [:] }
+        let rows = (try? db.read {
+            try AttachmentRow.filter(ids.contains(Column("messageId"))).order(Column("id")).fetchAll($0)
+        }) ?? []
+        return Dictionary(grouping: rows, by: \.messageId)
+    }
+
     // MARK: - Saved views
 
     func saveView(_ view: SavedView) {
