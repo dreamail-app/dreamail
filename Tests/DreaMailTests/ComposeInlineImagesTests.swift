@@ -388,7 +388,7 @@ final class ComposeInlineImagesTests: XCTestCase {
 
     /// A draft's image the body cannot show (bytes no image check accepts),
     /// or one that did not load, comes back as a file and its place goes.
-    func testDraftImageTheBodyCannotShowComesBackAsAFile() {
+    func testDraftImageTheBodyCannotShowComesBackAsAFile() throws {
         let a = pasted(), b = pasted()
         var bad = MIMEBuilder.Attachment(filename: "scan.png", mimeType: "image/png",
                                          data: Data("not an image".utf8))
@@ -403,6 +403,10 @@ final class ComposeInlineImagesTests: XCTestCase {
                                                        split.dropped, caret: 9)
         XCTAssertEqual(fixed.body, "1\u{FFFC}234\u{FFFC}5")
         XCTAssertEqual(fixed.caret, 7)
+        // Only once the files loaded: after a failed download the places
+        // stay, so nothing is saved without the images (finding r3-1).
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertTrue(compose.contains("if lastError == nil, !split.dropped.isEmpty {"))
         // A save while the files still load keeps every image as it was.
         XCTAssertEqual(ComposeInlineImages.split([a, bad], order: [a.contentId!, "ii_bad"],
                                                  showable: { _ in true }).images.count, 2)
@@ -441,6 +445,57 @@ final class ComposeInlineImagesTests: XCTestCase {
         XCTAssertEqual(store.components(separatedBy: "htmlAlternative(body: marked,").count, 3)
     }
 
+    /// A reply's quote holding an image stays expanded: the collapsed tail
+    /// is plain text and the image would be lost (Undo send, a reopened
+    /// draft, Gmail web's `> [image: x]`).
+    func testQuoteWithAnImageDoesNotCollapse() {
+        let quote = "\n\nOn Mon, Jan 5, 2026 at 9:00 AM Alias <alias@example.edu> wrote:\n> Hi\n"
+        XCTAssertNotNil(ComposeQuote.collapsed("Thanks" + quote))
+        XCTAssertNil(ComposeQuote.collapsed("Thanks" + quote + "\u{FFFC}\n"))
+        XCTAssertNil(ComposeQuote.collapsed("Thanks" + quote + "> \u{FFFC}\n"))
+        // An image above the quote does not stop it.
+        XCTAssertEqual(ComposeQuote.collapsed("Look \u{FFFC}" + quote)?.head, "Look \u{FFFC}")
+    }
+
+    /// Text from outside the user's editing brings no image place: a
+    /// `mailto:` body (and Ask AI's create_draft) through compose's prefill,
+    /// AI answers, suggested replies, a greeting.
+    func testOutsideTextHasNoImagePlaces() throws {
+        let mail = try XCTUnwrap(DefaultMailClient.parseMailto("mailto:x@example.invalid?body=Hello%EF%BF%BC"))
+        let body = try XCTUnwrap(DefaultMailClient.composePrefill(from: mail).body)
+        XCTAssertTrue(body.contains("\u{FFFC}"))
+        XCTAssertEqual(ComposeInlineImages.withoutPlaces(body), "Hello")
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertEqual(compose.components(separatedBy:
+            "if let b = request.prefillBody.map(ComposeInlineImages.withoutPlaces) {").count, 3)
+        XCTAssertFalse(compose.contains("if let b = request.prefillBody {"))
+        XCTAssertTrue(compose.contains("let generated = ComposeInlineImages.withoutPlaces(version.text)"))
+        XCTAssertTrue(compose.contains("let text = ComposeInlineImages.withoutPlaces(suggested)"))
+    }
+
+    /// Help me write's Undo / Redo brings each version back with its images.
+    func testHelpMeWriteVersionsKeepTheirImages() throws {
+        let body = "Bug: \u{FFFC} see \u{FFFC}\n\nOn Mon wrote:\n> \u{FFFC}"
+        XCTAssertEqual(ComposeInlineImages.imageIndexes(in: NSRange(location: 0, length: 13), of: body), 0..<2)
+        XCTAssertEqual(ComposeInlineImages.imageIndexes(in: NSRange(location: 6, length: 7), of: body), 1..<2)
+        XCTAssertEqual(ComposeInlineImages.imageIndexes(in: NSRange(location: 13, length: 3), of: body), 2..<2)
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertTrue(compose.contains("helpMeWriteImages[replaced] = Array(inlineImages[gone])"))
+        XCTAssertTrue(compose.contains("helpMeWriteImages[head] = Array(inlineImages[shown])"))
+        XCTAssertTrue(compose.contains("inlineImages.replaceSubrange(shown, with: helpMeWriteImages[text] ?? [])"))
+    }
+
+    /// Two drafts may give two images one Content-ID: each shows its own.
+    func testThumbnailsAreKeyedByTheBytesToo() {
+        var a = pasted(), b = MIMEBuilder.Attachment(filename: "image.png", mimeType: "image/png",
+                                                     data: image(width: 30, height: 90))
+        a.contentId = "image1"
+        b.contentId = "image1"
+        ComposeInlineImages.warm([a, b])
+        XCTAssertEqual(ComposeInlineImages.cachedThumbnail(a)?.pixelSize, CGSize(width: 64, height: 48))
+        XCTAssertEqual(ComposeInlineImages.cachedThumbnail(b)?.pixelSize, CGSize(width: 30, height: 90))
+    }
+
     // MARK: - Editor text model
 
     func testAttachKeepsShownImagesAndFillsEmptyPlaces() {
@@ -464,7 +519,7 @@ final class ComposeInlineImagesTests: XCTestCase {
         let b = ComposeInlineImageAttachment(file: pasted())
         let storage = NSTextStorage(string: "> \u{FFFC} and \u{FFFC}")
         storage.addAttribute(.attachment, value: b, range: NSRange(location: 8, length: 1))
-        ComposeInlineImages.reattachMissing([a, b], in: storage)
+        ComposeInlineImages.reattachMissing([a, b], placesBefore: 2, in: storage)
         XCTAssertEqual(ComposeInlineImages.images(in: storage).map(\.file.contentId),
                        [a, b].map(\.file.contentId))
     }
@@ -478,14 +533,33 @@ final class ComposeInlineImagesTests: XCTestCase {
         let b = ComposeInlineImageAttachment(file: pasted())
         _ = c
         let storage = NSTextStorage(string: "- \u{FFFC} x\n- y \u{FFFC}")
-        ComposeInlineImages.reattachMissing([a, b], in: storage)
+        ComposeInlineImages.reattachMissing([a, b], placesBefore: 2, in: storage)
         XCTAssertEqual(ComposeInlineImages.images(in: storage).map(\.file.contentId),
                        [a, b].map(\.file.contentId))
         // A copy pasted twice: one of its two places lost it.
         let twice = NSTextStorage(string: "\u{FFFC} \u{FFFC}")
         twice.addAttribute(.attachment, value: a, range: NSRange(location: 0, length: 1))
-        ComposeInlineImages.reattachMissing([a, a], in: twice)
+        ComposeInlineImages.reattachMissing([a, a], placesBefore: 2, in: twice)
         XCTAssertEqual(ComposeInlineImages.images(in: twice).count, 2)
+    }
+
+    /// A bare U+FFFC someone else's text left (a `mailto:` body): deleting
+    /// the user's image lowers the places, so it never lands on that one.
+    func testDeletedImageNeverMovesToAnotherPlace() {
+        let a = ComposeInlineImageAttachment(file: pasted())
+        let storage = NSTextStorage(string: "Hello\u{FFFC} ")
+        XCTAssertEqual(ComposeInlineImages.reattachMissing([a], placesBefore: 2, in: storage), 1)
+        XCTAssertTrue(ComposeInlineImages.images(in: storage).isEmpty)
+    }
+
+    /// The editor refills from the images it last published, in body order,
+    /// and counts the places (`ComposeBodyEditor.publishImages`).
+    func testEditorRefillsFromWhatItPublished() throws {
+        let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
+        XCTAssertTrue(editor.contains("let before = publishedImageIds.compactMap { $0.flatMap { knownImages[$0] } }"))
+        XCTAssertTrue(editor.contains("publishedPlaceCount = ComposeInlineImages.reattachMissing(\n"
+                                      + "                before, placesBefore: publishedPlaceCount, in: storage)"))
+        XCTAssertFalse(editor.contains("imageOrder"))
     }
 
     func testPasteKeepsKnownImagesAndDropsBareCharacters() {

@@ -698,10 +698,10 @@ enum MessageParser {
         // No U+FFFC: in compose it is where an image of the body stands
         // (DEC-276), and quoted text must never make one.
         if let html, !html.isEmpty {
-            let t = stripHTML(html).replacingOccurrences(of: "\u{FFFC}", with: "")
+            let t = ComposeInlineImages.withoutPlaces(stripHTML(html))
             if !t.isEmpty { return t }
         }
-        return text.replacingOccurrences(of: "\u{FFFC}", with: "")
+        return ComposeInlineImages.withoutPlaces(text)
     }
 
     /// Extracts a display name from a From header like `Jane Doe <jane@x.com>`.
@@ -1135,7 +1135,9 @@ enum ComposeQuote {
     /// and the collapsed tail, so that `head + "\n\n" + tail` (how compose
     /// joins them) gives the body back byte for byte: a reopened draft
     /// collapses without changing what is saved or sent. A single newline
-    /// before the quote becomes two. Nil without a quote or with nothing in it.
+    /// before the quote becomes two. Nil without a quote, with nothing in
+    /// it, or with an image of the body in it (U+FFFC, DEC-276): the
+    /// collapsed tail is plain text, the image would be lost.
     static func collapsed(_ body: String) -> (head: String, tail: String)? {
         guard let start = quoteStart(in: body) else { return nil }
         var lower = start
@@ -1144,7 +1146,7 @@ enum ComposeQuote {
         }
         var upper = start
         while upper < body.endIndex, body[upper] == "\n" { upper = body.index(after: upper) }
-        guard upper < body.endIndex else { return nil }
+        guard upper < body.endIndex, !body[upper...].contains("\u{FFFC}") else { return nil }
         let extra = max(body.distance(from: lower, to: upper) - 2, 0)
         return (String(body[..<lower]), String(repeating: "\n", count: extra) + body[upper...])
     }

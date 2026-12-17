@@ -274,6 +274,8 @@ struct ComposeBodyEditor: NSViewRepresentable {
         private(set) var knownImages: [String: ComposeInlineImageAttachment] = [:]
         /// The Content-IDs last written to `inlineImages`, in body order.
         private var publishedImageIds: [String?] = []
+        /// The U+FFFC characters in the text when it was last read.
+        private var publishedPlaceCount = 0
         /// Made on the first edit of an editor that offers suggestions.
         private(set) var suggestions: InlineSuggestionController?
         private var reportedTextHeight: CGFloat = -1
@@ -375,6 +377,8 @@ struct ComposeBodyEditor: NSViewRepresentable {
         /// them already.
         func showImages(_ files: [MIMEBuilder.Attachment]) {
             guard let storage = textView?.textStorage else { return }
+            // The text may have been set again: the next edit compares with it.
+            publishedPlaceCount = ComposeInlineImages.placeholderIndexes(in: storage.string).count
             let ids = files.map(\.contentId)
             guard ids != ComposeInlineImages.images(in: storage).map(\.file.contentId) else { return }
             ComposeInlineImages.attach(files.compactMap(imageAttachment(for:)), in: storage)
@@ -411,7 +415,8 @@ struct ComposeBodyEditor: NSViewRepresentable {
             guard let storage = textView.textStorage, inlineImages != nil else { return }
             // Only images the body showed before this edit, in body order.
             let before = publishedImageIds.compactMap { $0.flatMap { knownImages[$0] } }
-            if !before.isEmpty { ComposeInlineImages.reattachMissing(before, in: storage) }
+            publishedPlaceCount = ComposeInlineImages.reattachMissing(
+                before, placesBefore: publishedPlaceCount, in: storage)
             let current = ComposeInlineImages.images(in: storage)
             let ids = current.map(\.file.contentId)
             guard ids != publishedImageIds else { return }

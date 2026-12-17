@@ -150,6 +150,9 @@ struct ComposeView: View {
     @State private var helpMeWritePrompt = ""
     @FocusState private var helpMeWriteFocused: Bool
     @State private var helpMeWriteHistory = HelpMeWrite.History()
+    /// The body's images (DEC-276) of each version text that left the
+    /// editor, for Undo / Redo to put back.
+    @State private var helpMeWriteImages: [String: [MIMEBuilder.Attachment]] = [:]
     /// The stop notice (length cut, refusal) of the request in flight.
     @State private var aiStopNotice: String?
     /// The account's earlier messages to the chips, keyed by From and chips.
@@ -1301,7 +1304,9 @@ struct ComposeView: View {
             }.value
             // A reopened draft's images take their places first: those are
             // matched by order, which an image put in meanwhile would shift.
-            while loadingAttachments, !didFinish { try? await Task.sleep(for: .milliseconds(100)) }
+            while loadingAttachments, !draftImageOrder.isEmpty, !didFinish {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
             ingestDroppedFiles(refused)
             let urlBytes = attachmentURLs.reduce(0) {
                 $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
@@ -2758,7 +2763,8 @@ struct ComposeView: View {
                 if !bccTokens.isEmpty { showBcc = true }
             }
             if let s = request.prefillSubject { subject = s }
-            if let b = request.prefillBody {
+            // A `mailto:` or Ask AI body has no image places (DEC-276).
+            if let b = request.prefillBody.map(ComposeInlineImages.withoutPlaces) {
                 setBody(b, caretUTF16: 0)
                 // Prefill is not author-typed dirty content for discard prompts.
                 initialBody = b
@@ -2808,7 +2814,7 @@ struct ComposeView: View {
         // cursor lands at the top. Shape must match ReplyComposer.plainQuote
         // exactly so send can upgrade to Gmail-style HTML when untouched.
         prefillQuote(from: [original])
-        if let b = request.prefillBody {
+        if let b = request.prefillBody.map(ComposeInlineImages.withoutPlaces) {
             setBody(b, caretUTF16: (b as NSString).length)
             initialBody = b
         }
@@ -3230,8 +3236,10 @@ struct ComposeView: View {
                     lastError = error.localizedDescription
                 }
             }
-            // The images' copies for the editor, made off the main actor.
-            let images = collected.filter { $0.contentId != nil }
+            // The draft images' copies for the editor, made off the main
+            // actor (a forwarded original's become files).
+            let order = Set(draftImageOrder)
+            let images = collected.filter { $0.contentId.map { order.contains(CIDImageInliner.normalize($0)) } ?? false }
             await Task.detached { ComposeInlineImages.warm(images) }.value
             await MainActor.run {
                 // A Gmail draft encrypted by another client is decrypted by
@@ -3239,12 +3247,14 @@ struct ComposeView: View {
                 // Encrypt is on, never into a save to Gmail.
                 let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }
                 // The draft's images go back in its body (DEC-276); one
-                // the body cannot show, or that did not load, comes back
-                // as a file and its place goes.
+                // the body cannot show, or kept out (decrypted), comes back
+                // as a file or not at all, and its place goes. After a
+                // failed download the places stay: taking them out would
+                // save the draft without its images.
                 let split = ComposeInlineImages.split(kept, order: draftImageOrder)
                 inlineImages += split.images
                 restoredAttachments.append(contentsOf: split.files)
-                if !split.dropped.isEmpty {
+                if lastError == nil, !split.dropped.isEmpty {
                     let fixed = ComposeInlineImages.removingPlaces(body_, split.dropped, caret: bodyCaretUTF16)
                     setBody(fixed.body, caretUTF16: fixed.caret)
                 }
@@ -3435,7 +3445,8 @@ struct ComposeView: View {
 
     /// The strip only shows over an empty authored head, so inserting replaces
     /// that head (any whitespace) and keeps the quote/tail untouched.
-    private func insertSuggestedReply(_ text: String) {
+    private func insertSuggestedReply(_ suggested: String) {
+        let text = ComposeInlineImages.withoutPlaces(suggested)
         let tail = String(body_[authoredHeadEnd...])
         setBody(text + tail, caretUTF16: (text as NSString).length)
         withAnimation(.spring(duration: 0.25, bounce: 0)) {
@@ -3586,7 +3597,8 @@ struct ComposeView: View {
             return
         }
         var version = result
-        let generated = version.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // An AI answer has no image places (DEC-276).
+        let generated = ComposeInlineImages.withoutPlaces(version.text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !generated.isEmpty else {
             error = "The model returned no text. Your text is unchanged."
             return
@@ -3599,6 +3611,10 @@ struct ComposeView: View {
             error = "Your text changed while AI was writing, so nothing was replaced."
             return
         }
+        // The replaced text's images leave with it; Undo brings them back.
+        let gone = ComposeInlineImages.imageIndexes(in: version.range, of: body_).clamped(to: inlineImages.indices)
+        helpMeWriteImages[replaced] = Array(inlineImages[gone])
+        inlineImages.removeSubrange(gone)
         helpMeWriteHistory.add(version.text, replacing: replaced)
         helpMeWritePrompt = ""
         setBody(updated, caretUTF16: version.caretUTF16)
@@ -3613,6 +3629,11 @@ struct ComposeView: View {
         guard let text = back ? helpMeWriteHistory.undo(current: head)
                               : helpMeWriteHistory.redo(current: head) else { return }
         let length = (head as NSString).length
+        // Each version comes back with its own images (DEC-276).
+        let shown = ComposeInlineImages.imageIndexes(in: NSRange(location: 0, length: length), of: body_)
+            .clamped(to: inlineImages.indices)
+        helpMeWriteImages[head] = Array(inlineImages[shown])
+        inlineImages.replaceSubrange(shown, with: helpMeWriteImages[text] ?? [])
         setBody((body_ as NSString).replacingCharacters(in: NSRange(location: 0, length: length), with: text),
                 caretUTF16: (text as NSString).length)
         error = nil

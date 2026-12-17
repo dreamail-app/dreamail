@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -137,30 +138,40 @@ enum ComposeInlineImages {
         return (NSImage(cgImage: image, size: size), size)
     }
 
-    /// Thumbnails made ahead by Content-ID, for the editor to take.
+    /// Thumbnails made ahead, for the editor to take. Keyed by the bytes
+    /// too: two drafts may use one Content-ID (`image1`) for two images.
     private final class Thumbnails: @unchecked Sendable {
         final class Entry {
             let image: NSImage
             let pixelSize: CGSize
             init(_ image: NSImage, _ pixelSize: CGSize) { self.image = image; self.pixelSize = pixelSize }
         }
-        let cache = NSCache<NSString, Entry>()
+        let cache: NSCache<NSString, Entry> = {
+            let cache = NSCache<NSString, Entry>()
+            cache.countLimit = 64
+            return cache
+        }()
     }
     private static let thumbnails = Thumbnails()
+
+    private static func thumbnailKey(_ file: MIMEBuilder.Attachment) -> NSString {
+        ((file.contentId ?? "") + ":" + SHA256.hash(data: file.data).map { String(format: "%02x", $0) }.joined())
+            as NSString
+    }
 
     /// Makes the thumbnails of `files` now (off the main actor), so the
     /// editor does not decode them while it lays out.
     static func warm(_ files: [MIMEBuilder.Attachment]) {
         for file in files {
-            guard let id = file.contentId, thumbnails.cache.object(forKey: id as NSString) == nil,
-                  let made = thumbnail(file.data) else { continue }
-            thumbnails.cache.setObject(.init(made.image, made.pixelSize), forKey: id as NSString)
+            let key = thumbnailKey(file)
+            guard thumbnails.cache.object(forKey: key) == nil, let made = thumbnail(file.data) else { continue }
+            thumbnails.cache.setObject(.init(made.image, made.pixelSize), forKey: key)
         }
     }
 
     /// The thumbnail `warm` made, else one made now.
     static func cachedThumbnail(_ file: MIMEBuilder.Attachment) -> (image: NSImage, pixelSize: CGSize)? {
-        if let id = file.contentId, let entry = thumbnails.cache.object(forKey: id as NSString) {
+        if let entry = thumbnails.cache.object(forKey: thumbnailKey(file)) {
             return (entry.image, entry.pixelSize)
         }
         return thumbnail(file.data)
@@ -379,8 +390,22 @@ enum ComposeInlineImages {
         return out
     }
 
+    /// Text from outside the user's own editing (a `mailto:` body, an AI
+    /// answer, a quote) with no image places: an image never lands on one.
+    static func withoutPlaces(_ text: String) -> String {
+        text.replacingOccurrences(of: placeholder, with: "")
+    }
+
+    /// The indexes, in the body's images (in order), of those in `range`
+    /// of `body`.
+    static func imageIndexes(in range: NSRange, of body: String) -> Range<Int> {
+        let places = placeholderIndexes(in: body)
+        let first = places.prefix { $0 < range.location }.count
+        return first..<(first + places.filter { NSLocationInRange($0, range) }.count)
+    }
+
     /// UTF-16 offsets of the U+FFFC characters of `text`.
-    private static func placeholderIndexes(in text: String) -> [Int] {
+    static func placeholderIndexes(in text: String) -> [Int] {
         let ns = text as NSString
         var out: [Int] = []
         var range = NSRange(location: 0, length: ns.length)
@@ -425,12 +450,18 @@ enum ComposeInlineImages {
     /// keeps U+FFFC but not its image. Each U+FFFC without one gets back,
     /// in order, the images of `before` (the body's images before the edit,
     /// in body order) that the text no longer shows; a deleted image is not
-    /// among them.
-    static func reattachMissing(_ before: [ComposeInlineImageAttachment], in storage: NSTextStorage) {
-        let bare = placeholderIndexes(storage).filter {
+    /// among them. Only when the edit kept every place (`placesBefore`): one
+    /// that deleted an image never puts it on another U+FFFC. Returns the
+    /// places the text has now.
+    @discardableResult
+    static func reattachMissing(_ before: [ComposeInlineImageAttachment], placesBefore: Int,
+                                in storage: NSTextStorage) -> Int {
+        let places = placeholderIndexes(storage)
+        guard !before.isEmpty, places.count >= placesBefore else { return places.count }
+        let bare = places.filter {
             !(storage.attribute(.attachment, at: $0, effectiveRange: nil) is ComposeInlineImageAttachment)
         }
-        guard !bare.isEmpty else { return }
+        guard !bare.isEmpty else { return places.count }
         // Counted: an image copied twice may have lost one of its two places.
         var present: [String: Int] = [:]
         for image in images(in: storage) { present[image.file.contentId ?? "", default: 0] += 1 }
@@ -446,6 +477,7 @@ enum ComposeInlineImages {
             storage.addAttribute(.attachment, value: image, range: NSRange(location: index, length: 1))
         }
         storage.endEditing()
+        return places.count
     }
 
     /// Pasted or dropped `text`: its k-th U+FFFC shows the image `ids[k]`
