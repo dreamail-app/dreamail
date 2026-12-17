@@ -1355,7 +1355,7 @@ struct GeneralSettings: View {
                         .accessibilityIdentifier("settings.openAtLogin")
                     if loginItem.state == .requiresApproval {
                         HStack(alignment: .firstTextBaseline) {
-                            Text("Allow DreaMail in System Settings → Login Items.")
+                            Text("Allow DreaMail in System Settings → General → Login Items & Extensions.")
                                 .accessibilityIdentifier("settings.openAtLogin.approval")
                             Spacer()
                             Button("Open Login Items") { loginItem.openLoginItemsSettings() }

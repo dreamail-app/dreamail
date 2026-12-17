@@ -44,9 +44,13 @@ final class FakeLoginItem: LoginItemService {
         self.needsApproval = needsApproval
     }
 
+    struct NeedsApproval: Error {}
+
+    /// As the system: not yet approved by the user throws and leaves requiresApproval.
     func register() throws {
         if let registerError { throw registerError }
-        state = needsApproval ? .requiresApproval : .enabled
+        if needsApproval { state = .requiresApproval; throw NeedsApproval() }
+        state = .enabled
     }
     func unregister() throws { state = .disabled }
     func openLoginItemsSettings() { openedSettings = true }
@@ -54,8 +58,10 @@ final class FakeLoginItem: LoginItemService {
 
 @MainActor @Observable
 final class LoginItemModel {
-    private(set) var state: LoginItemState
-    private(set) var errorMessage: String?
+    // Read from the system by `refresh()` when Settings appears, not on every construction.
+    private(set) var state: LoginItemState = .disabled
+    /// What the user asked for when the last change failed.
+    private var failedWanted: Bool?
     private let service: LoginItemService
 
     /// Under the UI test the fake is the only service ever built.
@@ -68,7 +74,13 @@ final class LoginItemModel {
 
     init(service: LoginItemService = LoginItemModel.defaultService()) {
         self.service = service
-        state = service.state
+    }
+
+    /// Shown only while the real state is not what the user asked for: a
+    /// refused-then-approved item (or a state fixed elsewhere) clears it.
+    var errorMessage: String? {
+        guard let wanted = failedWanted, isOn != wanted else { return nil }
+        return wanted ? "Couldn’t turn on opening at login." : "Couldn’t turn off opening at login."
     }
 
     /// On if the item is registered, approved or not: the toggle is the
@@ -78,11 +90,13 @@ final class LoginItemModel {
     func refresh() { state = service.state }
 
     func set(_ on: Bool) {
-        errorMessage = nil
+        failedWanted = nil
         do {
             if on { try service.register() } else { try service.unregister() }
         } catch {
-            errorMessage = on ? "Couldn’t turn on opening at login." : "Couldn’t turn off opening at login."
+            failedWanted = on
+            NSLog("DreaMail: login item %@ failed: %@", on ? "register" : "unregister",
+                  DiagnosticLog.describe(error))
         }
         refresh()
     }

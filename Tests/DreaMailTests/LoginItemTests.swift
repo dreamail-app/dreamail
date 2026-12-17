@@ -36,11 +36,22 @@ final class LoginItemTests: XCTestCase {
         let model = LoginItemModel(service: fake)
         model.set(true)
         XCTAssertEqual(model.state, .requiresApproval)
+        XCTAssertTrue(model.isOn)
+        XCTAssertNil(model.errorMessage)
         fake.state = .disabled  // removed in System Settings
         model.refresh()
         XCTAssertFalse(model.isOn)
         model.openLoginItemsSettings()
         XCTAssertTrue(fake.openedSettings)
+    }
+
+    func testStaleErrorClearsOnceTheStateMatches() {
+        let fake = FakeLoginItem(needsApproval: true)
+        let model = LoginItemModel(service: fake)
+        model.set(true)  // refused earlier: the system throws, state requiresApproval
+        fake.state = .enabled  // the user allowed it in System Settings
+        model.refresh()
+        XCTAssertNil(model.errorMessage)
     }
 
     func testUITestEnvironmentAlwaysGetsTheFake() {
