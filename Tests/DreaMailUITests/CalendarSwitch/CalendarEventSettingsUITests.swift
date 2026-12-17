@@ -60,15 +60,19 @@ final class CalendarEventSettingsUITests: XCTestCase {
         let top = editor.frame.minY
         let limit = element(app, "calendarEditorSave").frame.minY - 8
         func clear(_ f: CGRect) -> Bool { f.maxY <= limit && f.minY > top }
-        var delta: CGFloat = -60
+        // Which way the wheel moves the fields is learnt from a scroll that
+        // moved them; a scroll that moved nothing (lost: it flipped the
+        // direction before, and a lost round then sent the next ones the
+        // wrong way) is simply repeated.
+        var sign: CGFloat = 1
         var frame = target.frame
         for _ in 0..<12 where !clear(frame) {
             // Up when it is under the buttons, down when above the fields.
             let wantsUp = frame.maxY > limit
-            editor.scroll(byDeltaX: 0, deltaY: delta)
+            editor.scroll(byDeltaX: 0, deltaY: (wantsUp ? -60 : 60) * sign)
             let after = target.frame
-            // The other way when this one did not move it where it must go.
-            if wantsUp ? after.minY >= frame.minY : after.minY <= frame.minY { delta = -delta }
+            let moved = after.minY - frame.minY
+            if abs(moved) > 1, wantsUp ? moved > 0 : moved < 0 { sign = -sign }
             frame = after
         }
         XCTAssertTrue(target.staysInPlace(timeout: 5), "\(id) stopped moving")
