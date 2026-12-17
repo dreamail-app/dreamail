@@ -215,6 +215,23 @@ final class ChatUploadTests: XCTestCase {
         XCTAssertNil(shell.uploads[ada])
     }
 
+    func testImageWithAnImageOnlyStringPastesAsAnImage() async throws {
+        let shell = ChatShell(demo: true)
+        let board = pasteboard(png: Self.png)
+        board.setString("https://example.com/a.png", forType: .string)
+        try await expectChip(from: board, in: shell)
+    }
+
+    func testTIFFOnlyPastesAsAnImage() async throws {
+        let shell = ChatShell(demo: true)
+        let tiff = NSBitmapImageRep(data: Self.png)!.tiffRepresentation!
+        let board = NSPasteboard(name: .init("chat-upload-test-\(UUID().uuidString)"))
+        board.clearContents()
+        board.setData(tiff, forType: .tiff)
+        addTeardownBlock { board.releaseGlobally() }
+        try await expectChip(from: board, in: shell)
+    }
+
     /// Chips keep a private copy, not the bytes; the copy goes with the
     /// chip (remove, send, account forgotten) and at launch.
     func testCopiesGoWithTheChip() async throws {
@@ -322,6 +339,15 @@ final class ChatUploadTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(shell.uploads[ada]?.count, before + 1, "the chip appeared")
+    }
+
+    private func expectChip(from board: NSPasteboard, in shell: ChatShell) async throws {
+        XCTAssertTrue(shell.attach(pasteboard: board, to: ada))
+        let deadline = Date().addingTimeInterval(5)
+        while (shell.uploads[ada]?.count ?? 0) == 0, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(shell.uploads[ada]?.count, 1, "the chip appeared")
     }
 
     private static let png: Data = {
