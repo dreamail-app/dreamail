@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-482** Anello dell'avatar nel notch (branch `ui/notch-avatar-ring`): Impostazioni → Notifications → Notch, provare il pill con un account con colore scelto e uno senza: l'avatar tondo ha l'anello nel colore dell'account (come nella barra), con un'interruzione nera tra anello e foto, sia nel pill generico sia in quello con mittente; un colore scuro ha un filo grigio esterno; la dimensione del pill non cambia.
+- ☐ **C-482** Anello dell'avatar nel notch (branch `ui/notch-avatar-ring`): Impostazioni → Notifications → Notch, provare il pill con un account con colore scelto e uno senza: l'avatar tondo ha l'anello nel colore dell'account (come nella barra), con un'interruzione nera tra anello e foto, sia nel pill generico sia in quello con mittente; un colore scuro ha un filo grigio esterno; la foto resta di 32 pt (l'anello è fuori, nel margine del pill) e la dimensione del pill non cambia; l'anello non è tagliato.
 
 ## CHANGELOG.md: Unreleased
 

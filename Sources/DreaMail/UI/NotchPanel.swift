@@ -502,11 +502,14 @@ struct NotchPillView: View {
         let initials = pill.title.split(separator: " ").prefix(2).compactMap(\.first)
             .map(String.init).joined().uppercased()
         let ring = AccountAvatarView.Ring(storedHex: account?.labelColor, surface: .notch)
-        // The ring sits inside the 32 pt frame, so the pill keeps its size.
+        // The photo keeps its 32 pt; the 4 pt ring (3 + 1 gap) is drawn outside
+        // it without layout space (negative padding), in the pill's padding.
         return Group {
             if pill.showsSender {
-                AccountAvatarView(name: pill.title, key: pill.accountId, size: 32, ring: ring,
+                AccountAvatarView(name: pill.title, key: pill.accountId, size: 40, ring: ring,
                                   decorative: true, neutralInitials: initials)
+                    .padding(-4)
+                    .frame(width: 32, height: 32)
                     .overlay(alignment: .bottomTrailing) {
                         Group {
                             if let photo {
@@ -522,8 +525,10 @@ struct NotchPillView: View {
                         .offset(x: 5, y: 5)
                     }
             } else {
-                AccountAvatarView(name: pill.accountTitle, key: pill.accountId, size: 32,
+                AccountAvatarView(name: pill.accountTitle, key: pill.accountId, size: 40,
                                   photo: photo, ring: ring, decorative: true)
+                    .padding(-4)
+                    .frame(width: 32, height: 32)
             }
         }
     }
