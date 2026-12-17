@@ -28,6 +28,8 @@ final class ComposeFooterUITests: XCTestCase {
         max(260, hostHeight(app) - 28)
     }
 
+    private let enUS = Locale(identifier: "en_US")
+
     /// `pinsOptions`: the "⋮" toggles kept to Gmail's defaults (off) for
     /// this run, whatever an earlier run left; false lets a test flip them.
     private func launchDemo(pinsOptions: Bool = true, extra: [String] = []) -> XCUIApplication {
@@ -40,7 +42,10 @@ final class ComposeFooterUITests: XCTestCase {
                                 "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-readingPaneHidden", "NO",
-                                "-threadOpenStyle", "readingPane"] + extra
+                                "-threadOpenStyle", "readingPane",
+                                // The app's date and time fields follow the locale; the test
+                                // types strings built with en_US (see `enUS`).
+                                "-AppleLocale", "en_US", "-AppleLanguages", "(en)"] + extra
         if pinsOptions {
             app.launchArguments += ["-composePlainText", "NO", "-composeDefaultFullScreen", "NO"]
         }
@@ -331,11 +336,17 @@ final class ComposeFooterUITests: XCTestCase {
             .firstMatch.exists, "Tomorrow afternoon")
         let pick = app.menuItems["Pick date & time"]
         XCTAssertTrue(pick.exists)
+        // The dialog opens at the minute it is opened in; read the minute on both sides.
+        let minuteOpened = Int(Date().timeIntervalSince1970 / 60)
         pick.click()
 
         let confirm = element("scheduleSend.confirm", in: app)
         XCTAssertTrue(confirm.appears(timeout: 5), "Pick date & time opens its dialog")
-        XCTAssertTrue(confirm.isEnabled, "now, to the minute, can be scheduled")
+        // If the minute turned between opening the dialog and this check, the
+        // opening minute is past and refused: that is the rule, not a failure.
+        let enabled = confirm.isEnabled
+        let sameMinute = Int(Date().timeIntervalSince1970 / 60) == minuteOpened
+        XCTAssertTrue(enabled || !sameMinute, "now, to the minute, can be scheduled")
         // Days before today cannot be picked (when the grid shows yesterday).
         let calendar = Calendar.current
         let yesterday = calendar.date(byAdding: .day, value: -1, to: Date())!
@@ -352,6 +363,7 @@ final class ComposeFooterUITests: XCTestCase {
         let formatter = DateFormatter()
         formatter.dateStyle = .none
         formatter.timeStyle = .short
+        formatter.locale = enUS
         let earlier = Date().addingTimeInterval(-3 * 3600)
         // Before 3 AM "three hours ago" is yesterday: use the date field instead.
         if calendar.isDateInToday(earlier) {
@@ -364,6 +376,7 @@ final class ComposeFooterUITests: XCTestCase {
             let day = DateFormatter()
             day.dateStyle = .medium
             day.timeStyle = .none
+            day.locale = enUS
             date.typeText(day.string(from: yesterday))
         }
         XCTAssertTrue(element("scheduleSend.problem", in: app).appears(timeout: 5),
