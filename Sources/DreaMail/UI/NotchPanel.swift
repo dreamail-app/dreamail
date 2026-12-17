@@ -491,9 +491,9 @@ struct NotchPillView: View {
         .contentShape(Rectangle())
     }
 
-    /// The sender's initials on a neutral disc, so the account's badge at
-    /// its lower right is the only colour; a generic account's pill shows
-    /// the account instead, never the sender.
+    /// The sender's initials on a neutral disc, with the account's badge at
+    /// its lower right; both sit inside the account-coloured ring. A generic
+    /// account's pill shows the account instead, never the sender.
     private func avatar(_ pill: NotchPill) -> some View {
         let account = center.store?.accounts.first { $0.id == pill.accountId }
         let photo = center.store?.accountPhotos[pill.accountId]
@@ -509,7 +509,6 @@ struct NotchPillView: View {
                 AccountAvatarView(name: pill.title, key: pill.accountId, size: 40, ring: ring,
                                   decorative: true, neutralInitials: initials)
                     .padding(-4)
-                    .frame(width: 32, height: 32)
                     .overlay(alignment: .bottomTrailing) {
                         Group {
                             if let photo {
@@ -523,12 +522,12 @@ struct NotchPillView: View {
                         .padding(2)
                         .background(Circle().fill(.black))
                         .offset(x: 5, y: 5)
+                        .accessibilityHidden(true)
                     }
             } else {
                 AccountAvatarView(name: pill.accountTitle, key: pill.accountId, size: 40,
                                   photo: photo, ring: ring, decorative: true)
                     .padding(-4)
-                    .frame(width: 32, height: 32)
             }
         }
     }

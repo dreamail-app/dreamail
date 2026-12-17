@@ -140,8 +140,11 @@ struct AccountAvatarView: View {
                 .frame(width: diameter, height: diameter)
                 .overlay {
                     Text(neutralInitials ?? String(name.prefix(1)).uppercased())
-                        .font(.system(size: diameter * 0.48, weight: .semibold))
+                        .font(.system(size: diameter * (neutralInitials == nil ? 0.48 : 0.375),
+                                      weight: .semibold))
                         .foregroundStyle(.white)
+                        // Smaller and up-left: clears the account badge at the lower right.
+                        .offset(x: neutralInitials == nil ? 0 : -1, y: neutralInitials == nil ? 0 : -1)
                 }
         }
     }
