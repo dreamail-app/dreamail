@@ -15,11 +15,15 @@ the run that uploaded it is a proof:
   * a full run: the unit tests, every UI shard and the Calendar and Chat
     UI jobs ran and passed on the macOS runner label, and no job ended
     other than passed or skipped;
-  * its head commit has the same .github/ tree as HEAD. A branch's pull
-    request run uses the branch's own workflow, which could upload a
+  * it ran main's workflow: its head commit has the same .github/ tree as
+    its merge base with HEAD, a commit on HEAD's first-parent line. A pull
+    request run uses the .github/ of the merge commit it tests, so a branch
+    that changed .github/ runs its own workflow, which could upload a
     `ci-tree-` record for any tree and name trivial jobs like the macOS
-    ones; with main's .github/ it runs main's workflow. A branch cut
-    before a .github/ change on main falls back to a full run.
+    ones. One that did not runs main's, which records the merge commit's
+    tree, .github/ included: the record matching HEAD's tree then means the
+    run tested HEAD's .github/ too, also for a branch cut before a .github/
+    change on main.
 
 It prints nothing, so the macOS jobs run, when BASE (the last commit whose
 push run passed) is unusable, when anything under .github/ changed since
@@ -62,9 +66,22 @@ def github_tree(repo: str, commit: str, api: Callable[[str], dict]) -> str | Non
                  if entry["path"] == ".github" and entry["type"] == "tree"), None)
 
 
-def find_proof(tree: str, workflows: str, repo: str,
+def ran_main_workflows(repo: str, mainline: list[str], run_head: str,
+                       api: Callable[[str], dict]) -> bool:
+    """Whether the branch of RUN_HEAD left .github/ as it was on main where it was cut.
+
+    MAINLINE is HEAD's first-parent history, HEAD first. A merge base off it
+    (a branch commit that reached main later, through a merge commit) may not
+    be the commit the run merged with, so it proves nothing.
+    """
+    compare = api(f"repos/{repo}/compare/{mainline[0]}...{run_head}?per_page=1")
+    base = compare["merge_base_commit"]["sha"]
+    return base in mainline and github_tree(repo, run_head, api) == github_tree(repo, base, api)
+
+
+def find_proof(tree: str, mainline: list[str], repo: str,
                api: Callable[[str], dict]) -> tuple[int | None, str]:
-    """The id of a run that proved TREE, or None, and why. WORKFLOWS is HEAD's .github/ tree id."""
+    """The id of a run that proved TREE, or None, and why. MAINLINE as in ran_main_workflows."""
     artifacts = api(f"repos/{repo}/actions/artifacts?name=ci-tree-{tree}&per_page=100")["artifacts"]
     if not artifacts:
         return None, f"no pull request run recorded tree {tree}"
@@ -77,8 +94,9 @@ def find_proof(tree: str, workflows: str, repo: str,
             reasons.append(f"run {run_id} is not a green CI pull request run")
         elif run["head_repository"]["full_name"] != repo or run["repository"]["full_name"] != repo:
             reasons.append(f"run {run_id} is from a fork")
-        elif github_tree(repo, run["head_sha"], api) != workflows:
-            reasons.append(f"run {run_id} ran another .github/ than this commit")
+        elif not ran_main_workflows(repo, mainline, run["head_sha"], api):
+            reasons.append(f"run {run_id}: its branch changed .github/ or its merge base"
+                           " is off main's first-parent line")
         elif not is_full(api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]):
             reasons.append(f"run {run_id} is not a full CI run")
         else:
@@ -103,15 +121,15 @@ def main(argv: list[str], api: Callable[[str], dict] = gh_api) -> int:
         return 0
     diff = git("diff", "--name-only", "--no-renames", base, "HEAD", "--", ".github/")
     tree = git("rev-parse", "HEAD^{tree}").stdout.strip()
-    workflows = git("rev-parse", "HEAD:.github").stdout.strip()
-    if diff.returncode != 0 or len(tree) != 40 or len(workflows) != 40:
+    mainline = git("rev-list", "--first-parent", "HEAD").stdout.split()
+    if diff.returncode != 0 or len(tree) != 40 or not mainline:
         print(f"Could not compare with {base}: no proof", file=sys.stderr)
         return 0
     if diff.stdout.strip():
         print("The push changes .github/: the workflows prove themselves on main", file=sys.stderr)
         return 0
     try:
-        run_id, reason = find_proof(tree, workflows, repo, api)
+        run_id, reason = find_proof(tree, mainline, repo, api)
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
         print(f"Lookup failed ({error!r}): no proof", file=sys.stderr)
         return 0
