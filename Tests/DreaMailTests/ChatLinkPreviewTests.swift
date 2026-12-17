@@ -243,6 +243,133 @@ final class ChatLinkPreviewTests: XCTestCase {
         XCTAssertEqual(declared?.title, "Big")
     }
 
+    // MARK: - YouTube (DEC-280)
+
+    nonisolated static let videoID = "abcdEFGH_12"
+    nonisolated static let thumbnail = "https://i.ytimg.com/vi/abcdEFGH_12/hqdefault.jpg"
+
+    nonisolated private static func oEmbed(_ fields: String) -> Data { Data("{\(fields)}".utf8) }
+    nonisolated private static let goodOEmbed = oEmbed("""
+        "title":"Quarterly update","author_name":"Sample Channel","provider_name":"YouTube","type":"video",
+        "thumbnail_url":"\(thumbnail)","html":"<iframe></iframe>"
+        """)
+
+    func testYouTubeVideoLinksAreKnownByAValidID() {
+        for link in ["https://www.youtube.com/watch?v=abcdEFGH_12", "https://youtube.com/watch?t=42s&v=abcdEFGH_12",
+                     "https://m.youtube.com/watch?v=abcdEFGH_12&si=x1", "https://music.youtube.com/watch?v=abcdEFGH_12",
+                     "https://youtu.be/abcdEFGH_12", "https://youtu.be/abcdEFGH_12?si=x1&t=10",
+                     "https://www.youtube.com/shorts/abcdEFGH_12", "https://youtube.com/shorts/abcdEFGH_12/?feature=share",
+                     "https://www.youtube.com/watch?v=abcdEFGH_12&list=PL1&index=2"] {
+            XCTAssertEqual(ChatLinkPreviews.youTubeVideoID(link), Self.videoID, link)
+        }
+        let typed = ChatLinkPreviews.normalized("HTTPS://WWW.YouTube.COM/watch?v=abcdEFGH_12#t=5")
+        XCTAssertEqual(typed.flatMap(ChatLinkPreviews.youTubeVideoID), Self.videoID, "as the card's link")
+        for other in ["https://youtube.com.evil.example/watch?v=abcdEFGH_12", "https://notyoutube.com/watch?v=abcdEFGH_12",
+                      "https://youtu.be.evil.example/abcdEFGH_12", "https://evil.example/youtu.be/abcdEFGH_12",
+                      "https://evil.example/watch?v=abcdEFGH_12", "http://www.youtube.com/watch?v=abcdEFGH_12",
+                      "https://www.youtube.com/watch?v=abcdEFGH_1", "https://www.youtube.com/watch?v=abcdEFGH_123",
+                      "https://www.youtube.com/watch?v=abcd.FGH_12", "https://www.youtube.com/watch?v=abcd%20FGH_12",
+                      "https://www.youtube.com/watch?v=abcdEFGH_1%C3%A9", "https://www.youtube.com/watch?v=",
+                      "https://www.youtube.com/watch", "https://www.youtube.com/watch/abcdEFGH_12",
+                      "https://www.youtube.com/shorts/", "https://www.youtube.com/shorts/abcdEFGH_12/more",
+                      "https://youtu.be/abcdEFGH_12/more", "https://youtu.be/", "https://www.youtube.com/@channel",
+                      "https://www.youtube.com/abcdEFGH_12", "https://gaming.youtube.com/watch?v=abcdEFGH_12"] {
+            XCTAssertNil(ChatLinkPreviews.youTubeVideoID(other), other)
+        }
+        XCTAssertEqual(ChatLinkPreviews.oEmbedURL(videoID: Self.videoID),
+                       "https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DabcdEFGH_12")
+    }
+
+    func testOEmbedGivesTitleChannelAndThumbnail() throws {
+        let page = try XCTUnwrap(ChatLinkPreviews.parseOEmbed(Self.goodOEmbed))
+        XCTAssertEqual(page, .init(siteName: "YouTube", title: "Quarterly update", summary: "Sample Channel",
+                                   imageURL: Self.thumbnail))
+        let bare = try XCTUnwrap(ChatLinkPreviews.parseOEmbed(Self.oEmbed(#""title":"Only a title""#)))
+        XCTAssertEqual(bare, .init(siteName: "YouTube", title: "Only a title", summary: nil, imageURL: nil))
+    }
+
+    func testOEmbedThatIsMalformedOversizeOrHostileIsCleanedOrRefused() throws {
+        for raw in ["", "not json", "[]", "\"Quarterly update\"", "{", "{\"title\":42}", "{\"title\":null}",
+                    "{\"title\":[\"Quarterly update\"]}", "{\"title\":\"   \"}", "{\"author_name\":\"Sample Channel\"}"] {
+            XCTAssertNil(ChatLinkPreviews.parseOEmbed(Data(raw.utf8)), raw)
+        }
+        let padded = Self.oEmbed(#""title":"Quarterly update","pad":""# + String(repeating: "x", count: 20_000) + "\"")
+        XCTAssertGreaterThan(padded.count, ChatLinkPreviews.maxOEmbedBytes)
+        XCTAssertNil(ChatLinkPreviews.parseOEmbed(padded), "past the cap")
+        let wrongTypes = try XCTUnwrap(ChatLinkPreviews.parseOEmbed(Self.oEmbed(
+            #""title":"Quarterly update","author_name":7,"thumbnail_url":{"url":"https://i.ytimg.com/a.jpg"}"#)))
+        XCTAssertNil(wrongTypes.summary)
+        XCTAssertNil(wrongTypes.imageURL)
+        for unsafe in ["http://i.ytimg.com/vi/a.jpg", "https://10.0.0.1/a.jpg", "https://i.ytimg.com:8443/a.jpg",
+                       "/vi/abcdEFGH_12/hqdefault.jpg", "javascript:alert(1)", "https://user@i.ytimg.com/a.jpg"] {
+            let page = ChatLinkPreviews.parseOEmbed(Self.oEmbed(#""title":"Quarterly update","thumbnail_url":"\#(unsafe)""#))
+            XCTAssertNil(page?.imageURL ?? nil, unsafe)
+        }
+        let long = String(repeating: "word ", count: 500)
+        let hostile = try XCTUnwrap(ChatLinkPreviews.parseOEmbed(Self.oEmbed(
+            "\"title\":\"Safe\u{202E}txt.exe\u{200B}\\n\\ttitle\",\"author_name\":\"\(long)\"")))
+        XCTAssertEqual(hostile.title, "Safetxt.exe title", "hidden and bidi characters dropped, white space collapsed")
+        XCTAssertLessThanOrEqual(hostile.summary?.unicodeScalars.count ?? .max, ChatLinkPreviews.summaryLimit + 1)
+    }
+
+    func testAYouTubeLinkAsksOEmbedThenTheThumbnailWithoutCookies() async throws {
+        let oEmbed = ChatLinkPreviews.oEmbedURL(videoID: Self.videoID)
+        RemoteStubProtocol.state.reset([
+            oEmbed: .init(status: 200, headers: ["Content-Type": "application/json"], body: Self.goodOEmbed),
+            Self.thumbnail: .init(status: 200, headers: ["Content-Type": "image/jpeg"],
+                                  body: RemoteImageFetchTests.image(width: 480, height: 360)),
+        ])
+        let (transport, session) = streaming()
+        defer { session.finishTasksAndInvalidate() }
+        let preview = try await ChatLinkPreviews.fetch("https://youtu.be/abcdEFGH_12?si=x1", transport: transport)
+        XCTAssertEqual(preview?.title, "Quarterly update")
+        XCTAssertEqual(preview?.siteName ?? nil, "YouTube")
+        XCTAssertEqual(preview?.summary ?? nil, "Sample Channel")
+        let thumb = try XCTUnwrap(preview?.image)
+        let size = try XCTUnwrap(NSImage(data: thumb)?.representations.first)
+        XCTAssertLessThanOrEqual(max(size.pixelsWide, size.pixelsHigh), ChatLinkPreviews.thumbnailSide, "downscaled")
+        let seen = RemoteStubProtocol.state.requests
+        XCTAssertEqual(seen.map { $0.url?.absoluteString }, [oEmbed, Self.thumbnail], "never the video's page")
+        XCTAssertEqual(seen.first?.value(forHTTPHeaderField: "Accept"), ChatLinkPreviews.oEmbedAccept)
+        for request in seen {
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Referer"))
+            XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), RemoteImageFetchPolicy.userAgent)
+        }
+        // A video YouTube does not describe (private, removed): no preview,
+        // remembered as such; a failure that may pass: nothing.
+        RemoteStubProtocol.state.reset([oEmbed: .init(status: 404, headers: [:], body: Data())])
+        let missing = try await ChatLinkPreviews.fetch("https://www.youtube.com/watch?v=abcdEFGH_12", transport: transport)
+        XCTAssertNil(missing)
+        RemoteStubProtocol.state.reset([oEmbed: .init(status: 503, headers: [:], body: Data())])
+        do {
+            _ = try await ChatLinkPreviews.fetch("https://www.youtube.com/shorts/abcdEFGH_12", transport: transport)
+            XCTFail("a 503 may pass: it throws, nothing is stored")
+        } catch {}
+        // Too long an answer is refused, even streamed.
+        let huge = Self.oEmbed(#""title":"Quarterly update","pad":""# + String(repeating: "x", count: 40_000) + "\"")
+        RemoteStubProtocol.state.reset([oEmbed: .init(status: 200, headers: ["Content-Type": "application/json"],
+                                                      body: huge, chunked: true)])
+        let refused = try await ChatLinkPreviews.fetch("https://youtu.be/abcdEFGH_12", transport: transport)
+        XCTAssertNil(refused)
+    }
+
+    func testALookAlikeYouTubeHostKeepsThePagePath() async throws {
+        let lookAlike = "https://youtube.com.evil.example/watch?v=abcdEFGH_12"
+        RemoteStubProtocol.state.reset([
+            lookAlike: .init(status: 200, headers: ["Content-Type": "text/html"], body: Self.html("<title>Page</title>")),
+        ])
+        let (transport, session) = streaming()
+        defer { session.finishTasksAndInvalidate() }
+        let preview = try await ChatLinkPreviews.fetch(lookAlike, transport: transport)
+        XCTAssertEqual(preview?.title, "Page")
+        XCTAssertNil(preview?.siteName ?? nil)
+        XCTAssertEqual(RemoteStubProtocol.state.requests.map { $0.url?.absoluteString }, [lookAlike])
+        XCTAssertEqual(RemoteStubProtocol.state.requests.first?.value(forHTTPHeaderField: "Accept"),
+                       ChatLinkPreviews.acceptHeader)
+    }
+
     // MARK: - Cache
 
     /// A transport that serves one page (with a title unless `titled` is
@@ -442,6 +569,16 @@ final class ChatLinkPreviewTests: XCTestCase {
         // Another demo link: the fake answers 404, no card.
         await shell.loadLinkPreview("https://travel.example.com/trip_2027/tickets", in: id)
         XCTAssertEqual(shell.linkPreviews.count, 1)
+        // The YouTube link: from the fake oEmbed answer (DEC-280).
+        let video = try XCTUnwrap(shell.messages[id]?.first { $0.id == "g4" })
+        XCTAssertEqual(ChatLinkPreviews.link(in: ChatMarkup.parse(video.text, syntax: .chat), richLinks: []),
+                       ChatDemo.videoLink)
+        await shell.loadLinkPreview(ChatDemo.videoLink, in: id)
+        let card = try XCTUnwrap(shell.linkPreviews[ChatShell.linkPreviewKey(accountId: ChatDemo.account,
+                                                                              url: ChatDemo.videoLink)])
+        XCTAssertEqual(card.preview.title, "Quarterly update")
+        XCTAssertEqual(card.preview.summary, "Sample Channel")
+        XCTAssertNotNil(card.image, "the thumbnail was fetched from the fake")
     }
 
     func testLinkPreviewCodeHasNoLogging() throws {

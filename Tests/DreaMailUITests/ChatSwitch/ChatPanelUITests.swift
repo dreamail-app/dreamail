@@ -20,8 +20,8 @@ import XCTest
 ///   cards with name and type.
 /// - Sender photos beside the first message of a group and in DM rows;
 ///   initials without one.
-/// - A web link's preview card (title, site, image), and none with the
-///   setting off.
+/// - A web link's preview card (title, site, image), a YouTube link's
+///   video card, and none with the setting off.
 /// - Formatting (⌘B, the "A" format bar) and the @mention list (DEC-150).
 /// - Schedule send from the menu beside Send: the Scheduled row, Send now
 ///   and Cancel (DEC-153).
@@ -805,14 +805,21 @@ final class ChatPanelUITests: XCTestCase {
         attachScreenshot(app, "chat-sender-photos-initials")
     }
 
+    /// The link preview card whose reading starts with `title`.
+    private func linkCard(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND label BEGINSWITH %@", "chatPanel.linkPreview", title)).firstMatch
+    }
+
     /// Web link previews (C3): the demo's link shows a card with the page's
     /// title, site and image, served by the demo's fake site (no network);
-    /// with the setting off, the same message has no card.
+    /// its YouTube link a video card from the fake oEmbed answer (DEC-280);
+    /// with the setting off, the same messages have no card.
     func testLinkPreviewCardAndNoneWithTheSettingOff() {
         let app = launch()
         openPanel(app)
         element(app, "chatPanel.row.spaces/demoGarden").click()
-        let card = element(app, "chatPanel.linkPreview")
+        let card = linkCard(app, "Lake Loop")
         XCTAssertTrue(card.waitForExistence(timeout: 10), "the preview card shows")
         XCTAssertTrue(card.label.hasPrefix("Lake Loop & Ridge Trail, trails.example.org · Example Trails"), card.label)
         XCTAssertTrue(card.label.contains("8 km walk"), "its description: \(card.label)")
@@ -822,18 +829,32 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertTrue(panel(app).frame.contains(card.frame), "inside the panel: \(card.frame)")
         // Between its message and the next one (a message's accessibility
         // frame spans its whole row, card included).
-        let message = showing(app, "trails.example.org"), next = showing(app, "bring the seeds")
+        let message = showing(app, "trails.example.org"), next = showing(app, "last meeting")
         XCTAssertGreaterThan(card.frame.minY, message.frame.minY, "below its message's start")
         XCTAssertLessThanOrEqual(card.frame.maxY, next.frame.minY + 1, "above the next message")
         // The image's green sky (`ChatDemo.linkImageSky`), by hue.
         XCTAssertGreaterThan(greenPixels(card), 100, "the image is drawn")
         attachScreenshot(app, "chat-link-preview")
+        // The YouTube link: title, YouTube and the channel, a thumbnail with
+        // a play symbol.
+        let video = linkCard(app, "Quarterly update")
+        XCTAssertTrue(video.waitForExistence(timeout: 10), "the video card shows")
+        XCTAssertEqual(video.label, "Quarterly update, youtu.be · YouTube, Sample Channel")
+        let videoWithImage = NSPredicate(format: "value == %@", "Video, With image")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: videoWithImage, object: video)],
+                                      timeout: 10), .completed, "a video with its thumbnail: \(video.value as? String ?? "")")
+        XCTAssertTrue(panel(app).frame.contains(video.frame), "inside the panel: \(video.frame)")
+        XCTAssertGreaterThan(video.frame.minY, next.frame.minY, "below its message's start")
+        XCTAssertLessThanOrEqual(video.frame.maxY, showing(app, "bring the seeds").frame.minY + 1,
+                                 "above the next message")
+        attachScreenshot(app, "chat-link-preview-video")
         app.terminate()
 
         let off = launch(["-chatLinkPreviews", "NO"])
         openPanel(off)
         element(off, "chatPanel.row.spaces/demoGarden").click()
         XCTAssertTrue(showing(off, "trails.example.org").waitForExistence(timeout: 5), "the message shows")
+        XCTAssertTrue(showing(off, "youtu.be").exists, "the video's message too")
         XCTAssertFalse(element(off, "chatPanel.linkPreview").waitForExistence(timeout: 3), "no card when off")
         attachScreenshot(off, "chat-link-preview-off")
     }

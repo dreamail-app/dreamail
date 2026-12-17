@@ -19,8 +19,9 @@ struct ChatLinkPreview: Equatable, Sendable {
 /// WebKit's frozen User-Agent. Only the page's head is read (64 KB at
 /// most); its Open Graph and Twitter tags and `<title>` give the card. The
 /// image goes through the remote-image fetcher (2 MB, raster types only)
-/// and is downscaled. Nothing is logged, and nothing reaches AI, MCP or
-/// search.
+/// and is downscaled. A YouTube video link's card comes from YouTube's
+/// oEmbed answer instead (DEC-280): its page holds the title far past the
+/// head. Nothing is logged, and nothing reaches AI, MCP or search.
 enum ChatLinkPreviews {
     /// The setting (Settings → General → Google Chat); on unless turned
     /// off, as in Google Chat.
@@ -69,21 +70,27 @@ enum ChatLinkPreviews {
     /// HTML, refused by the rules or the server). Throws a failure that may
     /// pass (offline, DNS, 5xx, time-out): nothing is stored for it.
     static func fetch(_ url: String, transport: RemoteImageTransport) async throws -> ChatLinkPreview? {
-        let page: Page
+        let found: Page?
         do {
-            let (data, http) = try await RemoteImageFetcher.download(
-                url, accept: acceptHeader, maxBytes: maxPageBytes, truncating: true, transport: transport)
-            let mime = (http.mimeType ?? "").lowercased()
-            guard mime == "text/html" || mime == "application/xhtml+xml",
-                  let base = http.url ?? URL(string: url),
-                  let parsed = parse(data, pageURL: base, charset: http.textEncodingName) else {
-                try Task.checkCancellation()
-                return nil
+            if let id = youTubeVideoID(url) {
+                let (data, _) = try await RemoteImageFetcher.download(
+                    oEmbedURL(videoID: id), accept: oEmbedAccept, maxBytes: maxOEmbedBytes, transport: transport)
+                found = parseOEmbed(data)
+            } else {
+                let (data, http) = try await RemoteImageFetcher.download(
+                    url, accept: acceptHeader, maxBytes: maxPageBytes, truncating: true, transport: transport)
+                let mime = (http.mimeType ?? "").lowercased()
+                found = mime == "text/html" || mime == "application/xhtml+xml"
+                    ? (http.url ?? URL(string: url)).flatMap { parse(data, pageURL: $0, charset: http.textEncodingName) }
+                    : nil
             }
-            page = parsed
         } catch {
             if RemoteImageFetcher.isRefusal(error) { return nil }
             throw error
+        }
+        guard let page = found else {
+            try Task.checkCancellation()
+            return nil
         }
         var image: Data?
         if let imageURL = page.imageURL {
@@ -204,8 +211,67 @@ enum ChatLinkPreviews {
 
     /// Entities decoded, white space collapsed, display-safe, bounded.
     private static func clean(_ raw: String, limit: Int) -> String {
-        ChatText.line(raw.decodingHTMLEntities().split(whereSeparator: \.isWhitespace).joined(separator: " "),
-                      limit: limit)
+        plain(raw.decodingHTMLEntities(), limit: limit)
+    }
+
+    /// White space collapsed, display-safe, bounded.
+    private static func plain(_ raw: String, limit: Int) -> String {
+        ChatText.line(raw.split(whereSeparator: \.isWhitespace).joined(separator: " "), limit: limit)
+    }
+
+    // MARK: YouTube (DEC-280)
+
+    /// YouTube's oEmbed answer is about 1 KB; a longer one is refused.
+    static let maxOEmbedBytes = 16 * 1_024
+    static let oEmbedAccept = "application/json"
+    private static let youTubeHosts: Set<String> = [
+        "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be",
+    ]
+
+    /// The video id of a YouTube video link (`watch?v=`, `youtu.be/`,
+    /// `shorts/`, any other parameters), checked as YouTube's 11 characters
+    /// of `[A-Za-z0-9_-]`; nil for any other link, which keeps the page path.
+    static func youTubeVideoID(_ url: String) -> String? {
+        guard let components = URLComponents(string: url), components.scheme?.lowercased() == "https",
+              let host = components.host?.lowercased(), youTubeHosts.contains(host) else { return nil }
+        let path = components.path.split(separator: "/")
+        let id: String?
+        if host == "youtu.be" {
+            id = path.count == 1 ? String(path[0]) : nil
+        } else if path == ["watch"] {
+            id = components.queryItems?.first { $0.name == "v" }?.value
+        } else if path.count == 2, path[0] == "shorts" {
+            id = String(path[1])
+        } else {
+            id = nil
+        }
+        guard let id, id.count == 11,
+              id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
+            return nil
+        }
+        return id
+    }
+
+    /// YouTube's oEmbed request for a checked id: built from the canonical
+    /// watch link, never from the message's text.
+    static func oEmbedURL(videoID id: String) -> String {
+        "https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D" + id
+    }
+
+    /// The card's fields from YouTube's oEmbed JSON: `title`, the channel
+    /// (`author_name`) as the summary, `thumbnail_url` if the remote-image
+    /// rules allow it; the site is YouTube. Nil without a title, for
+    /// anything but a JSON object, or past `maxOEmbedBytes`.
+    static func parseOEmbed(_ data: Data) -> Page? {
+        guard data.count <= maxOEmbedBytes,
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let title = (json["title"] as? String).map({ plain($0, limit: titleLimit) }), !title.isEmpty
+        else { return nil }
+        let channel = (json["author_name"] as? String).map { plain($0, limit: summaryLimit) }
+        let image = (json["thumbnail_url"] as? String).flatMap { URL(string: $0) }
+            .flatMap { RemoteImageFetchPolicy.isAllowedRequestURL($0) ? $0.absoluteString : nil }
+        return Page(siteName: "YouTube", title: title, summary: channel?.isEmpty == false ? channel : nil,
+                    imageURL: image)
     }
 }
 
