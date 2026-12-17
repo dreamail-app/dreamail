@@ -91,12 +91,15 @@ class RegressionTests(unittest.TestCase):
         self.assertIn("runs 39.000..41.000 vs 20.000..21.000", found[0])
 
     def test_small_real_regression_above_the_floor_fails(self):
-        # 20 -> 30 ms (+50%), tight runs: above one refresh and above 1.5 x spread (0.6).
+        # 20 -> 30 ms (+50%), tight runs: above one refresh.
         self.assertEqual(len(self.check([20.0, 20.2, 20.4], [30.0, 30.2, 30.4])), 1)
 
     def test_ten_percent_and_floors(self):
-        # Within 10%: not flagged. Over 10% but within one refresh: not flagged.
-        self.assertEqual(self.check([80.0] * 3, [88.0] * 3), [])
+        # 109 vs 100 clears the one-refresh floor (9 >= 8.33) but is not over 10%: not flagged.
+        old10 = {"s": self.runs([100.0] * 3, [0.10] * 3)}
+        self.assertEqual(bench.regressions(old10, {"s": self.runs([109.0] * 3, [0.11] * 3)}), [])
+        self.assertEqual(len(bench.regressions(old10, {"s": self.runs([111.0] * 3, [0.10] * 3)})), 1)
+        # Over 10% but within one refresh: not flagged.
         self.assertEqual(self.check([16.66] * 3, [24.5] * 3), [])
         self.assertEqual(len(self.check([16.66] * 3, [25.5] * 3)), 1)
         # Share: one drop in 1,000 frames is under 0.5 points, one in 100 is over.
