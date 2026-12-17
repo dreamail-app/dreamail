@@ -501,14 +501,12 @@ struct NotchPillView: View {
                                                              accountId: pill.accountId))
         let initials = pill.title.split(separator: " ").prefix(2).compactMap(\.first)
             .map(String.init).joined().uppercased()
+        let ring = AccountAvatarView.Ring(storedHex: account?.labelColor, surface: .notch)
+        // The ring sits inside the 32 pt frame, so the pill keeps its size.
         return Group {
             if pill.showsSender {
-                Circle().fill(.white.opacity(0.22))
-                    .frame(width: 32, height: 32)
-                    .overlay {
-                        Text(initials).font(.system(size: 12, weight: .semibold))
-                            .offset(x: -1, y: -1)
-                    }
+                AccountAvatarView(name: pill.title, key: pill.accountId, size: 32, ring: ring,
+                                  decorative: true, neutralInitials: initials)
                     .overlay(alignment: .bottomTrailing) {
                         Group {
                             if let photo {
@@ -523,10 +521,9 @@ struct NotchPillView: View {
                         .background(Circle().fill(.black))
                         .offset(x: 5, y: 5)
                     }
-                    .accessibilityHidden(true)
             } else {
                 AccountAvatarView(name: pill.accountTitle, key: pill.accountId, size: 32,
-                                  photo: photo, decorative: true)
+                                  photo: photo, ring: ring, decorative: true)
             }
         }
     }

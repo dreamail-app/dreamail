@@ -15,6 +15,8 @@ struct AccountRingStyle: Equatable, Sendable {
         case rail
         /// A grouped form: Settings → Accounts.
         case groupedForm
+        /// The notch pill: black in every appearance.
+        case notch
     }
 
     /// The ring color as sRGB (the stored color, or the default palette's
@@ -38,6 +40,7 @@ struct AccountRingStyle: Equatable, Sendable {
         case (.rail, .dark): return [LabelRGB(hex: AccountRailPalette.backgroundDark)]
         case (.groupedForm, .light): return [LabelRGB(hex: 0xFFFFFF), LabelRGB(hex: 0xF2F2F2)]
         case (.groupedForm, .dark): return [LabelRGB(hex: 0x1E1E1E), LabelRGB(hex: 0x2A2A2A)]
+        case (.notch, _): return [LabelRGB(hex: 0x000000)]
         }
     }
 
