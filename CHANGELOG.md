@@ -7,6 +7,49 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-17
+
+- **Notch pill: coloured avatar ring.** The round avatar in the notch new-mail
+  pill has the ring in the account's colour, as in the account rail.
+
+- **YouTube links in Google Chat show a video card.** A message with a
+  YouTube video link (youtu.be, watch, Shorts, live) now shows a card
+  with the video's title, its channel and its thumbnail with a play
+  symbol, as in Google Chat on the web; a click opens the video in the
+  browser. The video does not play inside the card.
+
+- **Images inside the message, as in Gmail.** A screenshot or an image
+  pasted with ⌘V, and a PNG, JPEG, GIF or HEIC file dropped or pasted on
+  the message body, now go into the text where the cursor is instead of
+  the attachment list; other files are still attached. The image shows
+  scaled to the window; Delete removes it and ⌘Z brings it back. It is
+  sent as part of the message (`cid:`), so the recipient sees it in the
+  text, and it stays in place in drafts, Undo send, scheduled messages
+  and signed or encrypted mail. Very large images are scaled down to
+  4096 pixels a side; images and attachments together stay within
+  Gmail's 25 MB, and an image file the body cannot take is attached
+  instead. In Plain text mode a pasted image is attached, as before, and
+  an image left in the body is sent as an attachment.
+
+- **Open DreaMail at login.** Settings → General → "Open DreaMail at login"
+  (off by default) starts the app when you sign in, so scheduled sends and
+  notifications keep working. If macOS needs your approval, a button opens
+  System Settings → General → Login Items & Extensions.
+
+- **Ask AI knows the attachments of the e-mail you ask about.** The open or
+  attached conversation now goes to the model with its attachments' file
+  names, types and sizes, so it reads an attached PDF when the answer is
+  there instead of saying it cannot find it. Only the names go along; a
+  file's text is read only when the question needs it. In long chats, older
+  tool results are shortened six at a time instead of one more on every
+  question, so Claude models keep their earlier reasoning and the prompt
+  cache more often. The confirm card for saving or deleting an AI summary
+  names the conversation by its subject instead of an internal id.
+
+- **Pasting an image in Google Chat works as in Compose.** Images copied
+  with only their web address (Copy Image in a browser) now paste as an
+  attachment in Google Chat, as in Compose.
+
 ## [0.13.1] - 2026-12-16
 
 - **Ask AI starts a new chat for each e-mail.** As in Gmail, opening
