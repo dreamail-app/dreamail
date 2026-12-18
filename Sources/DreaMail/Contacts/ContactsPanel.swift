@@ -9,7 +9,10 @@ struct ContactsPanelRow: Identifiable, Equatable, Sendable {
     var id: String { accountId + "|" + source.rawValue + "|" + email }
     let accountId: String
     let name: String
+    /// The contact's first address: the id, and where the row writes to.
     let email: String
+    /// All its addresses, in Google's order (`email` first).
+    var emails: [String] = []
     let starred: Bool
     var resourceName = ""
     var source: ContactSource = .saved
@@ -26,25 +29,39 @@ enum ContactsPanelModel {
     }
 
     /// "Contacts" and "Other contacts" for `accounts`, from lists already in
-    /// `order` (`ContactsStore.contacts` sorts them once). An address shows
-    /// once: a saved contact hides the same address among the others.
-    /// Filtering is a substring match on name and address, ignoring case and
-    /// diacritics.
+    /// `order` (`ContactsStore.contacts` sorts them once). One row per
+    /// contact, as Google Contacts, with all its addresses in Google's order.
+    /// An address shows once: an other contact is hidden when any of its
+    /// addresses belongs to a saved contact shown (the row's first address
+    /// is its id, so it is unique too). A contact matches when its name or
+    /// any address does: a substring match, ignoring case and diacritics.
     static func sections(saved: [PeopleContact], other: [PeopleContact], accounts: Set<String>,
                          matching query: String) -> Sections {
         let q = PeopleContact.fold(query.trimmingCharacters(in: .whitespaces))
-        func rows(_ contacts: [PeopleContact], skipping seen: inout Set<String>) -> [ContactsPanelRow] {
-            contacts.filter { accounts.contains($0.accountId) && matches($0, q) }
-                .compactMap { contact in
-                    guard seen.insert(contact.email.lowercased()).inserted else { return nil }
-                    return ContactsPanelRow(accountId: contact.accountId, name: contact.name,
-                                            email: contact.email, starred: contact.starred,
-                                            resourceName: contact.resourceName, source: contact.source)
-                }
+        func groups(_ contacts: [PeopleContact]) -> [[PeopleContact]] {
+            var byContact: [String: [PeopleContact]] = [:]
+            for contact in contacts where accounts.contains(contact.accountId) {
+                let key = contact.accountId + "|" + (contact.resourceName.isEmpty ? contact.email : contact.resourceName)
+                byContact[key, default: []].append(contact)
+            }
+            return byContact.values.map { $0.sorted { $0.position < $1.position } }
+                .filter { $0.contains { matches($0, q) } }
+                .sorted { order($0[0], $1[0]) }
+        }
+        func rows(_ groups: [[PeopleContact]], skipping seen: inout Set<String>) -> [ContactsPanelRow] {
+            groups.compactMap { group in
+                let first = group[0]
+                guard seen.insert(first.email.lowercased()).inserted else { return nil }
+                return ContactsPanelRow(accountId: first.accountId, name: first.name, email: first.email,
+                                        emails: group.map(\.email), starred: first.starred,
+                                        resourceName: first.resourceName, source: first.source)
+            }
         }
         var seen = Set<String>()
-        let savedRows = rows(saved, skipping: &seen)
-        return Sections(saved: savedRows, other: rows(other, skipping: &seen))
+        let savedRows = rows(groups(saved), skipping: &seen)
+        let hidden = Set(savedRows.flatMap(\.emails).map { $0.lowercased() })
+        let otherGroups = groups(other).filter { !$0.contains { hidden.contains($0.email.lowercased()) } }
+        return Sections(saved: savedRows, other: rows(otherGroups, skipping: &seen))
     }
 
     private static func matches(_ contact: PeopleContact, _ q: String) -> Bool {
@@ -97,6 +114,8 @@ final class ContactsPanelShell {
     }
     var query = ""
     var hasFocus = false
+    /// The list has the keyboard (mirrored by the view).
+    @ObservationIgnored var listFocused = false
     /// "Edit contact" in place of the list (DEC-281).
     var editor: ContactEditor? {
         didSet {
@@ -120,6 +139,12 @@ final class ContactsPanelShell {
     var pendingDelete: ContactsPanelRow?
     /// The last failed delete or "Add to contacts", above the list.
     var notice: ContactsPanelNotice?
+
+    /// True when `window` shows the panel and its list has the keys: the
+    /// mailbox shortcuts must not act on them.
+    func listOwnsKeys(in window: NSWindow?) -> Bool {
+        panelShown && listFocused && window != nil && window === panelWindow
+    }
 
     /// The rail button and ⌥⌘P: one card at a time in the Chat card's place.
     func toggle() {

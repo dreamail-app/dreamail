@@ -118,13 +118,14 @@ enum ContactsStore {
                        arguments: [accountId, resourceName])
     }
 
-    /// Every cached contact, one entry per address, in the Contacts panel's
+    /// Every cached contact, one entry per address (`position` keeps Google's
+    /// order of them; the cache stores it, the sort below does not), in the Contacts panel's
     /// order (sorted once here, off the main thread).
     static func contacts(_ db: Database) throws -> [PeopleContact] {
         let all = try ContactRecord.fetchAll(db).flatMap { row in
-            row.addresses.split(separator: "\n").map {
-                PeopleContact(name: row.name, email: String($0), source: row.source, starred: row.starred,
-                              accountId: row.accountId, resourceName: row.resourceName)
+            row.addresses.split(separator: "\n").enumerated().map {
+                PeopleContact(name: row.name, email: String($0.element), source: row.source, starred: row.starred,
+                              accountId: row.accountId, resourceName: row.resourceName, position: $0.offset)
             }
         }
         return all.sorted(by: ContactsPanelModel.order)

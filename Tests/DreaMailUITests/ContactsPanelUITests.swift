@@ -71,10 +71,76 @@ final class ContactsPanelUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until { !sam.exists && !olive.exists }, "search filters the rows")
         attachScreenshot(app, "contacts-panel-search")
 
-        element(app, "contactsPanel.row.robin.contact@example.com").click()
+        element(app, "contactsPanel.row.robin.contact@example.com").doubleClick()
         let chip = element(app, "addressChip.To.robin.contact@example.com")
         XCTAssertTrue(chip.waitForExistence(timeout: 5), "compose opened with the address in To")
         attachScreenshot(app, "contacts-panel-compose")
+    }
+
+    /// One row per contact, with all its addresses; a second address writes to it.
+    func testContactWithTwoAddressesIsOneRowAndAnAddressWritesToIt() {
+        let app = launch()
+        let button = app.buttons.matching(identifier: "accountRail.contacts").firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        button.click()
+        XCTAssertTrue(element(app, "contactsPanel.row.max.first@example.com").waitForExistence(timeout: 10))
+        XCTAssertFalse(element(app, "contactsPanel.row.max.second@example.com").exists, "no row of its own")
+        XCTAssertTrue(element(app, "contactsPanel.row.max.first@example.com.address.max.first@example.com").exists)
+        let second = element(app, "contactsPanel.row.max.first@example.com.address.max.second@example.com")
+        XCTAssertTrue(second.exists, "the second address is on the row")
+        let search = app.textFields.matching(identifier: "contactsPanel.search").firstMatch
+        search.click()
+        search.typeText("max.second")
+        XCTAssertTrue(second.waitForExistence(timeout: 5), "found by its second address")
+        second.click()
+        XCTAssertFalse(element(app, "addressChip.To.max.second@example.com").waitForExistence(timeout: 1),
+                       "a single click only selects")
+        second.doubleClick()
+        XCTAssertTrue(element(app, "addressChip.To.max.second@example.com").waitForExistence(timeout: 5),
+                      "a double click opened compose to the second address")
+    }
+
+    func testContextMenuSendsAndReturnWritesToTheFirstAddress() {
+        let app = launch()
+        let button = app.buttons.matching(identifier: "accountRail.contacts").firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        button.click()
+        let row = element(app, "contactsPanel.row.max.first@example.com")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.rightClick()
+        let send = app.menuItems["New email to max.second@example.com"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "one item per address")
+        XCTAssertTrue(app.menuItems["Edit contact"].exists)
+        XCTAssertTrue(app.menuItems["Delete contact…"].exists)
+        // An icon on every item, titles in one column (as ToolbarMoreMenuUITests).
+        let titles = ["New email to max.first@example.com", "New email to max.second@example.com",
+                      "Edit contact", "Delete contact…"]
+        let measured = titles.map { title -> (label: String, runs: [ClosedRange<CGFloat>]) in
+            let item = app.menuItems[title]
+            guard let cg = item.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  cg.width > 0 else { return (title, []) }
+            return (title, MenuInk.runs(cg, scale: CGFloat(cg.width) / max(item.frame.width, 1)))
+        }
+        XCTAssertEqual(MenuInk.problems(measured, minRows: titles.count), [], "an icon on every item")
+        send.click()
+        XCTAssertTrue(element(app, "addressChip.To.max.second@example.com").waitForExistence(timeout: 5))
+    }
+
+    func testReturnOnTheSelectedRowWritesToItsFirstAddress() {
+        let app = launch()
+        let button = app.buttons.matching(identifier: "accountRail.contacts").firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        button.click()
+        let row = element(app, "contactsPanel.row.max.first@example.com")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        XCTAssertTrue(UITestWait.until { row.isSelected }, "the click selected the row")
+        app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until { !row.isSelected }, "the down arrow moved the selection")
+        app.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until { row.isSelected }, "the up arrow moved it back")
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        XCTAssertTrue(element(app, "addressChip.To.max.first@example.com").waitForExistence(timeout: 5))
     }
 
     /// DEC-161: contacts' Google photos in the panel and beside their mail

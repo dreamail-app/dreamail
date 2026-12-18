@@ -23,9 +23,12 @@ struct ContactsRailButton: View {
 
 /// The Contacts panel: a card placed like the Chat card (`ChatPanelLayout`),
 /// a search field and the saved and other contacts of the rail's scope.
-/// A row starts a new message to the address, as Google Contacts' email
-/// button does; a saved contact's pencil edits it and its ⋮ menu deletes
-/// it, and an other contact's button adds it to the contacts (DEC-281).
+/// One row per contact, with all its addresses. A click selects the row; a
+/// double click, or Return, starts a new message (to the address clicked,
+/// else to the first); the context menu has one "New email" per address and
+/// Edit and Delete contact, or Add to contacts. The row's pencil and ⋮ menu
+/// do the same for a saved contact, and an other contact's button adds it
+/// to the contacts (DEC-281).
 struct ContactsPanelView: View {
     @Environment(MailStore.self) private var store
     @Bindable var shell: ContactsPanelShell
@@ -33,7 +36,11 @@ struct ContactsPanelView: View {
     /// The collapsed bar's click: makes room, then the card shows again.
     let onExpand: () -> Void
     @FocusState private var searchFocused: Bool
-    @FocusState private var focusedRow: String?
+    @FocusState private var listFocused: Bool
+    /// The selected row: a click or the arrows select it.
+    @State private var selected: String?
+    /// The address line last clicked, for the double click that follows.
+    @State private var clicked: (row: String, email: String, at: Date)?
 
     var body: some View {
         if frame.collapsed { collapsedBar } else { card }
@@ -102,8 +109,8 @@ struct ContactsPanelView: View {
         } message: { row in
             Text("\(row.title) is deleted from your Google contacts (\(row.accountId)). DreaMail cannot undo this.")
         }
-        .onChange(of: searchFocused) { _, _ in shell.hasFocus = searchFocused || focusedRow != nil }
-        .onChange(of: focusedRow) { _, _ in shell.hasFocus = searchFocused || focusedRow != nil }
+        .onChange(of: searchFocused) { _, _ in shell.hasFocus = searchFocused || listFocused }
+        .onChange(of: listFocused) { _, now in shell.listFocused = now; shell.hasFocus = searchFocused || listFocused }
     }
 
     private var header: some View {
@@ -157,6 +164,15 @@ struct ContactsPanelView: View {
         }
     }
 
+    private func edit(_ row: ContactsPanelRow) {
+        shell.notice = nil
+        shell.editor = ContactEditor(accountId: row.accountId, resourceName: row.resourceName)
+    }
+
+    private func compose(to email: String) {
+        store.openCompose(.init(replyTo: nil, prefillTo: email))
+    }
+
     private func addToContacts(_ row: ContactsPanelRow) {
         let people = store.peopleContacts
         Task {
@@ -175,17 +191,14 @@ struct ContactsPanelView: View {
         let busy = store.peopleContacts.mutating.contains(row.accountId)
         HStack(spacing: 2) {
             if row.source == .saved {
-                Button {
-                    shell.notice = nil
-                    shell.editor = ContactEditor(accountId: row.accountId, resourceName: row.resourceName)
-                } label: { actionIcon("pencil") }
+                Button { edit(row) } label: { actionIcon("pencil") }
                 .buttonStyle(.plain)
                 .pmHitTarget()
                 .help("Edit contact")
                 .accessibilityLabel("Edit contact \(row.title)")
                 .accessibilityIdentifier("contactsPanel.row." + row.email + ".edit")
                 Menu {
-                    Button("Delete", role: .destructive) { shell.pendingDelete = row }
+                    Button(role: .destructive) { shell.pendingDelete = row } label: { Label("Delete", systemImage: "trash").labelStyle(.titleAndIcon) }
                         .accessibilityIdentifier("contactsPanel.row." + row.email + ".delete")
                 } label: { actionIcon("ellipsis") }
                 .menuStyle(.button)
@@ -233,7 +246,7 @@ struct ContactsPanelView: View {
         .accessibilityIdentifier("contactsPanel.empty")
         // No search field here: the panel itself owns Esc.
         .onAppear { shell.hasFocus = true; shell.refocusSearch = false }
-        .onDisappear { shell.hasFocus = false }
+        .onDisappear { shell.hasFocus = false; shell.listFocused = false }
     }
 
     @ViewBuilder
@@ -265,12 +278,25 @@ struct ContactsPanelView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("contactsPanel.noMatches")
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    section("Contacts", sections.saved)
-                    section("Other contacts", sections.other)
-                }
+            let all = Dictionary((sections.saved + sections.other).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            List(selection: $selected) {
+                section("Contacts", sections.saved)
+                section("Other contacts", sections.other)
             }
+            .listStyle(.plain)
+            .focused($listFocused)
+            .contextMenu(forSelectionType: String.self, menu: { ids in
+                if let row = ids.first.flatMap({ all[$0] }) { menu(row) }
+            }, primaryAction: { ids in
+                // Double click or Return: the address clicked a moment ago, else the first.
+                guard let row = ids.first.flatMap({ all[$0] }) else { return }
+                if let clicked, clicked.row == row.id, Date().timeIntervalSince(clicked.at) < 1 {
+                    compose(to: clicked.email)
+                } else {
+                    compose(to: row.email)
+                }
+                clicked = nil
+            })
             .accessibilityIdentifier("contactsPanel.list")
         }
     }
@@ -278,47 +304,93 @@ struct ContactsPanelView: View {
     @ViewBuilder
     private func section(_ title: String, _ rows: [ContactsPanelRow]) -> some View {
         if !rows.isEmpty {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("contactsPanel.section." + title)
-            ForEach(rows) { row in
-                HStack(spacing: 0) {
-                    Button {
-                        store.openCompose(.init(replyTo: nil, prefillTo: row.email))
-                    } label: {
-                        HStack(spacing: 10) {
-                            AccountAvatarView(name: row.title, key: row.email, size: 28,
-                                              photo: store.peopleContacts.photos.photo(email: row.email),
-                                              decorative: true)
-                            VStack(alignment: .leading, spacing: 1) {
-                                HStack(spacing: 4) {
+            Section {
+                ForEach(rows) { row in
+                    HStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            line(row, to: row.email, label: row.name.isEmpty ? row.email : "\(row.name), \(row.email)",
+                                 id: "contactsPanel.row." + row.email) {
+                                HStack(spacing: 10) {
+                                    AccountAvatarView(name: row.title, key: row.email, size: 28,
+                                                      photo: store.peopleContacts.photos.photo(email: row.email),
+                                                      decorative: true)
                                     Text(row.title).lineLimit(1)
                                     if row.starred {
                                         Image(systemName: "star.fill").font(.system(size: 9))
                                             .foregroundStyle(.yellow).accessibilityHidden(true)
                                     }
-                                }
-                                if !row.name.isEmpty {
-                                    Text(row.email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Spacer(minLength: 0)
                                 }
                             }
-                            Spacer(minLength: 0)
+                            // An unnamed contact's title is its first address.
+                            ForEach(row.name.isEmpty ? Array(row.emails.dropFirst()) : row.emails, id: \.self) { email in
+                                line(row, to: email, label: email,
+                                     id: "contactsPanel.row." + row.email + ".address." + email) {
+                                    Text(email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        .padding(.leading, 38)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 5)
-                        .contentShape(Rectangle())
+                        .padding(.vertical, 5)
+                        actions(row)
                     }
-                    .buttonStyle(.plain)
-                    .focused($focusedRow, equals: row.id)
-                    .help("New message to \(row.email)")
-                    .accessibilityLabel(row.name.isEmpty ? row.email : "\(row.name), \(row.email)")
-                    .accessibilityHint("Writes a new message to this address")
-                    .accessibilityIdentifier("contactsPanel.row." + row.email)
-                    actions(row)
+                    .tag(row.id)
+                    .listRowSeparator(.hidden)
                 }
+            } header: {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("contactsPanel.section." + title)
             }
+        }
+    }
+
+    /// One line of a row: a click on an address remembers it for the double
+    /// click (the list's primary action) that may follow.
+    private func line<Content: View>(_ row: ContactsPanelRow, to email: String, label: String, id: String,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                clicked = email == row.email ? nil : (row.id, email, Date())
+            })
+            .help("Double-click for a new message to \(email)")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityHint("Double-click writes a new message to this address")
+            .accessibilityAddTraits(selected == row.id ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { compose(to: email) }
+            .accessibilityIdentifier(id)
+    }
+
+    /// The right-click menu: one "New email" per address, then Edit and Delete (saved) or Add (other:
+    /// Google cannot delete those).
+    @ViewBuilder
+    private func menu(_ row: ContactsPanelRow) -> some View {
+        // macOS menus draw a Label's icon only with this style.
+        Group { menuItems(row) }.labelStyle(.titleAndIcon)
+    }
+
+    @ViewBuilder
+    private func menuItems(_ row: ContactsPanelRow) -> some View {
+        ForEach(row.emails, id: \.self) { email in
+            Button { compose(to: email) } label: {
+                Label(row.emails.count == 1 ? "New email" : "New email to \(email)", systemImage: "square.and.pencil")
+            }
+                .accessibilityIdentifier("contactsPanel.row." + row.email + ".menu.send." + email)
+        }
+        Divider()
+        let busy = store.peopleContacts.mutating.contains(row.accountId) || row.resourceName.isEmpty
+        if row.source == .saved {
+            Button { edit(row) } label: { Label("Edit contact", systemImage: "pencil") }.disabled(busy)
+            Button(role: .destructive) { shell.pendingDelete = row } label: {
+                Label("Delete contact…", systemImage: "trash")
+            }.disabled(busy)
+        } else {
+            Button { addToContacts(row) } label: { Label("Add to contacts", systemImage: "person.badge.plus") }.disabled(busy)
         }
     }
 }

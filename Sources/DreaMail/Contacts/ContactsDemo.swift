@@ -13,7 +13,10 @@ enum ContactsDemo {
         ("c2", "Robin Contact", "robin.contact@example.com", false),
         ("c3", "Sam Taylor", "sam@example.com", false),
         ("c4", "Dee Example", "dee@example.com", false),
+        ("c5", "Max Twomail", "max.first@example.com", false),
     ]
+    /// More addresses of a saved contact, in Google's order after its first.
+    static let moreAddresses = ["c5": ["max.second@example.com"]]
     /// Who has a photo (DEC-161), by id, drawn here and served by
     /// `photoTransport`; Robin and the others show initials. Dee's Google
     /// profile is Chat's `users/demoDee`, who has no Chat photo: hers comes
@@ -181,8 +184,9 @@ enum ContactsDemo {
     private static func person(id: String, resource: String, name: String, email: String,
                                starred: Bool) -> [String: Any] {
         let contact = ["source": ["type": "CONTACT", "id": id]]
+        let addresses = [email] + (moreAddresses[id] ?? [])
         var person: [String: Any] = ["resourceName": resource,
-                                     "emailAddresses": [["value": email, "metadata": contact]]]
+                                     "emailAddresses": addresses.map { ["value": $0, "metadata": contact] }]
         var sources: [[String: Any]] = [["type": "CONTACT", "id": id, "etag": "demo-0"]]
         if photos[id] != nil { person["photos"] = [["url": photoHost + id]] }
         if let profile = profiles[id] { sources.append(["type": "PROFILE", "id": profile]) }
