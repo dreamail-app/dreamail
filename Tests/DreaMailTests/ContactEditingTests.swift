@@ -356,6 +356,12 @@ final class ContactEditingTests: XCTestCase {
         XCTAssertTrue(shell.escape(from: main))
         XCTAssertNil(shell.editor)
         XCTAssertFalse(shell.editorHasFocus)
+        XCTAssertTrue(shell.refocusSearch, "Esc from the form gives the search the focus")
+        // A save ending after the user went to type elsewhere does not.
+        shell.refocusSearch = false
+        shell.editor = c
+        shell.closeEditor(c)
+        XCTAssertFalse(shell.refocusSearch, "the form had no focus: the keys stay where they are")
         XCTAssertTrue(shell.panelShown, "Esc closed the form, not the panel")
         // The search path is held to the panel's window too.
         shell.hasFocus = true

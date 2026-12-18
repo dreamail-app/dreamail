@@ -91,14 +91,25 @@ final class ContactsPanelShell {
     static let shared = ContactsPanelShell()
 
     var panelShown = false {
-        didSet { if !panelShown { query = ""; hasFocus = false; editor = nil; notice = nil } }
+        didSet {
+            if panelShown { refocusSearch = true } else { query = ""; hasFocus = false; editor = nil; notice = nil }
+        }
     }
     var query = ""
     var hasFocus = false
     /// "Edit contact" in place of the list (DEC-281).
     var editor: ContactEditor? {
-        didSet { if editor == nil { editorHasFocus = false } }
+        didSet {
+            guard editor == nil, oldValue != nil else { return }
+            // The search takes the focus back only from the form: a save
+            // ending late must not pull the keys out of a reply being typed.
+            refocusSearch = editorHasFocus
+            editorHasFocus = false
+        }
     }
+    /// The search field takes the focus when it next appears: on opening
+    /// the panel, and after a form that had the focus closes.
+    var refocusSearch = true
     /// A field of the form has the focus (mirrored by the form's onChange).
     var editorHasFocus = false
     /// The window that shows the panel: Esc pressed in another one (a

@@ -72,7 +72,11 @@ struct ContactsPanelView: View {
                     // focus, so Esc goes on clearing the search, then closing.
                     // A turn later: the form's field leaving the window in
                     // the same update would drop a focus set now.
-                    .onAppear { DispatchQueue.main.async { searchFocused = true } }
+                    .onAppear {
+                        guard shell.refocusSearch else { return }
+                        shell.refocusSearch = false
+                        DispatchQueue.main.async { searchFocused = true }
+                    }
                 if let notice = shell.notice { noticeBar(notice) }
                 list(sections, accounts: accounts)
             }
