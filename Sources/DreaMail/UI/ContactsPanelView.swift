@@ -23,8 +23,9 @@ struct ContactsRailButton: View {
 
 /// The Contacts panel: a card placed like the Chat card (`ChatPanelLayout`),
 /// a search field and the saved and other contacts of the rail's scope.
-/// Read-only; a row starts a new message to the address, as Google
-/// Contacts' email button does.
+/// A row starts a new message to the address, as Google Contacts' email
+/// button does; a saved contact's pencil edits it and its ⋮ menu deletes
+/// it, and an other contact's button adds it to the contacts (DEC-281).
 struct ContactsPanelView: View {
     @Environment(MailStore.self) private var store
     @Bindable var shell: ContactsPanelShell
@@ -55,7 +56,10 @@ struct ContactsPanelView: View {
         return VStack(spacing: 0) {
             header
             Divider()
-            if let target {
+            if let editor = shell.editor {
+                ContactEditView(editor: editor) { shell.editor = nil }
+                    .id(ObjectIdentifier(editor))
+            } else if let target {
                 connectState(target, busy: people.connecting.contains(target))
             } else {
                 TextField("Search contacts", text: $shell.query)
@@ -63,6 +67,7 @@ struct ContactsPanelView: View {
                     .focused($searchFocused)
                     .padding(10)
                     .accessibilityIdentifier("contactsPanel.search")
+                if let notice = shell.notice { noticeBar(notice) }
                 list(sections, accounts: accounts)
             }
         }
@@ -73,6 +78,16 @@ struct ContactsPanelView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("contactsPanel")
         .onAppear { searchFocused = true }
+        .alert("Delete this contact?", isPresented: Binding(get: { shell.pendingDelete != nil },
+                                                            set: { if !$0 { shell.pendingDelete = nil } }),
+               presenting: shell.pendingDelete) { row in
+            Button("Delete", role: .destructive) { delete(row) }
+                .accessibilityIdentifier("contactsPanel.deleteConfirm")
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("contactsPanel.deleteCancel")
+        } message: { row in
+            Text("\(row.title) is deleted from your Google contacts (\(row.accountId)). DreaMail cannot undo this.")
+        }
         .onChange(of: searchFocused) { _, _ in shell.hasFocus = searchFocused || focusedRow != nil }
         .onChange(of: focusedRow) { _, _ in shell.hasFocus = searchFocused || focusedRow != nil }
     }
@@ -96,6 +111,95 @@ struct ContactsPanelView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
+    }
+
+    private func noticeBar(_ notice: ContactsPanelNotice) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(notice.text)
+                .font(.caption).foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("contactsPanel.actionError")
+            Spacer(minLength: 0)
+            if let account = notice.reconnect {
+                Button("Reconnect contacts") {
+                    shell.notice = nil
+                    Task { await store.connectContacts(accountId: account) }
+                }
+                .accessibilityIdentifier("contactsPanel.actionReconnect")
+            }
+        }
+        .padding(.horizontal, 12).padding(.bottom, 6)
+    }
+
+    private func delete(_ row: ContactsPanelRow) {
+        let people = store.peopleContacts
+        Task {
+            do {
+                try await people.deleteContact(accountId: row.accountId, resourceName: row.resourceName)
+                shell.notice = nil
+            } catch {
+                shell.notice = .failure(error, accountId: row.accountId)
+            }
+        }
+    }
+
+    private func addToContacts(_ row: ContactsPanelRow) {
+        let people = store.peopleContacts
+        Task {
+            do {
+                try await people.addToContacts(accountId: row.accountId, resourceName: row.resourceName)
+                shell.notice = nil
+            } catch {
+                shell.notice = .failure(error, accountId: row.accountId)
+            }
+        }
+    }
+
+    /// The pencil and ⋮ of a saved contact, "Add to contacts" of an other.
+    @ViewBuilder
+    private func actions(_ row: ContactsPanelRow) -> some View {
+        let busy = store.peopleContacts.mutating.contains(row.accountId)
+        HStack(spacing: 2) {
+            if row.source == .saved {
+                Button {
+                    shell.notice = nil
+                    shell.editor = ContactEditor(accountId: row.accountId, resourceName: row.resourceName)
+                } label: { actionIcon("pencil") }
+                .buttonStyle(.plain)
+                .pmHitTarget()
+                .help("Edit contact")
+                .accessibilityLabel("Edit contact \(row.title)")
+                .accessibilityIdentifier("contactsPanel.row." + row.email + ".edit")
+                Menu {
+                    Button("Delete", role: .destructive) { shell.pendingDelete = row }
+                        .accessibilityIdentifier("contactsPanel.row." + row.email + ".delete")
+                } label: { actionIcon("ellipsis") }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More actions")
+                .accessibilityLabel("More actions for \(row.title)")
+                .accessibilityIdentifier("contactsPanel.row." + row.email + ".more")
+            } else {
+                Button { addToContacts(row) } label: { actionIcon("person.badge.plus") }
+                    .buttonStyle(.plain)
+                    .pmHitTarget()
+                    .help("Add to contacts")
+                    .accessibilityLabel("Add \(row.title) to contacts")
+                    .accessibilityIdentifier("contactsPanel.row." + row.email + ".addToContacts")
+            }
+        }
+        .disabled(busy || row.resourceName.isEmpty)
+        .padding(.trailing, 8)
+    }
+
+    private func actionIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
     }
 
     private func connectState(_ accountId: String, busy: Bool) -> some View {
@@ -167,36 +271,39 @@ struct ContactsPanelView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("contactsPanel.section." + title)
             ForEach(rows) { row in
-                Button {
-                    store.openCompose(.init(replyTo: nil, prefillTo: row.email))
-                } label: {
-                    HStack(spacing: 10) {
-                        AccountAvatarView(name: row.title, key: row.email, size: 28,
-                                          photo: store.peopleContacts.photos.photo(email: row.email),
-                                          decorative: true)
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: 4) {
-                                Text(row.title).lineLimit(1)
-                                if row.starred {
-                                    Image(systemName: "star.fill").font(.system(size: 9))
-                                        .foregroundStyle(.yellow).accessibilityHidden(true)
+                HStack(spacing: 0) {
+                    Button {
+                        store.openCompose(.init(replyTo: nil, prefillTo: row.email))
+                    } label: {
+                        HStack(spacing: 10) {
+                            AccountAvatarView(name: row.title, key: row.email, size: 28,
+                                              photo: store.peopleContacts.photos.photo(email: row.email),
+                                              decorative: true)
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 4) {
+                                    Text(row.title).lineLimit(1)
+                                    if row.starred {
+                                        Image(systemName: "star.fill").font(.system(size: 9))
+                                            .foregroundStyle(.yellow).accessibilityHidden(true)
+                                    }
+                                }
+                                if !row.name.isEmpty {
+                                    Text(row.email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                             }
-                            if !row.name.isEmpty {
-                                Text(row.email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 5)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .focused($focusedRow, equals: row.id)
+                    .help("New message to \(row.email)")
+                    .accessibilityLabel(row.name.isEmpty ? row.email : "\(row.name), \(row.email)")
+                    .accessibilityHint("Writes a new message to this address")
+                    .accessibilityIdentifier("contactsPanel.row." + row.email)
+                    actions(row)
                 }
-                .buttonStyle(.plain)
-                .focused($focusedRow, equals: row.id)
-                .help("New message to \(row.email)")
-                .accessibilityLabel(row.name.isEmpty ? row.email : "\(row.name), \(row.email)")
-                .accessibilityHint("Writes a new message to this address")
-                .accessibilityIdentifier("contactsPanel.row." + row.email)
             }
         }
     }

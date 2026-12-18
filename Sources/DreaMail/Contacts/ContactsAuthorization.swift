@@ -5,7 +5,7 @@ import Foundation
 /// "Other contacts". No directory scope.
 enum ContactsScope {
     static let prefix = "https://www.googleapis.com/auth/"
-    /// people.connections.list (and, later, editing). Every Contacts scope
+    /// people.connections.list and the edits of DEC-281. Every Contacts scope
     /// starts with it; nothing else is kept in a grant.
     static let contacts = prefix + "contacts"
     /// Also accepted by people.connections.list; never asked for, only
@@ -75,6 +75,12 @@ enum ContactsError: LocalizedError, Equatable {
     /// the body (it can repeat names and addresses).
     case http(Int, reason: String?)
     case badResponse
+    /// An edit's etag no longer matches: the contact changed elsewhere.
+    case changedElsewhere
+    /// Another change to the account's contacts is still being saved.
+    case busy
+    /// The form cannot be saved; the reason, in plain words.
+    case invalidContact(String)
 
     var errorDescription: String? {
         switch self {
@@ -91,6 +97,10 @@ enum ContactsError: LocalizedError, Equatable {
         case .http(let code, let reason):
             return "Google Contacts error \(code)" + (reason.map { " (\($0))" } ?? "")
         case .badResponse: return "Google Contacts sent a response DreaMail could not read."
+        case .changedElsewhere:
+            return "This contact changed in Google Contacts since you opened it. Review it and save again."
+        case .busy: return "Another change to your contacts is still being saved. Try again in a moment."
+        case .invalidContact(let problem): return problem
         }
     }
 

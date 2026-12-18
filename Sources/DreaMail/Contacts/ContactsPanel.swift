@@ -2,13 +2,17 @@ import Foundation
 import Observation
 
 /// One row of the Contacts panel: a name and an address of a cached Google
-/// contact (DEC-145, read-only).
+/// contact (DEC-145; saved ones are editable, DEC-281).
 struct ContactsPanelRow: Identifiable, Equatable, Sendable {
-    var id: String { accountId + "|" + email }
+    /// The source too: "Add to contacts" moves an address from one section
+    /// to the other, and the moved row must not keep the old one's view.
+    var id: String { accountId + "|" + source.rawValue + "|" + email }
     let accountId: String
     let name: String
     let email: String
     let starred: Bool
+    var resourceName = ""
+    var source: ContactSource = .saved
     /// The name, or the address of a contact without one.
     var title: String { name.isEmpty ? email : name }
 }
@@ -34,7 +38,8 @@ enum ContactsPanelModel {
                 .compactMap { contact in
                     guard seen.insert(contact.email.lowercased()).inserted else { return nil }
                     return ContactsPanelRow(accountId: contact.accountId, name: contact.name,
-                                            email: contact.email, starred: contact.starred)
+                                            email: contact.email, starred: contact.starred,
+                                            resourceName: contact.resourceName, source: contact.source)
                 }
         }
         var seen = Set<String>()
@@ -86,10 +91,16 @@ final class ContactsPanelShell {
     static let shared = ContactsPanelShell()
 
     var panelShown = false {
-        didSet { if !panelShown { query = ""; hasFocus = false } }
+        didSet { if !panelShown { query = ""; hasFocus = false; editor = nil; notice = nil } }
     }
     var query = ""
     var hasFocus = false
+    /// "Edit contact" in place of the list (DEC-281).
+    var editor: ContactEditor?
+    /// The saved contact whose deletion waits for its confirmation.
+    var pendingDelete: ContactsPanelRow?
+    /// The last failed delete or "Add to contacts", above the list.
+    var notice: ContactsPanelNotice?
 
     /// The rail button and ⌥⌘P: one card at a time in the Chat card's place.
     func toggle() {
@@ -100,7 +111,105 @@ final class ContactsPanelShell {
     /// Esc: clears the search first, then closes. True when it was handled.
     func escape() -> Bool {
         guard panelShown, hasFocus else { return false }
+        if editor != nil { editor = nil; return true }
         if query.isEmpty { panelShown = false } else { query = "" }
         return true
+    }
+}
+
+/// A failed write from the list, and the account to reconnect when Google
+/// lacks the permission.
+struct ContactsPanelNotice: Equatable {
+    var text: String
+    var reconnect: String?
+
+    @MainActor static func failure(_ error: Error, accountId: String) -> ContactsPanelNotice {
+        (error as? ContactsError) == .notGranted
+            ? ContactsPanelNotice(text: ContactEditor.needsWriteNotice, reconnect: accountId)
+            : ContactsPanelNotice(text: ContactsIntegration.message(for: error))
+    }
+}
+
+/// "Edit contact" (DEC-281), as Gmail's side panel: the person read fresh
+/// from Google, the form, Save and Cancel. A failure keeps the form and
+/// what the user typed; a contact changed elsewhere comes back as Google
+/// has it now, to review.
+@MainActor
+@Observable
+final class ContactEditor {
+    let accountId: String
+    let resourceName: String
+    private(set) var base: ContactEditBase?
+    var draft = ContactDraft()
+    private(set) var loading = true
+    private(set) var saving = false
+    private(set) var error: String?
+    /// Google lacks the permission: the form offers a reconnect.
+    private(set) var needsReconnect = false
+    /// The contact changed elsewhere and the form now shows Google's version.
+    private(set) var changedElsewhere = false
+
+    static let needsWriteNotice =
+        "DreaMail needs permission to change your Google contacts. Reconnect and allow Contacts."
+    static let changedElsewhereNotice =
+        "This contact changed in Google Contacts since you opened it. DreaMail now shows the current version: review it and save again."
+
+    init(accountId: String, resourceName: String) {
+        self.accountId = accountId
+        self.resourceName = resourceName
+    }
+
+    var canSave: Bool { base != nil && !saving && draft != base?.draft }
+
+    /// Once: the view's task runs again when the card comes back from its
+    /// collapsed bar, and must not replace what the user typed.
+    func load(_ people: ContactsIntegration) async {
+        guard base == nil else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let read = try await people.contactForEditing(accountId: accountId, resourceName: resourceName)
+            base = read
+            draft = read.draft
+            error = nil
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// True when Google took the change and the form can close.
+    func save(_ people: ContactsIntegration) async -> Bool {
+        guard let base, !saving else { return false }
+        if let problem = draft.problem {
+            error = problem
+            needsReconnect = false
+            return false
+        }
+        saving = true
+        defer { saving = false }
+        do {
+            switch try await people.saveContact(accountId: accountId, base: base, draft: draft) {
+            case .saved:
+                return true
+            case .changedElsewhere(let fresh):
+                self.base = fresh
+                draft = fresh.draft
+                changedElsewhere = true
+                error = nil
+                return false
+            }
+        } catch {
+            fail(error)
+            return false
+        }
+    }
+
+    func addEmail() { draft.emails.append(.init(original: nil, value: "")) }
+
+    func removeEmail(_ id: UUID) { draft.emails.removeAll { $0.id == id } }
+
+    private func fail(_ error: Error) {
+        needsReconnect = (error as? ContactsError) == .notGranted
+        self.error = needsReconnect ? Self.needsWriteNotice : ContactsIntegration.message(for: error)
     }
 }

@@ -146,8 +146,11 @@ enum DiagnosticLog {
             case .http(let code, let reason): return "http=\(code)" + (reason.map { " reason=\($0)" } ?? "")
             case .rateLimited(let after): return "error=rateLimited" + (after.map { " retry-after=\(Int($0))" } ?? "")
             case .keychainUnavailable(let status): return "error=keychainUnavailable status=\(status)"
-            case .notGranted, .wrongAccount, .unauthorized, .expiredSyncToken, .badResponse:
+            case .notGranted, .wrongAccount, .unauthorized, .expiredSyncToken, .badResponse,
+                 .changedElsewhere, .busy:
                 return "error=\(c)"
+            // Its text can quote what the user typed: never logged.
+            case .invalidContact: return "error=invalidContact"
             }
         }
         if let keychain = error as? KeychainError, case .status(let status) = keychain {

@@ -1,0 +1,446 @@
+import GRDB
+import XCTest
+
+/// Editing Google contacts (DEC-281): the update body keeps what the form
+/// does not show, an etag mismatch never overwrites, one write at a time,
+/// the form's checks, and the cache after an edit, a copy and a delete. A
+/// stub stands in for Google; no network.
+@MainActor
+final class ContactEditingTests: XCTestCase {
+    typealias T = PeopleContactsTests
+    private let account = PeopleContactsTests.account
+
+    /// A person as `people.get` answers with the CONTACT source asked for,
+    /// plus a PROFILE entry that must never go back.
+    nonisolated static func fullPerson(etag: String = "E1") -> String {
+        #"""
+        {"resourceName":"people/c1","etag":"P\#(etag)",
+         "metadata":{"sources":[{"type":"CONTACT","id":"c1","etag":"\#(etag)"},{"type":"PROFILE","id":"99"}]},
+         "names":[{"metadata":{"source":{"type":"CONTACT","id":"c1"}},"givenName":"Sam","familyName":"Saved",
+                   "middleName":"Q","honorificPrefix":"Dr.","phoneticGivenName":"Sahm","unstructuredName":"Dr. Sam Q Saved",
+                   "displayName":"Sam Saved"},
+                  {"metadata":{"source":{"type":"PROFILE","id":"99"}},"givenName":"Profile"}],
+         "emailAddresses":[{"metadata":{"primary":true,"source":{"type":"CONTACT","id":"c1"}},"value":"sam@example.com","type":"work"},
+                           {"metadata":{"source":{"type":"CONTACT","id":"c1"}},"value":"old@example.com","type":"home"},
+                           {"metadata":{"source":{"type":"PROFILE","id":"99"}},"value":"profile@example.com"}]}
+        """#
+    }
+
+    private func body(_ base: ContactEditBase, _ draft: ContactDraft) throws -> [String: Any] {
+        try XCTUnwrap(try JSONSerialization.jsonObject(with: ContactEditing.updateBody(base: base, draft: draft))
+            as? [String: Any])
+    }
+
+    // MARK: - The update body
+
+    func testTheUpdateKeepsEveryFieldTheFormDoesNotChange() throws {
+        let base = try ContactEditing.base(from: Data(Self.fullPerson().utf8))
+        XCTAssertEqual(base.etag, "E1", "the CONTACT source's etag")
+        XCTAssertEqual(base.draft.givenName, "Sam")
+        XCTAssertEqual(base.draft.emails.map(\.value), ["sam@example.com", "old@example.com"],
+                       "profile addresses are not the contact's to edit")
+        var draft = base.draft
+        draft.familyName = "Sample"
+        draft.emails[1].value = "new@example.com"
+        draft.emails.append(.init(original: nil, value: " added@example.com "))
+        draft.emails.append(.init(original: nil, value: "   "))
+        let sent = try body(base, draft)
+
+        XCTAssertEqual(sent["resourceName"] as? String, "people/c1")
+        XCTAssertEqual(sent["etag"] as? String, "PE1")
+        let sources = try XCTUnwrap((sent["metadata"] as? [String: Any])?["sources"] as? [[String: Any]])
+        XCTAssertEqual(sources.map { $0["type"] as? String }, ["CONTACT"])
+        XCTAssertEqual(sources.first?["etag"] as? String, "E1")
+
+        let names = try XCTUnwrap(sent["names"] as? [[String: Any]])
+        XCTAssertEqual(names.count, 1, "names is a singleton; the profile name is not sent")
+        XCTAssertEqual(names[0]["givenName"] as? String, "Sam")
+        XCTAssertEqual(names[0]["familyName"] as? String, "Sample")
+        XCTAssertEqual(names[0]["middleName"] as? String, "Q")
+        XCTAssertEqual(names[0]["honorificPrefix"] as? String, "Dr.")
+        XCTAssertEqual(names[0]["phoneticGivenName"] as? String, "Sahm")
+        XCTAssertNil(names[0]["unstructuredName"], "the old free-form name would contradict the new one")
+
+        let emails = try XCTUnwrap(sent["emailAddresses"] as? [[String: Any]])
+        XCTAssertEqual(emails.map { $0["value"] as? String }, ["sam@example.com", "new@example.com", "added@example.com"])
+        XCTAssertEqual(emails[0]["type"] as? String, "work")
+        XCTAssertEqual((emails[0]["metadata"] as? [String: Any])?["primary"] as? Bool, true)
+        XCTAssertEqual(emails[1]["type"] as? String, "home", "a changed address keeps its label")
+        XCTAssertFalse(emails.contains { $0["value"] as? String == "profile@example.com" })
+    }
+
+    func testAnUntouchedNameGoesBackAsReadAndARemovedAddressGoes() throws {
+        let base = try ContactEditing.base(from: Data(Self.fullPerson().utf8))
+        var draft = base.draft
+        draft.emails.remove(at: 0)
+        let sent = try body(base, draft)
+        let name = try XCTUnwrap((sent["names"] as? [[String: Any]])?.first)
+        XCTAssertEqual(name["unstructuredName"] as? String, "Dr. Sam Q Saved")
+        XCTAssertEqual(name["familyName"] as? String, "Saved")
+        XCTAssertEqual((sent["emailAddresses"] as? [[String: Any]])?.map { $0["value"] as? String }, ["old@example.com"])
+
+        var unnamed = base.draft
+        unnamed.givenName = ""
+        unnamed.familyName = ""
+        let cleared = try XCTUnwrap((try body(base, unnamed)["names"] as? [[String: Any]])?.first)
+        XCTAssertNil(cleared["givenName"])
+        XCTAssertEqual(cleared["middleName"] as? String, "Q", "only what the form showed is cleared")
+    }
+
+    func testAContactWithAFreeFormNameOnlyShowsIt() throws {
+        let json = #"{"resourceName":"people/c2","metadata":{"sources":[{"type":"CONTACT","etag":"E"}]},"names":[{"unstructuredName":"Pat Free"}]}"#
+        let base = try ContactEditing.base(from: Data(json.utf8))
+        XCTAssertEqual(base.draft.givenName, "Pat Free")
+        var draft = base.draft
+        draft.emails.append(.init(original: nil, value: "pat@example.com"))
+        let name = try XCTUnwrap((try body(base, draft)["names"] as? [[String: Any]])?.first)
+        XCTAssertEqual(name["unstructuredName"] as? String, "Pat Free", "the name was not edited")
+        XCTAssertNil(name["givenName"])
+    }
+
+    func testAReadWithoutAnEtagOrForAnotherKindIsRefused() {
+        for json in [#"{"resourceName":"people/c1"}"#,
+                     #"{"resourceName":"otherContacts/o1","etag":"E"}"#,
+                     #"{"resourceName":"people/c1:deleteContact","etag":"E"}"#, "[]"] {
+            XCTAssertThrowsError(try ContactEditing.base(from: Data(json.utf8)), json)
+        }
+    }
+
+    func testRequestsNameOneContactAndTheirFieldMasks() throws {
+        XCTAssertTrue(PeopleClient.isResourceName("people/c12_ab-3", source: .saved))
+        for bad in ["people/", "people/c1:deleteContact", "people/../me", "people/c1/x", "otherContacts/o1",
+                    "people/c%31"] {
+            XCTAssertFalse(PeopleClient.isResourceName(bad, source: .saved), bad)
+        }
+        XCTAssertThrowsError(try PeopleClient.contactRequest("DELETE", "people/c1:x", source: .saved,
+                                                             action: "deleteContact", query: [], accessToken: "AT"))
+        let patch = try PeopleClient.contactRequest(
+            "PATCH", "people/c1", source: .saved, action: "updateContact",
+            query: [("updatePersonFields", ContactEditing.updateFields)], accessToken: "AT")
+        XCTAssertEqual(patch.url?.path, "/v1/people/c1:updateContact")
+        XCTAssertEqual(patch.httpMethod, "PATCH")
+        XCTAssertEqual(T.query(patch)["updatePersonFields"], "names,emailAddresses")
+        XCTAssertEqual(patch.value(forHTTPHeaderField: "Authorization"), "Bearer AT")
+    }
+
+    // MARK: - Validation
+
+    func testTheFormChecksAddressesNamesAndLimits() {
+        var draft = ContactDraft(givenName: "Sam")
+        XCTAssertNil(draft.problem)
+        draft.emails = [.init(original: nil, value: "  ")]
+        XCTAssertNil(draft.problem, "an empty row is left out")
+        draft.emails = [.init(original: nil, value: "not an address")]
+        XCTAssertNotNil(draft.problem)
+        draft.emails = [.init(original: nil, value: "sam@localhost")]
+        XCTAssertNotNil(draft.problem, "the repo's address rule: a domain of two labels")
+        draft.emails = [.init(original: nil, value: "sam@example.com")]
+        XCTAssertNil(draft.problem)
+        XCTAssertEqual(ContactDraft().problem, "Add a name or an email address.")
+        XCTAssertEqual(ContactDraft(givenName: "  ", emails: [.init(original: nil, value: " ")]).problem,
+                       "Add a name or an email address.")
+        XCTAssertNil(ContactDraft(emails: [.init(original: nil, value: "a@example.com")]).problem)
+        XCTAssertNotNil(ContactDraft(givenName: String(repeating: "a", count: 201)).problem)
+        XCTAssertNotNil(ContactDraft(givenName: "Sam\nSaved").problem)
+        let many = (0...ContactDraft.maxEmails).map { ContactDraft.Email(original: nil, value: "p\($0)@example.com") }
+        XCTAssertNotNil(ContactDraft(emails: many).problem)
+    }
+
+    // MARK: - Writes
+
+    /// Google: `c1` (sam@example.com, new@example.com once updated) and
+    /// other contact `o1`; `update` answers the PATCH.
+    private func google(etag: @escaping @Sendable () -> String = { "E1" },
+                        update: @escaping @Sendable (URLRequest) -> (Int, Data) = { _ in
+                            (200, Data(T.person("people/c1", "new@example.com").utf8))
+                        }) -> T.PeopleStub {
+        let updated = T.Box(false)
+        return T.PeopleStub { request, _ in
+            let path = request.url!.path
+            switch (request.httpMethod ?? "GET", path) {
+            case (_, "/v1/otherContacts"):
+                return (200, T.page(.other, [T.person("otherContacts/o1", "olive@example.com")], sync: "O"))
+            case (_, "/v1/people/me/connections"):
+                let email = updated.value ? "new@example.com" : "sam@example.com"
+                return (200, T.page(.saved, [T.person("people/c1", email)], sync: "S"))
+            case ("GET", "/v1/people/c1"):
+                return (200, Data(Self.fullPerson(etag: etag()).utf8))
+            case ("PATCH", "/v1/people/c1:updateContact"):
+                let answer = update(request)
+                if answer.0 == 200 { updated.value = true }
+                return answer
+            case ("POST", "/v1/otherContacts/o1:copyOtherContactToMyContactsGroup"):
+                return (200, Data(T.person("people/c9", "olive@example.com").utf8))
+            case ("DELETE", "/v1/people/c1:deleteContact"):
+                return (200, Data("{}".utf8))
+            default:
+                return (404, Data())
+            }
+        }
+    }
+
+    /// The stub's answer to `path` is made at once but handed back only
+    /// when `gate` opens (`arrived` says it is waiting): an answer read
+    /// before what happens meanwhile.
+    private final class Hold: @unchecked Sendable {
+        var path: String?
+        var arrived = false
+        let gate = T.Gate()
+    }
+
+    private func connected(_ stub: T.PeopleStub, hold: Hold? = nil) async throws -> (ContactsIntegration, DatabaseQueue) {
+        let db = try T.database()
+        var deps = T.dependencies(db, stub: stub)
+        let inner = stub.send
+        if let hold {
+            deps.send = { request in
+                let answer = try await inner(request)
+                if request.url!.path == hold.path {
+                    hold.path = nil
+                    hold.arrived = true
+                    await hold.gate.pass()
+                }
+                return answer
+            }
+        }
+        let contacts = ContactsIntegration(dependencies: deps)
+        _ = try await contacts.connect(accountId: account)
+        XCTAssertEqual(contacts.saved.map(\.email), ["sam@example.com"])
+        return (contacts, db)
+    }
+
+    private func requests(_ stub: T.PeopleStub, _ method: String) async -> [URLRequest] {
+        await stub.requests.filter { $0.httpMethod == method }
+    }
+
+    func testASaveReadsFreshSendsTheMergeAndUpdatesTheCacheAtOnce() async throws {
+        let stub = google()
+        let (contacts, db) = try await connected(stub)
+        let base = try await contacts.contactForEditing(accountId: account, resourceName: "people/c1")
+        var draft = base.draft
+        draft.emails[0].value = "new@example.com"
+        let outcome = try await contacts.saveContact(accountId: account, base: base, draft: draft)
+        XCTAssertEqual(outcome, .saved)
+        let gets = await requests(stub, "GET").filter { $0.url!.path == "/v1/people/c1" }
+        XCTAssertEqual(gets.count, 2, "the form's read, then a fresh one right before saving")
+        XCTAssertEqual(T.query(gets[1])["sources"], "READ_SOURCE_TYPE_CONTACT")
+        XCTAssertEqual(T.query(gets[1])["personFields"], "names,emailAddresses,metadata")
+        let patches = await requests(stub, "PATCH")
+        let patch = try XCTUnwrap(patches.first)
+        XCTAssertEqual(T.query(patch)["updatePersonFields"], "names,emailAddresses")
+        let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: patch.httpBody ?? Data()) as? [String: Any])
+        XCTAssertEqual((sent["emailAddresses"] as? [[String: Any]])?.first?["type"] as? String, "work")
+        XCTAssertEqual(contacts.saved.map(\.email), ["new@example.com"], "the cache, without waiting for a sync")
+        let stored = try await db.read { try ContactRecord.fetchOne($0, key: ["accountId": self.account, "resourceName": "people/c1"]) }
+        XCTAssertEqual(stored?.addresses, "new@example.com")
+        XCTAssertTrue(contacts.mutating.isEmpty)
+    }
+
+    func testAnEtagChangedSinceTheFormNeverOverwrites() async throws {
+        let etag = T.Box("E1")
+        let stub = google(etag: { etag.value })
+        let (contacts, _) = try await connected(stub)
+        let base = try await contacts.contactForEditing(accountId: account, resourceName: "people/c1")
+        etag.value = "E2"
+        var draft = base.draft
+        draft.givenName = "Samuel"
+        let outcome = try await contacts.saveContact(accountId: account, base: base, draft: draft)
+        guard case .changedElsewhere(let fresh) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(fresh.etag, "E2")
+        let patches = await requests(stub, "PATCH")
+        XCTAssertTrue(patches.isEmpty, "nothing written")
+        XCTAssertEqual(contacts.saved.map(\.email), ["sam@example.com"])
+    }
+
+    func testAnEtagRefusedByGoogleRereadsAndNeverOverwrites() async throws {
+        for body in [#"{"error":{"code":400,"status":"FAILED_PRECONDITION"}}"#,
+                     #"{"error":{"code":400,"errors":[{"reason":"failedPrecondition"}]}}"#] {
+            let stub = google(update: { _ in (400, Data(body.utf8)) })
+            let (contacts, _) = try await connected(stub)
+            let editor = ContactEditor(accountId: account, resourceName: "people/c1")
+            await editor.load(contacts)
+            editor.draft.givenName = "Samuel"
+            let saved = await editor.save(contacts)
+            XCTAssertFalse(saved)
+            XCTAssertTrue(editor.changedElsewhere, "the user is told to review")
+            XCTAssertEqual(editor.draft.givenName, "Sam", "the form shows Google's current version")
+            let reads = await requests(stub, "GET").filter { $0.url!.path == "/v1/people/c1" }.count
+            XCTAssertEqual(reads, 3, "form, fresh read, re-read after the refusal")
+            XCTAssertEqual(contacts.saved.map(\.email), ["sam@example.com"])
+        }
+    }
+
+    func testNetworkErrorsKeepTheFormAndAMissingScopeOffersReconnect() async throws {
+        let failing = T.Box<Int?>(nil)
+        let stub = google(update: { _ in (failing.value ?? 500, Data(#"{"error":{"errors":[{"reason":"insufficientPermissions"}]}}"#.utf8)) })
+        let (contacts, _) = try await connected(stub)
+        let editor = ContactEditor(accountId: account, resourceName: "people/c1")
+        await editor.load(contacts)
+        editor.draft.familyName = "Typed"
+        failing.value = 403
+        let saved = await editor.save(contacts)
+        XCTAssertFalse(saved)
+        XCTAssertTrue(editor.needsReconnect)
+        XCTAssertEqual(editor.error, ContactEditor.needsWriteNotice)
+        XCTAssertEqual(editor.draft.familyName, "Typed", "what the user typed stays")
+        XCTAssertEqual(contacts.status(for: account), .connected, "reading still works: no consent banner")
+
+        failing.value = 500
+        let again = await editor.save(contacts)
+        XCTAssertFalse(again)
+        XCTAssertFalse(editor.needsReconnect)
+        XCTAssertEqual(editor.draft.familyName, "Typed")
+        XCTAssertEqual(editor.error?.hasPrefix("Google Contacts error 500"), true, "never the server's body")
+
+        editor.draft.emails[0].value = "nope"
+        let invalid = await editor.save(contacts)
+        XCTAssertFalse(invalid)
+        XCTAssertEqual(editor.error, editor.draft.problem)
+    }
+
+    func testAddToContactsStoresTheNewSavedContact() async throws {
+        let stub = google()
+        let (contacts, db) = try await connected(stub)
+        try await contacts.addToContacts(accountId: account, resourceName: "otherContacts/o1")
+        let posts = await requests(stub, "POST")
+        let copy = try XCTUnwrap(posts.first)
+        let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: copy.httpBody ?? Data()) as? [String: Any])
+        XCTAssertEqual(sent["copyMask"] as? String, "names,emailAddresses,phoneNumbers")
+        XCTAssertEqual(Set(contacts.saved.map(\.email)), ["sam@example.com", "olive@example.com"])
+        let sections = ContactsPanelModel.sections(saved: contacts.saved, other: contacts.other,
+                                                   accounts: [account], matching: "")
+        XCTAssertTrue(sections.other.isEmpty, "the address now shows under Contacts")
+        let source = try await db.read { try ContactRecord.fetchOne($0, key: ["accountId": self.account, "resourceName": "people/c9"])?.source }
+        XCTAssertEqual(source, .saved)
+    }
+
+    func testADeleteDropsTheRowAndPhotoAndALaggingSyncCannotBringItBack() async throws {
+        let stub = google()
+        let (contacts, db) = try await connected(stub)
+        try await db.write {
+            try ContactPhotoRecord(accountId: self.account, resourceName: "people/c1", url: "https://lh3.googleusercontent.com/x",
+                                   imageData: Data([1]), fetchedAt: Date()).insert($0)
+        }
+        try await contacts.deleteContact(accountId: account, resourceName: "people/c1")
+        XCTAssertTrue(contacts.saved.isEmpty)
+        let photos = try await db.read { try ContactPhotoRecord.fetchCount($0) }
+        XCTAssertEqual(photos, 0)
+        // Google's list still has it (the stub's full page): it stays gone.
+        _ = try await db.write { try ContactAccountRecord.filter(key: self.account).updateAll($0, Column("savedSyncToken").set(to: nil)) }
+        await contacts.sync(accountId: account)
+        XCTAssertTrue(contacts.saved.isEmpty)
+        XCTAssertEqual(contacts.other.map(\.email), ["olive@example.com"])
+    }
+
+    func testASyncReadBeforeAnEditDoesNotRevertIt() async throws {
+        let hold = Hold()
+        let stub = google()
+        let (contacts, _) = try await connected(stub, hold: hold)
+        let base = try await contacts.contactForEditing(accountId: account, resourceName: "people/c1")
+        var draft = base.draft
+        draft.emails[0].value = "new@example.com"
+        // A sync reads Google's old list, then waits while the edit is saved.
+        await hold.gate.close()
+        hold.path = "/v1/people/me/connections"
+        let sync = Task { await contacts.sync(accountId: account) }
+        while !hold.arrived { await Task.yield() }
+        let outcome = try await contacts.saveContact(accountId: account, base: base, draft: draft)
+        XCTAssertEqual(outcome, .saved)
+        XCTAssertEqual(contacts.saved.map(\.email), ["new@example.com"])
+        await hold.gate.open()
+        await sync.value
+        XCTAssertEqual(contacts.saved.map(\.email), ["new@example.com"], "the old answer was not stored")
+    }
+
+    func testOneWriteAtATimePerAccount() async throws {
+        let hold = Hold()
+        let stub = google()
+        let (contacts, _) = try await connected(stub, hold: hold)
+        let base = try await contacts.contactForEditing(accountId: account, resourceName: "people/c1")
+        var draft = base.draft
+        draft.givenName = "Samuel"
+        await hold.gate.close()
+        hold.path = "/v1/people/c1"
+        let save = Task { try await contacts.saveContact(accountId: account, base: base, draft: draft) }
+        while !hold.arrived { await Task.yield() }
+        XCTAssertEqual(contacts.mutating, [account])
+        do {
+            try await contacts.deleteContact(accountId: account, resourceName: "people/c1")
+            XCTFail("a second write while one runs")
+        } catch {
+            XCTAssertEqual(error as? ContactsError, .busy)
+        }
+        let deletes = await requests(stub, "DELETE")
+        XCTAssertTrue(deletes.isEmpty)
+        await hold.gate.open()
+        let outcome = try await save.value
+        XCTAssertEqual(outcome, .saved)
+        XCTAssertTrue(contacts.mutating.isEmpty)
+        try await contacts.deleteContact(accountId: account, resourceName: "people/c1")
+        XCTAssertTrue(contacts.saved.isEmpty)
+    }
+
+    func testWritesNeedTheContactsScope() async throws {
+        let db = try T.database()
+        let stub = google()
+        var deps = T.dependencies(db, stub: stub)
+        deps.steps = T.steps(scopes: ContactsScope.otherReadOnly)
+        let contacts = ContactsIntegration(dependencies: deps)
+        _ = try await contacts.connect(accountId: account)
+        do {
+            try await contacts.addToContacts(accountId: account, resourceName: "otherContacts/o1")
+            XCTFail("no write without the contacts scope")
+        } catch {
+            XCTAssertEqual(error as? ContactsError, .notGranted)
+        }
+        let posts = await requests(stub, "POST")
+        XCTAssertTrue(posts.isEmpty)
+    }
+
+    // MARK: - Demo, logs, DEC-145
+
+    func testTheDemoKeepsEditsCopiesAndDeletesInMemory() async throws {
+        let demo = ContactsDemo.makeIntegration()
+        await demo.reload()
+        await demo.syncIfDue(accountIds: [DemoSeed.account])
+        let base = try await demo.contactForEditing(accountId: DemoSeed.account, resourceName: "people/c2")
+        XCTAssertEqual(base.draft.givenName, "Robin")
+        var draft = base.draft
+        draft.familyName = "Edited"
+        draft.emails[0].value = "robin.edited@example.com"
+        let outcome = try await demo.saveContact(accountId: DemoSeed.account, base: base, draft: draft)
+        XCTAssertEqual(outcome, .saved)
+        XCTAssertTrue(demo.saved.contains { $0.name == "Robin Edited" && $0.email == "robin.edited@example.com" })
+        // A stale form now meets a changed etag.
+        let stale = try await demo.saveContact(accountId: DemoSeed.account, base: base, draft: draft)
+        guard case .changedElsewhere = stale else { return XCTFail("\(stale)") }
+
+        try await demo.addToContacts(accountId: DemoSeed.account, resourceName: "otherContacts/o1")
+        XCTAssertTrue(demo.saved.contains { $0.email == "olive.other@example.com" })
+        try await demo.deleteContact(accountId: DemoSeed.account, resourceName: "people/c3")
+        XCTAssertFalse(demo.saved.contains { $0.email == "sam@example.com" })
+        // A full sync of the demo's Google side agrees with the cache.
+        await demo.sync(accountId: DemoSeed.account)
+        XCTAssertTrue(demo.saved.contains { $0.email == "robin.edited@example.com" })
+        XCTAssertFalse(demo.saved.contains { $0.email == "sam@example.com" })
+    }
+
+    func testLogLinesNeverCarryWhatTheUserTyped() {
+        XCTAssertEqual(DiagnosticLog.describe(ContactsError.invalidContact("\u{201C}secret@example.com\u{201D} is not valid")),
+                       "error=invalidContact")
+        XCTAssertFalse(DiagnosticLog.describe(ContactsError.changedElsewhere).contains("@"))
+    }
+
+    func testEditingStaysOutOfAIMCPAndSearch() throws {
+        let dir = ForkIdentityTests.repoRoot.appendingPathComponent("Sources/DreaMail/MCP")
+        var files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            .filter { $0.hasSuffix(".swift") }.map { "Sources/DreaMail/MCP/" + $0 }
+        files += ["Sources/DreaMail/App/MailStore+AI.swift", "Sources/DreaMail/Support/AskAIController.swift"]
+        for file in files {
+            let text = try ForkIdentityTests.repoFile(file)
+            for name in ["ContactEditing", "ContactEditor", "saveContact", "deleteContact", "addToContacts"] {
+                XCTAssertFalse(text.contains(name), "\(file) uses \(name)")
+            }
+        }
+    }
+}

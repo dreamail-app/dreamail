@@ -14,9 +14,13 @@ struct PeopleContact: Equatable, Sendable {
     /// Name and address, folded for case and diacritics once, for the
     /// Contacts panel's search.
     var searchKey: String
+    /// `people/{id}` or `otherContacts/{id}`: what the panel edits.
+    var resourceName: String
 
-    init(name: String, email: String, source: ContactSource, starred: Bool, accountId: String = "") {
+    init(name: String, email: String, source: ContactSource, starred: Bool, accountId: String = "",
+         resourceName: String = "") {
         self.name = name
+        self.resourceName = resourceName
         self.email = email
         self.source = source
         self.starred = starred

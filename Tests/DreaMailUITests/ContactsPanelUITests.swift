@@ -152,4 +152,61 @@ final class ContactsPanelUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(UITestWait.until { !self.element(app, "contactsPanel").exists }, "second Esc closes it")
     }
+
+    /// DEC-281: the pencil edits a saved contact's name and address, in the
+    /// demo's in-memory Google; ⋮ → Delete asks first; an other contact's
+    /// "Add to contacts" moves it under Contacts.
+    func testEditDeleteAndAddToContacts() {
+        let app = launch()
+        app.buttons.matching(identifier: "accountRail.contacts").firstMatch.click()
+        let edit = element(app, "contactsPanel.row.robin.contact@example.com.edit")
+        XCTAssertTrue(edit.waitForExistence(timeout: 10), "a saved contact has the pencil")
+        edit.click()
+        let family = app.textFields.matching(identifier: "contactsPanel.edit.familyName").firstMatch
+        XCTAssertTrue(family.waitForExistence(timeout: 5), "the form opened")
+        XCTAssertTrue(UITestWait.until { (family.value as? String) == "Contact" }, "the form shows Google's name")
+        replace(family, with: "Edited")
+        replace(app.textFields.matching(identifier: "contactsPanel.edit.email.0").firstMatch,
+                with: "robin.edited@example.com")
+        attachScreenshot(app, "contacts-edit-form")
+        element(app, "contactsPanel.edit.save").click()
+        let edited = element(app, "contactsPanel.row.robin.edited@example.com")
+        XCTAssertTrue(edited.waitForExistence(timeout: 5), "the new address is listed")
+        XCTAssertTrue(edited.label.contains("Robin Edited"), edited.label)
+        XCTAssertFalse(element(app, "contactsPanel.row.robin.contact@example.com").exists)
+        attachScreenshot(app, "contacts-edited")
+
+        let more = element(app, "contactsPanel.row.dee@example.com.more")
+        more.click()
+        // The row's menu, not the menu bar's Edit → Delete.
+        let delete = more.menuItems["Delete"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.click()
+        let confirm = app.buttons.matching(NSPredicate(format: "identifier == %@ OR title == %@",
+                                                       "contactsPanel.deleteConfirm", "Delete")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Delete this contact? asks first")
+        XCTAssertTrue(app.staticTexts["Delete this contact?"].exists)
+        attachScreenshot(app, "contacts-delete-confirm")
+        confirm.click()
+        XCTAssertTrue(UITestWait.until { !self.element(app, "contactsPanel.row.dee@example.com").exists },
+                      "the deleted contact went")
+
+        let add = element(app, "contactsPanel.row.olive.other@example.com.addToContacts")
+        XCTAssertTrue(add.exists)
+        add.click()
+        XCTAssertTrue(element(app, "contactsPanel.row.olive.other@example.com.edit").waitForExistence(timeout: 5),
+                      "Olive is a saved contact now")
+        let olive = element(app, "contactsPanel.row.olive.other@example.com")
+        XCTAssertLessThan(olive.frame.minY, element(app, "contactsPanel.section.Other contacts").frame.minY,
+                          "listed under Contacts")
+        attachScreenshot(app, "contacts-added")
+    }
+
+    private func replace(_ field: XCUIElement, with text: String) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText(text)
+        XCTAssertTrue(UITestWait.until { (field.value as? String) == text }, "typed \(text)")
+    }
 }
