@@ -1,0 +1,20 @@
+## docs/piano-sviluppo.md: Stato
+
+| — | `ui/general-defaults` | — | Unito (livello standard): nuovi valori predefiniti di Settings ▸ General, per scelta del proprietario, solo per chi non li ha mai cambiati: stile delle notifiche Notch, "Copy sign-in codes as they arrive" acceso, suono per i nuovi messaggi di Chat acceso con Blow, indicatori di livello personale accesi, "Send & Archive" mostrato nella risposta. "Delete code mails after copying" resta spento; acceso, sposta sempre nel Cestino. I valori salvati restano (DEC-285). |
+
+## CHANGELOG.md: Unreleased
+
+- **New defaults in Settings → General.** If you never changed them, new
+  mail now shows in the Notch style, sign-in codes are copied as they
+  arrive, new Chat messages play the Blow sound, the personal level
+  indicators (› and ») show in the list, and replies show the "Send &
+  Archive" button. Settings you changed stay as you set them. "Delete code
+  mails after copying" stays off; when on, it moves the mail to Trash.
+
+## docs/registro-decisioni.md: Decisioni
+
+| DEC-285 | **Nuovi valori predefiniti di Settings ▸ General, per scelta del proprietario** (modifica DEC-170, DEC-218, DEC-222 e DEC-263; conferma DEC-248) | Per scelta del proprietario, i valori che ha in Settings ▸ General diventano i predefiniti di chi non li ha mai cambiati: "Notification style" Notch (modifica DEC-218, dove era "macOS notifications"; senza schermi su cui mostrarla, con "Show on" su Built-in senza schermo integrato o con gli avvisi di DreaMail non permessi da macOS si usano ancora le notifiche di macOS, come stabilito da DEC-218 e DEC-235; la privacy di ogni account resta quella delle notifiche); "Copy sign-in codes as they arrive" accesa (modifica DEC-222, che la teneva spenta per il rischio di sostituire gli appunti: il rischio resta e il proprietario lo accetta; si copia solo dove l'avviso compare, come prima); "Play a sound for new Chat messages" accesa e suono Blow invece di Pop (modifica DEC-263); "Show personal level indicators" accesa (modifica DEC-170, che seguiva Gmail con gli indicatori spenti); "Send & Archive" mostrato nella risposta (il codice seguiva Gmail, che lo nasconde). "Delete code mails after copying" resta spenta per impostazione predefinita; accesa, le mail dei codici vanno nel Cestino, per scelta del proprietario, mai eliminate per sempre, da ogni percorso (pillola, notifica di macOS, barra dei menu, copia automatica): `MailStore.trash`, cioè `threads.trash` di Gmail con Annulla, come DEC-248 già stabiliva. Ogni valore predefinito è una costante accanto alla sua chiave, usata da ogni `@AppStorage` e da ogni lettura (`object(forKey:) as? Bool ?? predefinito`, perché `bool(forKey:)` dà falso a chiave assente). I valori salvati restano; il backup delle impostazioni (DEC-243) esporta solo le chiavi salvate, quindi un file senza la chiave lascia il predefinito del Mac che lo importa. | Scelta del proprietario. |
+
+## docs/registro-decisioni.md: Versioni
+
+| 2026-12-18 | **2.07** | Aggiunta DEC-285: nuovi valori predefiniti di Settings ▸ General per scelta del proprietario (modifica DEC-170, DEC-218, DEC-222, DEC-263). |

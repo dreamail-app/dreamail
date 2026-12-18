@@ -446,8 +446,8 @@ final class ComposeFooterUITests: XCTestCase {
         XCTAssertTrue(bold.appears(timeout: 5), "the format tools come back")
     }
 
-    /// Send + archive: hidden by default, as Gmail; with the setting on it
-    /// leads a reply's footer, never a new message's.
+    /// Send + archive: shown by default (DEC-285), hidden with the setting
+    /// off; shown, it leads a reply's footer, never a new message's.
     func testSendAndArchiveFollowsTheSetting() {
         func reply(_ app: XCUIApplication) -> XCUIElement {
             let thread = app.descendants(matching: .any)
@@ -466,14 +466,14 @@ final class ComposeFooterUITests: XCTestCase {
         var app = launchDemo(extra: ["-showSendAndArchive", "NO"])
         var card = reply(app)
         XCTAssertTrue(element("compose.send", in: card).appears(timeout: 5))
-        XCTAssertFalse(element("compose.sendAndArchive", in: card).exists, "hidden by default")
+        XCTAssertFalse(element("compose.sendAndArchive", in: card).exists, "hidden with the setting off")
         app.terminate()
 
-        app = launchDemo(extra: ["-showSendAndArchive", "YES"])
+        app = launchDemo()
         card = reply(app)
         let both = element("compose.sendAndArchive", in: card)
         let send = element("compose.send", in: card)
-        XCTAssertTrue(both.appears(timeout: 5), "shown in a reply with the setting on")
+        XCTAssertTrue(both.appears(timeout: 5), "shown in a reply by default")
         XCTAssertLessThan(both.frame.maxX, send.frame.minX, "Send + archive comes before Send")
         // Text and glyphs are pinned by AppShortcutTooltipTests; here the tag shows.
         XCTAssertTrue(helpTagAppears(over: both, in: app, record: "Send and archive"),

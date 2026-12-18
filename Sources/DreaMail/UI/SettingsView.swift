@@ -1278,9 +1278,9 @@ struct GeneralSettings: View {
     @AppStorage(ImportanceMarkers.indicatorsKey) private var showPersonalIndicators = ImportanceMarkers.indicatorsDefault
     @AppStorage("badgeScope") private var badgeScopeRaw = MailStore.BadgeScope.all.rawValue
     @AppStorage(NotchDisplays.storageKey) private var notchDisplaysRaw = NotchDisplays.main.rawValue
-    @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.system.rawValue
+    @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.defaultStyle.rawValue
     @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
-    @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = false
+    @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = NotificationActions.autoCopyDefault
     @AppStorage(NotificationActions.deleteAfterCopyKey) private var deleteCodeMails = false
     /// Read when "Send test notification" is clicked: anything but allowed
     /// alerts is said there, with a way to System Settings.
@@ -1291,7 +1291,7 @@ struct GeneralSettings: View {
     @AppStorage(SenderLogoSettings.defaultsKey) private var showSenderLogos = SenderLogoSettings.defaultValue
     @AppStorage(TrackingPixels.defaultsKey) private var blockTrackingPixels = true
     @AppStorage(ChatLinkPreviews.enabledKey) private var chatLinkPreviews = true
-    @AppStorage(ChatSound.enabledKey) private var chatSoundOn = false
+    @AppStorage(ChatSound.enabledKey) private var chatSoundOn = ChatSound.enabledDefault
     @AppStorage(ChatSound.nameKey) private var chatSoundName = ChatSound.defaultName
     @AppStorage(ComposeSpellCheck.spellingKey) private var composeSpellCheck = true
     @AppStorage(GreetingAutocomplete.settingKey) private var greetingSuggestions = true
@@ -1302,7 +1302,7 @@ struct GeneralSettings: View {
     @AppStorage(ComposeSpellCheck.grammarKey) private var composeGrammarCheck = true
     /// Lazy: don't hit LaunchServices on every view construction.
     @State private var isDefaultMailApp = false
-    @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = false
+    @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = MailStore.sendAndArchiveDefault
     @Environment(MailStore.self) private var store
     @State private var choosingImport = false
     /// The checked file waiting for "Import" in the confirmation.
@@ -1377,7 +1377,7 @@ struct GeneralSettings: View {
                         .foregroundStyle(.secondary)
                     Picker("Notification style", selection: $notificationStyleRaw) {
                         ForEach(NotificationStyle.allCases) { style in
-                            Text(style == .system ? "\(style.title) (default)" : style.title)
+                            Text(style == NotificationStyle.defaultStyle ? "\(style.title) (default)" : style.title)
                                 .tag(style.rawValue)
                         }
                     }

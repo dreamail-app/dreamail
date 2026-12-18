@@ -223,7 +223,8 @@ final class NotchPanelUITests: XCTestCase {
 
     /// DEC-222 (#455): with "Copy sign-in codes as they arrive" on, a new
     /// mail's code is on the clipboard, marked concealed and transient, and
-    /// the pill says "Code copied"; off (the default), nothing is copied.
+    /// the pill says "Code copied" (on is the default, DEC-285); off, nothing
+    /// is copied.
     func testCopySignInCodesAsTheyArrive() {
         let board = NSPasteboard.general
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
@@ -239,8 +240,7 @@ final class NotchPanelUITests: XCTestCase {
         XCTAssertEqual(board.string(forType: .string), "before", "off: nothing is copied")
         app.terminate()
 
-        app = launch(notch: "t1", code: "Your sign-in code is 482193",
-                     arguments: ["-autoCopyCodes", "YES"])
+        app = launch(notch: "t1", code: "Your sign-in code is 482193")
         copy = element(app, "notch.copyCode")
         XCTAssertTrue(copy.appears(timeout: 10), "the pill shows")
         XCTAssertTrue(copy.label.hasPrefix("Code copied"), "the pill says so: \(copy.label)")

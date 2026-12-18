@@ -1,7 +1,8 @@
 import AppKit
 import XCTest
 
-/// DEC-222: "Copy sign-in codes as they arrive" (#455). Off by default; on,
+/// DEC-222: "Copy sign-in codes as they arrive" (#455). On by default
+/// (DEC-285); on,
 /// the newest new mail's code goes to the clipboard, marked concealed and
 /// transient, and its alert says "Code copied", never the code.
 final class AutoCopyCodeTests: XCTestCase {
@@ -13,9 +14,16 @@ final class AutoCopyCodeTests: XCTestCase {
               subject: "Your sign-in code", code: code)
     }
 
-    func testOffByDefaultAndOffCopiesNothing() {
+    func testOnByDefaultAndAStoredOffStays() {
         let defaults = UserDefaults(suiteName: "AutoCopyCodeTests-\(UUID())")!
-        XCTAssertFalse(defaults.bool(forKey: NotificationActions.autoCopyKey), "off by default")
+        XCTAssertTrue(NotificationActions.autoCopyOn(defaults), "on by default")
+        defaults.set(false, forKey: NotificationActions.autoCopyKey)
+        XCTAssertFalse(NotificationActions.autoCopyOn(defaults), "a stored off stays")
+        defaults.set(true, forKey: NotificationActions.autoCopyKey)
+        XCTAssertTrue(NotificationActions.autoCopyOn(defaults))
+    }
+
+    func testOffCopiesNothing() {
         var items = [item(1, code: "482193")]
         XCTAssertNil(NotificationActions.autoCopy(&items, enabled: false))
         XCTAssertFalse(items[0].codeCopied)

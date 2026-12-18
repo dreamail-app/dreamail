@@ -488,7 +488,7 @@ extension MailStore {
         let toNotch = await NotchCenter.takesNewMail()
         // A code is copied only where the alert saying so can show.
         var alertsShow = toNotch
-        if !alertsShow, UserDefaults.standard.bool(forKey: NotificationActions.autoCopyKey) {
+        if !alertsShow, NotificationActions.autoCopyOn() {
             alertsShow = await Notifier.authorization() == .allowed(alerts: true)
         }
         // The settings again, with no wait before posting: a switch to

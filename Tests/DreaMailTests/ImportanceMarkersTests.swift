@@ -124,7 +124,7 @@ final class ImportanceMarkersTests: XCTestCase {
         XCTAssertEqual(ImportanceMarkers.accessibilityValue(important: false), "Not important")
         XCTAssertNotEqual(ImportanceMarkers.help(important: true), ImportanceMarkers.help(important: false))
         XCTAssertTrue(ImportanceMarkers.markersDefault)
-        XCTAssertFalse(ImportanceMarkers.indicatorsDefault)
+        XCTAssertTrue(ImportanceMarkers.indicatorsDefault, "DEC-285")
     }
 
     func testDerivedThreadCarriesPersonalLevelOfNewestInboundMessage() throws {
