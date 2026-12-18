@@ -7,6 +7,47 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.13.4] - 2026-12-19
+
+- **New defaults in Settings → General.** If you never changed them, new
+  mail now shows in the Notch style (macOS notifications when its
+  previews are set to Never), sign-in codes are copied as they
+  arrive (not when macOS previews are set to Never, since the alert could
+  not say so), new Chat messages play the Blow sound, the personal level
+  indicators (› and ») show in the list, and replies show the "Send &
+  Archive" button. Settings you changed stay as you set them. "Delete code
+  mails after copying" stays off; when on, it moves the mail to Trash. If
+  you had already turned it on but never touched automatic copying, each
+  new code is now copied and its mail moved to Trash after 10 minutes,
+  without a click (you can undo it).
+  With the Notch style the pill shows a sign-in code on screen for every
+  account, even with generic notifications, during Focus and while
+  sharing the screen; set macOS notification previews to Never, or choose
+  macOS notifications, to keep codes off the screen.
+
+- **New defaults.** The default accent colour is Gmail's light blue (#d3e3fd),
+  drawn like any picked colour, including the selected row and sidebar item;
+  list and sidebar density are Compact; text size starts one step smaller
+  (the ladder is now 0.7 to 1.45, and "Default" is 0.9); the compose toolbar
+  starts in the order Help me write, Signature, Attach, Link, Insert files
+  using Drive, then the format tools with Snippets before Math. Choices you
+  already made are kept (a stored text size of 1.0, which older versions
+  also wrote just by opening Settings, stays "Large"; ⌘0 or Reset Text Size
+  gives the new default). Highlights drawn as a wash of the accent use its
+  readable shade, so they show on a pale accent too.
+
+- **Contacts panel: one row per contact.** A contact with several addresses
+  is one row, as in Google Contacts: the name, then each address below it.
+  A click selects it; a double click on an address, or on the row, starts a
+  new message to that address or to the first one (Google's order), and so
+  does Return. The right-click menu has "New email" (to each address when
+  there are several), then Edit contact and Delete contact… (saved) or Add to contacts
+  (other). Search matches the name or any
+  address. With several accounts, each row and the Edit form name the
+  contact's account.
+
+- **Edit contact: the first and last name fields have labels.**
+
 ## [0.13.3] - 2026-12-18
 
 - **Edit Google contacts from the Contacts panel.** A saved contact's pencil opens "Edit contact" for the first and last name and the email addresses (add, change, remove), with Cancel and Save, as in Gmail; its ⋮ menu deletes it after "Delete this contact?". An other contact's "Add to contacts" button copies it to your contacts. DreaMail reads the contact again right before saving and never overwrites a change made elsewhere: it shows the current version to review instead. Phone numbers, notes and the other fields are kept as they are and are not editable yet.
