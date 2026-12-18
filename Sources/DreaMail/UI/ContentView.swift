@@ -2633,7 +2633,7 @@ struct Sidebar: View {
         .accessibilityIdentifier(sidebarAccessibilityID(for: view))
         .accessibilityValue(selected ? "Selected" : "")
         // The selection band in the accent (`AccentSelectionBackground`).
-        .listRowBackground(AccentSelectionBackground.sidebar(selected: selected, accent: accent))
+        .listRowBackground(AccentSelectionBackground(selected: selected, accent: accent))
         .simultaneousGesture(
             TapGesture().onEnded { store.goTo(view) },
             including: reselect ? .gesture : .subviews)
@@ -2860,7 +2860,7 @@ struct SearchResultsPanel: View {
     }
 
     private func rowBackground(_ index: Int) -> some View {
-        (index == highlight ? accent.fill.opacity(0.18) : Color.clear)
+        (index == highlight ? accent.foreground.opacity(0.18) : Color.clear)
     }
 
     private func sectionHeader(_ title: String) -> some View {

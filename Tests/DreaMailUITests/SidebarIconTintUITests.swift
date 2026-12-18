@@ -19,30 +19,24 @@ import XCTest
 /// up. An unselected row is the control.
 final class SidebarIconTintUITests: XCTestCase {
 
-    func testSelectedRowIsMonochromeWithTheDefaultAccent() throws {
-        try checkSelectedRows(accent: nil)
-    }
-
     func testSelectedRowIsMonochromeWithARedAccent() throws {
-        // NSGlobalDomain's AppleAccentColor, overridden for this process
-        // only through the argument domain: 0 is red.
-        try checkSelectedRows(accent: "0")
+        try checkSelectedRows()
     }
 
     // MARK: - Scenario
 
-    private func checkSelectedRows(accent: String?) throws {
+    private func checkSelectedRows() throws {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         // The short label list: a ~70-row sidebar makes every query slow.
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
-                                // A saved accent must not change what this suite sees.
-                                "-accentColor", "",
+                                // A vivid pick: the band is found by its colour strength
+                                // (Default, #d3e3fd, is too pale for that).
+                                "-accentColor", "#d93025",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane"]
-        if let accent { app.launchArguments += ["-AppleAccentColor", accent] }
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }

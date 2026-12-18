@@ -75,14 +75,23 @@ final class LabelColorStyleTests: XCTestCase {
         }
     }
 
+    /// A vivid accent (the old system blue): the rule's pills are checked on
+    /// a selection no outline colour has to cover alongside the inactive grey
+    /// in dark mode (a pale accent such as the default has no such colour).
+    private static func blueSelection(_ appearance: LabelPillStyle.Appearance) -> LabelRGB {
+        appearance == .light ? LabelRGB(hex: 0x0064E1) : LabelRGB(hex: 0x0058D0)
+    }
+
     func testPillIsVisibleAgainstEverySurfaceInBothAppearances() {
         for appearance in LabelPillStyle.Appearance.allCases {
             for surface in LabelPillStyle.Surface.allCases {
                 for colors in Self.allColorCases {
-                    let style = LabelPillStyle.resolve(colors, appearance: appearance, surface: surface)
+                    let blue = Self.blueSelection(appearance)
+                    let style = LabelPillStyle.resolve(colors, appearance: appearance, surface: surface,
+                                                       selectionFill: blue)
                     // Every color the surface takes (the selection is blue
                     // or, in an inactive window, grey).
-                    for behind in LabelPillStyle.surfaceColors(surface, appearance) {
+                    for behind in LabelPillStyle.surfaceColors(surface, appearance, selectionFill: blue) {
                         let fillEdge = style.fill.difference(from: behind)
                         if style.needsBorder {
                             // The outline carries the edge: WCAG non-text 3:1.
@@ -289,31 +298,32 @@ final class LabelColorStyleTests: XCTestCase {
     func testSelectionOutlineCoversBlueAndInactiveHighlight() {
         XCTAssertEqual(LabelPillStyle.surfaceColors(.selection, .light).count, 2)
         XCTAssertEqual(LabelPillStyle.surfaceColors(.selection, .dark).count, 2)
+        let lightBlue = Self.blueSelection(.light), darkBlue0 = Self.blueSelection(.dark)
         // Blues close to the active highlight: far apart in CIE76, but the
         // same lightness and hue.
         let blue = LabelPillStyle.resolve(LabelColors(background: "#3c78d8", text: "#ffffff"),
-                                          appearance: .light, surface: .selection)
+                                          appearance: .light, surface: .selection, selectionFill: lightBlue)
         XCTAssertTrue(blue.needsBorder)
         XCTAssertTrue(LabelPillStyle.resolve(LabelColors(background: "#285bac", text: nil),
-                                             appearance: .light, surface: .selection).needsBorder)
+                                             appearance: .light, surface: .selection, selectionFill: lightBlue).needsBorder)
         let darkBlue = LabelPillStyle.resolve(LabelColors(background: "#285bac", text: nil),
-                                              appearance: .dark, surface: .selection)
+                                              appearance: .dark, surface: .selection, selectionFill: darkBlue0)
         XCTAssertTrue(darkBlue.needsBorder)
         // Light greys and pastels close to the inactive-window highlight
         // (#DCDCDC): an outline there, none on a white row.
         for bg in ["#cccccc", "#ebdbde", "#efefef"] {
             let colors = LabelColors(background: bg, text: nil)
             XCTAssertTrue(LabelPillStyle.resolve(colors, appearance: .light,
-                                                 surface: .selection).needsBorder, bg)
+                                                 surface: .selection, selectionFill: lightBlue).needsBorder, bg)
             XCTAssertFalse(LabelPillStyle.resolve(colors, appearance: .light,
                                                   surface: .content).needsBorder, bg)
         }
-        let grey = LabelPillStyle.resolve(.none, appearance: .light, surface: .selection)
+        let grey = LabelPillStyle.resolve(.none, appearance: .light, surface: .selection, selectionFill: lightBlue)
         XCTAssertTrue(grey.needsBorder)
         XCTAssertFalse(LabelPillStyle.resolve(.none, appearance: .light, surface: .content).needsBorder)
         // Dark: a grey close to the inactive #464646.
         let darkGrey = LabelPillStyle.resolve(LabelColors(background: "#434343", text: nil),
-                                              appearance: .dark, surface: .selection)
+                                              appearance: .dark, surface: .selection, selectionFill: darkBlue0)
         XCTAssertTrue(darkGrey.needsBorder)
         // A mid grey outline would vanish on the blue highlight: black in
         // light (3.8:1 on blue, 15:1 on grey), white in dark.

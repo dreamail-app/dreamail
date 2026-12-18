@@ -191,7 +191,7 @@ struct CalendarInviteCard: View {
             RoundedRectangle(cornerRadius: PMRadius.md)
                 .strokeBorder(
                     invite.isActionable && supersededReason(invite) == nil
-                        ? accent.fill.opacity(0.22)
+                        ? accent.foreground.opacity(0.22)
                         : Color.primary.opacity(0.08),
                     lineWidth: 1)
         }

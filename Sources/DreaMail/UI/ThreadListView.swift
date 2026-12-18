@@ -421,7 +421,7 @@ struct ThreadListView: View {
                     .help("Back to \(store.selectedView.title) (Esc)")
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.accentFill.opacity(0.08))
+                .background(.accentForeground.opacity(0.08))
                 Divider()
             }
             FilterBar()
@@ -559,7 +559,7 @@ private struct AllConversationsBanner: View {
         .lineLimit(2)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(.accentFill.opacity(0.05))
+        .background(.accentForeground.opacity(0.05))
     }
 
     private func link(_ title: String, id: String, action: @escaping () -> Void) -> some View {
@@ -687,7 +687,7 @@ private struct SelectionBar: View {
         .padding(.horizontal, SelectionBarLayout.padding).padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { barWidth = $0 }
-        .background(.accentFill.opacity(0.08))
+        .background(.accentForeground.opacity(0.08))
     }
 
     /// "3 selected"; with every conversation selected, N (DEC-262).
@@ -963,8 +963,8 @@ private struct ThreadListSections: View, Equatable {
                         .tag(thread.id)
                         .id(thread.id)
                         .accessibilityIdentifier("threadRow.\(thread.id)")
-                        // Read-row wash, checked wash, and with a custom accent the focused row's highlight
-                        // is drawn here (`AccentSelectionBackground`).
+                        // Read-row wash, checked wash and the focused row's highlight
+                        // are drawn here (`AccentSelectionBackground`).
                         .listRowBackground(
                             ThreadRowBackground(
                                 focus: store.listFocus, threadId: thread.id,
@@ -2321,7 +2321,7 @@ private struct FilterChipLabel: View {
 
     private var fill: Color {
         if active {
-            return accent.fill.opacity(hovering ? 0.22 : 0.16)
+            return accent.foreground.opacity(hovering ? 0.22 : 0.16)
         }
         return Color.secondary.opacity(hovering ? 0.16 : 0.10)
     }
@@ -2345,7 +2345,7 @@ private struct ActiveFilterChip: View {
             .help("Remove filter")
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(.accentFill.opacity(hovering ? 0.22 : 0.16), in: Capsule())
+        .background(.accentForeground.opacity(hovering ? 0.22 : 0.16), in: Capsule())
         .contentShape(Capsule())
         .animation(PMMotion.interactive, value: hovering)
         .onHover { hovering = $0 }
@@ -2366,7 +2366,7 @@ private struct ActiveLabelChipLabel: View {
         }
         .foregroundStyle(.accentText)
         .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(.accentFill.opacity(hovering ? 0.22 : 0.16), in: Capsule())
+        .background(.accentForeground.opacity(hovering ? 0.22 : 0.16), in: Capsule())
         .contentShape(Capsule())
         .animation(PMMotion.interactive, value: hovering)
         .onHover { hovering = $0 }
@@ -2434,7 +2434,7 @@ struct FaviconView: View {
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(.accentText)
             .frame(width: 16, height: 16)
-            .background(.accentFill.opacity(0.12), in: Circle())
+            .background(.accentForeground.opacity(0.12), in: Circle())
     }
 
     private var letter: String {
@@ -2817,10 +2817,9 @@ struct ThreadRow: View, Equatable {
         if let category = model.category {
             let tint = Color.aiCategory(category)
             let chrome = ThreadRowPillChrome.forFocused(model.isFocused)
-            // AI palette is mid/dark semantic colors — white on the
-            // system selection. On a selection painted in a custom
-            // accent the tint could match it: the pill becomes an
-            // outline in the selection ink.
+            // AI palette is mid/dark semantic colors. On the
+            // selection painted in the accent the tint could match it:
+            // the pill becomes an outline in the selection ink.
             let fg: Color = ink ?? (chrome == .onSelection ? .white : tint)
             Text(category)
                 .font(.system(size: 10.5 * fontScale, weight: .medium))
@@ -3138,7 +3137,7 @@ private struct ThreadRowBackground: View {
         // READ rows recede on a grey wash (adapts to dark mode); unread
         // rows sit on the plain background and pop.
         let base: Color = checked
-            ? accent.fill.opacity(0.10)
+            ? accent.foreground.opacity(0.10)
             : (unread ? Color.clear : Color.primary.opacity(0.05))
         AccentSelectionBackground(selected: focus.id == threadId, accent: accent,
                                   unselected: base)

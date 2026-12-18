@@ -231,7 +231,7 @@ struct TokenAddressField: View {
                                 Spacer()
                             }
                             .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(.accentFill.opacity(idx == highlighted ? 0.18 : 0))
+                            .background(.accentForeground.opacity(idx == highlighted ? 0.18 : 0))
                             .contentShape(Rectangle())
                         }
                         .accessibilityIdentifier("addressSuggestion.\(label).\(contact.email)")

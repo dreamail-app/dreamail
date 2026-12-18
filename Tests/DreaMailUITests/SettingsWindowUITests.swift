@@ -243,6 +243,15 @@ final class SettingsWindowUITests: XCTestCase {
         guard stillRunning(app, after: "reading Add view in Compact") else { return }
         print("SidebarDensity: title heights before \(before)")
         XCTAssertFalse(before.contains { $0 == nil }, "every title is exposed: \(before)")
+        // A count is no taller than the small row: labels with one (Work,
+        // Research) and without (Travel, Family) share one pitch. A count in
+        // a larger font made its rows 3-4 pt taller, and on CI's 1x display
+        // AppKit's layout looped until it stopped the app (runs 47884583396,
+        // 47894905436).
+        let travel = "sidebar.label.\(account).Label_travel", family = "sidebar.label.\(account).Label_family"
+        XCTAssertTrue(waitUntil { abs(self.pitch(app, labelUpper, labelLower) - self.pitch(app, travel, family)) <= 1 },
+                      "compact rows with a count: \(pitch(app, labelUpper, labelLower)) pt, "
+                      + "without: \(pitch(app, travel, family)) pt")
 
         pickSidebarDensity(app, "Comfortable")
         guard stillRunning(app, after: "choosing Comfortable") else { return }

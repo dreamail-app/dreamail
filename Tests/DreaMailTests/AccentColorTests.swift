@@ -343,13 +343,13 @@ final class AccentColorTests: XCTestCase {
         for appearance in LabelPillStyle.Appearance.allCases {
             let custom = LabelPillStyle.surfaceColors(.selection, appearance, selectionFill: red)
             XCTAssertEqual(custom, [red, LabelPillStyle.inactiveSelection(appearance)])
-            // Default: the system highlight, as before the setting.
+            // Default: the default accent.
             XCTAssertEqual(LabelPillStyle.surfaceColors(.selection, appearance),
-                           [LabelPillStyle.systemSelection(appearance),
+                           [AccentPreference.defaultAccent,
                             LabelPillStyle.inactiveSelection(appearance)])
         }
         // A black label chip on a near-black selection needs its outline;
-        // on the system blue (and the inactive grey) it does not.
+        // on the default accent (and the inactive grey) it does not.
         let nearBlack = LabelRGB(hex: 0x1A1A1A)
         let blackChip = LabelColors(background: "#000000", text: "#ffffff")
         XCTAssertTrue(LabelPillStyle.resolve(blackChip, appearance: .light, surface: .selection,
@@ -359,6 +359,20 @@ final class AccentColorTests: XCTestCase {
         let style = LabelPillStyle.resolve(blackChip, appearance: .light, surface: .selection,
                                            selectionFill: nearBlack)
         XCTAssertGreaterThanOrEqual(style.border.contrast(with: nearBlack), 3)
+    }
+
+    /// Washes (highlighted rows, chips, checked rows) are the accent's
+    /// `foreground` at 5-22%: the pale default fill would vanish on white.
+    func testDefaultWashIsVisibleOnWhiteInLightMode() {
+        let palette = AccentPalette.default(.light)
+        let content = LabelPillStyle.surfaceColor(.content, .light)
+        func contrast(_ accent: LabelRGB, alpha: Double) -> Double {
+            content.composited(under: accent, alpha: alpha).contrast(with: content)
+        }
+        // What the old default blue gave at the smallest common wash.
+        let old = contrast(LabelRGB(hex: 0x2383E2), alpha: 0.16)
+        XCTAssertGreaterThan(contrast(palette.foreground, alpha: 0.16), old * 0.9)
+        XCTAssertLessThan(contrast(palette.fill, alpha: 0.16), 1.1, "the fill itself would vanish")
     }
 
     func testSelectionTextFollowsTheRuleForEveryAccent() {

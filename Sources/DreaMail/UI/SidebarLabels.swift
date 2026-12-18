@@ -136,7 +136,7 @@ struct SidebarLabelRow: View {
             TapGesture().onEnded { store.goTo(view) },
             including: reselect ? .gesture : .subviews)
         .onHover { hovering = $0 }
-        .listRowBackground(AccentSelectionBackground.sidebar(selected: selected, accent: accent))
+        .listRowBackground(AccentSelectionBackground(selected: selected, accent: accent))
         .contextMenu {
             LabelMenuItems(node: node, onNewLabel: onNewLabel, onPickColor: pickColor)
         }

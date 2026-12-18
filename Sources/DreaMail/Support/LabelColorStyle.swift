@@ -120,7 +120,7 @@ struct LabelPillStyle: Equatable, Sendable {
         case content
         /// A read row: the list draws a 5% primary-color wash behind it.
         case readRow
-        /// The focused row on the system selection highlight.
+        /// The focused row, painted in the accent.
         case selection
     }
 
@@ -183,17 +183,11 @@ struct LabelPillStyle: Equatable, Sendable {
 
     /// Approximate opaque color behind a pill. Content backgrounds match
     /// `Color.mailContent`; read rows add the list's 5% primary wash; the
-    /// selection is the list highlight: the custom accent when one is set
-    /// (`selectionFill`), else the system blue (see `surfaceColors` for the
-    /// inactive-window grey).
+    /// selection is the list highlight: the accent (`selectionFill`, else the
+    /// default accent; see `surfaceColors` for the inactive-window grey).
     static func surfaceColor(_ surface: Surface, _ appearance: Appearance,
                              selectionFill: LabelRGB? = nil) -> LabelRGB {
         surfaceColors(surface, appearance, selectionFill: selectionFill)[0]
-    }
-
-    /// The system list highlight (default accent) in a key window.
-    static func systemSelection(_ appearance: Appearance) -> LabelRGB {
-        appearance == .light ? LabelRGB(hex: 0x0064E1) : LabelRGB(hex: 0x0058D0)
     }
 
     /// The unemphasized (inactive window, or list without focus) highlight.
@@ -204,7 +198,7 @@ struct LabelPillStyle: Equatable, Sendable {
     /// Every color the surface can take. The selection highlight is the
     /// accent in a key window and grey when the window is inactive; a pill
     /// must stand out on both. `selectionFill` is the custom accent the app
-    /// draws its selection in, nil for the system highlight.
+    /// draws its selection in, nil for the default accent.
     static func surfaceColors(_ surface: Surface, _ appearance: Appearance,
                               selectionFill: LabelRGB? = nil) -> [LabelRGB] {
         let content = appearance == .light ? LabelRGB(hex: 0xFFFFFF) : LabelRGB(hex: 0x191919)
@@ -215,7 +209,7 @@ struct LabelPillStyle: Equatable, Sendable {
             let primary = appearance == .light ? LabelRGB.black : LabelRGB.white
             return [content.composited(under: primary, alpha: readRowWashOpacity)]
         case .selection:
-            return [selectionFill ?? systemSelection(appearance), inactiveSelection(appearance)]
+            return [selectionFill ?? AccentPreference.defaultAccent, inactiveSelection(appearance)]
         }
     }
 

@@ -1777,7 +1777,7 @@ struct ThreadDetailView: View {
                         .foregroundStyle(.secondary)
                     }
                     .padding(10)
-                    .background(.accentFill.opacity(0.08), in: RoundedRectangle(cornerRadius: PMRadius.md))
+                    .background(.accentForeground.opacity(0.08), in: RoundedRectangle(cornerRadius: PMRadius.md))
                     .accessibilityIdentifier("thread.summary")
                 }
                 if let summaryError {

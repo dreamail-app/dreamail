@@ -65,7 +65,7 @@ struct LabelPill<Trailing: View>: View {
 
     var body: some View {
         let style = LabelPillStyle.resolve(colors, appearance: .init(colorScheme), surface: surface,
-                                           selectionFill: accent.custom ?? AccentPreference.defaultAccent)
+                                           selectionFill: accent.custom)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         CappedWidth(maxWidth: maxWidth ?? .infinity) {
             HStack(spacing: 4) {

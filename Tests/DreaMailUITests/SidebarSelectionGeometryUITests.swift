@@ -26,16 +26,12 @@ final class SidebarSelectionGeometryUITests: XCTestCase {
     /// the column and its content both start at x 66; macOS 26 had 8 pt).
     private static let systemInset = 0.0
 
-    func testBandGeometryIsStableWithTheDefaultAccent() throws {
-        try check(accent: nil)
-    }
-
     func testBandGeometryIsStableWithACustomAccent() throws {
         try check(accent: "#d93025")
     }
 
     func testBandGeometryIsStableInTheCompactSidebar() throws {
-        try check(accent: nil, density: "compact")
+        try check(accent: "#d93025", density: "compact")
     }
 
     // MARK: - Scenario
@@ -76,13 +72,13 @@ final class SidebarSelectionGeometryUITests: XCTestCase {
         }
     }
 
-    private func check(accent: String?, density: String = "comfortable") throws {
+    private func check(accent: String, density: String = "comfortable") throws {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
-                                "-accentColor", accent ?? "",
+                                "-accentColor", accent,
                                 "-sidebarDensity", density,
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane"]

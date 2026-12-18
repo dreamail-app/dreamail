@@ -350,19 +350,14 @@ extension View {
 /// says "this is open". The band is a plain rectangle, as wide as the row
 /// background (the sidebar column, edge to edge) and as tall as the row, so
 /// it also covers AppKit's own rounded capsule, and nothing moves when the
-/// focus changes. The fill is the accent. `List(selection:)`, keyboard navigation, VoiceOver and drag and
-/// drop are untouched: only the paint changes. A fill that would vanish into
+/// focus changes. The fill is the accent. `List(selection:)`, keyboard
+/// navigation, VoiceOver and drag and drop are untouched: only the paint changes. A fill that would vanish into
 /// the surface (`AccentPalette.selectionBorder`) gets an outline.
 struct AccentSelectionBackground: View {
     let selected: Bool
     let accent: MailAccent
     var unselected: Color = .clear
     @Environment(\.colorScheme) private var colorScheme
-
-    /// Sidebar rows (main window and Settings).
-    static func sidebar(selected: Bool, accent: MailAccent) -> AccentSelectionBackground {
-        AccentSelectionBackground(selected: selected, accent: accent)
-    }
 
     var body: some View {
         if selected {
@@ -397,14 +392,9 @@ enum SelectionInk {
 struct SidebarBadgeStyle: ShapeStyle {
     let selected: Bool
 
-    /// The selection ink for a selected row; nil on any other row.
-    static func ink(selected: Bool, prominence: BackgroundProminence, accent: MailAccent) -> Color? {
-        SelectionInk.color(selected: selected, prominence: prominence, accent: accent)
-    }
-
     func resolve(in environment: EnvironmentValues) -> Color {
-        Self.ink(selected: selected, prominence: environment.backgroundProminence,
-                 accent: environment.mailAccent)
+        SelectionInk.color(selected: selected, prominence: environment.backgroundProminence,
+                           accent: environment.mailAccent)
             ?? Color(nsColor: .secondaryLabelColor)
     }
 }

@@ -121,7 +121,7 @@ struct SettingsView: View {
         }
         .accessibilityIdentifier("settings.pane.\(p.rawValue)")
         // The selection band in the accent (`AccentSelectionBackground`).
-        .listRowBackground(AccentSelectionBackground.sidebar(selected: pane == p, accent: accent))
+        .listRowBackground(AccentSelectionBackground(selected: pane == p, accent: accent))
         .tag(p)
     }
 
@@ -1910,7 +1910,11 @@ struct AppearanceSettings: View {
             }
             .formStyle(.grouped)
         }
-        .onAppear { fontScale = AppFontScale.closest(fontScale) }
+        // Only when off the ladder: writing on every open would pin the old default.
+        .onAppear {
+            let closest = AppFontScale.closest(fontScale)
+            if closest != fontScale { fontScale = closest }
+        }
         .sheet(isPresented: $showVIPManager) { VIPManager() }
     }
 
@@ -2055,7 +2059,7 @@ private struct VIPManager: View {
                                     Spacer()
                                 }
                                 .padding(.horizontal, 8).padding(.vertical, 5)
-                                .background(.accentFill.opacity(idx == highlighted ? 0.18 : 0))
+                                .background(.accentForeground.opacity(idx == highlighted ? 0.18 : 0))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
