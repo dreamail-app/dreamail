@@ -16,9 +16,12 @@ struct PeopleContact: Equatable, Sendable {
     var searchKey: String
     /// `people/{id}` or `otherContacts/{id}`: what the panel edits.
     var resourceName: String
+    /// Index of the address in Google's order for the contact (0 = first).
+    var position: Int
 
     init(name: String, email: String, source: ContactSource, starred: Bool, accountId: String = "",
-         resourceName: String = "") {
+         resourceName: String = "", position: Int = 0) {
+        self.position = position
         self.name = name
         self.resourceName = resourceName
         self.email = email
