@@ -6,6 +6,13 @@ import XCTest
 final class DeleteCodeAfterCopyTests: XCTestCase {
     private let codeMail = "Your sign-in code\nYour verification code is 482193."
 
+    /// The owner's rule (DEC-285): Trash, never a permanent delete.
+    /// `trashCodeMail` goes through `MailStore.trash`, whose Gmail side is
+    /// this change (`threads.trash`); `RemoteThreadChange` has no delete.
+    func testTheActionIsATrashNotADelete() {
+        XCTAssertEqual(ThreadUndo.remote(.trash), .trash)
+    }
+
     func testOffByDefaultAndOffTrashesNothing() {
         let defaults = UserDefaults(suiteName: "DeleteCodeAfterCopyTests-\(UUID())")!
         XCTAssertFalse(defaults.bool(forKey: NotificationActions.deleteAfterCopyKey), "off by default")

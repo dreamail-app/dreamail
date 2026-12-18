@@ -619,8 +619,10 @@ final class MailStore {
     static let composeDefaultFullScreenKey = "composeDefaultFullScreen"
     /// Compose "⋮" → "Plain text mode", kept for the next messages (Gmail).
     static let composePlainTextKey = "composePlainText"
-    /// Settings → General → "Send and Archive" (Gmail's; off as Gmail's).
+    /// Settings → General → "Send and Archive" (Gmail's; shown by default,
+    /// unlike Gmail, by the owner's choice: DEC-285).
     static let sendAndArchiveKey = "showSendAndArchive"
+    static let sendAndArchiveDefault = true
     enum ComposeMode { case expanded, minimized, finishing }
     var composeMode: ComposeMode = .expanded
     /// Compose card is collapsed to a title strip. Draft

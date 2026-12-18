@@ -8,9 +8,9 @@ import SwiftUI
 enum ImportanceMarkers {
     static let markersKey = "showImportanceMarkers"
     static let indicatorsKey = "showPersonalLevelIndicators"
-    /// Gmail's defaults: markers on, indicators off.
+    /// Markers on, as Gmail; indicators on too, by the owner's choice (DEC-285).
     static let markersDefault = true
-    static let indicatorsDefault = false
+    static let indicatorsDefault = true
 
     // Gmail web's tooltips (observed in Gmail web; the help pages give none).
     static func help(important: Bool) -> String {

@@ -164,6 +164,26 @@ enum Notifier {
                                          alertSetting: settings.alertSetting)
     }
 
+    /// Whether an alert can show what it is about (DEC-285): alerts allowed
+    /// and macOS previews not Never. Gates the notch pill, which shows a
+    /// sign-in code for every account, and auto-copy, whose alert says
+    /// "Code copied" (DEC-222).
+    static func alertsShowContent(_ authorization: NotificationAuthorization,
+                                  showPreviews: UNShowPreviewsSetting) -> Bool {
+        authorization == .allowed(alerts: true) && showPreviews != .never
+    }
+
+    static func alertsShowContent() async -> Bool {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return alertsShowContent(NotificationAuthorization(status: settings.authorizationStatus,
+                                                           alertSetting: settings.alertSetting),
+                                 showPreviews: settings.showPreviewsSetting)
+    }
+
+    static func previewsNever() async -> Bool {
+        await UNUserNotificationCenter.current().notificationSettings().showPreviewsSetting == .never
+    }
+
     /// System Settings ▸ Notifications.
     static func openNotificationSettings() {
         guard let url = URL(string:

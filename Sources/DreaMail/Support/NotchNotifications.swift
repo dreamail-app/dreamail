@@ -2,13 +2,14 @@ import CoreGraphics
 import Foundation
 
 /// Settings ▸ General ▸ "Notification style" (DEC-218): macOS notifications
-/// (the default) or a pill that grows out of the notch of the built-in
-/// display. Gmail has nothing like it; the owner asked for it. Without any
+/// or a pill that grows out of the notch of the built-in display (the
+/// default, DEC-285). Gmail has nothing like it; the owner asked for it. Without any
 /// display to show it on the notch style falls back to macOS notifications.
 enum NotificationStyle: String, CaseIterable, Identifiable {
     case system, notch
 
     static let storageKey = "notificationStyle"
+    static let defaultStyle = NotificationStyle.notch
 
     var id: String { rawValue }
 
@@ -20,7 +21,7 @@ enum NotificationStyle: String, CaseIterable, Identifiable {
     }
 
     static func current(_ defaults: UserDefaults = .standard) -> NotificationStyle {
-        NotificationStyle(rawValue: defaults.string(forKey: storageKey) ?? "") ?? .system
+        NotificationStyle(rawValue: defaults.string(forKey: storageKey) ?? "") ?? defaultStyle
     }
 }
 

@@ -107,12 +107,18 @@ enum NotificationActions {
     }
 
     /// Settings ▸ General ▸ "Copy sign-in codes as they arrive" (DEC-222),
-    /// off by default.
+    /// on by default (DEC-285).
     static let autoCopyKey = "autoCopyCodes"
+    static let autoCopyDefault = true
 
     /// Settings ▸ Notifications ▸ "Delete code mails after copying"
     /// (DEC-248), off by default.
     static let deleteAfterCopyKey = "deleteCodeMailsAfterCopy"
+
+    static func autoCopyOn(_ defaults: UserDefaults = .standard) -> Bool {
+        // `object(forKey:)` is a string for a `-autoCopyCodes NO` launch argument.
+        defaults.object(forKey: autoCopyKey) == nil ? autoCopyDefault : defaults.bool(forKey: autoCopyKey)
+    }
 
     /// Whether copying `code` moves the thread whose subject and snippet
     /// are `threadText` to Trash (DEC-248): only with the setting on, and

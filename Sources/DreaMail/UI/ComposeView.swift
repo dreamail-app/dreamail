@@ -53,7 +53,7 @@ struct ComposeView: View {
     /// Compose "⋮" options (Gmail's): kept for the next messages.
     @AppStorage(MailStore.composePlainTextKey) private var plainTextMode = false
     @AppStorage(MailStore.composeDefaultFullScreenKey) private var defaultFullScreen = false
-    @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = false
+    @AppStorage(MailStore.sendAndArchiveKey) private var showSendAndArchive = MailStore.sendAndArchiveDefault
     /// Plain text mode asked while the body has formatting: Gmail's warning.
     @State private var confirmPlainText = false
     /// "⋮" → Label: Gmail label ids put on the message once sent.
@@ -2403,7 +2403,7 @@ struct ComposeView: View {
     }
 
     /// Gmail's "Send + archive" button, in a reply only, when Settings →
-    /// General → "Send and Archive" shows it (off, as Gmail's default).
+    /// General → "Send and Archive" shows it (on by default, DEC-285).
     private var offersSendAndArchive: Bool {
         showSendAndArchive && request.replyTo != nil && !request.forward
     }
