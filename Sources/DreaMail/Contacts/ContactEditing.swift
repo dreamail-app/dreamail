@@ -44,7 +44,11 @@ struct ContactDraft: Equatable, Sendable {
         if addresses.count > Self.maxEmails {
             return "A contact can have at most \(Self.maxEmails) email addresses."
         }
-        if let bad = addresses.first(where: { !AddressHeader.isValidAddress($0) }) {
+        // Only rows the user added or changed: an address Google already
+        // keeps stays savable even where DreaMail's rule is stricter.
+        let edited = emails.filter { $0.original == nil || $0.value != $0.original }
+            .map { $0.value.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if let bad = edited.first(where: { !AddressHeader.isValidAddress($0) }) {
             return "\u{201C}\(bad.prefix(80))\u{201D} is not a valid email address."
         }
         if parts.allSatisfy(\.isEmpty) && addresses.isEmpty { return "Add a name or an email address." }

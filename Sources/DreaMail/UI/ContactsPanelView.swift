@@ -57,7 +57,7 @@ struct ContactsPanelView: View {
             header
             Divider()
             if let editor = shell.editor {
-                ContactEditView(editor: editor) { shell.editor = nil }
+                ContactEditView(editor: editor) { shell.closeEditor(editor) }
                     .id(ObjectIdentifier(editor))
             } else if let target {
                 connectState(target, busy: people.connecting.contains(target))

@@ -166,6 +166,14 @@ final class ContactsPanelUITests: XCTestCase {
         XCTAssertTrue(family.waitForExistence(timeout: 5), "the form opened")
         XCTAssertTrue(UITestWait.until { (family.value as? String) == "Contact" }, "the form shows Google's name")
         replace(family, with: "Edited")
+        // Esc closes the form without saving, as Gmail's side panel.
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until { !family.exists }, "Esc closed the form")
+        XCTAssertTrue(element(app, "contactsPanel.row.robin.contact@example.com").exists, "nothing saved")
+        edit.click()
+        XCTAssertTrue(family.waitForExistence(timeout: 5))
+        XCTAssertTrue(UITestWait.until { (family.value as? String) == "Contact" })
+        replace(family, with: "Edited")
         replace(app.textFields.matching(identifier: "contactsPanel.edit.email.0").firstMatch,
                 with: "robin.edited@example.com")
         attachScreenshot(app, "contacts-edit-form")
@@ -186,6 +194,11 @@ final class ContactsPanelUITests: XCTestCase {
                                                        "contactsPanel.deleteConfirm", "Delete")).firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Delete this contact? asks first")
         XCTAssertTrue(app.staticTexts["Delete this contact?"].exists)
+        // A stray Return deletes nothing (as Gmail's confirmations): the
+        // alert has no default button and stays.
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        XCTAssertFalse(UITestWait.until(2) { !confirm.exists }, "Return left the confirmation open")
+        XCTAssertTrue(element(app, "contactsPanel.row.dee@example.com").exists, "Return did not delete")
         attachScreenshot(app, "contacts-delete-confirm")
         confirm.click()
         XCTAssertTrue(UITestWait.until { !self.element(app, "contactsPanel.row.dee@example.com").exists },

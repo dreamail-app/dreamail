@@ -109,9 +109,16 @@ final class ContactsPanelShell {
     }
 
     /// Esc: clears the search first, then closes. True when it was handled.
+    /// Closes `editor`'s form, and only it: a save that ends after the
+    /// user moved on to another contact must not close that one.
+    func closeEditor(_ editor: ContactEditor) {
+        if self.editor === editor { self.editor = nil }
+    }
+
     func escape() -> Bool {
+        // The form replaces the search field, so it owns Esc without it.
+        if panelShown, editor != nil { editor = nil; return true }
         guard panelShown, hasFocus else { return false }
-        if editor != nil { editor = nil; return true }
         if query.isEmpty { panelShown = false } else { query = "" }
         return true
     }
@@ -152,7 +159,7 @@ final class ContactEditor {
     static let needsWriteNotice =
         "DreaMail needs permission to change your Google contacts. Reconnect and allow Contacts."
     static let changedElsewhereNotice =
-        "This contact changed in Google Contacts since you opened it. DreaMail now shows the current version: review it and save again."
+        "This contact changed in Google Contacts since you opened it. DreaMail loaded the current version and kept your changes where Google's did not differ: review it and save again."
 
     init(accountId: String, resourceName: String) {
         self.accountId = accountId
@@ -193,7 +200,7 @@ final class ContactEditor {
                 return true
             case .changedElsewhere(let fresh):
                 self.base = fresh
-                draft = fresh.draft
+                draft = Self.rebased(draft, from: base.draft, onto: fresh.draft)
                 changedElsewhere = true
                 error = nil
                 return false
@@ -202,6 +209,18 @@ final class ContactEditor {
             fail(error)
             return false
         }
+    }
+
+    /// Google's current version, with what the user typed kept in each
+    /// part (first name, last name, the address list) Google did not change
+    /// meanwhile. Rows keep their `original`, so a kept list still points at
+    /// the same entries; a list changed upstream comes back as Google's.
+    static func rebased(_ typed: ContactDraft, from old: ContactDraft, onto fresh: ContactDraft) -> ContactDraft {
+        var draft = fresh
+        if fresh.givenName == old.givenName { draft.givenName = typed.givenName }
+        if fresh.familyName == old.familyName { draft.familyName = typed.familyName }
+        if fresh.emails.map(\.original) == old.emails.map(\.original) { draft.emails = typed.emails }
+        return draft
     }
 
     func addEmail() { draft.emails.append(.init(original: nil, value: "")) }

@@ -142,6 +142,12 @@ final class ContactEditingTests: XCTestCase {
         XCTAssertNil(ContactDraft(emails: [.init(original: nil, value: "a@example.com")]).problem)
         XCTAssertNotNil(ContactDraft(givenName: String(repeating: "a", count: 201)).problem)
         XCTAssertNotNil(ContactDraft(givenName: "Sam\nSaved").problem)
+        // An address Google keeps but DreaMail's rule refuses does not
+        // block saving the rest; changing it does.
+        var kept = ContactDraft(givenName: "Sam", emails: [.init(original: "odd@localhost", value: "odd@localhost")])
+        XCTAssertNil(kept.problem)
+        kept.emails[0].value = "odd2@localhost"
+        XCTAssertNotNil(kept.problem)
         let many = (0...ContactDraft.maxEmails).map { ContactDraft.Email(original: nil, value: "p\($0)@example.com") }
         XCTAssertNotNil(ContactDraft(emails: many).problem)
     }
@@ -263,11 +269,48 @@ final class ContactEditingTests: XCTestCase {
             let saved = await editor.save(contacts)
             XCTAssertFalse(saved)
             XCTAssertTrue(editor.changedElsewhere, "the user is told to review")
-            XCTAssertEqual(editor.draft.givenName, "Sam", "the form shows Google's current version")
+            XCTAssertEqual(editor.draft.givenName, "Samuel", "Google's name did not change: the typed one stays")
+            XCTAssertTrue(editor.canSave, "saving again is the user's choice")
             let reads = await requests(stub, "GET").filter { $0.url!.path == "/v1/people/c1" }.count
             XCTAssertEqual(reads, 3, "form, fresh read, re-read after the refusal")
             XCTAssertEqual(contacts.saved.map(\.email), ["sam@example.com"])
         }
+    }
+
+    func testAfterAConflictTypedValuesStayOnlyWhereGoogleDidNotChange() {
+        let old = ContactDraft(givenName: "Sam", familyName: "Saved",
+                               emails: [.init(original: "sam@example.com", value: "sam@example.com")])
+        var typed = old
+        typed.givenName = "Samuel"
+        typed.familyName = "Sample"
+        typed.emails[0].value = "samuel@example.com"
+        // Google changed the last name and the addresses meanwhile.
+        let fresh = ContactDraft(givenName: "Sam", familyName: "Other",
+                                 emails: [.init(original: "sam@example.com", value: "sam@example.com"),
+                                          .init(original: "two@example.com", value: "two@example.com")])
+        let draft = ContactEditor.rebased(typed, from: old, onto: fresh)
+        XCTAssertEqual(draft.givenName, "Samuel", "unchanged at Google: typed")
+        XCTAssertEqual(draft.familyName, "Other", "changed at Google: Google's")
+        XCTAssertEqual(draft.emails.map(\.value), ["sam@example.com", "two@example.com"])
+        // Addresses unchanged at Google: the typed rows stay.
+        let sameAddresses = ContactDraft(givenName: "Sam", familyName: "Saved", emails: old.emails)
+        XCTAssertEqual(ContactEditor.rebased(typed, from: old, onto: sameAddresses).emails.map(\.value),
+                       ["samuel@example.com"])
+    }
+
+    func testALateSaveClosesOnlyItsOwnFormAndEscClosesTheForm() {
+        let shell = ContactsPanelShell()
+        shell.panelShown = true
+        let a = ContactEditor(accountId: account, resourceName: "people/c1")
+        let b = ContactEditor(accountId: account, resourceName: "people/c2")
+        shell.editor = a
+        shell.editor = b // A was cancelled while its save ran; B is open.
+        shell.closeEditor(a)
+        XCTAssertTrue(shell.editor === b, "A's save does not close B")
+        XCTAssertFalse(shell.hasFocus, "the form has no search field")
+        XCTAssertTrue(shell.escape())
+        XCTAssertNil(shell.editor)
+        XCTAssertTrue(shell.panelShown, "Esc closed the form, not the panel")
     }
 
     func testNetworkErrorsKeepTheFormAndAMissingScopeOffersReconnect() async throws {

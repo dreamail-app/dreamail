@@ -115,8 +115,9 @@ enum ContactsDemo {
             lock.lock()
             defer { lock.unlock() }
             let path = String(url.path.dropFirst("/v1/".count))
-            let (resource, action) = path.split(separator: ":", maxSplits: 1).map(String.init)
-                .splitPair()
+            let parts = path.split(separator: ":", maxSplits: 1).map(String.init)
+            let resource = parts.first ?? ""
+            let action = parts.count > 1 ? parts[1] : nil
             switch (request.httpMethod ?? "GET", action) {
             case ("GET", nil) where resource == "people/me/connections" || resource == "otherContacts":
                 let saved = resource == "people/me/connections"
@@ -197,9 +198,4 @@ enum ContactsDemo {
         }
         return person
     }
-}
-
-private extension Array where Element == String {
-    /// `["people/c1", "updateContact"]` as a resource and an action.
-    func splitPair() -> (String, String?) { (first ?? "", count > 1 ? self[1] : nil) }
 }
