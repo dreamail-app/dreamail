@@ -84,21 +84,38 @@ enum ContactsStore {
             try db.execute(sql: "DELETE FROM contact WHERE accountId = ? AND source = ?",
                            arguments: [accountId, source.rawValue])
         }
-        for name in outcome.removed {
-            try db.execute(sql: "DELETE FROM contact WHERE accountId = ? AND resourceName = ?",
-                           arguments: [accountId, name])
-        }
-        for entry in outcome.upserts {
-            try ContactRecord(accountId: accountId, resourceName: entry.resourceName, source: source,
-                              name: entry.name, addresses: entry.addresses.joined(separator: "\n"),
-                              photoURL: entry.photoURL, starred: entry.starred,
-                              profileId: entry.profileId).save(db)
-        }
+        for name in outcome.removed { try remove(db, accountId: accountId, resourceName: name) }
+        for entry in outcome.upserts { try upsert(db, accountId: accountId, source: source, entry: entry) }
         switch source {
         case .saved: account.savedSyncToken = outcome.nextSyncToken
         case .other: account.otherSyncToken = outcome.nextSyncToken
         }
         try account.update(db)
+    }
+
+    /// An edit's result (DEC-281), at once: the sync token may lag behind.
+    /// Nothing when the account is no longer connected.
+    static func applyWrite(_ db: Database, accountId: String, source: ContactSource,
+                           parsed: PeopleClient.Parsed) throws {
+        guard try ContactAccountRecord.exists(db, key: accountId) else { return }
+        switch parsed {
+        case .keep(let entry): try upsert(db, accountId: accountId, source: source, entry: entry)
+        case .remove(let name): try remove(db, accountId: accountId, resourceName: name)
+        case .skip: break
+        }
+    }
+
+    static func upsert(_ db: Database, accountId: String, source: ContactSource, entry: PeopleEntry) throws {
+        try ContactRecord(accountId: accountId, resourceName: entry.resourceName, source: source,
+                          name: entry.name, addresses: entry.addresses.joined(separator: "\n"),
+                          photoURL: entry.photoURL, starred: entry.starred,
+                          profileId: entry.profileId).save(db)
+    }
+
+    /// One contact gone; its photo cascades with it.
+    static func remove(_ db: Database, accountId: String, resourceName: String) throws {
+        try db.execute(sql: "DELETE FROM contact WHERE accountId = ? AND resourceName = ?",
+                       arguments: [accountId, resourceName])
     }
 
     /// Every cached contact, one entry per address, in the Contacts panel's
@@ -107,7 +124,7 @@ enum ContactsStore {
         let all = try ContactRecord.fetchAll(db).flatMap { row in
             row.addresses.split(separator: "\n").map {
                 PeopleContact(name: row.name, email: String($0), source: row.source, starred: row.starred,
-                              accountId: row.accountId)
+                              accountId: row.accountId, resourceName: row.resourceName)
             }
         }
         return all.sorted(by: ContactsPanelModel.order)

@@ -1580,7 +1580,7 @@ private extension ContentView {
                 }
             }
             // Esc in the Contacts panel clears its search, then closes it.
-            if event.keyCode == 53, ContactsPanelShell.shared.escape() { return nil }
+            if event.keyCode == 53, ContactsPanelShell.shared.escape(from: event.window) { return nil }
             // The Chat panel's keys, while the focus is in it: no mail
             // shortcut fires there; Esc closes it unless typing (DEC-118).
             if ChatFeatures.isEnabled {

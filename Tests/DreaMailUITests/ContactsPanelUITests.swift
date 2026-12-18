@@ -152,4 +152,98 @@ final class ContactsPanelUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(UITestWait.until { !self.element(app, "contactsPanel").exists }, "second Esc closes it")
     }
+
+    /// DEC-281: the pencil edits a saved contact's name and address, in the
+    /// demo's in-memory Google; ⋮ → Delete asks first; an other contact's
+    /// "Add to contacts" moves it under Contacts.
+    func testEditDeleteAndAddToContacts() {
+        let app = launch()
+        app.buttons.matching(identifier: "accountRail.contacts").firstMatch.click()
+        let edit = element(app, "contactsPanel.row.robin.contact@example.com.edit")
+        XCTAssertTrue(edit.waitForExistence(timeout: 10), "a saved contact has the pencil")
+        edit.click()
+        let family = app.textFields.matching(identifier: "contactsPanel.edit.familyName").firstMatch
+        XCTAssertTrue(family.waitForExistence(timeout: 5), "the form opened")
+        XCTAssertTrue(UITestWait.until { (family.value as? String) == "Contact" }, "the form shows Google's name")
+        replace(family, with: "Edited")
+        // Esc with the focus elsewhere in the window (the mail search, in
+        // the toolbar: on screen at any window size, never under the
+        // panel; a list row can sit below CI's 640-point window) is not the
+        // form's: it stays open.
+        let mailSearch = app.windows.firstMatch.textFields
+            .matching(NSPredicate(format: "placeholderValue == %@", "Search")).firstMatch
+        XCTAssertTrue(mailSearch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(CGPoint(x: mailSearch.frame.midX, y: mailSearch.frame.midY)))
+        mailSearch.click()
+        XCTAssertTrue(UITestWait.until { (mailSearch.value(forKey: "hasKeyboardFocus") as? Bool) == true },
+                      "the focus left the form")
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertFalse(UITestWait.until(2) { !family.exists }, "Esc elsewhere left the form open")
+        // Esc in a field of the form closes it without saving, as Gmail's
+        // side panel.
+        family.click()
+        XCTAssertTrue(UITestWait.until { (family.value(forKey: "hasKeyboardFocus") as? Bool) == true })
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until { !family.exists }, "Esc closed the form")
+        XCTAssertTrue(element(app, "contactsPanel.row.robin.contact@example.com").exists, "nothing saved")
+        // The panel has the focus again: a second Esc closes it.
+        let search = app.textFields.matching(identifier: "contactsPanel.search").firstMatch
+        XCTAssertTrue(UITestWait.until { (search.value(forKey: "hasKeyboardFocus") as? Bool) == true },
+                      "the search has the focus back")
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until { !self.element(app, "contactsPanel").exists }, "second Esc closed the panel")
+        app.buttons.matching(identifier: "accountRail.contacts").firstMatch.click()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(family.waitForExistence(timeout: 5))
+        XCTAssertTrue(UITestWait.until { (family.value as? String) == "Contact" })
+        replace(family, with: "Edited")
+        replace(app.textFields.matching(identifier: "contactsPanel.edit.email.0").firstMatch,
+                with: "robin.edited@example.com")
+        attachScreenshot(app, "contacts-edit-form")
+        element(app, "contactsPanel.edit.save").click()
+        let edited = element(app, "contactsPanel.row.robin.edited@example.com")
+        XCTAssertTrue(edited.waitForExistence(timeout: 5), "the new address is listed")
+        XCTAssertTrue(edited.label.contains("Robin Edited"), edited.label)
+        XCTAssertFalse(element(app, "contactsPanel.row.robin.contact@example.com").exists)
+        attachScreenshot(app, "contacts-edited")
+
+        let more = element(app, "contactsPanel.row.dee@example.com.more")
+        more.click()
+        // The row's menu, not the menu bar's Edit → Delete.
+        let delete = more.menuItems["Delete"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.click()
+        let confirm = app.buttons.matching(NSPredicate(format: "identifier == %@ OR title == %@",
+                                                       "contactsPanel.deleteConfirm", "Delete")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Delete this contact? asks first")
+        XCTAssertTrue(app.staticTexts["Delete this contact?"].exists)
+        // A stray Return deletes nothing (as Gmail's confirmations): the
+        // alert has no default button and stays.
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        XCTAssertFalse(UITestWait.until(2) { !confirm.exists }, "Return left the confirmation open")
+        XCTAssertTrue(element(app, "contactsPanel.row.dee@example.com").exists, "Return did not delete")
+        attachScreenshot(app, "contacts-delete-confirm")
+        confirm.click()
+        XCTAssertTrue(UITestWait.until { !self.element(app, "contactsPanel.row.dee@example.com").exists },
+                      "the deleted contact went")
+
+        let add = element(app, "contactsPanel.row.olive.other@example.com.addToContacts")
+        XCTAssertTrue(add.exists)
+        add.click()
+        XCTAssertTrue(element(app, "contactsPanel.row.olive.other@example.com.edit").waitForExistence(timeout: 5),
+                      "Olive is a saved contact now")
+        let olive = element(app, "contactsPanel.row.olive.other@example.com")
+        XCTAssertLessThan(olive.frame.minY, element(app, "contactsPanel.section.Other contacts").frame.minY,
+                          "listed under Contacts")
+        attachScreenshot(app, "contacts-added")
+    }
+
+    private func replace(_ field: XCUIElement, with text: String) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText(text)
+        XCTAssertTrue(UITestWait.until { (field.value as? String) == text }, "typed \(text)")
+    }
 }

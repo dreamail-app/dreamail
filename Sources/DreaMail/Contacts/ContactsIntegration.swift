@@ -12,7 +12,7 @@ enum ContactsAccountStatus: Equatable, Sendable {
     case needsConsent
 }
 
-/// The Contacts folder's only door for the app: connect, disconnect, sync
+/// The Contacts folder's only door for the app: connect, disconnect, sync, edits (DEC-281)
 /// and the cached contacts completion reads. The cache is `ContactsStore`,
 /// in the encrypted database. A failed sync is logged through
 /// `DiagnosticLog` (account tag, source, status and reason token only):
@@ -79,6 +79,16 @@ final class ContactsIntegration {
     /// Bumped by connect, disconnect and removal: work started before must
     /// not write its results back.
     @ObservationIgnored private var generation: [String: Int] = [:]
+    /// Accounts with a write to Google running (DEC-281): one at a time,
+    /// as the People API asks of mutate requests for one user.
+    private(set) var mutating: Set<String> = []
+    /// Bumped by each write that worked: a sync that read Google before it
+    /// must not store its older answer.
+    @ObservationIgnored private var writes: [String: Int] = [:]
+    /// Contacts deleted here in the last hour, by account: a lagging sync
+    /// must not bring them back.
+    @ObservationIgnored private var deletedLately: [String: [String: Date]] = [:]
+    static let deletedMemory: TimeInterval = 3600
 
     init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() }) {
         deps = dependencies
@@ -164,6 +174,8 @@ final class ContactsIntegration {
         pausedUntil[accountId] = nil
         failuresInARow[accountId] = nil
         lastSync[accountId] = nil
+        writes[accountId] = nil
+        deletedLately[accountId] = nil
         // A running sync ends on its own: the generation keeps its results out.
         syncAgain.remove(accountId)
         await reload()
@@ -203,6 +215,7 @@ final class ContactsIntegration {
         syncing.insert(accountId)
         defer { syncing.remove(accountId) }
         let started = generation[accountId, default: 0]
+        let writesAtStart = writes[accountId, default: 0]
         lastSync[accountId] = now()
         let tokens = tokenSource(accountId)
         let db = deps.database()
@@ -213,12 +226,21 @@ final class ContactsIntegration {
                 let token = try await db.read {
                     try ContactsStore.syncToken($0, accountId: accountId, source: source)
                 }
-                let outcome = try await PeopleClient.sync(source, syncToken: token,
+                var outcome = try await PeopleClient.sync(source, syncToken: token,
                                                           accessToken: { try await tokens.token() },
                                                           send: deps.send)
                 guard generation[accountId, default: 0] == started else { return }
+                // An edit stored meanwhile is newer than this answer: keep
+                // the old token and read again.
+                guard writes[accountId, default: 0] == writesAtStart else {
+                    syncAgain.insert(accountId)
+                    break
+                }
+                let gone = recentlyDeleted(accountId)
+                outcome.upserts.removeAll { gone.contains($0.resourceName) }
+                let kept = outcome
                 try await db.write {
-                    try ContactsStore.apply($0, accountId: accountId, source: source, outcome: outcome)
+                    try ContactsStore.apply($0, accountId: accountId, source: source, outcome: kept)
                 }
             } catch {
                 guard generation[accountId, default: 0] == started else { return }
@@ -293,5 +315,104 @@ final class ContactsIntegration {
         // Anything else (database, Keychain) may carry SQL or a path in
         // its description: a fixed sentence; the log has the code.
         return "Something went wrong with Google Contacts. Try again later."
+    }
+}
+
+// MARK: - Editing (DEC-281)
+
+enum ContactSaveOutcome: Equatable, Sendable {
+    case saved
+    /// Google's person changed since the form read it: nothing was
+    /// written; this is the current version, for the user to review.
+    case changedElsewhere(ContactEditBase)
+}
+
+extension ContactsIntegration {
+    /// The saved contact as Google has it now, for "Edit contact".
+    func contactForEditing(accountId: String, resourceName: String) async throws -> ContactEditBase {
+        guard grants[accountId] != nil else { throw ContactsError.notGranted }
+        let tokens = tokenSource(accountId)
+        do {
+            return try await ContactEditing.read(resourceName, accessToken: { try await tokens.token() },
+                                                 send: deps.send)
+        } catch {
+            await noteWriteFailure(error, accountId: accountId, action: "read", tokens: tokens)
+            throw error
+        }
+    }
+
+    /// Saves the form over a fresh read of the person; never over a version
+    /// the form did not show.
+    func saveContact(accountId: String, base: ContactEditBase, draft: ContactDraft) async throws -> ContactSaveOutcome {
+        if let problem = draft.problem { throw ContactsError.invalidContact(problem) }
+        return try await write(accountId, action: "edit") { token in
+            let fresh = try await ContactEditing.read(base.resourceName, accessToken: token, send: deps.send)
+            guard fresh.etag == base.etag else { return .changedElsewhere(fresh) }
+            let parsed: PeopleClient.Parsed
+            do {
+                parsed = try await ContactEditing.update(fresh, draft: draft, accessToken: token, send: deps.send)
+            } catch ContactsError.changedElsewhere {
+                return .changedElsewhere(try await ContactEditing.read(base.resourceName, accessToken: token,
+                                                                       send: deps.send))
+            }
+            try await store(parsed, accountId: accountId)
+            return .saved
+        }
+    }
+
+    /// "Add to contacts" for an other contact: Google copies it into the
+    /// saved contacts.
+    func addToContacts(accountId: String, resourceName: String) async throws {
+        try await write(accountId, action: "copy") { token in
+            let parsed = try await ContactEditing.copy(resourceName, accessToken: token, send: deps.send)
+            try await store(parsed, accountId: accountId)
+        }
+    }
+
+    /// Deletes a saved contact at Google, then its row and photo here.
+    func deleteContact(accountId: String, resourceName: String) async throws {
+        try await write(accountId, action: "delete") { token in
+            try await ContactEditing.delete(resourceName, accessToken: token, send: deps.send)
+            deletedLately[accountId, default: [:]][resourceName] = now()
+            try await store(.remove(resourceName), accountId: accountId)
+        }
+    }
+
+    private func write<T>(_ accountId: String, action: String,
+                          _ body: (@escaping ContactEditing.Token) async throws -> T) async throws -> T {
+        guard grants[accountId]?.scopes.contains(ContactsScope.contacts) == true else {
+            throw ContactsError.notGranted
+        }
+        guard mutating.insert(accountId).inserted else { throw ContactsError.busy }
+        defer { mutating.remove(accountId) }
+        let tokens = tokenSource(accountId)
+        do {
+            return try await body({ try await tokens.token() })
+        } catch {
+            await noteWriteFailure(error, accountId: accountId, action: action, tokens: tokens)
+            throw error
+        }
+    }
+
+    /// The account tag, the action and the error's status or reason only.
+    private func noteWriteFailure(_ error: Error, accountId: String, action: String,
+                                  tokens: ContactsTokenSource) async {
+        DiagnosticLog.contactsSyncFailure(account: accountId, source: action, error: error)
+        if (error as? ContactsError) == .unauthorized { await tokens.expire() }
+    }
+
+    /// The write's answer into the cache at once.
+    private func store(_ parsed: PeopleClient.Parsed, accountId: String) async throws {
+        writes[accountId, default: 0] += 1
+        try await deps.database().write {
+            try ContactsStore.applyWrite($0, accountId: accountId, source: .saved, parsed: parsed)
+        }
+        await reload()
+    }
+
+    private func recentlyDeleted(_ accountId: String) -> Set<String> {
+        let now = now()
+        deletedLately[accountId] = deletedLately[accountId]?.filter { now.timeIntervalSince($0.value) < Self.deletedMemory }
+        return Set(deletedLately[accountId].map { Array($0.keys) } ?? [])
     }
 }
