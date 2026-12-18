@@ -66,7 +66,7 @@ struct ShortcutsSettings: View {
                     .frame(minWidth: 44)
                     .padding(.vertical, 3).padding(.horizontal, 8)
                     .background(listening == spec.command
-                                    ? accent.fillOrSystem.opacity(0.18)
+                                    ? accent.foreground.opacity(0.18)
                                     : Color.primary.opacity(0.06),
                                 in: RoundedRectangle(cornerRadius: 5))
             }

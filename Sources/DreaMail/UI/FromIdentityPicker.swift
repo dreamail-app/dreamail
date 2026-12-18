@@ -117,7 +117,7 @@ struct FromIdentityPicker: View {
     }
 
     private var chromeFill: Color {
-        if focused { return accent.fill.opacity(0.10) }
+        if focused { return accent.foreground.opacity(0.10) }
         if hovering, canChoose { return Color.primary.opacity(0.06) }
         return .clear
     }
@@ -184,7 +184,7 @@ struct FromIdentityPicker: View {
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(.accentFill.opacity(isHighlighted ? 0.16 : 0),
+            .background(.accentForeground.opacity(isHighlighted ? 0.16 : 0),
                         in: RoundedRectangle(cornerRadius: PMRadius.xs))
             .contentShape(Rectangle())
         }

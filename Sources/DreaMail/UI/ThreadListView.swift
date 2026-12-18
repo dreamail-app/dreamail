@@ -50,7 +50,7 @@ struct ThreadListView: View {
     // `ThreadSelectionList` (the List's selection binding) and by one
     // `FocusedThreadRow` per row.
     @AppStorage("groupBy") private var groupByRaw = GroupBy.date.rawValue
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
     @AppStorage("vipAlwaysPins") private var vipAlwaysPins = true
     /// 0 = all starred; default 7 = only pin threads from the last week.
@@ -421,7 +421,7 @@ struct ThreadListView: View {
                     .help("Back to \(store.selectedView.title) (Esc)")
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.accentFill.opacity(0.08))
+                .background(.accentForeground.opacity(0.08))
                 Divider()
             }
             FilterBar()
@@ -529,7 +529,7 @@ struct ThreadListView: View {
 /// a run goes, its progress and Cancel.
 private struct AllConversationsBanner: View {
     @Environment(MailStore.self) private var store
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
 
     var body: some View {
         HStack(spacing: 6) {
@@ -559,7 +559,7 @@ private struct AllConversationsBanner: View {
         .lineLimit(2)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(.accentFill.opacity(0.05))
+        .background(.accentForeground.opacity(0.05))
     }
 
     private func link(_ title: String, id: String, action: @escaping () -> Void) -> some View {
@@ -591,7 +591,7 @@ struct ListFolderGlyph: View {
 /// Every action acts on the checked rows still in the list.
 private struct SelectionBar: View {
     @Environment(MailStore.self) private var store
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     @State private var barWidth = 0.0
     @State private var countWidth = 0.0
     @State private var hintWidth = 0.0
@@ -687,7 +687,7 @@ private struct SelectionBar: View {
         .padding(.horizontal, SelectionBarLayout.padding).padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { barWidth = $0 }
-        .background(.accentFill.opacity(0.08))
+        .background(.accentForeground.opacity(0.08))
     }
 
     /// "3 selected"; with every conversation selected, N (DEC-262).
@@ -824,7 +824,7 @@ private struct SelectionBarIcon: View {
 /// times and `ThreadListSections` / `ThreadListView` bodies zero times.
 private struct ThreadSelectionList<Content: View>: View {
     @EnvironmentObject private var listFocus: ListFocusState
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     /// The list's width, once measured; nil keeps the single line.
     @State private var listWidth: Double?
     let topMargin: CGFloat
@@ -900,7 +900,7 @@ private struct ThreadListSections: View, Equatable {
         return env["DREAMAIL_UI_TEST_NO_AUTOLOAD"] == "1"
             && UITestIdentity.allowsStateReset(environment: env, bundleIdentifier: Bundle.main.bundleIdentifier)
     }()
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     let grouped: [(String, [MailThread])]
     let rowDisplay: [String: ThreadRowDisplay]
     let layoutGeneration: Int
@@ -963,8 +963,8 @@ private struct ThreadListSections: View, Equatable {
                         .tag(thread.id)
                         .id(thread.id)
                         .accessibilityIdentifier("threadRow.\(thread.id)")
-                        // Read-row wash, checked wash, and with a custom accent the focused row's highlight
-                        // is drawn here (`AccentSelectionBackground`).
+                        // Read-row wash, checked wash and the focused row's highlight
+                        // are drawn here (`AccentSelectionBackground`).
                         .listRowBackground(
                             ThreadRowBackground(
                                 focus: store.listFocus, threadId: thread.id,
@@ -1362,7 +1362,7 @@ struct FilterBar: View {
     @Environment(MailStore.self) var store
     @Environment(\.mailAccent) private var accent
     /// The select-all circle scales with the rows' circles, to stay on their axis.
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     /// `@Environment` has no projected value, so controls that need two-way
     /// access to the store go through this instead of `$store`.
     private var bound: Bindable<MailStore> { Bindable(store) }
@@ -2321,7 +2321,7 @@ private struct FilterChipLabel: View {
 
     private var fill: Color {
         if active {
-            return accent.fill.opacity(hovering ? 0.22 : 0.16)
+            return accent.foreground.opacity(hovering ? 0.22 : 0.16)
         }
         return Color.secondary.opacity(hovering ? 0.16 : 0.10)
     }
@@ -2345,7 +2345,7 @@ private struct ActiveFilterChip: View {
             .help("Remove filter")
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(.accentFill.opacity(hovering ? 0.22 : 0.16), in: Capsule())
+        .background(.accentForeground.opacity(hovering ? 0.22 : 0.16), in: Capsule())
         .contentShape(Capsule())
         .animation(PMMotion.interactive, value: hovering)
         .onHover { hovering = $0 }
@@ -2366,7 +2366,7 @@ private struct ActiveLabelChipLabel: View {
         }
         .foregroundStyle(.accentText)
         .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(.accentFill.opacity(hovering ? 0.22 : 0.16), in: Capsule())
+        .background(.accentForeground.opacity(hovering ? 0.22 : 0.16), in: Capsule())
         .contentShape(Capsule())
         .animation(PMMotion.interactive, value: hovering)
         .onHover { hovering = $0 }
@@ -2434,7 +2434,7 @@ struct FaviconView: View {
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(.accentText)
             .frame(width: 16, height: 16)
-            .background(.accentFill.opacity(0.12), in: Circle())
+            .background(.accentForeground.opacity(0.12), in: Circle())
     }
 
     private var letter: String {
@@ -2514,8 +2514,8 @@ struct ThreadRowModel: Equatable {
 /// No `@EnvironmentObject` — observing MailStore made every ↓ re-render every
 /// visible row. Actions arrive as closures; body skips when `model` is equal.
 struct ThreadRow: View, Equatable {
-    @AppStorage("fontScale") private var fontScale = 1.0
-    @AppStorage(ListDensity.storageKey) private var densityRaw = ListDensity.comfortable.rawValue
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
+    @AppStorage(ListDensity.storageKey) private var densityRaw = ListDensity.compact.rawValue
     let model: ThreadRowModel
     let onToggleCheck: (Bool) -> Void
     let onOpenIfFocused: () -> Void
@@ -2817,10 +2817,9 @@ struct ThreadRow: View, Equatable {
         if let category = model.category {
             let tint = Color.aiCategory(category)
             let chrome = ThreadRowPillChrome.forFocused(model.isFocused)
-            // AI palette is mid/dark semantic colors — white on the
-            // system selection. On a selection painted in a custom
-            // accent the tint could match it: the pill becomes an
-            // outline in the selection ink.
+            // AI palette is mid/dark semantic colors. On the
+            // selection painted in the accent the tint could match it:
+            // the pill becomes an outline in the selection ink.
             let fg: Color = ink ?? (chrome == .onSelection ? .white : tint)
             Text(category)
                 .font(.system(size: 10.5 * fontScale, weight: .medium))
@@ -3138,7 +3137,7 @@ private struct ThreadRowBackground: View {
         // READ rows recede on a grey wash (adapts to dark mode); unread
         // rows sit on the plain background and pop.
         let base: Color = checked
-            ? accent.fill.opacity(0.10)
+            ? accent.foreground.opacity(0.10)
             : (unread ? Color.clear : Color.primary.opacity(0.05))
         AccentSelectionBackground(selected: focus.id == threadId, accent: accent,
                                   unselected: base)

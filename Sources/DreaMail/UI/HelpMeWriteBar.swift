@@ -92,7 +92,7 @@ struct HelpMeWriteBar: View {
         .font(.system(size: 12))
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(.accentFill.opacity(0.06), in: RoundedRectangle(cornerRadius: PMRadius.md))
+        .background(.accentForeground.opacity(0.06), in: RoundedRectangle(cornerRadius: PMRadius.md))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("compose.helpMeWrite")
     }
@@ -108,7 +108,7 @@ struct PolishChip: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3)
-                .background(.accentFill.opacity(0.08), in: Capsule())
+                .background(.accentForeground.opacity(0.08), in: Capsule())
         }
         .buttonStyle(.plain)
         .appShortcut(.polish)

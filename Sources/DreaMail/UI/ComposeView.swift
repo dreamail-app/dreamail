@@ -245,7 +245,7 @@ struct ComposeView: View {
     /// (Settings → Appearance → Compose toolbar). Empty = show all.
     @AppStorage(ComposeToolbarVisibility.storageKey) private var composeToolbarHidden = ""
     @AppStorage(ComposeToolbarVisibility.orderKey) private var composeToolbarOrder = ""
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
 
     @State private var initialBody = ""
     @State private var initialSubject = ""
@@ -2412,8 +2412,8 @@ struct ComposeView: View {
     /// it as Gmail draws them; Send alone is filled.
     private var sendCluster: some View {
         let outlined = offersSendAndArchive
-        let fill = AnyShapeStyle(outlined ? AnyShapeStyle(Color.clear) : AnyShapeStyle(.accentFill))
-        let ink = outlined ? AnyShapeStyle(.accentForeground) : AnyShapeStyle(.onAccentFill)
+        let fill = AnyShapeStyle(outlined ? AnyShapeStyle(Color.clear) : AnyShapeStyle(.accentControl))
+        let ink = outlined ? AnyShapeStyle(.accentText) : AnyShapeStyle(Color.white)
         func half(leading: Bool) -> UnevenRoundedRectangle {
             UnevenRoundedRectangle(topLeadingRadius: leading ? 6 : 0, bottomLeadingRadius: leading ? 6 : 0,
                                    bottomTrailingRadius: leading ? 0 : 6, topTrailingRadius: leading ? 0 : 6)
@@ -2429,10 +2429,10 @@ struct ComposeView: View {
                         Image(systemName: "archivebox")
                     }
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.onAccentFill)
+                    .foregroundStyle(Color.white)
                     .padding(.horizontal, 12)
                     .frame(height: ComposeDraftStatusLayout.rowHeight)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(.accentFill))
+                    .background(RoundedRectangle(cornerRadius: 6).fill(.accentControl))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2453,7 +2453,7 @@ struct ComposeView: View {
                         .padding(.horizontal, 12)
                         .frame(height: ComposeDraftStatusLayout.rowHeight)
                         .background(half(leading: true).fill(fill))
-                        .overlay { if outlined { half(leading: true).stroke(.accentFill) } }
+                        .overlay { if outlined { half(leading: true).stroke(.accentForeground) } }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2474,7 +2474,7 @@ struct ComposeView: View {
                         .padding(.horizontal, 7)
                         .frame(height: ComposeDraftStatusLayout.rowHeight)
                         .background(half(leading: false).fill(fill))
-                        .overlay { if outlined { half(leading: false).stroke(.accentFill) } }
+                        .overlay { if outlined { half(leading: false).stroke(.accentForeground) } }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

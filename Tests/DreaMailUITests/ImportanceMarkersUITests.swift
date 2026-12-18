@@ -19,6 +19,8 @@ final class ImportanceMarkersUITests: XCTestCase {
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane", "-readingPaneHidden", wide ? "YES" : "NO",
                                 "-listDensity", density, "-appTheme", theme,
+                                // Narrow rows depend on the text size: not the default (0.9).
+                                "-fontScale", "1.0",
                                 "-showPersonalLevelIndicators", indicators ? "YES" : "NO",
                                 "-showImportanceMarkers", markers ? "YES" : "NO"]
         app.terminate()

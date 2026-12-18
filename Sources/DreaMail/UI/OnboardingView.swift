@@ -112,7 +112,7 @@ struct OnboardingView: View {
                 .accessibilityIdentifier("tryDemoInbox")
         }
         .padding(PMSpacing.md)
-        .background(.accentFill.opacity(0.08),
+        .background(.accentForeground.opacity(0.08),
                     in: RoundedRectangle(cornerRadius: PMRadius.md))
     }
 

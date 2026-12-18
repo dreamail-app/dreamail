@@ -14,7 +14,7 @@ final class SidebarSingleSelectionUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
-                                "-accentColor", "",
+                                "-accentColor", "#d93025",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
                                 "-sidebar.more.expanded", "NO"]

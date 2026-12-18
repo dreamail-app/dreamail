@@ -27,7 +27,7 @@ struct SplitLabelChip: View {
         let shape = RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
         let style = colors.map {
             LabelPillStyle.resolve($0, appearance: .init(colorScheme), surface: .content,
-                                   selectionFill: accent.paintsSelection ? accent.custom : nil)
+                                   selectionFill: accent.custom)
         }
         let height = CGFloat(metrics.height)
         let padding = CGFloat(metrics.horizontalPadding)
