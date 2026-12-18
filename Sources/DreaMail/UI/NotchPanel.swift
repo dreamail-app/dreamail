@@ -90,11 +90,11 @@ final class NotchCenter {
 
     /// Whether new mail goes to the notch now: the style is on, a display
     /// is attached, the user is not presenting, and macOS lets DreaMail show
-    /// alerts. Focus is not readable without a provisioning profile (DEC-236):
+    /// alerts with previews (not "Never", DEC-285). Focus is not readable without a provisioning profile (DEC-236):
     /// the notch shows during Focus.
     static func takesNewMail() async -> Bool {
         guard NotificationStyle.current() == .notch, !targets().isEmpty, !presenting() else { return false }
-        return await Notifier.authorization() == .allowed(alerts: true)
+        return await Notifier.allowsNotch()
     }
 
     /// Read once per new mail or Chat sound, no polling. Only owner PID, layer and bounds:

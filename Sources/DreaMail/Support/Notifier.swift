@@ -164,6 +164,21 @@ enum Notifier {
                                          alertSetting: settings.alertSetting)
     }
 
+    /// Whether new mail may go to the notch pill, which shows a sign-in
+    /// code for every account (DEC-285): only with alerts allowed, and not
+    /// when the user set macOS previews to Never.
+    static func allowsNotch(_ authorization: NotificationAuthorization,
+                            showPreviews: UNShowPreviewsSetting) -> Bool {
+        authorization == .allowed(alerts: true) && showPreviews != .never
+    }
+
+    static func allowsNotch() async -> Bool {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return allowsNotch(NotificationAuthorization(status: settings.authorizationStatus,
+                                                     alertSetting: settings.alertSetting),
+                           showPreviews: settings.showPreviewsSetting)
+    }
+
     /// System Settings ▸ Notifications.
     static func openNotificationSettings() {
         guard let url = URL(string:

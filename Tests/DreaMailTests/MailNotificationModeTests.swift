@@ -178,6 +178,17 @@ final class MailNotificationModeTests: XCTestCase {
         XCTAssertEqual(NotificationAuthorization.denied.label, "not allowed in System Settings")
     }
 
+    /// DEC-285: the pill shows codes, so macOS previews set to Never keep
+    /// new mail in macOS notifications; alerts must be allowed too.
+    func testNotchNeedsAlertsAndPreviewsNotNever() {
+        let on = NotificationAuthorization.allowed(alerts: true)
+        XCTAssertTrue(Notifier.allowsNotch(on, showPreviews: .always))
+        XCTAssertTrue(Notifier.allowsNotch(on, showPreviews: .whenAuthenticated))
+        XCTAssertFalse(Notifier.allowsNotch(on, showPreviews: .never))
+        XCTAssertFalse(Notifier.allowsNotch(.allowed(alerts: false), showPreviews: .always))
+        XCTAssertFalse(Notifier.allowsNotch(.denied, showPreviews: .always))
+    }
+
     // MARK: - The diagnostic line says no more than a time and a code
 
     func testLastPostSummary() {
