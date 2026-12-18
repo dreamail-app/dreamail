@@ -57,7 +57,7 @@ struct SlashSnippetPicker: View {
                                     }
                                     .padding(.horizontal, 8).padding(.vertical, 4)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(.accentFill.opacity(snippet.listId == selectionId
+                                    .background(.accentForeground.opacity(snippet.listId == selectionId
                                                 ? 0.14 : 0),
                                                 in: RoundedRectangle(cornerRadius: 5))
                                     .contentShape(Rectangle())

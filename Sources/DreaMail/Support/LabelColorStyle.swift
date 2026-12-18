@@ -120,7 +120,7 @@ struct LabelPillStyle: Equatable, Sendable {
         case content
         /// A read row: the list draws a 5% primary-color wash behind it.
         case readRow
-        /// The focused row on the system selection highlight.
+        /// The focused row, painted in the accent.
         case selection
     }
 
@@ -183,28 +183,16 @@ struct LabelPillStyle: Equatable, Sendable {
 
     /// Approximate opaque color behind a pill. Content backgrounds match
     /// `Color.mailContent`; read rows add the list's 5% primary wash; the
-    /// selection is the list highlight: the custom accent when one is set
-    /// (`selectionFill`), else the system blue (see `surfaceColors` for the
-    /// inactive-window grey).
+    /// selection is the list highlight: the accent (`selectionFill`, else the
+    /// default accent).
     static func surfaceColor(_ surface: Surface, _ appearance: Appearance,
                              selectionFill: LabelRGB? = nil) -> LabelRGB {
         surfaceColors(surface, appearance, selectionFill: selectionFill)[0]
     }
 
-    /// The system list highlight (default accent) in a key window.
-    static func systemSelection(_ appearance: Appearance) -> LabelRGB {
-        appearance == .light ? LabelRGB(hex: 0x0064E1) : LabelRGB(hex: 0x0058D0)
-    }
-
-    /// The unemphasized (inactive window, or list without focus) highlight.
-    static func inactiveSelection(_ appearance: Appearance) -> LabelRGB {
-        appearance == .light ? LabelRGB(hex: 0xDCDCDC) : LabelRGB(hex: 0x464646)
-    }
-
-    /// Every color the surface can take. The selection highlight is the
-    /// accent in a key window and grey when the window is inactive; a pill
-    /// must stand out on both. `selectionFill` is the custom accent the app
-    /// draws its selection in, nil for the system highlight.
+    /// Every color the surface can take. The selection band is painted in the
+    /// accent in every state (DEC-077). `selectionFill` is the custom accent the app
+    /// draws its selection in, nil for the default accent.
     static func surfaceColors(_ surface: Surface, _ appearance: Appearance,
                               selectionFill: LabelRGB? = nil) -> [LabelRGB] {
         let content = appearance == .light ? LabelRGB(hex: 0xFFFFFF) : LabelRGB(hex: 0x191919)
@@ -215,7 +203,7 @@ struct LabelPillStyle: Equatable, Sendable {
             let primary = appearance == .light ? LabelRGB.black : LabelRGB.white
             return [content.composited(under: primary, alpha: readRowWashOpacity)]
         case .selection:
-            return [selectionFill ?? systemSelection(appearance), inactiveSelection(appearance)]
+            return [selectionFill ?? AccentPreference.defaultAccent]
         }
     }
 
@@ -234,10 +222,7 @@ struct LabelPillStyle: Equatable, Sendable {
     /// - Border: only when the fill is practically invisible on the
     ///   surface (`fillStandsOut` fails for any of its colors), a neutral
     ///   outline (`borderColor`): 3:1 against every color of the surface
-    ///   where one neutral reaches that; on a selection whose two colors
-    ///   (a light custom accent and the dark inactive grey, say) leave no
-    ///   neutral at 3:1 on both, the black or white with the better worst
-    ///   case.
+    ///   (a mid grey, else black or white).
     static func resolve(_ colors: LabelColors,
                         appearance: Appearance,
                         surface: Surface = .content,
@@ -283,10 +268,7 @@ struct LabelPillStyle: Equatable, Sendable {
 
     /// Mid grey where it reaches 3:1 against every surface color (white,
     /// dark and read rows); otherwise black or white, whichever has the
-    /// larger worst-case contrast (the selection, blue or inactive grey).
-    /// That fallback can stay under 3:1 on one of the two selection colors
-    /// when they are far apart in lightness (a pale custom accent in dark
-    /// mode against the inactive grey).
+    /// larger worst-case contrast: on one surface that always reaches 3:1.
     static func borderColor(on surfaces: [LabelRGB]) -> LabelRGB {
         func worst(_ c: LabelRGB) -> Double { surfaces.map { c.contrast(with: $0) }.min() ?? 21 }
         let grey = LabelRGB(hex: 0x808080)

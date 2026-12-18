@@ -32,7 +32,6 @@ final class AccentColorTests: XCTestCase {
     func testDefaultIsTheDefaultPalette() {
         XCTAssertNil(defaults.object(forKey: AccentPreference.storageKey))
         XCTAssertNil(stored())
-        XCTAssertFalse(MailAccent(custom: stored()).isCustom)
         XCTAssertEqual(MailAccent.default, MailAccent(custom: nil))
     }
 
@@ -42,10 +41,26 @@ final class AccentColorTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: AccentPreference.storageKey), "#d0201a",
                        "stored normalized as #rrggbb")
         XCTAssertEqual(stored(), LabelRGB(hex: 0xD0201A))
-        XCTAssertTrue(MailAccent(custom: stored()).isCustom)
         defaults.set(AccentPreference.storedValue(nil), forKey: AccentPreference.storageKey)
         XCTAssertNil(stored())
-        XCTAssertFalse(MailAccent(custom: stored()).isCustom)
+    }
+
+    func testStoredDefaultColourIsDefault() {
+        for raw in ["#D3E3FD", "#d3e3fd", "d3e3fd", " #d3e3fd "] {
+            XCTAssertNil(AccentPreference.custom(raw: raw), raw)
+        }
+        XCTAssertEqual(AccentPreference.defaultAccent, LabelRGB(hex: 0xD3E3FD))
+        XCTAssertNotNil(AccentPreference.custom(raw: "#d3e3fe"))
+    }
+
+    func testDefaultPaletteIsTheCustomPaletteOfTheDefaultColour() {
+        for appearance in [LabelPillStyle.Appearance.light, .dark] {
+            let custom = AccentPalette.resolve(LabelRGB(hex: 0xD3E3FD), appearance: appearance)
+            XCTAssertEqual(AccentPalette.default(appearance), custom)
+            XCTAssertEqual(AccentPalette.resolve(nil, appearance: appearance), custom)
+        }
+        XCTAssertEqual(MailAccent.default.light, MailAccent(custom: LabelRGB(hex: 0xD3E3FD)).light)
+        XCTAssertEqual(MailAccent.default.dark, MailAccent(custom: LabelRGB(hex: 0xD3E3FD)).dark)
     }
 
     func testMalformedStoredValueMeansDefault() {
@@ -114,8 +129,8 @@ final class AccentColorTests: XCTestCase {
     }
 
     func testPickerEchoDoesNotTurnDefaultIntoAPick() {
-        // Opening the well echoes the shown colour (the default blue).
-        let shown = AccentPalette.defaultAccent(.light)
+        // Opening the well echoes the shown colour (the default).
+        let shown = AccentPreference.defaultAccent
         let echo = NSColor(srgbRed: shown.r, green: shown.g, blue: shown.b, alpha: 1)
         XCTAssertNil(PickedColor.pickedHex(echo, shown: shown.hexString))
         XCTAssertNil(PickedColor.pickedHex(Color(.sRGB, red: shown.r, green: shown.g, blue: shown.b),
@@ -130,7 +145,7 @@ final class AccentColorTests: XCTestCase {
     /// System blue, the default blue, yellow, white, black, mid grey,
     /// saturated red and green, a pale pastel and a dark navy.
     private let spread: [(String, UInt32)] = [
-        ("system blue", 0x007AFF), ("highlight blue", 0x0064E1), ("default blue", 0x2383E2),
+        ("system blue", 0x007AFF), ("highlight blue", 0x0064E1), ("default", 0xD3E3FD),
         ("yellow", 0xFFCC00), ("white", 0xFFFFFF), ("black", 0x000000),
         ("mid grey", 0x808080), ("red", 0xFF0000), ("green", 0x00FF00),
         ("system red", 0xFF3B30), ("system green", 0x34C759), ("pastel", 0xF2E6FF),
@@ -264,10 +279,13 @@ final class AccentColorTests: XCTestCase {
         // Yellow stands out enough on white (1.5:1) and on dark.
         XCTAssertFalse(AccentPalette.resolve(LabelRGB(hex: 0xFFCC00), appearance: .light).selectionBorder)
         XCTAssertFalse(AccentPalette.resolve(LabelRGB(hex: 0xFFCC00), appearance: .dark).selectionBorder)
-        // Ordinary picks, and the default palette, never get one.
+        // Ordinary picks never get one.
         XCTAssertFalse(AccentPalette.resolve(LabelRGB(hex: 0xD0201A), appearance: .light).selectionBorder)
         XCTAssertFalse(AccentPalette.resolve(LabelRGB(hex: 0xD0201A), appearance: .dark).selectionBorder)
-        XCTAssertFalse(AccentPalette.resolve(nil, appearance: .light).selectionBorder)
+        // The default (#d3e3fd) is a pick like any other: pale on a white row, so
+        // it gets the outline in light mode only.
+        XCTAssertTrue(AccentPalette.resolve(nil, appearance: .light).selectionBorder)
+        XCTAssertFalse(AccentPalette.resolve(nil, appearance: .dark).selectionBorder)
         // The outline (the foreground colour) itself reaches 3:1 on every row.
         for (accent, appearance) in [(LabelRGB.white, LabelPillStyle.Appearance.light),
                                      (LabelRGB(hex: 0x191919), .dark)] {
@@ -294,16 +312,6 @@ final class AccentColorTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(drawn.contrast(with: palette.fill), 4.5, "\(name) at \(emphasis)")
             }
         }
-    }
-
-    func testDefaultPaletteIsUnchanged() {
-        for (appearance, blue) in [(LabelPillStyle.Appearance.light, LabelRGB(hex: 0x2383E2)),
-                                   (.dark, LabelRGB(hex: 0x2E9BE8))] {
-            XCTAssertEqual(AccentPalette.resolve(nil, appearance: appearance),
-                           AccentPalette(fill: blue, onFill: .white, foreground: blue, text: blue,
-                                         control: blue, selectionBorder: false))
-        }
-        XCTAssertEqual(MailAccent.default.palette(.light).fill, LabelRGB(hex: 0x2383E2))
     }
 
     func testPalettesAreResolvedOnceWhenTheAccentIsMade() {
@@ -334,14 +342,13 @@ final class AccentColorTests: XCTestCase {
         let red = LabelRGB(hex: 0xD0201A)
         for appearance in LabelPillStyle.Appearance.allCases {
             let custom = LabelPillStyle.surfaceColors(.selection, appearance, selectionFill: red)
-            XCTAssertEqual(custom, [red, LabelPillStyle.inactiveSelection(appearance)])
-            // Default: the system highlight, as before the setting.
+            XCTAssertEqual(custom, [red])
+            // Default: the default accent.
             XCTAssertEqual(LabelPillStyle.surfaceColors(.selection, appearance),
-                           [LabelPillStyle.systemSelection(appearance),
-                            LabelPillStyle.inactiveSelection(appearance)])
+                           [AccentPreference.defaultAccent])
         }
         // A black label chip on a near-black selection needs its outline;
-        // on the system blue (and the inactive grey) it does not.
+        // on the default accent it does not.
         let nearBlack = LabelRGB(hex: 0x1A1A1A)
         let blackChip = LabelColors(background: "#000000", text: "#ffffff")
         XCTAssertTrue(LabelPillStyle.resolve(blackChip, appearance: .light, surface: .selection,
@@ -351,6 +358,30 @@ final class AccentColorTests: XCTestCase {
         let style = LabelPillStyle.resolve(blackChip, appearance: .light, surface: .selection,
                                            selectionFill: nearBlack)
         XCTAssertGreaterThanOrEqual(style.border.contrast(with: nearBlack), 3)
+    }
+
+    /// Washes (highlighted rows, chips, checked rows) are the accent's
+    /// `foreground` at 5-22%: the pale default fill would vanish on white.
+    /// Send (and "Send +") are filled with `control` under a white label.
+    func testSendFillUnderWhiteIsReadableForTheDefaultAndAPick() {
+        for accent in [nil, LabelRGB(hex: 0xD0201A), LabelRGB(hex: 0xFFCC00)] {
+            for appearance in [LabelPillStyle.Appearance.light, .dark] {
+                let control = AccentPalette.resolve(accent, appearance: appearance).control
+                XCTAssertGreaterThanOrEqual(LabelRGB.white.contrast(with: control), 4.5)
+            }
+        }
+    }
+
+    func testDefaultWashIsVisibleOnWhiteInLightMode() {
+        let palette = AccentPalette.default(.light)
+        let content = LabelPillStyle.surfaceColor(.content, .light)
+        func contrast(_ accent: LabelRGB, alpha: Double) -> Double {
+            content.composited(under: accent, alpha: alpha).contrast(with: content)
+        }
+        // What the old default blue gave at the smallest common wash.
+        let old = contrast(LabelRGB(hex: 0x2383E2), alpha: 0.16)
+        XCTAssertGreaterThan(contrast(palette.foreground, alpha: 0.16), old * 0.9)
+        XCTAssertLessThan(contrast(palette.fill, alpha: 0.16), 1.1, "the fill itself would vanish")
     }
 
     func testSelectionTextFollowsTheRuleForEveryAccent() {
@@ -365,22 +396,16 @@ final class AccentColorTests: XCTestCase {
 
     func testSelectionPaintingStates() {
         let red = MailAccent(custom: LabelRGB(hex: 0xD0201A))
-        // Painted only with a custom accent; the default never paints the
-        // emphasized selection (AppKit's own).
-        XCTAssertFalse(MailAccent.default.paintsSelection)
-        XCTAssertTrue(red.paintsSelection)
         // A selected row keeps the rule's ink in every state: focused
         // (emphasized), unfocused and in an inactive window (standard).
         for prominence in [BackgroundProminence.increased, .standard] {
             XCTAssertEqual(SelectionInk.color(selected: true, prominence: prominence, accent: red),
                            red.onFill)
         }
-        // Default: the emphasized selection ink in both states, so the
-        // row (star, draft tag, category pill) does not change look
-        // when the focus leaves.
+        // Default: the same rule, on Gmail's light blue.
         for prominence in [BackgroundProminence.increased, .standard] {
             XCTAssertEqual(SelectionInk.color(selected: true, prominence: prominence, accent: .default),
-                           Color.mailOnEmphasizedSelection)
+                           MailAccent.default.onFill)
         }
         // An unselected row never takes the selection ink.
         for accent in [red, MailAccent.default] {

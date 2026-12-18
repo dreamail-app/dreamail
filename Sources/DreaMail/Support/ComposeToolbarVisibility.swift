@@ -95,11 +95,11 @@ enum ComposeToolbarItem: String, CaseIterable, Identifiable, Codable {
     /// Markdown format strip items (order matches the bar).
     var isFormat: Bool { !isLeftTool }
 
-    /// Stable Settings / toolbar order.
+    /// Default Settings / toolbar order (left tools and format items mixed).
     static let displayOrder: [ComposeToolbarItem] = [
-        .attach, .link, .drive, .signature, .snippets, .ai,
+        .ai, .signature, .attach, .link, .drive,
         .bold, .italic, .strikethrough, .code,
-        .heading, .quote, .bullet, .math,
+        .heading, .bullet, .quote, .snippets, .math,
     ]
 
     static let formatOrder: [ComposeToolbarItem] = displayOrder.filter(\.isFormat)

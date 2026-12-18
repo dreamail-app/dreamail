@@ -106,7 +106,7 @@ struct LabelMenuButton: View {
     }
 
     var body: some View {
-        let ink = SidebarBadgeStyle.ink(selected: selected, prominence: prominence, accent: accent)
+        let ink = SelectionInk.color(selected: selected, prominence: prominence, accent: accent)
         Menu {
             LabelMenuItems(node: node, onNewLabel: onNewLabel, onPickColor: onPickColor)
         } label: {

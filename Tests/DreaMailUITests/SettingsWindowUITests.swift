@@ -222,7 +222,7 @@ final class SettingsWindowUITests: XCTestCase {
         return height
     }
 
-    func testSidebarDensityShortensEverySidebarRowAndComfortableRestoresThem() {
+    func testSidebarDensityComfortableTallensEverySidebarRowAndCompactRestoresThem() {
         let app = launch(sidebar: true)
         let systemUpper = "sidebar.inbox", systemLower = "sidebar.starred"
         let labelUpper = "sidebar.label.\(account).Label_work"
@@ -240,17 +240,9 @@ final class SettingsWindowUITests: XCTestCase {
         let labelBase = pitch(app, labelUpper, labelLower)
         var before = rowTitleHeights(app, titles.dropLast())
         before.append(addViewHeight(app))
-        guard stillRunning(app, after: "reading Add view in Comfortable") else { return }
+        guard stillRunning(app, after: "reading Add view in Compact") else { return }
         print("SidebarDensity: title heights before \(before)")
         XCTAssertFalse(before.contains { $0 == nil }, "every title is exposed: \(before)")
-
-        pickSidebarDensity(app, "Compact")
-        guard stillRunning(app, after: "choosing Compact") else { return }
-        attachSidebar(app, "Sidebar in Compact, before scrolling")
-        XCTAssertTrue(waitUntil { systemBase - self.pitch(app, systemUpper, systemLower) >= 4 },
-                      "compact system rows: \(systemBase) → \(pitch(app, systemUpper, systemLower)) pt")
-        XCTAssertTrue(waitUntil { labelBase - self.pitch(app, labelUpper, labelLower) >= 4 },
-                      "compact label rows: \(labelBase) → \(pitch(app, labelUpper, labelLower)) pt")
         // A count is no taller than the small row: labels with one (Work,
         // Research) and without (Travel, Family) share one pitch. A count in
         // a larger font made its rows 3-4 pt taller, and on CI's 1x display
@@ -260,24 +252,32 @@ final class SettingsWindowUITests: XCTestCase {
         XCTAssertTrue(waitUntil { abs(self.pitch(app, labelUpper, labelLower) - self.pitch(app, travel, family)) <= 1 },
                       "compact rows with a count: \(pitch(app, labelUpper, labelLower)) pt, "
                       + "without: \(pitch(app, travel, family)) pt")
+
+        pickSidebarDensity(app, "Comfortable")
+        guard stillRunning(app, after: "choosing Comfortable") else { return }
+        attachSidebar(app, "Sidebar in Comfortable, before scrolling")
+        XCTAssertTrue(waitUntil { self.pitch(app, systemUpper, systemLower) - systemBase >= 4 },
+                      "comfortable system rows: \(systemBase) → \(pitch(app, systemUpper, systemLower)) pt")
+        XCTAssertTrue(waitUntil { self.pitch(app, labelUpper, labelLower) - labelBase >= 4 },
+                      "comfortable label rows: \(labelBase) → \(pitch(app, labelUpper, labelLower)) pt")
         var after = rowTitleHeights(app, titles.dropLast())
         after.append(addViewHeight(app))
-        guard stillRunning(app, after: "reading Add view in Compact") else { return }
-        print("SidebarDensity: title heights compact \(after)")
-        XCTAssertFalse(after.contains { $0 == nil }, "every title is exposed in Compact: \(after)")
+        guard stillRunning(app, after: "reading Add view in Comfortable") else { return }
+        print("SidebarDensity: title heights comfortable \(after)")
+        XCTAssertFalse(after.contains { $0 == nil }, "every title is exposed in Comfortable: \(after)")
         for (title, (was, now)) in zip(titles, zip(before, after)) {
             guard let was, let now else { continue }
-            XCTAssertEqual(now, was, accuracy: 1, "\(title): the text is \(now) pt high in Compact, \(was) before")
+            XCTAssertEqual(now, was, accuracy: 1, "\(title): the text is \(now) pt high in Comfortable, \(was) before")
         }
         print("SidebarDensity: system \(systemBase) → \(pitch(app, systemUpper, systemLower)) pt, "
               + "label \(labelBase) → \(pitch(app, labelUpper, labelLower)) pt")
 
-        pickSidebarDensity(app, "Comfortable")
-        guard stillRunning(app, after: "choosing Comfortable again") else { return }
+        pickSidebarDensity(app, "Compact")
+        guard stillRunning(app, after: "choosing Compact again") else { return }
         XCTAssertTrue(waitUntil { abs(self.pitch(app, systemUpper, systemLower) - systemBase) <= 0.5 },
-                      "comfortable restores the system rows")
+                      "compact restores the system rows")
         XCTAssertTrue(waitUntil { abs(self.pitch(app, labelUpper, labelLower) - labelBase) <= 0.5 },
-                      "comfortable restores the label rows")
+                      "compact restores the label rows")
     }
 
     func testSignatureDefaultPickersAlignAcrossRows() {

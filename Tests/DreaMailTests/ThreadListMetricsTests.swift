@@ -22,9 +22,20 @@ final class ThreadListMetricsTests: XCTestCase {
         }
     }
 
-    func testUnknownStoredValueIsComfortable() {
-        XCTAssertEqual(ListDensity.from(raw: ""), .comfortable)
-        XCTAssertEqual(ListDensity.from(raw: "compact"), .compact)
+    func testMissingOrMalformedStoredValueIsCompact() {
+        XCTAssertEqual(ListDensity.from(raw: ""), .compact)
+        XCTAssertEqual(ListDensity.from(raw: "nope"), .compact)
+        XCTAssertEqual(ListDensity.from(raw: "comfortable"), .comfortable)
+    }
+
+    func testTextSizeDefaultAndLadder() {
+        XCTAssertEqual(AppFontScale.defaultValue, 0.9)
+        XCTAssertEqual(AppFontScale.options.first { $0.value == AppFontScale.defaultValue }?.title, "Default")
+        XCTAssertEqual(AppFontScale.options.map(\.value), [0.7, 0.8, 0.9, 1.0, 1.15, 1.3, 1.45])
+        XCTAssertEqual(AppFontScale.closest(1.6), 1.45, "a stored 1.6 snaps to the new top")
+        XCTAssertEqual(AppFontScale.step(0.7, direction: -1), 0.7)
+        XCTAssertEqual(AppFontScale.step(1.45, direction: 1), 1.45)
+        XCTAssertEqual(AppFontScale.step(0.9, direction: 1), 1.0)
     }
 
     func testSidebarDensity() {
@@ -32,9 +43,9 @@ final class ThreadListMetricsTests: XCTestCase {
         XCTAssertLessThan(SidebarDensity.compact.minRowHeight, 30)
         XCTAssertNil(SidebarDensity.comfortable.listRowSize)
         XCTAssertEqual(SidebarDensity.compact.listRowSize, .small)
-        XCTAssertEqual(SidebarDensity.from(raw: "nope"), .comfortable)
-        XCTAssertEqual(SidebarDensity.from(raw: ""), .comfortable)
-        XCTAssertEqual(SidebarDensity.from(raw: "compact"), .compact)
+        XCTAssertEqual(SidebarDensity.from(raw: "nope"), .compact)
+        XCTAssertEqual(SidebarDensity.from(raw: ""), .compact)
+        XCTAssertEqual(SidebarDensity.from(raw: "comfortable"), .comfortable)
     }
 
     /// The label "⋮" is no taller than the row's glyph, whatever the sidebar

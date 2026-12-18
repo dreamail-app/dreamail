@@ -122,8 +122,7 @@ struct SidebarLabelRow: View {
         .listItemTint(.monochrome)
         // Gmail's "⋮" takes the count's place on hover; on the open label it
         // is drawn beside the count, which stays.
-        .modifier(SidebarCount(count: hidesCount ? 0 : unread, selected: selected,
-                               painted: accent.paintsSelection || selected))
+        .modifier(SidebarCount(count: hidesCount ? 0 : unread, selected: selected))
         .environment(\.sidebarRowSelected, selected)
         .help(node.fullName)
         // A container, so the "⋮" in the title stays its own element (for
@@ -137,7 +136,7 @@ struct SidebarLabelRow: View {
             TapGesture().onEnded { store.goTo(view) },
             including: reselect ? .gesture : .subviews)
         .onHover { hovering = $0 }
-        .listRowBackground(AccentSelectionBackground.sidebar(selected: selected, accent: accent))
+        .listRowBackground(AccentSelectionBackground(selected: selected, accent: accent))
         .contextMenu {
             LabelMenuItems(node: node, onNewLabel: onNewLabel, onPickColor: pickColor)
         }

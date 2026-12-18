@@ -5790,10 +5790,10 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    /// `AppStorage("fontScale")` default is 1.0; UserDefaults yields 0 when unset.
+    /// `AppStorage("fontScale")` default is `AppFontScale.defaultValue`; UserDefaults yields 0 when unset.
     nonisolated static func readingPaneFontScale() -> Double {
         let stored = UserDefaults.standard.double(forKey: "fontScale")
-        return stored == 0 ? 1.0 : stored
+        return stored == 0 ? AppFontScale.defaultValue : stored
     }
 
     static func snoozeDate(hour: Int, addDays: Int = 0) -> Date {
