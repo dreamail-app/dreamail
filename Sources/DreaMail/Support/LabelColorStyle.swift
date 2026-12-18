@@ -190,14 +190,8 @@ struct LabelPillStyle: Equatable, Sendable {
         surfaceColors(surface, appearance, selectionFill: selectionFill)[0]
     }
 
-    /// The unemphasized (inactive window, or list without focus) highlight.
-    static func inactiveSelection(_ appearance: Appearance) -> LabelRGB {
-        appearance == .light ? LabelRGB(hex: 0xDCDCDC) : LabelRGB(hex: 0x464646)
-    }
-
-    /// Every color the surface can take. The selection highlight is the
-    /// accent in a key window and grey when the window is inactive; a pill
-    /// must stand out on both. `selectionFill` is the custom accent the app
+    /// Every color the surface can take. The selection band is painted in the
+    /// accent in every state (DEC-077). `selectionFill` is the custom accent the app
     /// draws its selection in, nil for the default accent.
     static func surfaceColors(_ surface: Surface, _ appearance: Appearance,
                               selectionFill: LabelRGB? = nil) -> [LabelRGB] {
@@ -209,7 +203,7 @@ struct LabelPillStyle: Equatable, Sendable {
             let primary = appearance == .light ? LabelRGB.black : LabelRGB.white
             return [content.composited(under: primary, alpha: readRowWashOpacity)]
         case .selection:
-            return [selectionFill ?? AccentPreference.defaultAccent, inactiveSelection(appearance)]
+            return [selectionFill ?? AccentPreference.defaultAccent]
         }
     }
 

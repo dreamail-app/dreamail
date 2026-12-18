@@ -691,7 +691,7 @@ struct AskAIPanelView: View {
                     controller.confirmPendingTool(id: pending.id, allow: true)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(isSend ? .red : accent.fill)
+                .tint(isSend ? .red : accent.control)
                 // Create and send put mail on the wire. Return would confirm
                 // a keystroke meant for the chat, so those need a click.
                 .keyboardShortcut(nil)

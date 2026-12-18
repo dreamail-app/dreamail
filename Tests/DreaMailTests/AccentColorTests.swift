@@ -342,14 +342,13 @@ final class AccentColorTests: XCTestCase {
         let red = LabelRGB(hex: 0xD0201A)
         for appearance in LabelPillStyle.Appearance.allCases {
             let custom = LabelPillStyle.surfaceColors(.selection, appearance, selectionFill: red)
-            XCTAssertEqual(custom, [red, LabelPillStyle.inactiveSelection(appearance)])
+            XCTAssertEqual(custom, [red])
             // Default: the default accent.
             XCTAssertEqual(LabelPillStyle.surfaceColors(.selection, appearance),
-                           [AccentPreference.defaultAccent,
-                            LabelPillStyle.inactiveSelection(appearance)])
+                           [AccentPreference.defaultAccent])
         }
         // A black label chip on a near-black selection needs its outline;
-        // on the default accent (and the inactive grey) it does not.
+        // on the default accent it does not.
         let nearBlack = LabelRGB(hex: 0x1A1A1A)
         let blackChip = LabelColors(background: "#000000", text: "#ffffff")
         XCTAssertTrue(LabelPillStyle.resolve(blackChip, appearance: .light, surface: .selection,

@@ -2,8 +2,8 @@ import AppKit
 import XCTest
 
 /// The selected sidebar row draws its glyph and title in neutral colours,
-/// never the accent, in the main sidebar and the Settings sidebar, with the
-/// default and a red accent, in each selection state:
+/// never the accent, in the main sidebar and the Settings sidebar, with a
+/// red accent, in each selection state:
 /// - focused list: a solid accent band, with white glyph and title;
 /// - focus elsewhere in an active window (the state the owner reported) and
 ///   inactive window: the same band and ink, as Gmail's current mailbox

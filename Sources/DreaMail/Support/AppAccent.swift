@@ -351,8 +351,8 @@ extension View {
 /// background (the sidebar column, edge to edge) and as tall as the row, so
 /// it also covers AppKit's own rounded capsule, and nothing moves when the
 /// focus changes. The fill is the accent. `List(selection:)`, keyboard
-/// navigation, VoiceOver and drag and drop are untouched: only the paint changes. A fill that would vanish into
-/// the surface (`AccentPalette.selectionBorder`) gets an outline.
+/// navigation, VoiceOver and drag and drop are untouched: only the paint
+/// changes. A fill that would vanish into the surface (`AccentPalette.selectionBorder`) gets an outline.
 struct AccentSelectionBackground: View {
     let selected: Bool
     let accent: MailAccent

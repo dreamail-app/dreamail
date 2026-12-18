@@ -2413,7 +2413,7 @@ struct ComposeView: View {
     private var sendCluster: some View {
         let outlined = offersSendAndArchive
         let fill = AnyShapeStyle(outlined ? AnyShapeStyle(Color.clear) : AnyShapeStyle(.accentFill))
-        let ink = outlined ? AnyShapeStyle(.accentForeground) : AnyShapeStyle(.onAccentFill)
+        let ink = outlined ? AnyShapeStyle(.accentText) : AnyShapeStyle(.onAccentFill)
         func half(leading: Bool) -> UnevenRoundedRectangle {
             UnevenRoundedRectangle(topLeadingRadius: leading ? 6 : 0, bottomLeadingRadius: leading ? 6 : 0,
                                    bottomTrailingRadius: leading ? 0 : 6, topTrailingRadius: leading ? 0 : 6)
@@ -2453,7 +2453,7 @@ struct ComposeView: View {
                         .padding(.horizontal, 12)
                         .frame(height: ComposeDraftStatusLayout.rowHeight)
                         .background(half(leading: true).fill(fill))
-                        .overlay { if outlined { half(leading: true).stroke(.accentFill) } }
+                        .overlay { if outlined { half(leading: true).stroke(.accentForeground) } }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2474,7 +2474,7 @@ struct ComposeView: View {
                         .padding(.horizontal, 7)
                         .frame(height: ComposeDraftStatusLayout.rowHeight)
                         .background(half(leading: false).fill(fill))
-                        .overlay { if outlined { half(leading: false).stroke(.accentFill) } }
+                        .overlay { if outlined { half(leading: false).stroke(.accentForeground) } }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
