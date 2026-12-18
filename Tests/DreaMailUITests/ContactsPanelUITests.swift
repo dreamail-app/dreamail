@@ -177,8 +177,10 @@ final class ContactsPanelUITests: XCTestCase {
         // A stale "the list has the keys" would show once the panel is open again.
         app.buttons.matching(identifier: "accountRail.contacts").firstMatch.click()
         XCTAssertTrue(element(app, "contactsPanel").waitForExistence(timeout: 5), "the panel opened again")
-        let row = element(app, "threadRow.you@example.com:t11")
+        // The top row: on screen at any window size, so no scroll-to-visible.
+        let row = element(app, "threadRow.you@example.com:t1")
         XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertTrue(UITestWait.until { row.isHittable }, "the row is on screen")
         row.click()
         app.typeKey("e", modifierFlags: [])
         XCTAssertTrue(UITestWait.until { !row.exists }, "e archived the conversation: the mailbox has its keys")
