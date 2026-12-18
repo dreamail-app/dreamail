@@ -7,6 +7,13 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.13.3] - 2026-12-18
+
+- **Edit Google contacts from the Contacts panel.** A saved contact's pencil opens "Edit contact" for the first and last name and the email addresses (add, change, remove), with Cancel and Save, as in Gmail; its ⋮ menu deletes it after "Delete this contact?". An other contact's "Add to contacts" button copies it to your contacts. DreaMail reads the contact again right before saving and never overwrites a change made elsewhere: it shows the current version to review instead. Phone numbers, notes and the other fields are kept as they are and are not editable yet.
+
+- **Visible password box for "Send mail as" addresses.** Settings → Accounts → an external sender now shows a bordered password field, as in Gmail, instead of a borderless one that looked missing.
+- **Clearer status for external senders without a password.** It now says the mail is sent by Gmail's "Send mail as" setting and that adding the password sends it from DreaMail through the server instead (Gmail stops sending as other providers' addresses in January 2027).
+
 ## [0.13.2] - 2026-12-17
 
 - **Notch pill: coloured avatar ring.** The round avatar in the notch new-mail
