@@ -1285,6 +1285,8 @@ struct GeneralSettings: View {
     /// Read when "Send test notification" is clicked: anything but allowed
     /// alerts is said there, with a way to System Settings.
     @State private var testAuthorization: NotificationAuthorization?
+    /// Read with it: previews on Never keep new mail out of the pill (DEC-285).
+    @State private var previewsNever = false
     /// Unset follows `RemoteImagePolicy.defaultPolicy`.
     @AppStorage(RemoteImagePolicy.defaultsKey) private var remoteImagePolicyRaw =
         RemoteImagePolicy.defaultPolicy.rawValue
@@ -1399,9 +1401,17 @@ struct GeneralSettings: View {
                     }
                     Button("Send test notification") {
                         store.sendTestNotification()
-                        Task { testAuthorization = await Notifier.authorization() }
+                        Task {
+                            testAuthorization = await Notifier.authorization()
+                            previewsNever = await Notifier.previewsNever()
+                        }
                     }
                     .accessibilityIdentifier("settings.testNotification")
+                    if previewsNever, notificationStyleRaw == NotificationStyle.notch.rawValue {
+                        Text("macOS notification previews are set to Never, so new mail uses macOS notifications.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings.notificationStyle.previewsNever")
+                    }
                     if let testAuthorization, testAuthorization != .allowed(alerts: true) {
                         HStack {
                             Text("DreaMail's notifications are \(testAuthorization.label): new mail shows no alert.")
@@ -1430,7 +1440,7 @@ struct GeneralSettings: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("Notch shows new mail as a pill at the top of the screen, also during Focus. Copied sign-in codes go to the clipboard, hidden from clipboard managers that honour it.\(ChatFeatures.isEnabled ? " The Chat sound plays with no banner; turn it off for Focus." : "")")
+                    Text("Notch shows new mail as a pill at the top of the screen, also during Focus, unless macOS previews are set to Never. Copied sign-in codes go to the clipboard, hidden from clipboard managers that honour it.\(ChatFeatures.isEnabled ? " The Chat sound plays with no banner; turn it off for Focus." : "")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

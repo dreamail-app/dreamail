@@ -94,7 +94,7 @@ final class NotchCenter {
     /// the notch shows during Focus.
     static func takesNewMail() async -> Bool {
         guard NotificationStyle.current() == .notch, !targets().isEmpty, !presenting() else { return false }
-        return await Notifier.allowsNotch()
+        return await Notifier.alertsShowContent()
     }
 
     /// Read once per new mail or Chat sound, no polling. Only owner PID, layer and bounds:
