@@ -17,6 +17,9 @@ final class DeceptiveLinkWarningUITests: XCTestCase {
                                 "-accentColor", "",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-readingPaneHidden", "NO",
+                                // The scroll to the t18 row is written for the layout this
+                                // suite had before Compact and text size 0.9 became the defaults.
+                                "-listDensity", "comfortable", "-fontScale", "1.0",
                                 "-threadOpenStyle", "readingPane"]
         app.terminate()
         app.launch()
