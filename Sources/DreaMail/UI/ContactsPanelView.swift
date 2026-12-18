@@ -45,6 +45,9 @@ struct ContactsPanelView: View {
             .accessibilityLabel("Contacts")
             .accessibilityHint("Opens the Contacts panel")
             .accessibilityIdentifier("contactsPanel.bar")
+            // Opened as the bar: no search field waits for the focus, and a
+            // later expand leaves it where it is, as Chat does.
+            .onAppear { shell.refocusSearch = false }
     }
 
     private var card: some View {
@@ -229,7 +232,7 @@ struct ContactsPanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("contactsPanel.empty")
         // No search field here: the panel itself owns Esc.
-        .onAppear { shell.hasFocus = true }
+        .onAppear { shell.hasFocus = true; shell.refocusSearch = false }
         .onDisappear { shell.hasFocus = false }
     }
 
