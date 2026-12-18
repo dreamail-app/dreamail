@@ -357,7 +357,7 @@ struct AskAIPanelView: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(.accentFill.opacity(0.16),
+                    .background(.accentForeground.opacity(0.16),
                                 in: RoundedRectangle(cornerRadius: PMRadius.md))
                     .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
@@ -691,7 +691,7 @@ struct AskAIPanelView: View {
                     controller.confirmPendingTool(id: pending.id, allow: true)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(isSend ? .red : accent.fill)
+                .tint(isSend ? .red : accent.control)
                 // Create and send put mail on the wire. Return would confirm
                 // a keystroke meant for the chat, so those need a click.
                 .keyboardShortcut(nil)
@@ -842,7 +842,7 @@ struct AskAIPanelView: View {
             .font(.caption)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(.accentFill.opacity(0.16), in: Capsule())
+            .background(.accentForeground.opacity(0.16), in: Capsule())
         }
         .buttonStyle(.plain)
         .help("Stop sending this conversation")
@@ -930,7 +930,7 @@ struct AskAIPanelView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(controller.includeSelectedThread
-                        ? accent.fill.opacity(0.16)
+                        ? accent.foreground.opacity(0.16)
                         : Color.primary.opacity(0.06),
                         in: Capsule())
         }
@@ -1285,7 +1285,7 @@ private struct ModelPickerPopover: View {
         }
         .buttonStyle(.plain)
         .help(model)
-        .background(.accentFill.opacity(isSelected ? 0.10 : 0),
+        .background(.accentForeground.opacity(isSelected ? 0.10 : 0),
                     in: RoundedRectangle(cornerRadius: PMRadius.sm))
         .contextMenu { modelActions(provider: provider, model: model,
                                     isDefault: isDefault,

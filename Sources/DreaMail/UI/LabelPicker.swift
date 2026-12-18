@@ -112,7 +112,7 @@ struct LabelPicker: View {
                                         Spacer()
                                     }
                                     .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(.accentFill.opacity(idx == highlighted ? 0.18 : 0))
+                                    .background(.accentForeground.opacity(idx == highlighted ? 0.18 : 0))
                                     .contentShape(Rectangle())
                                     .onTapGesture { store.labelPickerCommit(label, thread: thread) }
                                     .onHover { if $0 { picker.highlight = idx } }
@@ -136,7 +136,7 @@ struct LabelPicker: View {
                                         Spacer()
                                     }
                                     .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(.accentFill.opacity(highlighted == labels.count ? 0.18 : 0))
+                                    .background(.accentForeground.opacity(highlighted == labels.count ? 0.18 : 0))
                                     .contentShape(Rectangle())
                                     .onTapGesture { store.createLabelAndApply(name: createName, thread: thread) }
                                     .onHover { if $0 { picker.highlight = labels.count } }

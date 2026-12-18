@@ -3,15 +3,19 @@ import os
 import SwiftUI
 
 /// The app's accent colour preference (Settings → Appearance): the default
-/// palette, or one colour the user picked. An app preference, not account
-/// data: stored in UserDefaults as `#rrggbb`. Missing, empty or malformed
-/// means the default, so no arbitrary string ever reaches a colour.
+/// (Gmail's light blue), or one colour the user picked. An app preference,
+/// not account data: stored in UserDefaults as `#rrggbb`. Missing, empty or
+/// malformed means the default, so no arbitrary string ever reaches a colour.
 enum AccentPreference {
     static let storageKey = "accentColor"
 
-    /// The custom accent, or nil for the default.
+    /// Gmail web's light blue: what Default means.
+    static let defaultAccent = LabelRGB(hex: 0xD3E3FD)
+
+    /// The custom accent, or nil for the default (a stored value equal to
+    /// the default is the default).
     static func custom(raw: String?) -> LabelRGB? {
-        LabelRGB(hexString: LabelRGB.normalizedHex(raw))
+        LabelRGB(hexString: LabelRGB.normalizedHex(raw)).flatMap { $0 == defaultAccent ? nil : $0 }
     }
 
     /// The value to store for a pick: `#rrggbb`, or "" (the default) for
@@ -49,9 +53,8 @@ enum AccentPreference {
 ///   gets a `foreground` outline so it never vanishes.
 ///
 /// A pick with almost no chroma (below 0.05) moves as a grey: #fefeff must
-/// not turn into a vivid periwinkle. The default palette is not run through
-/// the rule: it is the app's fixed blue with white on it, exactly as before
-/// the setting existed.
+/// not turn into a vivid periwinkle. The default accent goes through the same
+/// rule as any pick.
 struct AccentPalette: Equatable, Sendable {
     typealias Appearance = LabelPillStyle.Appearance
 
@@ -71,15 +74,8 @@ struct AccentPalette: Equatable, Sendable {
     /// Below this chroma (max - min channel) a pick is treated as a grey.
     static let greyChroma = 0.05
 
-    /// The fixed default blue (`NSColor.mailAccent` before the setting).
-    static func defaultAccent(_ appearance: Appearance) -> LabelRGB {
-        appearance == .light ? LabelRGB(hex: 0x2383E2) : LabelRGB(hex: 0x2E9BE8)
-    }
-
     static func `default`(_ appearance: Appearance) -> AccentPalette {
-        let blue = defaultAccent(appearance)
-        return AccentPalette(fill: blue, onFill: .white, foreground: blue, text: blue,
-                             control: blue, selectionBorder: false)
+        resolve(AccentPreference.defaultAccent, appearance: appearance)
     }
 
     /// The app surfaces an accent glyph, text or selection sits on: content
@@ -98,9 +94,9 @@ struct AccentPalette: Equatable, Sendable {
         return surfaces(appearance) + [content.composited(under: accent, alpha: chipWashOpacity)]
     }
 
-    /// The palette for a custom accent (nil: the default palette).
+    /// The palette for a custom accent (nil: the default accent).
     static func resolve(_ accent: LabelRGB?, appearance: Appearance) -> AccentPalette {
-        guard let accent else { return .default(appearance) }
+        let accent = accent ?? AccentPreference.defaultAccent
         let darken = appearance == .light
         let rows = surfaces(appearance)
         return AccentPalette(
@@ -213,7 +209,7 @@ struct HSL: Equatable {
 /// `.mailAccentRoot()`). Views never read the preference themselves. The
 /// palettes and colours are resolved once, when the value is made.
 struct MailAccent: Equatable, Sendable {
-    /// The custom accent, or nil for the default palette.
+    /// The custom accent, or nil for the default.
     let custom: LabelRGB?
     let light: AccentPalette
     let dark: AccentPalette
@@ -246,8 +242,6 @@ struct MailAccent: Equatable, Sendable {
     /// Equal accents resolve to equal palettes.
     static func == (lhs: MailAccent, rhs: MailAccent) -> Bool { lhs.custom == rhs.custom }
 
-    var isCustom: Bool { custom != nil }
-
     func palette(_ appearance: LabelPillStyle.Appearance) -> AccentPalette {
         appearance == .light ? light : dark
     }
@@ -255,12 +249,6 @@ struct MailAccent: Equatable, Sendable {
     func palette(scheme: ColorScheme) -> AccentPalette {
         scheme == .dark ? dark : light
     }
-
-    /// Whether the app paints list selections in the accent
-    /// (`AccentSelectionBackground`): only with a custom accent (a row
-    /// background drawn over AppKit's highlight). With the default accent
-    /// selections keep the system highlight and ink.
-    var paintsSelection: Bool { isCustom }
 
     func nsColor(_ role: KeyPath<AccentPalette, LabelRGB>) -> NSColor {
         Self.adaptive(light[keyPath: role], dark[keyPath: role])
@@ -272,17 +260,6 @@ struct MailAccent: Equatable, Sendable {
             return NSColor(srgbRed: rgb.r, green: rgb.g, blue: rgb.b, alpha: 1)
         }
     }
-
-    /// Places that drew with the system accent before the setting (menu
-    /// highlights in sheets, Settings, AppKit text views): still the system
-    /// accent by default, the custom accent's matching role once one is
-    /// picked. Kept as a family because Default must not change them.
-    var fillOrSystem: Color { isCustom ? fill : Color.accentColor }
-    var onFillOrSystem: Color { isCustom ? onFill : .white }
-    var foregroundOrSystem: Color { isCustom ? foreground : Color.accentColor }
-    var textOrSystem: Color { isCustom ? text : Color.accentColor }
-    var nsFillOrSystem: NSColor { isCustom ? nsColor(\.fill) : .controlAccentColor }
-    var nsTextOrSystem: NSColor { isCustom ? nsColor(\.text) : .controlAccentColor }
 
     /// For AppKit code with no SwiftUI environment (text views): the accent
     /// last provided by a window root. Such views pick a change up on their
@@ -310,7 +287,7 @@ extension EnvironmentValues {
 /// The accent as a shape style that resolves from the environment, so a
 /// view drawing with it follows the setting without reading it.
 struct MailAccentStyle: ShapeStyle {
-    enum Role: Sendable { case fill, onFill, foreground, text, fillOrSystem, foregroundOrSystem, textOrSystem }
+    enum Role: Sendable { case fill, onFill, foreground, text, control }
     let role: Role
 
     func resolve(in environment: EnvironmentValues) -> Color {
@@ -320,14 +297,14 @@ struct MailAccentStyle: ShapeStyle {
         case .onFill: return accent.onFill
         case .foreground: return accent.foreground
         case .text: return accent.text
-        case .fillOrSystem: return accent.fillOrSystem
-        case .foregroundOrSystem: return accent.foregroundOrSystem
-        case .textOrSystem: return accent.textOrSystem
+        case .control: return accent.control
         }
     }
 }
 
 extension ShapeStyle where Self == MailAccentStyle {
+    /// A fill under a white label, as system prominent buttons have it (Send).
+    static var accentControl: MailAccentStyle { MailAccentStyle(role: .control) }
     /// The accent as a fill: selection, prominent controls, badges, washes.
     static var accentFill: MailAccentStyle { MailAccentStyle(role: .fill) }
     /// Text or glyphs drawn on `accentFill`.
@@ -336,12 +313,6 @@ extension ShapeStyle where Self == MailAccentStyle {
     static var accentForeground: MailAccentStyle { MailAccentStyle(role: .foreground) }
     /// The accent as text on the app's surfaces and its chip wash (4.5:1).
     static var accentText: MailAccentStyle { MailAccentStyle(role: .text) }
-    /// `accentFill`, or the system accent with the default palette.
-    static var accentFillOrSystem: MailAccentStyle { MailAccentStyle(role: .fillOrSystem) }
-    /// `accentForeground`, or the system accent with the default palette.
-    static var accentForegroundOrSystem: MailAccentStyle { MailAccentStyle(role: .foregroundOrSystem) }
-    /// `accentText`, or the system accent with the default palette.
-    static var accentTextOrSystem: MailAccentStyle { MailAccentStyle(role: .textOrSystem) }
 }
 
 /// Reads the preference once per window root and provides it: the
@@ -352,24 +323,19 @@ extension ShapeStyle where Self == MailAccentStyle {
 /// `.accentForeground`.
 private struct MailAccentRoot: ViewModifier {
     @AppStorage(AccentPreference.storageKey) private var raw = ""
-    /// Whether the default palette tints system controls with the app blue
-    /// (main window, as before the setting) or leaves them to the system
-    /// (Settings, as before the setting).
-    let tintsDefault: Bool
-
     func body(content: Content) -> some View {
         let accent = MailAccent(custom: AccentPreference.custom(raw: raw))
         content
             .environment(\.mailAccent, accent)
-            .tint(accent.isCustom || tintsDefault ? accent.control : nil)
+            .tint(accent.control)
             .onChange(of: accent, initial: true) { _, new in MailAccent.current = new }
     }
 }
 
 extension View {
     /// Provide the accent to everything under a window root.
-    func mailAccentRoot(tintsDefault: Bool) -> some View {
-        modifier(MailAccentRoot(tintsDefault: tintsDefault))
+    func mailAccentRoot() -> some View {
+        modifier(MailAccentRoot())
     }
 }
 
@@ -387,31 +353,21 @@ extension View {
 /// says "this is open". The band is a plain rectangle, as wide as the row
 /// background (the sidebar column, edge to edge) and as tall as the row, so
 /// it also covers AppKit's own rounded capsule, and nothing moves when the
-/// focus changes. The fill is the accent with a custom one
-/// (`MailAccent.paintsSelection`), else the system's emphasized selection
-/// colour. `List(selection:)`, keyboard navigation, VoiceOver and drag and
-/// drop are untouched: only the paint changes. A fill that would vanish into
-/// the surface (`AccentPalette.selectionBorder`) gets an outline.
+/// focus changes. The fill is the accent. `List(selection:)`, keyboard
+/// navigation, VoiceOver and drag and drop are untouched: only the paint
+/// changes. A fill that would vanish into the surface (`AccentPalette.selectionBorder`) gets an outline.
 struct AccentSelectionBackground: View {
     let selected: Bool
     let accent: MailAccent
     var unselected: Color = .clear
     @Environment(\.colorScheme) private var colorScheme
 
-    /// Sidebar rows (main window and Settings): nil unless the app paints
-    /// this row, so the system draws everything else exactly as before.
-    static func sidebar(selected: Bool, accent: MailAccent) -> AccentSelectionBackground? {
-        accent.paintsSelection || selected
-            ? AccentSelectionBackground(selected: selected, accent: accent)
-            : nil
-    }
-
     var body: some View {
         if selected {
             Rectangle()
-                .fill(accent.isCustom ? accent.fill : Color(nsColor: .selectedContentBackgroundColor))
+                .fill(accent.fill)
                 .overlay {
-                    if accent.isCustom, accent.palette(scheme: colorScheme).selectionBorder {
+                    if accent.palette(scheme: colorScheme).selectionBorder {
                         Rectangle().strokeBorder(accent.foreground, lineWidth: 1)
                     }
                 }
@@ -422,36 +378,26 @@ struct AccentSelectionBackground: View {
     }
 }
 
-/// Ink for a selected row's text and glyphs where the app keeps the
-/// selection colour (`AccentSelectionBackground`), in every state, focused
-/// or not, so the row looks the same whatever has the focus: the rule's
-/// `onFill` (white or black) on a custom accent, the emphasized selection
-/// ink (white) on the default one. Nil elsewhere, and the row draws its
-/// usual colours. Callers pass whether the row is the selected one; the
-/// prominence is not needed any more.
+/// Ink for a selected row's text and glyphs (`AccentSelectionBackground`),
+/// in every state, focused or not, so the row looks the same whatever has
+/// the focus: the rule's `onFill` (white or black). Nil for an unselected
+/// row, which draws its usual colours. `prominence` is not needed any more.
 enum SelectionInk {
     static func color(selected: Bool, prominence: BackgroundProminence,
                       accent: MailAccent) -> Color? {
         guard selected else { return nil }
-        return accent.isCustom ? accent.onFill : Color.mailOnEmphasizedSelection
+        return accent.onFill
     }
 }
 
-/// A sidebar count on a selected row: the selection ink on the band (white
-/// on the system's emphasized highlight), the secondary label colour elsewhere.
+/// A sidebar count on a selected row: the selection ink on the band, the
+/// secondary label colour elsewhere.
 struct SidebarBadgeStyle: ShapeStyle {
     let selected: Bool
 
-    /// The selection ink for a selected row (white on the system's
-    /// emphasized highlight too); nil on any other row.
-    static func ink(selected: Bool, prominence: BackgroundProminence, accent: MailAccent) -> Color? {
-        SelectionInk.color(selected: selected, prominence: prominence, accent: accent)
-            ?? (selected && prominence == .increased ? Color.mailOnEmphasizedSelection : nil)
-    }
-
     func resolve(in environment: EnvironmentValues) -> Color {
-        Self.ink(selected: selected, prominence: environment.backgroundProminence,
-                 accent: environment.mailAccent)
+        SelectionInk.color(selected: selected, prominence: environment.backgroundProminence,
+                           accent: environment.mailAccent)
             ?? Color(nsColor: .secondaryLabelColor)
     }
 }

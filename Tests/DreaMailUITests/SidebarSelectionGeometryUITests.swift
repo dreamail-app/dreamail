@@ -3,7 +3,7 @@ import XCTest
 
 /// The sidebar's selected row is one square band in every state: the app
 /// paints it itself (a row background, `AccentSelectionBackground`), also
-/// where AppKit would draw its own rounded capsule (default accent, focused
+/// where AppKit would draw its own rounded capsule (focused
 /// list), which the band fully covers. Measured on the window's pixels:
 /// 1. the accent run on the Inbox row's mid-line spans from the sidebar's
 ///    leading edge to its trailing edge (±0.5 pt) of the sidebar content area
@@ -14,7 +14,7 @@ import XCTest
 /// 3. no pixel of a different blue sits beside the band, where a system
 ///    band would show;
 /// 4. the icon's and the title's x positions are the same in the three states.
-/// With the default accent and a custom one, and in the Compact sidebar.
+/// With a vivid accent, in the comfortable and in the Compact sidebar.
 final class SidebarSelectionGeometryUITests: XCTestCase {
 
     private static let tolerance = 1.0
@@ -26,16 +26,12 @@ final class SidebarSelectionGeometryUITests: XCTestCase {
     /// the column and its content both start at x 66; macOS 26 had 8 pt).
     private static let systemInset = 0.0
 
-    func testBandGeometryIsStableWithTheDefaultAccent() throws {
-        try check(accent: nil)
-    }
-
     func testBandGeometryIsStableWithACustomAccent() throws {
         try check(accent: "#d93025")
     }
 
     func testBandGeometryIsStableInTheCompactSidebar() throws {
-        try check(accent: nil, density: "compact")
+        try check(accent: "#d93025", density: "compact")
     }
 
     // MARK: - Scenario
@@ -76,13 +72,13 @@ final class SidebarSelectionGeometryUITests: XCTestCase {
         }
     }
 
-    private func check(accent: String?, density: String = "comfortable") throws {
+    private func check(accent: String, density: String = "comfortable") throws {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
-                                "-accentColor", accent ?? "",
+                                "-accentColor", accent,
                                 "-sidebarDensity", density,
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane"]

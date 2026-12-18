@@ -53,7 +53,7 @@ private final class ThreadScrollAnchor {
 
 struct ThreadDetailView: View {
     @Environment(MailStore.self) var store
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     @AppStorage(ImportanceMarkers.markersKey) private var showImportanceMarkers = ImportanceMarkers.markersDefault
     let thread: MailThread
     let compactMode: Bool
@@ -1777,7 +1777,7 @@ struct ThreadDetailView: View {
                         .foregroundStyle(.secondary)
                     }
                     .padding(10)
-                    .background(.accentFill.opacity(0.08), in: RoundedRectangle(cornerRadius: PMRadius.md))
+                    .background(.accentForeground.opacity(0.08), in: RoundedRectangle(cornerRadius: PMRadius.md))
                     .accessibilityIdentifier("thread.summary")
                 }
                 if let summaryError {
@@ -2019,7 +2019,7 @@ extension View {
 /// actions on the card itself so edit isn't only at the top of the pane.
 struct DraftMessageCard: View {
     @Environment(MailStore.self) var store
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     let message: Message
     let onNeedBody: () -> Void
 
@@ -2149,7 +2149,7 @@ struct DraftMessageCard: View {
 
 struct MessageCard: View {
     @Environment(MailStore.self) var store
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     /// Settings → General. Unset follows `RemoteImagePolicy.defaultPolicy`.
     @AppStorage(RemoteImagePolicy.defaultsKey) private var remoteImagePolicyRaw =
         RemoteImagePolicy.defaultPolicy.rawValue

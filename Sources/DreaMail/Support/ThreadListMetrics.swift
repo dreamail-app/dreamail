@@ -1,8 +1,8 @@
 import Foundation
 import SwiftUI
 
-/// Gmail's "Density" setting for the thread list: Comfortable (the default)
-/// or Compact. App-wide, stored in UserDefaults.
+/// Gmail's "Density" setting for the thread list: Comfortable
+/// or Compact (the default). App-wide, stored in UserDefaults.
 enum ListDensity: String, CaseIterable, Identifiable {
     case comfortable, compact
 
@@ -16,8 +16,8 @@ enum ListDensity: String, CaseIterable, Identifiable {
         }
     }
 
-    /// A stored value that is not a density (old or edited defaults) is Comfortable.
-    static func from(raw: String) -> ListDensity { ListDensity(rawValue: raw) ?? .comfortable }
+    /// A stored value that is not a density (old or edited defaults) is Compact, the default.
+    static func from(raw: String) -> ListDensity { ListDensity(rawValue: raw) ?? .compact }
 }
 
 /// The one source of the thread row's vertical measures that depend on the
@@ -46,7 +46,7 @@ struct ThreadListMetrics: Equatable {
 }
 
 /// Density of the sidebar, a setting of its own (Settings → Appearance).
-/// Comfortable is today's sidebar.
+/// Compact is the default; Comfortable is the system's own row size.
 enum SidebarDensity: String, CaseIterable, Identifiable {
     case comfortable, compact
 
@@ -60,7 +60,7 @@ enum SidebarDensity: String, CaseIterable, Identifiable {
         }
     }
 
-    static func from(raw: String) -> SidebarDensity { SidebarDensity(rawValue: raw) ?? .comfortable }
+    static func from(raw: String) -> SidebarDensity { SidebarDensity(rawValue: raw) ?? .compact }
 
     /// Minimum height of a sidebar row, in points. Icons and fonts keep their size.
     var minRowHeight: Double { self == .compact ? 22 : 30 }

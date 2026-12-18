@@ -104,7 +104,7 @@ struct CalendarInviteCard: View {
                     .foregroundStyle(invite.isCancelled ? Color.secondary : accent.foreground)
                     .frame(width: 28, height: 28)
                     .background(
-                        (invite.isCancelled ? Color.secondary : accent.fill)
+                        (invite.isCancelled ? Color.secondary : accent.foreground)
                             .opacity(0.12),
                         in: RoundedRectangle(cornerRadius: PMRadius.sm)
                     )
@@ -191,7 +191,7 @@ struct CalendarInviteCard: View {
             RoundedRectangle(cornerRadius: PMRadius.md)
                 .strokeBorder(
                     invite.isActionable && supersededReason(invite) == nil
-                        ? accent.fill.opacity(0.22)
+                        ? accent.foreground.opacity(0.22)
                         : Color.primary.opacity(0.08),
                     lineWidth: 1)
         }

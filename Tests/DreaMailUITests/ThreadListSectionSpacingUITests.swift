@@ -6,7 +6,7 @@ import XCTest
 /// row, and the header must sit inside the break: never on a row.
 final class ThreadListSectionSpacingUITests: XCTestCase {
     private func launch(readingPane: Bool, fontScale: Double = 1.0,
-                        rowButtons: Bool = false) -> XCUIApplication {
+                        rowButtons: Bool = false, density: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -22,6 +22,9 @@ final class ThreadListSectionSpacingUITests: XCTestCase {
                                 "-threadOpenStyle", "readingPane",
                                 "-groupBy", "date",
                                 "-fontScale", String(fontScale)]
+        // Only where the test measures Comfortable rows: a launch argument would
+        // beat the density the other test picks in Settings.
+        if let density { app.launchArguments += ["-listDensity", density] }
         app.terminate()
         app.launch()
         addTeardownBlock { app.terminate() }
@@ -140,11 +143,11 @@ final class ThreadListSectionSpacingUITests: XCTestCase {
     }
 
     func testSectionBreakIsShorterThanARowInFullWidthList() {
-        assertCompactSectionBreaks(launch(readingPane: false))
+        assertCompactSectionBreaks(launch(readingPane: false, density: "comfortable"))
     }
 
     /// One reading-pane launch for the inbox and the Labels view, then a
-    /// second at font scale 1.6 compared with the first launch's rows.
+    /// second at font scale 1.45 compared with the first launch's rows.
     func testSectionBreaksBesideTheReadingPane() {
         let app = launch(readingPane: true, rowButtons: true)
         var inbox: RowSpacing?
@@ -155,18 +158,18 @@ final class ThreadListSectionSpacingUITests: XCTestCase {
             inbox = assertCompactSectionBreaks(app)
             base = medianRowHeight(settledLayout(app).rows)
         }
-        XCTContext.runActivity(named: "Compact list density shortens the rows; Comfortable restores them") { _ in
-            densityShortensTheRowsAndComfortableRestoresThem(app)
+        XCTContext.runActivity(named: "Comfortable list density lengthens the rows; Compact restores them") { _ in
+            densityLengthensTheRowsAndCompactRestoresThem(app)
         }
         XCTContext.runActivity(named: "Label pill headers fit the break") { _ in
             labelPillHeadersFitTheBreak(app, inbox: inbox)
         }
         XCTContext.runActivity(named: "A section break stays compact at a larger font scale") { _ in
-            let scaledApp = launch(readingPane: true, fontScale: 1.6)
+            let scaledApp = launch(readingPane: true, fontScale: 1.45)
             let scaled = medianRowHeight(settledLayout(scaledApp).rows)
             // The setting must take effect, or this test checks scale 1 twice.
             XCTAssertGreaterThan(scaled, 1.15 * base,
-                                 "font scale 1.6 did not reach the list (rows \(base) → \(scaled) pt)")
+                                 "font scale 1.45 did not reach the list (rows \(base) → \(scaled) pt)")
             assertCompactSectionBreaks(scaledApp)
         }
     }
@@ -196,20 +199,17 @@ final class ThreadListSectionSpacingUITests: XCTestCase {
         XCTAssertTrue(settings.waitForNonExistence(timeout: 5), "Settings closes")
     }
 
-    private func densityShortensTheRowsAndComfortableRestoresThem(_ app: XCUIApplication) {
+    private func densityLengthensTheRowsAndCompactRestoresThem(_ app: XCUIApplication) {
         let first = anyRow(app)
         XCTAssertTrue(first.appears(timeout: 10))
         let id = first.identifier
         let row = app.descendants(matching: .any).matching(identifier: id).firstMatch
-        let comfortable = rowPitch(app)
+        let compactPitch = rowPitch(app)
 
-        pickListDensity(app, "Compact")
-        XCTAssertTrue(waitUntil { abs((comfortable - self.rowPitch(app)) - 8) <= 1.5 },
-                      "compact rows are 8 pt shorter: \(comfortable) → \(rowPitch(app)) pt")
-        print("ThreadListDensity: comfortable pitch \(comfortable) pt, compact pitch \(rowPitch(app)) pt")
+        // The start state is Compact: the hover actions and label chips fit its rows.
         let compact = row.frame
         let rows = frames("threadRow.", in: app)
-        // The section break is still shorter than the comfortable row.
+        // The section break is still shorter than the row.
         let (_, headers) = settledLayout(app)
         print("ThreadListDensity: section headers \(headers.map(\.height))")
 
@@ -231,8 +231,13 @@ final class ThreadListSectionSpacingUITests: XCTestCase {
         }
 
         pickListDensity(app, "Comfortable")
-        XCTAssertTrue(waitUntil { abs(self.rowPitch(app) - comfortable) <= 0.5 },
-                      "comfortable restores the row height: \(rowPitch(app)) pt")
+        XCTAssertTrue(waitUntil { abs((self.rowPitch(app) - compactPitch) - 8) <= 1.5 },
+                      "comfortable rows are 8 pt taller: \(compactPitch) → \(rowPitch(app)) pt")
+        print("ThreadListDensity: compact pitch \(compactPitch) pt, comfortable pitch \(rowPitch(app)) pt")
+
+        pickListDensity(app, "Compact")
+        XCTAssertTrue(waitUntil { abs(self.rowPitch(app) - compactPitch) <= 0.5 },
+                      "compact restores the row height: \(rowPitch(app)) pt")
     }
 
     /// Top to top of two rows of one section: the room a row takes. Not the

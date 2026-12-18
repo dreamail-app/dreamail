@@ -42,7 +42,7 @@ final class ComposeToolbarVisibilityTests: XCTestCase {
         XCTAssertFalse(ComposeToolbarItem.formatOrder.contains(.attach))
         XCTAssertEqual(
             ComposeToolbarItem.formatOrder,
-            [.bold, .italic, .strikethrough, .code, .heading, .quote, .bullet, .math])
+            [.bold, .italic, .strikethrough, .code, .heading, .bullet, .quote, .math])
     }
 
     func testHelpStringsAreNonEmpty() {
@@ -65,6 +65,13 @@ final class ComposeToolbarVisibilityTests: XCTestCase {
                        ComposeToolbarItem.displayOrder.filter { $0 != .bold && $0 != .attach })
     }
 
+    func testDefaultOrderIsTheOwnersOrder() {
+        XCTAssertEqual(ComposeToolbarItem.displayOrder,
+                       [.ai, .signature, .attach, .link, .drive, .bold, .italic, .strikethrough,
+                        .code, .heading, .bullet, .quote, .snippets, .math])
+        XCTAssertEqual(Set(ComposeToolbarItem.displayOrder).count, ComposeToolbarItem.allCases.count)
+    }
+
     func testOrderRoundTripAndSettingsItems() {
         let moved: [ComposeToolbarItem] = [.math] + ComposeToolbarItem.displayOrder.filter { $0 != .math }
         let raw = ComposeToolbarVisibility.encodeOrder(moved)
@@ -75,7 +82,7 @@ final class ComposeToolbarVisibilityTests: XCTestCase {
 
     func testMovingKeepsHiddenByBuildItemsAtTheEnd() throws {
         let shown = ComposeToolbarVisibility.settingsItems(aiFeatures: false)
-        let raw = try XCTUnwrap(ComposeToolbarVisibility.moving(.math, to: .attach, in: shown, orderRaw: ""))
+        let raw = try XCTUnwrap(ComposeToolbarVisibility.moving(.math, to: .signature, in: shown, orderRaw: ""))
         let all = ComposeToolbarVisibility.ordered(from: raw)
         XCTAssertEqual(all.first, .math)
         XCTAssertEqual(all.last, .ai, "an item this build does not offer is kept")

@@ -66,7 +66,7 @@ struct CommandPalette: View {
                                         }
                                     }
                                     .padding(.horizontal, 10).padding(.vertical, 7)
-                                    .background(.accentFill.opacity(
+                                    .background(.accentForeground.opacity(
                                         idx == highlighted ? 0.2 : 0),
                                         in: RoundedRectangle(cornerRadius: PMRadius.sm)
                                     )

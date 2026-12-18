@@ -116,12 +116,12 @@ struct SettingsView: View {
             .environment(\.sidebarRowSelected, pane == p)
             if p == .updates, updates.available != nil {
                 Spacer()
-                Circle().fill(.accentForegroundOrSystem).frame(width: 7, height: 7)
+                Circle().fill(.accentForeground).frame(width: 7, height: 7)
             }
         }
         .accessibilityIdentifier("settings.pane.\(p.rawValue)")
-        // The selection band in the custom accent (`AccentSelectionBackground`).
-        .listRowBackground(AccentSelectionBackground.sidebar(selected: pane == p, accent: accent))
+        // The selection band in the accent (`AccentSelectionBackground`).
+        .listRowBackground(AccentSelectionBackground(selected: pane == p, accent: accent))
         .tag(p)
     }
 
@@ -1659,11 +1659,11 @@ struct GeneralSettings: View {
 
 struct AppearanceSettings: View {
     @Environment(MailStore.self) var store
-    @AppStorage("fontScale") private var fontScale = 1.0
-    @AppStorage(ListDensity.storageKey) private var listDensityRaw = ListDensity.comfortable.rawValue
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
+    @AppStorage(ListDensity.storageKey) private var listDensityRaw = ListDensity.compact.rawValue
     @AppStorage(ImportanceMarkers.markersKey) private var showImportanceMarkers = ImportanceMarkers.markersDefault
     @AppStorage(SidebarDensity.storageKey) private var sidebarDensityRaw =
-        SidebarDensity.comfortable.rawValue
+        SidebarDensity.compact.rawValue
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
     @AppStorage("vipAlwaysPins") private var vipAlwaysPins = true
     /// Days of recency for Priority hoist; 0 = all starred. Default 7.
@@ -1910,7 +1910,11 @@ struct AppearanceSettings: View {
             }
             .formStyle(.grouped)
         }
-        .onAppear { fontScale = AppFontScale.closest(fontScale) }
+        // Only when off the ladder: writing on every open would pin the old default.
+        .onAppear {
+            let closest = AppFontScale.closest(fontScale)
+            if closest != fontScale { fontScale = closest }
+        }
         .sheet(isPresented: $showVIPManager) { VIPManager() }
     }
 
@@ -2055,7 +2059,7 @@ private struct VIPManager: View {
                                     Spacer()
                                 }
                                 .padding(.horizontal, 8).padding(.vertical, 5)
-                                .background(.accentFill.opacity(idx == highlighted ? 0.18 : 0))
+                                .background(.accentForeground.opacity(idx == highlighted ? 0.18 : 0))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -3493,7 +3497,6 @@ private struct MCPSettingsSection: View {
 /// window roots provide it (`mailAccentRoot`).
 struct AccentColorSetting: View {
     @AppStorage(AccentPreference.storageKey) private var raw = ""
-    @Environment(\.colorScheme) private var colorScheme
     /// A colour-well pick not yet written: dragging in the colour panel
     /// sends a pick per tick, and every window re-renders on each write.
     @State private var pending: String?
@@ -3503,8 +3506,8 @@ struct AccentColorSetting: View {
 
     var body: some View {
         let custom = AccentPreference.custom(raw: pending ?? raw)
-        // What the well shows: the custom colour, or the default blue.
-        let shown = custom ?? AccentPalette.defaultAccent(.init(colorScheme))
+        // What the well shows: the custom colour, or the default.
+        let shown = custom ?? AccentPreference.defaultAccent
         HStack {
             Text("Accent color")
             Spacer()
@@ -3551,7 +3554,7 @@ struct AccentColorSetting: View {
             Button("Default") { save("") }
                 .controlSize(.small)
                 .disabled(custom == nil)
-                .help("Use DreaMail's blue and the system selection colour")
+                .help("Use DreaMail's default light blue, as in Gmail")
                 .accessibilityLabel("Default accent color")
                 .accessibilityIdentifier("accentColorDefault")
         }
