@@ -143,7 +143,7 @@ final class ContactsPanelUITests: XCTestCase {
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         delete.click()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(
-            format: "label CONTAINS 'Dee Example is deleted' OR value CONTAINS 'Dee Example is deleted'"))
+            format: "label CONTAINS 'Dee Example (dee@example.com) is deleted' OR value CONTAINS 'Dee Example (dee@example.com) is deleted'"))
             .firstMatch.waitForExistence(timeout: 5), "the alert names the right-clicked contact")
         app.buttons.matching(NSPredicate(format: "identifier == 'contactsPanel.deleteCancel' OR title == 'Cancel'"))
             .firstMatch.click()

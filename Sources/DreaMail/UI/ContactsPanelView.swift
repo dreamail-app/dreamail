@@ -67,7 +67,7 @@ struct ContactsPanelView: View {
             header
             Divider()
             if let editor = shell.editor {
-                ContactEditView(editor: editor, onClose: { shell.closeEditor(editor) },
+                ContactEditView(editor: editor, showsAccount: accounts.count > 1, onClose: { shell.closeEditor(editor) },
                                 onFocus: { shell.editorHasFocus = $0 })
                     .id(ObjectIdentifier(editor))
             } else if let target {
@@ -107,7 +107,7 @@ struct ContactsPanelView: View {
             Button("Cancel", role: .cancel) {}
                 .accessibilityIdentifier("contactsPanel.deleteCancel")
         } message: { row in
-            Text("\(row.title) is deleted from your Google contacts (\(row.accountId)). DreaMail cannot undo this.")
+            Text("\(row.name.isEmpty ? row.title : "\(row.title) (\(row.email))") is deleted from your Google contacts (\(row.accountId)). DreaMail cannot undo this.")
         }
         .onChange(of: searchFocused) { _, _ in shell.hasFocus = searchFocused || listFocused }
         .onChange(of: listFocused) { _, now in shell.listFocused = now; shell.hasFocus = searchFocused || listFocused }
@@ -280,8 +280,8 @@ struct ContactsPanelView: View {
         } else {
             let all = Dictionary((sections.saved + sections.other).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             List(selection: $selected) {
-                section("Contacts", sections.saved)
-                section("Other contacts", sections.other)
+                section("Contacts", sections.saved, showsAccount: accounts.count > 1)
+                section("Other contacts", sections.other, showsAccount: accounts.count > 1)
             }
             .listStyle(.plain)
             .focused($listFocused)
@@ -305,7 +305,7 @@ struct ContactsPanelView: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ rows: [ContactsPanelRow]) -> some View {
+    private func section(_ title: String, _ rows: [ContactsPanelRow], showsAccount: Bool) -> some View {
         if !rows.isEmpty {
             Section {
                 ForEach(rows) { row in
@@ -333,6 +333,12 @@ struct ContactsPanelView: View {
                                         .padding(.leading, 38)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
+                            }
+                            // As the conversation header: the account, when there are several.
+                            if showsAccount {
+                                Text(row.accountId).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    .padding(.leading, 38)
+                                    .accessibilityIdentifier("contactsPanel.row." + row.identifier + ".account")
                             }
                         }
                         .padding(.vertical, 5)

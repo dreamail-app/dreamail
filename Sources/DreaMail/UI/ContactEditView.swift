@@ -6,6 +6,8 @@ import SwiftUI
 struct ContactEditView: View {
     @Environment(MailStore.self) private var store
     @Bindable var editor: ContactEditor
+    /// More than one account is in the panel's scope: the header names this contact's.
+    let showsAccount: Bool
     let onClose: () -> Void
     /// Whether a field has the focus: Esc closes the form only then.
     let onFocus: (Bool) -> Void
@@ -17,6 +19,11 @@ struct ContactEditView: View {
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 12).padding(.top, 10)
                 .accessibilityAddTraits(.isHeader)
+            if showsAccount {
+                Text(editor.accountId).font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .accessibilityIdentifier("contactsPanel.edit.account")
+            }
             if editor.loading && editor.base == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if editor.base == nil {

@@ -107,6 +107,7 @@ final class ContactsPanelTests: XCTestCase {
         let all = two("Max", "a", "people/1", .saved, ["m@example.com"]) + two("Max", "b", "people/1", .saved, ["n@example.com"])
         let s = ContactsPanelModel.sections(saved: all, other: [], accounts: ["a", "b"], matching: "")
         XCTAssertEqual(s.saved.count, 2)
+        XCTAssertEqual(s.saved.map(\.accountId), ["a", "b"], "each row names its own account")
     }
 
     func testConnectTargetOnlyWithoutAConnectedAccount() {
