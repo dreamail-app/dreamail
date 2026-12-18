@@ -2403,7 +2403,7 @@ struct ComposeView: View {
     }
 
     /// Gmail's "Send + archive" button, in a reply only, when Settings →
-    /// General → "Send and Archive" shows it (off, as Gmail's default).
+    /// General → "Send and Archive" shows it (on by default, DEC-285).
     private var offersSendAndArchive: Bool {
         showSendAndArchive && request.replyTo != nil && !request.forward
     }

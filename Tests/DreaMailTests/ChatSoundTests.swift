@@ -82,6 +82,8 @@ final class ChatSoundTests: XCTestCase {
         XCTAssertTrue(ChatSound.isOn(defaults), "unset is on")
         defaults.set(false, forKey: ChatSound.enabledKey)
         XCTAssertFalse(ChatSound.isOn(defaults), "a stored off stays")
+        defaults.set("NO", forKey: ChatSound.enabledKey)
+        XCTAssertFalse(ChatSound.isOn(defaults), "a launch argument's NO is off")
         defaults.set(true, forKey: ChatSound.enabledKey)
         XCTAssertTrue(ChatSound.isOn(defaults))
     }

@@ -15,7 +15,7 @@ struct ChatSound {
     /// At most one sound in this time, whatever the number of polls or accounts.
     nonisolated static let minInterval: TimeInterval = 10
     nonisolated static func isOn(_ defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: enabledKey) as? Bool ?? enabledDefault
+        defaults.object(forKey: enabledKey) == nil ? enabledDefault : defaults.bool(forKey: enabledKey)
     }
     /// The sounds as of launch, for the Settings picker (not re-read at each redraw).
     nonisolated static let available = installed()

@@ -116,7 +116,8 @@ enum NotificationActions {
     static let deleteAfterCopyKey = "deleteCodeMailsAfterCopy"
 
     static func autoCopyOn(_ defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: autoCopyKey) as? Bool ?? autoCopyDefault
+        // `object(forKey:)` is a string for a `-autoCopyCodes NO` launch argument.
+        defaults.object(forKey: autoCopyKey) == nil ? autoCopyDefault : defaults.bool(forKey: autoCopyKey)
     }
 
     /// Whether copying `code` moves the thread whose subject and snippet

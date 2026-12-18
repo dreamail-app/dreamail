@@ -19,6 +19,8 @@ final class AutoCopyCodeTests: XCTestCase {
         XCTAssertTrue(NotificationActions.autoCopyOn(defaults), "on by default")
         defaults.set(false, forKey: NotificationActions.autoCopyKey)
         XCTAssertFalse(NotificationActions.autoCopyOn(defaults), "a stored off stays")
+        defaults.set("NO", forKey: NotificationActions.autoCopyKey)
+        XCTAssertFalse(NotificationActions.autoCopyOn(defaults), "a launch argument's NO is off")
         defaults.set(true, forKey: NotificationActions.autoCopyKey)
         XCTAssertTrue(NotificationActions.autoCopyOn(defaults))
     }
