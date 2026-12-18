@@ -48,10 +48,66 @@ final class ContactsPanelTests: XCTestCase {
         XCTAssertTrue(ContactsPanelModel.sections(saved: saved, other: other, accounts: accounts, matching: "nobody").isEmpty)
     }
 
-    func testDuplicateAddressesDifferingInCaseShowOnce() {
-        let a = [PeopleContact(name: "A", email: "x@example.com", source: .saved, starred: false, accountId: "a"),
-                 PeopleContact(name: "B", email: "X@example.com", source: .saved, starred: false, accountId: "a")]
-        XCTAssertEqual(ContactsPanelModel.sections(saved: a, other: [], accounts: ["a"], matching: "").saved.count, 1)
+    func testTwoSavedContactsSharingAnAddressAreTwoRowsWithUniqueIdentifiers() {
+        let a = [PeopleContact(name: "A", email: "x@example.com", source: .saved, starred: false, accountId: "a",
+                               resourceName: "people/1"),
+                 PeopleContact(name: "B", email: "X@example.com", source: .saved, starred: false, accountId: "a",
+                               resourceName: "people/2")]
+        let rows = ContactsPanelModel.sections(saved: a, other: [], accounts: ["a"], matching: "").saved
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(Set(rows.map(\.identifier)).count, 2)
+        XCTAssertEqual(Set(rows.map(\.id)).count, 2)
+    }
+
+    private func two(_ name: String, _ account: String, _ resource: String, _ source: ContactSource,
+                     _ emails: [String]) -> [PeopleContact] {
+        emails.enumerated().map {
+            PeopleContact(name: name, email: $0.element, source: source, starred: false, accountId: account,
+                          resourceName: resource, position: $0.offset)
+        }
+    }
+
+    func testOneRowPerContactWithAllAddressesInGoogleOrder() {
+        // The cache lists them sorted by address: position keeps Google's order.
+        let saved = ContactsPanelTests.sorted(two("Max", "a", "people/1", .saved, ["z@example.com", "b@example.com"]))
+        let other = two("Olga", "a", "otherContacts/1", .other, ["o2@example.com", "o1@example.com"])
+        let s = ContactsPanelModel.sections(saved: saved, other: other, accounts: ["a"], matching: "")
+        XCTAssertEqual(s.saved.map(\.email), ["z@example.com"])
+        XCTAssertEqual(s.saved.first?.emails, ["z@example.com", "b@example.com"])
+        XCTAssertEqual(s.other.first?.emails, ["o2@example.com", "o1@example.com"])
+        XCTAssertEqual(s.other.count, 1)
+        // A match on the second address alone still shows the contact, whole.
+        let q = ContactsPanelModel.sections(saved: saved, other: other, accounts: ["a"], matching: "B@EXA")
+        XCTAssertEqual(q.saved.first?.emails, ["z@example.com", "b@example.com"])
+        XCTAssertTrue(q.other.isEmpty)
+    }
+
+    func testSavedContactHidesAnOtherContactSharingAnyAddress() {
+        let saved = two("Max", "a", "people/1", .saved, ["m1@example.com", "m2@example.com"])
+        let other = two("Max O", "a", "otherContacts/1", .other, ["x@example.com", "m2@example.com"])
+            + two("Kim", "a", "otherContacts/2", .other, ["k@example.com"])
+        let s = ContactsPanelModel.sections(saved: saved, other: other, accounts: ["a"], matching: "")
+        XCTAssertEqual(s.other.map(\.email), ["k@example.com"])
+    }
+
+    func testContactSharingAnAddressStillShowsAllItsAddresses() {
+        let a = two("Ann", "a", "people/1", .saved, ["x@example.com"])
+        let b = two("Bob", "a", "people/2", .saved, ["x@example.com", "y@example.com"])
+        let s = ContactsPanelModel.sections(saved: a + b, other: [], accounts: ["a"], matching: "")
+        XCTAssertEqual(s.saved.map(\.title), ["Ann", "Bob"])
+        XCTAssertEqual(s.saved[1].emails, ["x@example.com", "y@example.com"])
+        XCTAssertEqual(s.saved[1].email, "x@example.com")
+        XCTAssertEqual(s.saved[1].resourceName, "people/2")
+        XCTAssertNotEqual(s.saved[0].identifier, s.saved[1].identifier)
+        XCTAssertEqual(ContactsPanelModel.sections(saved: a + b, other: [], accounts: ["a"], matching: "y@")
+            .saved.map(\.title), ["Bob"])
+    }
+
+    func testSameResourceNameInTwoAccountsStaysSeparate() {
+        let all = two("Max", "a", "people/1", .saved, ["m@example.com"]) + two("Max", "b", "people/1", .saved, ["n@example.com"])
+        let s = ContactsPanelModel.sections(saved: all, other: [], accounts: ["a", "b"], matching: "")
+        XCTAssertEqual(s.saved.count, 2)
+        XCTAssertEqual(s.saved.map(\.accountId), ["a", "b"], "one row per account, in input order")
     }
 
     func testConnectTargetOnlyWithoutAConnectedAccount() {
