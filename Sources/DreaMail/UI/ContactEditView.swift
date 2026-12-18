@@ -40,10 +40,12 @@ struct ContactEditView: View {
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Text("First name").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             TextField("First name", text: $editor.draft.givenName)
                 .textFieldStyle(.roundedBorder)
                 .focused($focus, equals: "givenName")
                 .accessibilityIdentifier("contactsPanel.edit.givenName")
+            Text("Last name").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
             TextField("Last name", text: $editor.draft.familyName)
                 .textFieldStyle(.roundedBorder)
                 .focused($focus, equals: "familyName")
