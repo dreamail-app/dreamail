@@ -118,12 +118,13 @@ final class ComposeAttachmentListUITests: XCTestCase {
 
         // The walk above stops as soon as 8 pt of the last row show; the ×
         // centre may still sit under the list's clip, and a click there
-        // misses. Scroll until that centre is inside the list, as a user does.
+        // misses; so does one on the clip's very edge (a one-row list in a
+        // short pane). Scroll until the centre is a few points inside the list.
         let list = card.descendants(matching: .any).matching(identifier: "compose.attachments").firstMatch
         let remove = card.buttons.matching(NSPredicate(format: "label == %@", "Remove \(lastFile)")).firstMatch
         XCTAssertTrue(remove.exists, "the last row has its ×")
         func centreShown() -> Bool {
-            list.frame.contains(CGPoint(x: remove.frame.midX, y: remove.frame.midY))
+            list.frame.insetBy(dx: 0, dy: 6).contains(CGPoint(x: remove.frame.midX, y: remove.frame.midY))
         }
         var tries = 0
         while !centreShown(), tries < 15 {
