@@ -96,7 +96,11 @@ final class ContactsPanelShell {
     var query = ""
     var hasFocus = false
     /// "Edit contact" in place of the list (DEC-281).
-    var editor: ContactEditor?
+    var editor: ContactEditor? {
+        didSet { if editor == nil { editorHasFocus = false } }
+    }
+    /// A field of the form has the focus (mirrored by the form's onChange).
+    var editorHasFocus = false
     /// The saved contact whose deletion waits for its confirmation.
     var pendingDelete: ContactsPanelRow?
     /// The last failed delete or "Add to contacts", above the list.
@@ -108,17 +112,23 @@ final class ContactsPanelShell {
         if panelShown { ChatShell.shared.panelShown = false }
     }
 
-    /// Esc: clears the search first, then closes. True when it was handled.
     /// Closes `editor`'s form, and only it: a save that ends after the
     /// user moved on to another contact must not close that one.
     func closeEditor(_ editor: ContactEditor) {
         if self.editor === editor { self.editor = nil }
     }
 
+    /// Esc: closes the form, else clears the search first, then closes.
+    /// Only from inside the panel. True when it was handled.
     func escape() -> Bool {
-        // The form replaces the search field, so it owns Esc without it.
-        if panelShown, editor != nil { editor = nil; return true }
-        guard panelShown, hasFocus else { return false }
+        guard panelShown else { return false }
+        if editor != nil {
+            // The form has no search field: its own fields' focus counts.
+            guard editorHasFocus else { return false }
+            editor = nil
+            return true
+        }
+        guard hasFocus else { return false }
         if query.isEmpty { panelShown = false } else { query = "" }
         return true
     }

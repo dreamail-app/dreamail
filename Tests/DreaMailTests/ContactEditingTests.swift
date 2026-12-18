@@ -12,7 +12,7 @@ final class ContactEditingTests: XCTestCase {
 
     /// A person as `people.get` answers with the CONTACT source asked for,
     /// plus a PROFILE entry that must never go back.
-    nonisolated static func fullPerson(etag: String = "E1") -> String {
+    nonisolated static func fullPerson(etag: String = "E1", label: String = "work") -> String {
         #"""
         {"resourceName":"people/c1","etag":"P\#(etag)",
          "metadata":{"sources":[{"type":"CONTACT","id":"c1","etag":"\#(etag)"},{"type":"PROFILE","id":"99"}]},
@@ -20,7 +20,7 @@ final class ContactEditingTests: XCTestCase {
                    "middleName":"Q","honorificPrefix":"Dr.","phoneticGivenName":"Sahm","unstructuredName":"Dr. Sam Q Saved",
                    "displayName":"Sam Saved"},
                   {"metadata":{"source":{"type":"PROFILE","id":"99"}},"givenName":"Profile"}],
-         "emailAddresses":[{"metadata":{"primary":true,"source":{"type":"CONTACT","id":"c1"}},"value":"sam@example.com","type":"work"},
+         "emailAddresses":[{"metadata":{"primary":true,"source":{"type":"CONTACT","id":"c1"}},"value":"sam@example.com","type":"\#(label)"},
                            {"metadata":{"source":{"type":"CONTACT","id":"c1"}},"value":"old@example.com","type":"home"},
                            {"metadata":{"source":{"type":"PROFILE","id":"99"}},"value":"profile@example.com"}]}
         """#
@@ -157,6 +157,7 @@ final class ContactEditingTests: XCTestCase {
     /// Google: `c1` (sam@example.com, new@example.com once updated) and
     /// other contact `o1`; `update` answers the PATCH.
     private func google(etag: @escaping @Sendable () -> String = { "E1" },
+                        label: @escaping @Sendable () -> String = { "work" },
                         update: @escaping @Sendable (URLRequest) -> (Int, Data) = { _ in
                             (200, Data(T.person("people/c1", "new@example.com").utf8))
                         }) -> T.PeopleStub {
@@ -170,7 +171,7 @@ final class ContactEditingTests: XCTestCase {
                 let email = updated.value ? "new@example.com" : "sam@example.com"
                 return (200, T.page(.saved, [T.person("people/c1", email)], sync: "S"))
             case ("GET", "/v1/people/c1"):
-                return (200, Data(Self.fullPerson(etag: etag()).utf8))
+                return (200, Data(Self.fullPerson(etag: etag(), label: label()).utf8))
             case ("PATCH", "/v1/people/c1:updateContact"):
                 let answer = update(request)
                 if answer.0 == 200 { updated.value = true }
@@ -261,7 +262,16 @@ final class ContactEditingTests: XCTestCase {
     func testAnEtagRefusedByGoogleRereadsAndNeverOverwrites() async throws {
         for body in [#"{"error":{"code":400,"status":"FAILED_PRECONDITION"}}"#,
                      #"{"error":{"code":400,"errors":[{"reason":"failedPrecondition"}]}}"#] {
-            let stub = google(update: { _ in (400, Data(body.utf8)) })
+            let refuse = T.Box(true)
+            let etag = T.Box("E1")
+            let labels = T.Box("work")
+            // The refusal comes with a change at Google: a new etag and label.
+            let stub = google(etag: { etag.value }, label: { labels.value }, update: { _ in
+                guard refuse.value else { return (200, Data(T.person("people/c1", "sam@example.com").utf8)) }
+                etag.value = "E2"
+                labels.value = "other"
+                return (400, Data(body.utf8))
+            })
             let (contacts, _) = try await connected(stub)
             let editor = ContactEditor(accountId: account, resourceName: "people/c1")
             await editor.load(contacts)
@@ -274,6 +284,19 @@ final class ContactEditingTests: XCTestCase {
             let reads = await requests(stub, "GET").filter { $0.url!.path == "/v1/people/c1" }.count
             XCTAssertEqual(reads, 3, "form, fresh read, re-read after the refusal")
             XCTAssertEqual(contacts.saved.map(\.email), ["sam@example.com"])
+
+            // Saving again goes over Google's current version.
+            refuse.value = false
+            let reviewed = await editor.save(contacts)
+            XCTAssertTrue(reviewed, editor.error ?? "")
+            let patches = await requests(stub, "PATCH")
+            let last = try XCTUnwrap(patches.last)
+            let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: last.httpBody ?? Data()) as? [String: Any])
+            let source = ((sent["metadata"] as? [String: Any])?["sources"] as? [[String: Any]])?.first
+            XCTAssertEqual(source?["etag"] as? String, "E2", "the fresh etag")
+            XCTAssertEqual((sent["emailAddresses"] as? [[String: Any]])?.first?["type"] as? String, "other",
+                           "the fresh entry's label")
+            XCTAssertEqual((sent["names"] as? [[String: Any]])?.first?["givenName"] as? String, "Samuel")
         }
     }
 
@@ -307,9 +330,13 @@ final class ContactEditingTests: XCTestCase {
         shell.editor = b // A was cancelled while its save ran; B is open.
         shell.closeEditor(a)
         XCTAssertTrue(shell.editor === b, "A's save does not close B")
-        XCTAssertFalse(shell.hasFocus, "the form has no search field")
+        // Focus elsewhere (compose, mail search, list): the Esc is not ours.
+        XCTAssertFalse(shell.escape())
+        XCTAssertTrue(shell.editor === b, "the form and its typing stay")
+        shell.editorHasFocus = true
         XCTAssertTrue(shell.escape())
         XCTAssertNil(shell.editor)
+        XCTAssertFalse(shell.editorHasFocus)
         XCTAssertTrue(shell.panelShown, "Esc closed the form, not the panel")
     }
 

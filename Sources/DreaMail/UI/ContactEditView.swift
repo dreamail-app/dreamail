@@ -7,6 +7,9 @@ struct ContactEditView: View {
     @Environment(MailStore.self) private var store
     @Bindable var editor: ContactEditor
     let onClose: () -> Void
+    /// Whether a field has the focus: Esc closes the form only then.
+    let onFocus: (Bool) -> Void
+    @FocusState private var focus: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -27,22 +30,30 @@ struct ContactEditView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("contactsPanel.edit")
-        .task { await editor.load(store.peopleContacts) }
+        .task {
+            await editor.load(store.peopleContacts)
+            if focus == nil { focus = "givenName" }
+        }
+        .onChange(of: focus) { _, value in onFocus(value != nil) }
+        .onDisappear { onFocus(false) }
     }
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("First name", text: $editor.draft.givenName)
                 .textFieldStyle(.roundedBorder)
+                .focused($focus, equals: "givenName")
                 .accessibilityIdentifier("contactsPanel.edit.givenName")
             TextField("Last name", text: $editor.draft.familyName)
                 .textFieldStyle(.roundedBorder)
+                .focused($focus, equals: "familyName")
                 .accessibilityIdentifier("contactsPanel.edit.familyName")
             Text("Email").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
             ForEach(Array(editor.draft.emails.enumerated()), id: \.element.id) { index, email in
                 HStack(spacing: 6) {
                     TextField("Email", text: binding(email.id))
                         .textFieldStyle(.roundedBorder)
+                        .focused($focus, equals: email.id.uuidString)
                         .accessibilityIdentifier("contactsPanel.edit.email.\(index)")
                     Button { editor.removeEmail(email.id) } label: {
                         Image(systemName: "minus.circle").foregroundStyle(.secondary)

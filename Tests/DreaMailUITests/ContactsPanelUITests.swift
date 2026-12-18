@@ -166,7 +166,17 @@ final class ContactsPanelUITests: XCTestCase {
         XCTAssertTrue(family.waitForExistence(timeout: 5), "the form opened")
         XCTAssertTrue(UITestWait.until { (family.value as? String) == "Contact" }, "the form shows Google's name")
         replace(family, with: "Edited")
-        // Esc closes the form without saving, as Gmail's side panel.
+        // Esc with the focus outside the panel (the message list) is not
+        // the form's: it stays open.
+        let thread = app.descendants(matching: .any).matching(identifier: "threadRow.you@example.com:t11").firstMatch
+        XCTAssertTrue(thread.waitForExistence(timeout: 5))
+        thread.click()
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertFalse(UITestWait.until(2) { !family.exists }, "Esc elsewhere left the form open")
+        // Esc in a field of the form closes it without saving, as Gmail's
+        // side panel.
+        family.click()
+        XCTAssertTrue(UITestWait.until { (family.value(forKey: "hasKeyboardFocus") as? Bool) == true })
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(UITestWait.until { !family.exists }, "Esc closed the form")
         XCTAssertTrue(element(app, "contactsPanel.row.robin.contact@example.com").exists, "nothing saved")
