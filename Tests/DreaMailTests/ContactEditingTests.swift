@@ -1,3 +1,4 @@
+import AppKit
 import GRDB
 import XCTest
 
@@ -321,8 +322,11 @@ final class ContactEditingTests: XCTestCase {
                        ["samuel@example.com"])
     }
 
-    func testALateSaveClosesOnlyItsOwnFormAndEscClosesTheForm() {
+    func testALateSaveClosesOnlyItsOwnFormAndEscClosesTheForm() async throws {
         let shell = ContactsPanelShell()
+        let main = NSWindow()
+        let compose = NSWindow()
+        shell.panelWindow = main
         shell.panelShown = true
         let a = ContactEditor(accountId: account, resourceName: "people/c1")
         let b = ContactEditor(accountId: account, resourceName: "people/c2")
@@ -330,14 +334,35 @@ final class ContactEditingTests: XCTestCase {
         shell.editor = b // A was cancelled while its save ran; B is open.
         shell.closeEditor(a)
         XCTAssertTrue(shell.editor === b, "A's save does not close B")
-        // Focus elsewhere (compose, mail search, list): the Esc is not ours.
-        XCTAssertFalse(shell.escape())
-        XCTAssertTrue(shell.editor === b, "the form and its typing stay")
+        // B never loaded (offline, a 403): nothing to lose, Esc closes it.
+        XCTAssertTrue(shell.escape(from: main))
+        XCTAssertNil(shell.editor)
+
+        // A loaded form, with typing.
+        let (contacts, _) = try await connected(google())
+        let c = ContactEditor(accountId: account, resourceName: "people/c1")
+        await c.load(contacts)
+        XCTAssertNotNil(c.base)
+        shell.editor = c
+        // Focus elsewhere in the window (compose field, mail search, list).
+        XCTAssertFalse(shell.escape(from: main))
+        XCTAssertTrue(shell.editor === c, "the form and its typing stay")
         shell.editorHasFocus = true
-        XCTAssertTrue(shell.escape())
+        // Esc in another window (a compose window, Settings) is not ours,
+        // even with the form's focus state still set.
+        XCTAssertFalse(shell.escape(from: compose))
+        XCTAssertFalse(shell.escape(from: nil))
+        XCTAssertTrue(shell.editor === c)
+        XCTAssertTrue(shell.escape(from: main))
         XCTAssertNil(shell.editor)
         XCTAssertFalse(shell.editorHasFocus)
         XCTAssertTrue(shell.panelShown, "Esc closed the form, not the panel")
+        // The search path is held to the panel's window too.
+        shell.hasFocus = true
+        XCTAssertFalse(shell.escape(from: compose))
+        XCTAssertTrue(shell.panelShown)
+        XCTAssertTrue(shell.escape(from: main))
+        XCTAssertFalse(shell.panelShown)
     }
 
     func testNetworkErrorsKeepTheFormAndAMissingScopeOffersReconnect() async throws {

@@ -180,6 +180,14 @@ final class ContactsPanelUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(UITestWait.until { !family.exists }, "Esc closed the form")
         XCTAssertTrue(element(app, "contactsPanel.row.robin.contact@example.com").exists, "nothing saved")
+        // The panel has the focus again: a second Esc closes it.
+        let search = app.textFields.matching(identifier: "contactsPanel.search").firstMatch
+        XCTAssertTrue(UITestWait.until { (search.value(forKey: "hasKeyboardFocus") as? Bool) == true },
+                      "the search has the focus back")
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until { !self.element(app, "contactsPanel").exists }, "second Esc closed the panel")
+        app.buttons.matching(identifier: "accountRail.contacts").firstMatch.click()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.click()
         XCTAssertTrue(family.waitForExistence(timeout: 5))
         XCTAssertTrue(UITestWait.until { (family.value as? String) == "Contact" })

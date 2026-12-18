@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 /// One row of the Contacts panel: a name and an address of a cached Google
@@ -101,6 +101,10 @@ final class ContactsPanelShell {
     }
     /// A field of the form has the focus (mirrored by the form's onChange).
     var editorHasFocus = false
+    /// The window that shows the panel: Esc pressed in another one (a
+    /// compose window, Settings) is never the panel's, even though SwiftUI
+    /// keeps the panel's focus state while its window is not key.
+    @ObservationIgnored weak var panelWindow: NSWindow?
     /// The saved contact whose deletion waits for its confirmation.
     var pendingDelete: ContactsPanelRow?
     /// The last failed delete or "Add to contacts", above the list.
@@ -118,14 +122,15 @@ final class ContactsPanelShell {
         if self.editor === editor { self.editor = nil }
     }
 
-    /// Esc: closes the form, else clears the search first, then closes.
-    /// Only from inside the panel. True when it was handled.
-    func escape() -> Bool {
-        guard panelShown else { return false }
-        if editor != nil {
-            // The form has no search field: its own fields' focus counts.
-            guard editorHasFocus else { return false }
-            editor = nil
+    /// Esc pressed in `window`: closes the form, else clears the search
+    /// first, then closes. Only from inside the panel. True when handled.
+    func escape(from window: NSWindow?) -> Bool {
+        guard panelShown, let window, window === panelWindow else { return false }
+        if let editor {
+            // The form has no search field: its own fields' focus counts,
+            // or nothing to lose (loading, or a failed read).
+            guard editorHasFocus || editor.base == nil else { return false }
+            self.editor = nil
             return true
         }
         guard hasFocus else { return false }

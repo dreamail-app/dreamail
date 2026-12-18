@@ -68,6 +68,11 @@ struct ContactsPanelView: View {
                     .focused($searchFocused)
                     .padding(10)
                     .accessibilityIdentifier("contactsPanel.search")
+                    // On opening, and back from the form: the panel keeps the
+                    // focus, so Esc goes on clearing the search, then closing.
+                    // A turn later: the form's field leaving the window in
+                    // the same update would drop a focus set now.
+                    .onAppear { DispatchQueue.main.async { searchFocused = true } }
                 if let notice = shell.notice { noticeBar(notice) }
                 list(sections, accounts: accounts)
             }
@@ -78,7 +83,8 @@ struct ContactsPanelView: View {
         .pmCardElevation(cornerRadius: PMRadius.lg, intense: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("contactsPanel")
-        .onAppear { searchFocused = true }
+        .background(ContactsPanelWindowReader(shell: shell))
+
         .alert("Delete this contact?", isPresented: Binding(get: { shell.pendingDelete != nil },
                                                             set: { if !$0 { shell.pendingDelete = nil } }),
                presenting: shell.pendingDelete) { row in
@@ -307,5 +313,29 @@ struct ContactsPanelView: View {
                 }
             }
         }
+    }
+}
+
+/// Tells the panel's shell which window shows it, for Esc.
+private struct ContactsPanelWindowReader: NSViewRepresentable {
+    let shell: ContactsPanelShell
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.shell = shell
+        return view
+    }
+
+    func updateNSView(_ view: ReaderView, context: Context) { view.report() }
+
+    static func dismantleNSView(_ view: ReaderView, coordinator: ()) {
+        if view.shell?.panelWindow === view.window { view.shell?.panelWindow = nil }
+    }
+
+    final class ReaderView: NSView {
+        weak var shell: ContactsPanelShell?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
+        func report() { if let window { shell?.panelWindow = window } }
     }
 }
