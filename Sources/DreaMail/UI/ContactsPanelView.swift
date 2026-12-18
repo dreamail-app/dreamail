@@ -196,10 +196,10 @@ struct ContactsPanelView: View {
                 .pmHitTarget()
                 .help("Edit contact")
                 .accessibilityLabel("Edit contact \(row.title)")
-                .accessibilityIdentifier("contactsPanel.row." + row.email + ".edit")
+                .accessibilityIdentifier("contactsPanel.row." + row.identifier + ".edit")
                 Menu {
                     Button(role: .destructive) { shell.pendingDelete = row } label: { Label("Delete", systemImage: "trash").labelStyle(.titleAndIcon) }
-                        .accessibilityIdentifier("contactsPanel.row." + row.email + ".delete")
+                        .accessibilityIdentifier("contactsPanel.row." + row.identifier + ".delete")
                 } label: { actionIcon("ellipsis") }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
@@ -207,14 +207,14 @@ struct ContactsPanelView: View {
                 .fixedSize()
                 .help("More actions")
                 .accessibilityLabel("More actions for \(row.title)")
-                .accessibilityIdentifier("contactsPanel.row." + row.email + ".more")
+                .accessibilityIdentifier("contactsPanel.row." + row.identifier + ".more")
             } else {
                 Button { addToContacts(row) } label: { actionIcon("person.badge.plus") }
                     .buttonStyle(.plain)
                     .pmHitTarget()
                     .help("Add to contacts")
                     .accessibilityLabel("Add \(row.title) to contacts")
-                    .accessibilityIdentifier("contactsPanel.row." + row.email + ".addToContacts")
+                    .accessibilityIdentifier("contactsPanel.row." + row.identifier + ".addToContacts")
             }
         }
         .disabled(busy || row.resourceName.isEmpty)
@@ -312,7 +312,7 @@ struct ContactsPanelView: View {
                     HStack(spacing: 0) {
                         VStack(alignment: .leading, spacing: 1) {
                             line(row, to: row.email, label: row.name.isEmpty ? row.email : "\(row.name), \(row.email)",
-                                 id: "contactsPanel.row." + row.email) {
+                                 id: "contactsPanel.row." + row.identifier) {
                                 HStack(spacing: 10) {
                                     AccountAvatarView(name: row.title, key: row.email, size: 28,
                                                       photo: store.peopleContacts.photos.photo(email: row.email),
@@ -328,7 +328,7 @@ struct ContactsPanelView: View {
                             // An unnamed contact's title is its first address.
                             ForEach(row.name.isEmpty ? Array(row.emails.dropFirst()) : row.emails, id: \.self) { email in
                                 line(row, to: email, label: email,
-                                     id: "contactsPanel.row." + row.email + ".address." + email) {
+                                     id: "contactsPanel.row." + row.identifier + ".address." + email) {
                                     Text(email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                         .padding(.leading, 38)
                                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -383,7 +383,7 @@ struct ContactsPanelView: View {
             Button { compose(to: email) } label: {
                 Label(row.emails.count == 1 ? "New email" : "New email to \(email)", systemImage: "square.and.pencil")
             }
-                .accessibilityIdentifier("contactsPanel.row." + row.email + ".menu.send." + email)
+                .accessibilityIdentifier("contactsPanel.row." + row.identifier + ".menu.send." + email)
         }
         Divider()
         let busy = store.peopleContacts.mutating.contains(row.accountId) || row.resourceName.isEmpty

@@ -142,20 +142,25 @@ final class ContactsPanelUITests: XCTestCase {
         let delete = app.menuItems["Delete contact…"]
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         delete.click()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Dee Example' OR value CONTAINS 'Dee Example'"))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS 'Dee Example is deleted' OR value CONTAINS 'Dee Example is deleted'"))
             .firstMatch.waitForExistence(timeout: 5), "the alert names the right-clicked contact")
-        app.buttons.matching(identifier: "contactsPanel.deleteCancel").firstMatch.click()
-        XCTAssertTrue(UITestWait.until { dee.exists }, "Cancel kept the contact")
+        app.buttons.matching(NSPredicate(format: "identifier == 'contactsPanel.deleteCancel' OR title == 'Cancel'"))
+            .firstMatch.click()
+        XCTAssertFalse(UITestWait.until(2) { !dee.exists }, "Cancel kept the contact")
 
         element(app, "contactsPanel.row.olive.other@example.com").rightClick()
         let add = app.menuItems["Add to contacts"]
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         XCTAssertFalse(app.menuItems["Delete contact…"].exists, "Google cannot delete an other contact")
-        guard let cg = add.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return XCTFail("no screenshot")
+        // An icon on both items, titles in one column.
+        let measured = ["New email", "Add to contacts"].map { title -> (label: String, runs: [ClosedRange<CGFloat>]) in
+            let item = app.menuItems[title]
+            guard let cg = item.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  cg.width > 0 else { return (title, []) }
+            return (title, MenuInk.runs(cg, scale: CGFloat(cg.width) / max(item.frame.width, 1)))
         }
-        let runs = MenuInk.runs(cg, scale: CGFloat(cg.width) / max(add.frame.width, 1))
-        XCTAssertEqual(MenuInk.problems([("Add to contacts", runs)], minRows: 1), [], "an icon on the item")
+        XCTAssertEqual(MenuInk.problems(measured, minRows: 2), [], "an icon on each item")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
     }
 
@@ -169,6 +174,9 @@ final class ContactsPanelUITests: XCTestCase {
         max.click()
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(UITestWait.until { !self.element(app, "contactsPanel").exists }, "Esc closed the panel")
+        // A stale "the list has the keys" would show once the panel is open again.
+        app.buttons.matching(identifier: "accountRail.contacts").firstMatch.click()
+        XCTAssertTrue(element(app, "contactsPanel").waitForExistence(timeout: 5), "the panel opened again")
         let row = element(app, "threadRow.you@example.com:t11")
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.click()

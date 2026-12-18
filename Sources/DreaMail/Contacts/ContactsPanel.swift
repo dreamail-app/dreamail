@@ -6,12 +6,16 @@ import Observation
 struct ContactsPanelRow: Identifiable, Equatable, Sendable {
     /// The source too: "Add to contacts" moves an address from one section
     /// to the other, and the moved row must not keep the old one's view.
-    var id: String { accountId + "|" + source.rawValue + "|" + email }
+    var id: String { accountId + "|" + source.rawValue + "|" + (resourceName.isEmpty ? email : resourceName) }
+    /// What the accessibility identifiers are built on: the first address,
+    /// and for a second row with the same one, the resource name too.
+    var identifier: String { anchor ?? email }
+    var anchor: String?
     let accountId: String
     let name: String
-    /// The first address the row shows: its id, and where the row writes to.
+    /// The contact's first address, where the row writes to.
     let email: String
-    /// The addresses it shows, in Google's order (`email` first).
+    /// All its addresses, in Google's order (`email` first).
     var emails: [String] = []
     let starred: Bool
     var resourceName = ""
@@ -30,13 +34,11 @@ enum ContactsPanelModel {
 
     /// "Contacts" and "Other contacts" for `accounts`, from lists already in
     /// `order` (`ContactsStore.contacts` sorts them once, and the rows keep
-    /// that order). One row per contact, as Google Contacts, with its
-    /// addresses in Google's order. An address shows once: a contact's row
-    /// lists only the addresses no earlier row shows (a contact whose
-    /// addresses are all shown has no row), and an other contact is hidden
-    /// when any of its addresses belongs to a saved row. A contact matches
-    /// when its name or any address does: a substring match, ignoring case
-    /// and diacritics.
+    /// that order). One row per contact, as Google Contacts, with all its
+    /// addresses in Google's order, even those another row shows too. Only
+    /// other contacts hide: one is hidden when any of its addresses belongs
+    /// to a saved row shown. A contact matches when its name or any address
+    /// does: a substring match, ignoring case and diacritics.
     static func sections(saved: [PeopleContact], other: [PeopleContact], accounts: Set<String>,
                          matching query: String) -> Sections {
         let q = PeopleContact.fold(query.trimmingCharacters(in: .whitespaces))
@@ -51,20 +53,21 @@ enum ContactsPanelModel {
             return keys.map { byContact[$0]!.sorted { $0.position < $1.position } }
                 .filter { $0.contains { matches($0, q) } }
         }
-        func rows(_ groups: [[PeopleContact]], skipping seen: inout Set<String>) -> [ContactsPanelRow] {
-            groups.compactMap { group in
-                let fresh = group.filter { seen.insert($0.email.lowercased()).inserted }
-                guard let first = fresh.first else { return nil }
-                return ContactsPanelRow(accountId: first.accountId, name: first.name, email: first.email,
-                                        emails: fresh.map(\.email), starred: first.starred,
-                                        resourceName: first.resourceName, source: first.source)
+        var anchors = Set<String>()
+        func rows(_ groups: [[PeopleContact]]) -> [ContactsPanelRow] {
+            groups.map { group in
+                let first = group[0]
+                var row = ContactsPanelRow(accountId: first.accountId, name: first.name, email: first.email,
+                                           emails: group.map(\.email), starred: first.starred,
+                                           resourceName: first.resourceName, source: first.source)
+                if !anchors.insert(first.email.lowercased()).inserted { row.anchor = first.email + "#" + row.id }
+                return row
             }
         }
-        var seen = Set<String>()
-        let savedRows = rows(groups(saved), skipping: &seen)
-        let hidden = Set(savedRows.flatMap(\.emails).map { $0.lowercased() })
-        let otherGroups = groups(other).filter { !$0.contains { hidden.contains($0.email.lowercased()) } }
-        return Sections(saved: savedRows, other: rows(otherGroups, skipping: &seen))
+        let savedRows = rows(groups(saved))
+        let shown = Set(savedRows.flatMap(\.emails).map { $0.lowercased() })
+        let otherRows = rows(groups(other).filter { !$0.contains { shown.contains($0.email.lowercased()) } })
+        return Sections(saved: savedRows, other: otherRows)
     }
 
     private static func matches(_ contact: PeopleContact, _ q: String) -> Bool {

@@ -48,10 +48,15 @@ final class ContactsPanelTests: XCTestCase {
         XCTAssertTrue(ContactsPanelModel.sections(saved: saved, other: other, accounts: accounts, matching: "nobody").isEmpty)
     }
 
-    func testDuplicateAddressesDifferingInCaseShowOnce() {
-        let a = [PeopleContact(name: "A", email: "x@example.com", source: .saved, starred: false, accountId: "a"),
-                 PeopleContact(name: "B", email: "X@example.com", source: .saved, starred: false, accountId: "a")]
-        XCTAssertEqual(ContactsPanelModel.sections(saved: a, other: [], accounts: ["a"], matching: "").saved.count, 1)
+    func testTwoSavedContactsSharingAnAddressAreTwoRowsWithUniqueIdentifiers() {
+        let a = [PeopleContact(name: "A", email: "x@example.com", source: .saved, starred: false, accountId: "a",
+                               resourceName: "people/1"),
+                 PeopleContact(name: "B", email: "X@example.com", source: .saved, starred: false, accountId: "a",
+                               resourceName: "people/2")]
+        let rows = ContactsPanelModel.sections(saved: a, other: [], accounts: ["a"], matching: "").saved
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(Set(rows.map(\.identifier)).count, 2)
+        XCTAssertEqual(Set(rows.map(\.id)).count, 2)
     }
 
     private func two(_ name: String, _ account: String, _ resource: String, _ source: ContactSource,
@@ -85,14 +90,15 @@ final class ContactsPanelTests: XCTestCase {
         XCTAssertEqual(s.other.map(\.email), ["k@example.com"])
     }
 
-    func testContactWhoseFirstAddressIsShownKeepsItsOtherAddresses() {
+    func testContactSharingAnAddressStillShowsAllItsAddresses() {
         let a = two("Ann", "a", "people/1", .saved, ["x@example.com"])
         let b = two("Bob", "a", "people/2", .saved, ["x@example.com", "y@example.com"])
-        let c = two("Cy", "a", "people/3", .saved, ["x@example.com"])
-        let s = ContactsPanelModel.sections(saved: a + b + c, other: [], accounts: ["a"], matching: "")
-        XCTAssertEqual(s.saved.map(\.title), ["Ann", "Bob"], "Cy has nothing new to show")
-        XCTAssertEqual(s.saved[1].emails, ["y@example.com"])
+        let s = ContactsPanelModel.sections(saved: a + b, other: [], accounts: ["a"], matching: "")
+        XCTAssertEqual(s.saved.map(\.title), ["Ann", "Bob"])
+        XCTAssertEqual(s.saved[1].emails, ["x@example.com", "y@example.com"])
+        XCTAssertEqual(s.saved[1].email, "x@example.com")
         XCTAssertEqual(s.saved[1].resourceName, "people/2")
+        XCTAssertNotEqual(s.saved[0].identifier, s.saved[1].identifier)
         XCTAssertEqual(ContactsPanelModel.sections(saved: a + b, other: [], accounts: ["a"], matching: "y@")
             .saved.map(\.title), ["Bob"])
     }
