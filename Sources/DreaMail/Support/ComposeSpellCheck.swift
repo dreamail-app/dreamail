@@ -24,8 +24,8 @@ enum ComposeSpellCheck {
     /// Current settings. A missing key means on: users who never opened
     /// Settings still get red underlines.
     static func options(from defaults: UserDefaults = .standard) -> Options {
-        Options(spelling: defaults.object(forKey: spellingKey) as? Bool ?? true,
-                grammar: defaults.object(forKey: grammarKey) as? Bool ?? true,
+        func on(_ key: String) -> Bool { defaults.object(forKey: key) == nil || defaults.bool(forKey: key) }
+        return Options(spelling: on(spellingKey), grammar: on(grammarKey),
                 languages: defaults.string(forKey: ComposeSpellLanguages.storageKey) ?? "")
     }
 

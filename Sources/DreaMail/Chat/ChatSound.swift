@@ -2,17 +2,21 @@ import AppKit
 import Foundation
 
 /// A sound, and nothing else, for new Chat messages (DEC-263): no banner,
-/// no notch pill, no text, sender or space name anywhere (DEC-121). Off
-/// unless the user turns it on. The decision is pure; the Mac's state and
-/// the player are injected.
+/// no notch pill, no text, sender or space name anywhere (DEC-121). On
+/// unless the user turns it off (DEC-285). The decision is pure; the Mac's
+/// state and the player are injected.
 @MainActor
 struct ChatSound {
     nonisolated static let enabledKey = "chatSoundEnabled"
     nonisolated static let nameKey = "chatSoundName"
-    nonisolated static let defaultName = "Pop"
+    nonisolated static let enabledDefault = true
+    nonisolated static let defaultName = "Blow"
     nonisolated static let folder = URL(fileURLWithPath: "/System/Library/Sounds")
     /// At most one sound in this time, whatever the number of polls or accounts.
     nonisolated static let minInterval: TimeInterval = 10
+    nonisolated static func isOn(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: enabledKey) == nil ? enabledDefault : defaults.bool(forKey: enabledKey)
+    }
     /// The sounds as of launch, for the Settings picker (not re-read at each redraw).
     nonisolated static let available = installed()
 
@@ -22,7 +26,7 @@ struct ChatSound {
         return files.filter { $0.hasSuffix(".aiff") }.map { String($0.dropLast(5)) }.sorted()
     }
 
-    var enabled: () -> Bool = { UserDefaults.standard.bool(forKey: ChatSound.enabledKey) }
+    var enabled: () -> Bool = { ChatSound.isOn() }
     var chosen: () -> String = {
         UserDefaults.standard.string(forKey: ChatSound.nameKey) ?? ChatSound.defaultName
     }

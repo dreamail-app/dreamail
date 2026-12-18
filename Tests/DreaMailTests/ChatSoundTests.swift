@@ -11,7 +11,7 @@ final class ChatSoundTests: XCTestCase {
 
     private func sound(enabled: Bool = true, chosen: String = "Pop", viewing: Set<ChatSpaceItem.Key> = [],
                        quiet: Bool = false, played: PlayLog) -> ChatSound {
-        ChatSound(enabled: { enabled }, chosen: { chosen }, sounds: { ["Glass", "Pop"] },
+        ChatSound(enabled: { enabled }, chosen: { chosen }, sounds: { ["Glass", "Pop", ChatSound.defaultName] },
                   viewing: { viewing.contains($0) }, quiet: { quiet }, now: { played.clock },
                   play: { played.names.append($0) })
     }
@@ -72,7 +72,20 @@ final class ChatSoundTests: XCTestCase {
         let log = PlayLog()
         var s = sound(chosen: "Gone", played: log)
         s.notify(newIncoming: [a: 1], firstSync: false)
-        XCTAssertEqual(log.names, ["Pop"])
+        XCTAssertEqual(log.names, ["Blow"])
+    }
+
+    /// DEC-285: on, with Blow, while unset; a stored choice stays.
+    func testDefaultsOnWithBlowAndAStoredChoiceStays() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ChatSoundTests.\(UUID().uuidString)"))
+        XCTAssertEqual(ChatSound.defaultName, "Blow")
+        XCTAssertTrue(ChatSound.isOn(defaults), "unset is on")
+        defaults.set(false, forKey: ChatSound.enabledKey)
+        XCTAssertFalse(ChatSound.isOn(defaults), "a stored off stays")
+        defaults.set("NO", forKey: ChatSound.enabledKey)
+        XCTAssertFalse(ChatSound.isOn(defaults), "a launch argument's NO is off")
+        defaults.set(true, forKey: ChatSound.enabledKey)
+        XCTAssertTrue(ChatSound.isOn(defaults))
     }
 
     func testStoreCountsOnlyNewIncomingRecentMessages() throws {

@@ -178,6 +178,17 @@ final class MailNotificationModeTests: XCTestCase {
         XCTAssertEqual(NotificationAuthorization.denied.label, "not allowed in System Settings")
     }
 
+    /// DEC-285: the pill shows codes and auto-copy's alert says "Code
+    /// copied", so both need alerts allowed and macOS previews not Never.
+    func testAlertsShowContentNeedsAlertsAndPreviewsNotNever() {
+        let on = NotificationAuthorization.allowed(alerts: true)
+        XCTAssertTrue(Notifier.alertsShowContent(on, showPreviews: .always))
+        XCTAssertTrue(Notifier.alertsShowContent(on, showPreviews: .whenAuthenticated))
+        XCTAssertFalse(Notifier.alertsShowContent(on, showPreviews: .never))
+        XCTAssertFalse(Notifier.alertsShowContent(.allowed(alerts: false), showPreviews: .always))
+        XCTAssertFalse(Notifier.alertsShowContent(.denied, showPreviews: .always))
+    }
+
     // MARK: - The diagnostic line says no more than a time and a code
 
     func testLastPostSummary() {

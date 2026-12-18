@@ -30,6 +30,12 @@ final class ComposeSpellCheckTests: XCTestCase {
                        .init(spelling: false, grammar: false))
     }
 
+    /// A launch argument stores a string: `-composeSpellCheck NO` is off.
+    func testAStringNoIsOff() {
+        defaults.set("NO", forKey: ComposeSpellCheck.spellingKey)
+        XCTAssertFalse(ComposeSpellCheck.options(from: defaults).spelling)
+    }
+
     func testApplyTurnsBothChecksOn() {
         let view = NSTextView()
         ComposeSpellCheck.apply(.init(spelling: true, grammar: true), to: view)
