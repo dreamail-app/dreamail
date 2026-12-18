@@ -10,13 +10,16 @@ final class NotchNotificationsTests: XCTestCase {
         NotchPill(id: "p\(n)", threadId: "a:t\(n)", title: "Mail \(n)")
     }
 
-    func testStyleDefaultsToMacOSNotifications() throws {
+    /// DEC-285: Notch while unset; a stored choice stays.
+    func testStyleDefaultsToNotch() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "NotchTests.\(UUID().uuidString)"))
-        XCTAssertEqual(NotificationStyle.current(defaults), .system)
+        XCTAssertEqual(NotificationStyle.current(defaults), .notch)
+        defaults.set("system", forKey: NotificationStyle.storageKey)
+        XCTAssertEqual(NotificationStyle.current(defaults), .system, "a stored macOS choice stays")
         defaults.set("notch", forKey: NotificationStyle.storageKey)
         XCTAssertEqual(NotificationStyle.current(defaults), .notch)
         defaults.set("future", forKey: NotificationStyle.storageKey)
-        XCTAssertEqual(NotificationStyle.current(defaults), .system)
+        XCTAssertEqual(NotificationStyle.current(defaults), .notch)
     }
 
     /// DEC-235: Main display by default; the values stored before (DEC-218)

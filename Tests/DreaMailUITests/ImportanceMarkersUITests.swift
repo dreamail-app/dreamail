@@ -109,7 +109,7 @@ final class ImportanceMarkersUITests: XCTestCase {
     func testIndicatorsOnMergeIntoTheMarker() {
         let off = launch()
         XCTAssertTrue(row(off, "t1").appears(timeout: 10))
-        XCTAssertEqual(marker(row(off, "t1")).value as? String, "Important", "indicators off by default")
+        XCTAssertEqual(marker(row(off, "t1")).value as? String, "Important", "indicators off")
         off.terminate()
         let app = launch(indicators: true)
         let r1 = row(app, "t1")
