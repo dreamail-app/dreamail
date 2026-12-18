@@ -245,7 +245,7 @@ struct ComposeView: View {
     /// (Settings → Appearance → Compose toolbar). Empty = show all.
     @AppStorage(ComposeToolbarVisibility.storageKey) private var composeToolbarHidden = ""
     @AppStorage(ComposeToolbarVisibility.orderKey) private var composeToolbarOrder = ""
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
 
     @State private var initialBody = ""
     @State private var initialSubject = ""

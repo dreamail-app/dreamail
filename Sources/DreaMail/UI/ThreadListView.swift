@@ -50,7 +50,7 @@ struct ThreadListView: View {
     // `ThreadSelectionList` (the List's selection binding) and by one
     // `FocusedThreadRow` per row.
     @AppStorage("groupBy") private var groupByRaw = GroupBy.date.rawValue
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
     @AppStorage("vipAlwaysPins") private var vipAlwaysPins = true
     /// 0 = all starred; default 7 = only pin threads from the last week.
@@ -529,7 +529,7 @@ struct ThreadListView: View {
 /// a run goes, its progress and Cancel.
 private struct AllConversationsBanner: View {
     @Environment(MailStore.self) private var store
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
 
     var body: some View {
         HStack(spacing: 6) {
@@ -591,7 +591,7 @@ struct ListFolderGlyph: View {
 /// Every action acts on the checked rows still in the list.
 private struct SelectionBar: View {
     @Environment(MailStore.self) private var store
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     @State private var barWidth = 0.0
     @State private var countWidth = 0.0
     @State private var hintWidth = 0.0
@@ -824,7 +824,7 @@ private struct SelectionBarIcon: View {
 /// times and `ThreadListSections` / `ThreadListView` bodies zero times.
 private struct ThreadSelectionList<Content: View>: View {
     @EnvironmentObject private var listFocus: ListFocusState
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     /// The list's width, once measured; nil keeps the single line.
     @State private var listWidth: Double?
     let topMargin: CGFloat
@@ -900,7 +900,7 @@ private struct ThreadListSections: View, Equatable {
         return env["DREAMAIL_UI_TEST_NO_AUTOLOAD"] == "1"
             && UITestIdentity.allowsStateReset(environment: env, bundleIdentifier: Bundle.main.bundleIdentifier)
     }()
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     let grouped: [(String, [MailThread])]
     let rowDisplay: [String: ThreadRowDisplay]
     let layoutGeneration: Int
@@ -1362,7 +1362,7 @@ struct FilterBar: View {
     @Environment(MailStore.self) var store
     @Environment(\.mailAccent) private var accent
     /// The select-all circle scales with the rows' circles, to stay on their axis.
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     /// `@Environment` has no projected value, so controls that need two-way
     /// access to the store go through this instead of `$store`.
     private var bound: Bindable<MailStore> { Bindable(store) }
@@ -2514,8 +2514,8 @@ struct ThreadRowModel: Equatable {
 /// No `@EnvironmentObject` — observing MailStore made every ↓ re-render every
 /// visible row. Actions arrive as closures; body skips when `model` is equal.
 struct ThreadRow: View, Equatable {
-    @AppStorage("fontScale") private var fontScale = 1.0
-    @AppStorage(ListDensity.storageKey) private var densityRaw = ListDensity.comfortable.rawValue
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
+    @AppStorage(ListDensity.storageKey) private var densityRaw = ListDensity.compact.rawValue
     let model: ThreadRowModel
     let onToggleCheck: (Bool) -> Void
     let onOpenIfFocused: () -> Void

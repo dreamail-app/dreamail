@@ -9,7 +9,7 @@ struct EncryptedDraftsSection: View {
     /// Up to this many rows show whole; more scroll inside the section,
     /// so the conversations below keep the room.
     private let rowsShownWhole = 4
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     private var scrollHeight: CGFloat { 4.5 * 34 * fontScale }
 
     private var rows: some View {

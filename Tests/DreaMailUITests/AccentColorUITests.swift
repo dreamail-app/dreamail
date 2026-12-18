@@ -7,8 +7,8 @@ import XCTest
 /// list focused in the key window, another list focused, an inactive
 /// window), as Gmail's open conversation and current mailbox are, with
 /// glyph and title in white or black as the contrast rule picks
-/// (`AccentPalette.onFill`): white on red, black on yellow. With Default
-/// the unfocused selection is the system's emphasized colour, not grey.
+/// (`AccentPalette.onFill`): white on red, black on yellow. Default is
+/// the same drawing in Gmail's light blue (#d3e3fd).
 /// No bar in that ink shows at the leading edge of either list's selected
 /// row, in any state (there used to be a 3 pt one on the focused list).
 ///
@@ -39,7 +39,7 @@ final class AccentColorUITests: XCTestCase {
 
     /// The real feature path: pick a swatch in Settings → Appearance, and
     /// the main window's selected sidebar and thread rows are repainted
-    /// without a relaunch; Default brings the system highlight back. No `-accentColor`
+    /// without a relaunch; Default brings Gmail's light blue back. No `-accentColor`
     /// argument here: the argument domain would hide what Settings writes.
     func testPickingASwatchInSettingsRepaintsTheSidebarLive() throws {
         let (app, main) = launch(accentArgument: nil)
@@ -49,7 +49,7 @@ final class AccentColorUITests: XCTestCase {
         // Start from Default whatever an earlier run left behind.
         try setAccent(app: app, swatch: nil)
         try refocus(inbox, app: app, main: main)
-        try assertRow(strip, in: main, is: .systemBlue, "sidebar, Default before the pick")
+        try assertRow(strip, in: main, is: .accent(Self.defaultAccent), "sidebar, Default before the pick")
 
         // Red swatch (#eb5757): black ink by the rule (white is 3.5:1).
         try setAccent(app: app, swatch: "Red")
@@ -62,15 +62,17 @@ final class AccentColorUITests: XCTestCase {
         // The sidebar, now unfocused, keeps the picked colour.
         try assertRow(strip, in: main, is: .accent(Self.redSwatch), "sidebar, unfocused after picking Red")
 
-        // Default again: the system highlight is back.
+        // Default again: Gmail's light blue is back.
         try setAccent(app: app, swatch: nil)
         try refocus(inbox, app: app, main: main)
-        try assertRow(strip, in: main, is: .systemBlue, "sidebar, Default again")
-        // Unfocused with Default: the system's emphasized colour, not grey.
+        try assertRow(strip, in: main, is: .accent(Self.defaultAccent), "sidebar, Default again")
+        // Unfocused with Default: still the accent, not grey.
         app.typeKey(XCUIKeyboardKey.tab.rawValue, modifierFlags: [])
-        try assertRow(strip, in: main, is: .systemBlue, "sidebar, Default, focus in the thread list")
+        try assertRow(strip, in: main, is: .accent(Self.defaultAccent), "sidebar, Default, focus in the thread list")
     }
 
+    /// Default: Gmail's light blue, black ink by the rule.
+    private static let defaultAccent = Accent(hex: "#d3e3fd", rgb: (211, 227, 253), ink: (0, 0, 0))
     private static let redSwatch = Accent(hex: "#eb5757", rgb: (235, 87, 87), ink: (0, 0, 0))
 
     // MARK: - Scenario
@@ -368,14 +370,11 @@ final class AccentColorUITests: XCTestCase {
         case accent(Accent)
         /// Not the accent: a grey highlight or the plain background.
         case grey
-        /// The system's own (blue) emphasized highlight: the default.
-        case systemBlue
 
         func matches(_ background: (Double, Double, Double)) -> Bool {
             switch self {
             case .accent(let a): return Pixels.distance(background, a.rgb) < 40
             case .grey: return Pixels.ownColour(pixel: background, background: (128, 128, 128)) < 30
-            case .systemBlue: return Pixels.isSystemBlue(background)
             }
         }
     }

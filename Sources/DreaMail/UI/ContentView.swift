@@ -2356,7 +2356,7 @@ struct Sidebar: View {
     @Environment(SidebarDisclosureModel.self) private var disclosure
     @State private var newLabel: NewLabelRequest?
     @AppStorage(SidebarDensity.storageKey) private var sidebarDensityRaw =
-        SidebarDensity.comfortable.rawValue
+        SidebarDensity.compact.rawValue
     private var sidebarDensity: SidebarDensity { .from(raw: sidebarDensityRaw) }
 
     private var confirmingViewDeleteShown: Binding<Bool> {
@@ -2628,12 +2628,11 @@ struct Sidebar: View {
                 .mailIconStyle(selected: selected)
         }
         .listItemTint(.monochrome)
-        .modifier(SidebarCount(count: badge ?? 0, selected: selected,
-                               painted: accent.paintsSelection || selected))
+        .modifier(SidebarCount(count: badge ?? 0, selected: selected))
         .environment(\.sidebarRowSelected, selected)
         .accessibilityIdentifier(sidebarAccessibilityID(for: view))
         .accessibilityValue(selected ? "Selected" : "")
-        // The selection band in the custom accent (`AccentSelectionBackground`).
+        // The selection band in the accent (`AccentSelectionBackground`).
         .listRowBackground(AccentSelectionBackground.sidebar(selected: selected, accent: accent))
         .simultaneousGesture(
             TapGesture().onEnded { store.goTo(view) },
@@ -2658,9 +2657,8 @@ struct Sidebar: View {
 }
 
 
-/// A sidebar row's count, hidden at zero. Without a painted selection it
-/// is exactly the old `.badge(Int)`; on a selection the app paints the
-/// number takes the selection ink (`SidebarBadgeStyle`).
+/// A sidebar row's count, hidden at zero; on a selection the number takes
+/// the selection ink (`SidebarBadgeStyle`).
 ///
 /// In a Compact sidebar the count keeps the small row's own size, unlike the
 /// title: a larger font in the badge (drawn by AppKit in a constraint-based
@@ -2671,14 +2669,9 @@ struct Sidebar: View {
 struct SidebarCount: ViewModifier {
     let count: Int
     let selected: Bool
-    let painted: Bool
 
     func body(content: Content) -> some View {
-        if painted {
-            content.badge(count > 0 ? Text("\(count)").foregroundStyle(SidebarBadgeStyle(selected: selected)) : nil)
-        } else {
-            content.badge(count)
-        }
+        content.badge(count > 0 ? Text("\(count)").foregroundStyle(SidebarBadgeStyle(selected: selected)) : nil)
     }
 }
 

@@ -159,7 +159,7 @@ extension ShapeStyle where Self == Color {
     }
 
     /// The glyph tint with the accent in effect: on an emphasized selection
-    /// painted in a custom accent (`AccentSelectionBackground`), the
+    /// painted in the accent (`AccentSelectionBackground`), the
     /// accent's `onFill` (white or black) and, unfocused, the same on the
     /// painted selection, else as above.
     static func mailIcon(selected: Bool, prominence: BackgroundProminence,

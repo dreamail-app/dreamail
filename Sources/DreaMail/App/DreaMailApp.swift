@@ -155,40 +155,6 @@ enum AboutPanel {
     }
 }
 
-/// One shared, persisted scale ladder for Settings and the text-size commands.
-/// Keeping the values discrete avoids floating-point drift after repeated Cmd +
-/// or Cmd − presses and lets Settings always select a real option.
-enum AppFontScale {
-    struct Option: Identifiable {
-        let value: Double
-        let title: String
-        var id: Double { value }
-    }
-
-    static let options: [Option] = [
-        .init(value: 0.8, title: "Smallest"),
-        .init(value: 0.9, title: "Small"),
-        .init(value: 1.0, title: "Default"),
-        .init(value: 1.15, title: "Large"),
-        .init(value: 1.3, title: "Extra Large"),
-        .init(value: 1.45, title: "Huge"),
-        .init(value: 1.6, title: "Largest"),
-    ]
-
-    static func closest(_ value: Double) -> Double {
-        options.min { abs($0.value - value) < abs($1.value - value) }?.value ?? 1.0
-    }
-
-    static func step(_ value: Double, direction: Int) -> Double {
-        let current = closest(value)
-        guard let index = options.firstIndex(where: { $0.value == current }) else {
-            return current
-        }
-        let next = min(max(index + direction, 0), options.count - 1)
-        return options[next].value
-    }
-}
-
 /// App menu item; own view so the menu observes the checker and disables
 /// itself while a check or an install runs (as the Settings button does).
 private struct CheckForUpdatesButton: View {
@@ -212,7 +178,7 @@ struct DreaMailApp: App {
         UITestLaunchDefaults.resetIfUITest()
         return MailStore()
     }()
-    @AppStorage("fontScale") private var fontScale = 1.0
+    @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     // Same key and default as ContentView; ←/→ animate it the same way.
     @AppStorage("sidebarHidden") private var sidebarHidden = true
     /// The Calendar side panel's open state (View › Show Calendar, ⌥⌘K).
@@ -257,7 +223,7 @@ struct DreaMailApp: App {
                 .environmentObject(store.listFocus)
                 // The accent provider: environment value and `.tint` for
                 // everything in the window, sheets and popovers included.
-                .mailAccentRoot(tintsDefault: true)
+                .mailAccentRoot()
                 .frame(minWidth: 900 + AccountRail.width, minHeight: 560)
                 #if DEBUG
                 .background {
@@ -404,7 +370,7 @@ struct DreaMailApp: App {
                     fontScale = AppFontScale.step(fontScale, direction: -1)
                 }
                     .keyboardShortcut("-", modifiers: .command)
-                Button("Reset Text Size") { fontScale = 1.0 }
+                Button("Reset Text Size") { fontScale = AppFontScale.defaultValue }
                     .keyboardShortcut("0", modifiers: .command)
                 Divider()
                 Button("Reset Sidebar Order") { store.sidebarOrderResetToken &+= 1 }
@@ -447,7 +413,7 @@ struct DreaMailApp: App {
         Settings {
             SettingsView()
                 .environment(store)
-                .mailAccentRoot(tintsDefault: false)
+                .mailAccentRoot()
         }
         // Closing the last window never quits DreaMail (a WindowGroup app),
         // so the icon also serves while no window is open.
