@@ -166,11 +166,17 @@ final class ContactsPanelUITests: XCTestCase {
         XCTAssertTrue(family.waitForExistence(timeout: 5), "the form opened")
         XCTAssertTrue(UITestWait.until { (family.value as? String) == "Contact" }, "the form shows Google's name")
         replace(family, with: "Edited")
-        // Esc with the focus outside the panel (the message list) is not
-        // the form's: it stays open.
-        let thread = app.descendants(matching: .any).matching(identifier: "threadRow.you@example.com:t11").firstMatch
-        XCTAssertTrue(thread.waitForExistence(timeout: 5))
-        thread.click()
+        // Esc with the focus elsewhere in the window (the mail search, in
+        // the toolbar: on screen at any window size, never under the
+        // panel; a list row can sit below CI's 640-point window) is not the
+        // form's: it stays open.
+        let mailSearch = app.windows.firstMatch.textFields
+            .matching(NSPredicate(format: "placeholderValue == %@", "Search")).firstMatch
+        XCTAssertTrue(mailSearch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(CGPoint(x: mailSearch.frame.midX, y: mailSearch.frame.midY)))
+        mailSearch.click()
+        XCTAssertTrue(UITestWait.until { (mailSearch.value(forKey: "hasKeyboardFocus") as? Bool) == true },
+                      "the focus left the form")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertFalse(UITestWait.until(2) { !family.exists }, "Esc elsewhere left the form open")
         // Esc in a field of the form closes it without saving, as Gmail's
