@@ -362,6 +362,16 @@ final class AccentColorTests: XCTestCase {
 
     /// Washes (highlighted rows, chips, checked rows) are the accent's
     /// `foreground` at 5-22%: the pale default fill would vanish on white.
+    /// Send (and "Send +") are filled with `control` under a white label.
+    func testSendFillUnderWhiteIsReadableForTheDefaultAndAPick() {
+        for accent in [nil, LabelRGB(hex: 0xD0201A), LabelRGB(hex: 0xFFCC00)] {
+            for appearance in [LabelPillStyle.Appearance.light, .dark] {
+                let control = AccentPalette.resolve(accent, appearance: appearance).control
+                XCTAssertGreaterThanOrEqual(LabelRGB.white.contrast(with: control), 4.5)
+            }
+        }
+    }
+
     func testDefaultWashIsVisibleOnWhiteInLightMode() {
         let palette = AccentPalette.default(.light)
         let content = LabelPillStyle.surfaceColor(.content, .light)

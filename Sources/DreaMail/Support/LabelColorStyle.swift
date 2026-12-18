@@ -184,7 +184,7 @@ struct LabelPillStyle: Equatable, Sendable {
     /// Approximate opaque color behind a pill. Content backgrounds match
     /// `Color.mailContent`; read rows add the list's 5% primary wash; the
     /// selection is the list highlight: the accent (`selectionFill`, else the
-    /// default accent; see `surfaceColors` for the inactive-window grey).
+    /// default accent).
     static func surfaceColor(_ surface: Surface, _ appearance: Appearance,
                              selectionFill: LabelRGB? = nil) -> LabelRGB {
         surfaceColors(surface, appearance, selectionFill: selectionFill)[0]
@@ -222,10 +222,7 @@ struct LabelPillStyle: Equatable, Sendable {
     /// - Border: only when the fill is practically invisible on the
     ///   surface (`fillStandsOut` fails for any of its colors), a neutral
     ///   outline (`borderColor`): 3:1 against every color of the surface
-    ///   where one neutral reaches that; on a selection whose two colors
-    ///   (a light custom accent and the dark inactive grey, say) leave no
-    ///   neutral at 3:1 on both, the black or white with the better worst
-    ///   case.
+    ///   (a mid grey, else black or white).
     static func resolve(_ colors: LabelColors,
                         appearance: Appearance,
                         surface: Surface = .content,
@@ -271,10 +268,7 @@ struct LabelPillStyle: Equatable, Sendable {
 
     /// Mid grey where it reaches 3:1 against every surface color (white,
     /// dark and read rows); otherwise black or white, whichever has the
-    /// larger worst-case contrast (the selection, blue or inactive grey).
-    /// That fallback can stay under 3:1 on one of the two selection colors
-    /// when they are far apart in lightness (a pale custom accent in dark
-    /// mode against the inactive grey).
+    /// larger worst-case contrast: on one surface that always reaches 3:1.
     static func borderColor(on surfaces: [LabelRGB]) -> LabelRGB {
         func worst(_ c: LabelRGB) -> Double { surfaces.map { c.contrast(with: $0) }.min() ?? 21 }
         let grey = LabelRGB(hex: 0x808080)

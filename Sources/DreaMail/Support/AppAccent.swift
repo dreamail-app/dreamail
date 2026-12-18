@@ -287,7 +287,7 @@ extension EnvironmentValues {
 /// The accent as a shape style that resolves from the environment, so a
 /// view drawing with it follows the setting without reading it.
 struct MailAccentStyle: ShapeStyle {
-    enum Role: Sendable { case fill, onFill, foreground, text }
+    enum Role: Sendable { case fill, onFill, foreground, text, control }
     let role: Role
 
     func resolve(in environment: EnvironmentValues) -> Color {
@@ -297,11 +297,14 @@ struct MailAccentStyle: ShapeStyle {
         case .onFill: return accent.onFill
         case .foreground: return accent.foreground
         case .text: return accent.text
+        case .control: return accent.control
         }
     }
 }
 
 extension ShapeStyle where Self == MailAccentStyle {
+    /// A fill under a white label, as system prominent buttons have it (Send).
+    static var accentControl: MailAccentStyle { MailAccentStyle(role: .control) }
     /// The accent as a fill: selection, prominent controls, badges, washes.
     static var accentFill: MailAccentStyle { MailAccentStyle(role: .fill) }
     /// Text or glyphs drawn on `accentFill`.
