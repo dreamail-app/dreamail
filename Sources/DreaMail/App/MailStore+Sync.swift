@@ -486,10 +486,11 @@ extension MailStore {
         // Decided before the settings are read again below: nothing may
         // wait between that read and the post.
         let toNotch = await NotchCenter.takesNewMail()
-        // A code is copied only where the alert saying so can show.
+        // A code is copied only where the alert saying so can show, with
+        // previews on (DEC-285).
         var alertsShow = toNotch
-        if !alertsShow, UserDefaults.standard.bool(forKey: NotificationActions.autoCopyKey) {
-            alertsShow = await Notifier.authorization() == .allowed(alerts: true)
+        if !alertsShow, NotificationActions.autoCopyOn() {
+            alertsShow = await Notifier.alertsShowContent()
         }
         // The settings again, with no wait before posting: a switch to
         // "Off", or sender and subject turned off, during the read above has

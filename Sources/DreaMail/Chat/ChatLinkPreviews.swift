@@ -26,7 +26,10 @@ enum ChatLinkPreviews {
     /// The setting (Settings → General → Google Chat); on unless turned
     /// off, as in Google Chat.
     static let enabledKey = "chatLinkPreviews"
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    static var isEnabled: Bool { enabled() }
+    static func enabled(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: enabledKey) == nil ? true : defaults.bool(forKey: enabledKey)
+    }
 
     /// The head of the page read (and scanned) at most; a longer page is
     /// cut, whatever length it declares.

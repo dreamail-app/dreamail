@@ -27,6 +27,14 @@ final class ChatLinkPreviewTests: XCTestCase {
         Data("<!doctype html><html><head>\(head)</head><body>\(body)</body></html>".utf8)
     }
 
+    /// On while unset; a launch argument's string "NO" is off.
+    func testTheSettingIsOnByDefaultAndAStringNoIsOff() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "ChatLinkPreviewTests.\(UUID().uuidString)"))
+        XCTAssertTrue(ChatLinkPreviews.enabled(defaults))
+        defaults.set("NO", forKey: ChatLinkPreviews.enabledKey)
+        XCTAssertFalse(ChatLinkPreviews.enabled(defaults))
+    }
+
     // MARK: - Which link
 
     private func link(_ text: String, chips: [String] = []) -> String? {

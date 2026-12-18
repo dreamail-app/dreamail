@@ -64,7 +64,7 @@ extension MailStore {
     /// "Copy sign-in codes as they arrive" (DEC-222): copies the newest new
     /// mail's code and marks its item, so the alert says "Code copied".
     func autoCopyCode(_ items: inout [NotificationContent.MailItem]) {
-        let on = UserDefaults.standard.bool(forKey: NotificationActions.autoCopyKey)
+        let on = NotificationActions.autoCopyOn()
         guard let code = NotificationActions.autoCopy(&items, enabled: on),
               let threadId = items.first(where: \.codeCopied)?.threadId else { return }
         NotificationActions.copyConcealed(code)
