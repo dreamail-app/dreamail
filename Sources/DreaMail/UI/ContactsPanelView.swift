@@ -246,7 +246,7 @@ struct ContactsPanelView: View {
         .accessibilityIdentifier("contactsPanel.empty")
         // No search field here: the panel itself owns Esc.
         .onAppear { shell.hasFocus = true; shell.refocusSearch = false }
-        .onDisappear { shell.hasFocus = false; shell.listFocused = false }
+        .onDisappear { shell.hasFocus = false }
     }
 
     @ViewBuilder
@@ -290,7 +290,8 @@ struct ContactsPanelView: View {
             }, primaryAction: { ids in
                 // Double click or Return: the address clicked a moment ago, else the first.
                 guard let row = ids.first.flatMap({ all[$0] }) else { return }
-                if let clicked, clicked.row == row.id, Date().timeIntervalSince(clicked.at) < 1 {
+                if let clicked, clicked.row == row.id, NSApp.currentEvent?.type != .keyDown,
+                   Date().timeIntervalSince(clicked.at) < NSEvent.doubleClickInterval {
                     compose(to: clicked.email)
                 } else {
                     compose(to: row.email)
@@ -298,6 +299,8 @@ struct ContactsPanelView: View {
                 clicked = nil
             })
             .accessibilityIdentifier("contactsPanel.list")
+            // The card can go while the list has the keys (Esc, a double click that opens compose).
+            .onDisappear { shell.listFocused = false }
         }
     }
 

@@ -1,7 +1,7 @@
 import AppKit
 import Observation
 
-/// One row of the Contacts panel: a name and an address of a cached Google
+/// One row of the Contacts panel: a name and the addresses of a cached Google
 /// contact (DEC-145; saved ones are editable, DEC-281).
 struct ContactsPanelRow: Identifiable, Equatable, Sendable {
     /// The source too: "Add to contacts" moves an address from one section
@@ -9,9 +9,9 @@ struct ContactsPanelRow: Identifiable, Equatable, Sendable {
     var id: String { accountId + "|" + source.rawValue + "|" + email }
     let accountId: String
     let name: String
-    /// The contact's first address: the id, and where the row writes to.
+    /// The first address the row shows: its id, and where the row writes to.
     let email: String
-    /// All its addresses, in Google's order (`email` first).
+    /// The addresses it shows, in Google's order (`email` first).
     var emails: [String] = []
     let starred: Bool
     var resourceName = ""
@@ -29,31 +29,34 @@ enum ContactsPanelModel {
     }
 
     /// "Contacts" and "Other contacts" for `accounts`, from lists already in
-    /// `order` (`ContactsStore.contacts` sorts them once). One row per
-    /// contact, as Google Contacts, with all its addresses in Google's order.
-    /// An address shows once: an other contact is hidden when any of its
-    /// addresses belongs to a saved contact shown (the row's first address
-    /// is its id, so it is unique too). A contact matches when its name or
-    /// any address does: a substring match, ignoring case and diacritics.
+    /// `order` (`ContactsStore.contacts` sorts them once, and the rows keep
+    /// that order). One row per contact, as Google Contacts, with its
+    /// addresses in Google's order. An address shows once: a contact's row
+    /// lists only the addresses no earlier row shows (a contact whose
+    /// addresses are all shown has no row), and an other contact is hidden
+    /// when any of its addresses belongs to a saved row. A contact matches
+    /// when its name or any address does: a substring match, ignoring case
+    /// and diacritics.
     static func sections(saved: [PeopleContact], other: [PeopleContact], accounts: Set<String>,
                          matching query: String) -> Sections {
         let q = PeopleContact.fold(query.trimmingCharacters(in: .whitespaces))
         func groups(_ contacts: [PeopleContact]) -> [[PeopleContact]] {
             var byContact: [String: [PeopleContact]] = [:]
+            var keys: [String] = []
             for contact in contacts where accounts.contains(contact.accountId) {
                 let key = contact.accountId + "|" + (contact.resourceName.isEmpty ? contact.email : contact.resourceName)
+                if byContact[key] == nil { keys.append(key) }
                 byContact[key, default: []].append(contact)
             }
-            return byContact.values.map { $0.sorted { $0.position < $1.position } }
+            return keys.map { byContact[$0]!.sorted { $0.position < $1.position } }
                 .filter { $0.contains { matches($0, q) } }
-                .sorted { order($0[0], $1[0]) }
         }
         func rows(_ groups: [[PeopleContact]], skipping seen: inout Set<String>) -> [ContactsPanelRow] {
             groups.compactMap { group in
-                let first = group[0]
-                guard seen.insert(first.email.lowercased()).inserted else { return nil }
+                let fresh = group.filter { seen.insert($0.email.lowercased()).inserted }
+                guard let first = fresh.first else { return nil }
                 return ContactsPanelRow(accountId: first.accountId, name: first.name, email: first.email,
-                                        emails: group.map(\.email), starred: first.starred,
+                                        emails: fresh.map(\.email), starred: first.starred,
                                         resourceName: first.resourceName, source: first.source)
             }
         }
@@ -109,7 +112,7 @@ final class ContactsPanelShell {
 
     var panelShown = false {
         didSet {
-            if panelShown { refocusSearch = true } else { query = ""; hasFocus = false; editor = nil; notice = nil }
+            if panelShown { refocusSearch = true } else { query = ""; hasFocus = false; listFocused = false; editor = nil; notice = nil }
         }
     }
     var query = ""

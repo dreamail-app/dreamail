@@ -85,6 +85,18 @@ final class ContactsPanelTests: XCTestCase {
         XCTAssertEqual(s.other.map(\.email), ["k@example.com"])
     }
 
+    func testContactWhoseFirstAddressIsShownKeepsItsOtherAddresses() {
+        let a = two("Ann", "a", "people/1", .saved, ["x@example.com"])
+        let b = two("Bob", "a", "people/2", .saved, ["x@example.com", "y@example.com"])
+        let c = two("Cy", "a", "people/3", .saved, ["x@example.com"])
+        let s = ContactsPanelModel.sections(saved: a + b + c, other: [], accounts: ["a"], matching: "")
+        XCTAssertEqual(s.saved.map(\.title), ["Ann", "Bob"], "Cy has nothing new to show")
+        XCTAssertEqual(s.saved[1].emails, ["y@example.com"])
+        XCTAssertEqual(s.saved[1].resourceName, "people/2")
+        XCTAssertEqual(ContactsPanelModel.sections(saved: a + b, other: [], accounts: ["a"], matching: "y@")
+            .saved.map(\.title), ["Bob"])
+    }
+
     func testSameResourceNameInTwoAccountsStaysSeparate() {
         let all = two("Max", "a", "people/1", .saved, ["m@example.com"]) + two("Max", "b", "people/1", .saved, ["n@example.com"])
         let s = ContactsPanelModel.sections(saved: all, other: [], accounts: ["a", "b"], matching: "")

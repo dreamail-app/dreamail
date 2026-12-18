@@ -2,11 +2,11 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/contacts-panel-one-row-per-contact` | — | Unito (livello basso rischio): pannello Contatti, una riga per contatto con tutti i suoi indirizzi, come Google Contacts. |
+| — | `fix/contacts-panel-one-row-per-contact` | — | Unito (livello standard): pannello Contatti, una riga per contatto con tutti i suoi indirizzi, come Google Contacts. |
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-484** Pannello Contatti: un contatto con due indirizzi è una sola riga con entrambi gli indirizzi; un clic seleziona; doppio clic su un indirizzo scrive a quello, sulla riga al primo, come Invio; il menu contestuale ha un "New email" per indirizzo e Edit/Delete contact o Add to contacts (branch `fix/contacts-panel-one-row-per-contact`).
+- ☐ **C-484** Pannello Contatti: un contatto con due indirizzi è una sola riga con entrambi gli indirizzi; un clic seleziona; doppio clic su un indirizzo scrive a quello, sulla riga al primo, come Invio; il menu contestuale ha un "New email" per indirizzo e Edit/Delete contact o Add to contacts; chiudere il pannello con la lista a fuoco (clic su una riga, Esc), cliccare una conversazione e premere `e`: archivia (le scorciatoie della casella funzionano) (branch `fix/contacts-panel-one-row-per-contact`).
 
 ## CHANGELOG.md: Unreleased
 
