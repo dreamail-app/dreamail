@@ -346,7 +346,7 @@ final class PeopleContactsTests: XCTestCase {
         let demo = ContactsDemo.makeIntegration()
         await demo.reload()
         await demo.syncIfDue(accountIds: [DemoSeed.account])
-        XCTAssertEqual(Set(demo.saved.map(\.email)), Set(ContactsDemo.saved.map { $0.email }))
+        XCTAssertEqual(Set(demo.saved.map(\.email)), Set(ContactsDemo.saved.flatMap { [$0.email] + (ContactsDemo.moreAddresses[$0.id] ?? []) }))
         XCTAssertEqual(Set(demo.other.map(\.email)), Set(ContactsDemo.other.map { $0.email }))
         XCTAssertTrue((demo.saved + demo.other).allSatisfy { $0.email.hasSuffix("@example.com") })
     }
