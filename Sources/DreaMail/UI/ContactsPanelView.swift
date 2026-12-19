@@ -59,8 +59,7 @@ struct ContactsPanelView: View {
 
     private var card: some View {
         let people = store.peopleContacts
-        let accounts = ChatPanelView.scoped(store.activeAccountId, store.accounts.map(\.id))
-        let target = ContactsPanelModel.connectTarget(accounts: accounts) { people.status(for: $0) }
+        let accounts = store.contactsPanelAccounts
         let sections = ContactsPanelModel.sections(saved: people.saved, other: people.other,
                                                    accounts: Set(accounts), matching: shell.query)
         return VStack(spacing: 0) {
@@ -73,8 +72,6 @@ struct ContactsPanelView: View {
                                 onClose: { shell.closeEditor(editor) },
                                 onFocus: { shell.editorHasFocus = $0 })
                     .id(ObjectIdentifier(editor))
-            } else if let target {
-                connectState(target, busy: people.connecting.contains(target))
             } else {
                 TextField("Search contacts", text: $shell.query)
                     .textFieldStyle(.roundedBorder)
@@ -230,26 +227,6 @@ struct ContactsPanelView: View {
             .foregroundStyle(.secondary)
             .frame(width: 22, height: 22)
             .contentShape(Rectangle())
-    }
-
-    private func connectState(_ accountId: String, busy: Bool) -> some View {
-        VStack(spacing: 12) {
-            Text("Connect Google Contacts to see your saved contacts and other contacts here.")
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button(busy ? "Connecting…" : "Connect contacts") {
-                Task { await store.connectContacts(accountId: accountId) }
-            }
-            .disabled(busy)
-            .help("Connect Google Contacts for \(accountId)")
-            .accessibilityIdentifier("contactsPanel.connect")
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("contactsPanel.empty")
-        // No search field here: the panel itself owns Esc.
-        .onAppear { shell.hasFocus = true; shell.refocusSearch = false }
-        .onDisappear { shell.hasFocus = false }
     }
 
     @ViewBuilder
