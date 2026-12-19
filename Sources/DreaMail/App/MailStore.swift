@@ -573,9 +573,10 @@ final class MailStore {
     /// them, but the banner comes back only once the draft changes.
     @ObservationIgnored var reportedOutboxRejections: [Int64: Date] = [:]
     /// The Outbox drafts open in compose right now (on screen or parked in
-    /// another account context) — the reconnect flush must not upload them
-    /// underneath their editor.
-    @ObservationIgnored var composingLocalDraftIds: Set<Int64> = []
+    /// another account context), with the card of each — the reconnect
+    /// flush must not upload them underneath their editor, and the Outbox
+    /// brings that card forward instead of opening it twice.
+    @ObservationIgnored var composingLocalDraftIds: [Int64: UUID] = [:]
     /// The encrypted drafts open in compose right now (on screen or parked),
     /// with the card of each: the reconnect retry leaves them to their
     /// editor, and Drafts brings that card forward instead of opening it
@@ -600,7 +601,7 @@ final class MailStore {
 
     /// What the account contexts not on screen have open (DEC-288); see
     /// `MailStore+ContextPanels`.
-    var parkedPanels = AccountContextPanels<ParkedCompose>()
+    var parkedPanels = ContextPanels()
 
     /// Whether a new card may replace the open one; if not, the open one
     /// comes forward and says why.
@@ -1860,6 +1861,11 @@ struct ComposeRequest: Identifiable {
             composeRequest = undoneSendsWaiting.removeFirst().restoredCompose
             return
         }
+        openPendingMailto()
+    }
+
+    /// The `mailto:` that waited for the card on screen, now that none is.
+    func openPendingMailto() {
         guard let mail = pendingMailto else { return }
         pendingMailto = nil
         openMailtoCompose(mail)

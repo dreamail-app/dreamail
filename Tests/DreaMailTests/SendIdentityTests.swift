@@ -201,4 +201,17 @@ final class SendIdentityTests: XCTestCase {
                 draftAccountId: nil, originalAccountId: custom),
             custom)
     }
+
+    /// A refresh of the identities never moves a card to another account
+    /// (DEC-288): its address, else its account's default, else none.
+    func testRefreshedFromStaysInItsAccount() {
+        XCTAssertEqual(SendIdentityResolver.refreshed(email: custom, accountId: gmail, in: identities)?.accountId,
+                       gmail, "the send-as of gmail, not the separate custom account")
+        let gone = identities.filter { $0.email != custom }
+        XCTAssertEqual(SendIdentityResolver.refreshed(email: custom, accountId: gmail, in: gone)?.email,
+                       gmail, "an alias gone: the account's default")
+        XCTAssertNil(SendIdentityResolver.refreshed(email: work, accountId: work,
+                                                    in: identities.filter { $0.accountId != work }),
+                     "an account gone: no other account's identity, the From stays as it is")
+    }
 }

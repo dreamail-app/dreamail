@@ -133,10 +133,23 @@ struct ComposeView: View {
     @State private var accessory: Accessory?
 
     private func presenting(_ item: Accessory) -> Binding<Bool> {
-        Binding(get: { accessory == item }, set: { visible in
+        unlessParked(Binding(get: { accessory == item }, set: { visible in
             if visible { accessory = item }
             else if accessory == item { accessory = nil }
-        })
+        }))
+    }
+
+    /// A sheet or alert of a card parked in another account context
+    /// (DEC-288) is not shown; what asks for it stays, so it shows again
+    /// when the card comes back.
+    private func unlessParked(_ binding: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { binding.wrappedValue && !parked },
+                set: { if !parked { binding.wrappedValue = $0 } })
+    }
+
+    private func unlessParked<Item>(_ binding: Binding<Item?>) -> Binding<Item?> {
+        Binding(get: { parked ? nil : binding.wrappedValue },
+                set: { if !parked { binding.wrappedValue = $0 } })
     }
 
     @State private var showingDiscardConfirmation = false
@@ -713,7 +726,7 @@ struct ComposeView: View {
             // stacking copies; the reconnect flush uploads it after close.
             localDraft = row
             if store.composeIsLive(request.id), let id = row.id {
-                store.composingLocalDraftIds.insert(id)
+                store.composingLocalDraftIds[id] = request.id
             }
             // Encrypt was turned off: the copy on this Mac is superseded.
             if !encryptsOutgoing { retireEncryptedDraft() }
@@ -736,7 +749,7 @@ struct ComposeView: View {
             // A save that reached Gmail retires the Outbox copy.
             if let retired = localDraft {
                 localDraft = nil
-                if let id = retired.id { store.composingLocalDraftIds.remove(id) }
+                if let id = retired.id { store.composingLocalDraftIds[id] = nil }
             }
             // createDraft was already on the wire when Send cancelled the task:
             // delete the just-created draft so Gmail Drafts doesn't keep sent
@@ -868,7 +881,7 @@ struct ComposeView: View {
         // The Outbox copy is gone (it would have uploaded the text to Gmail).
         if let outbox, localDraft?.id == outbox.id {
             localDraft = nil
-            if let id = outbox.id { store.composingLocalDraftIds.remove(id) }
+            if let id = outbox.id { store.composingLocalDraftIds[id] = nil }
         }
         // The Gmail draft is recorded for deletion with the save: from now
         // on that record, not this card, deletes it (now, or once the
@@ -1006,7 +1019,7 @@ struct ComposeView: View {
                                  : isInline ? "composeInline" : "composeCard")
         .confirmationDialog(
             "Discard this draft?",
-            isPresented: $showingDiscardConfirmation
+            isPresented: unlessParked($showingDiscardConfirmation)
         ) {
             Button("Discard Draft", role: .destructive) {
                 discardAndCloseImmediately()
@@ -1022,7 +1035,7 @@ struct ComposeView: View {
             // draft that Send was about to delete.
             replacingDraft = editingDraft ?? request.restore?.replacingDraft
             localDraft = request.localDraft
-            if let id = request.localDraft?.id { store.composingLocalDraftIds.insert(id) }
+            if let id = request.localDraft?.id { store.composingLocalDraftIds[id] = request.id }
             encryptedDraft = request.encryptedDraft
             if let id = request.encryptedDraft?.id { store.composingEncryptedDrafts[id] = request.id }
             // Hide this draft's in-thread card while its editor is open.
@@ -1077,7 +1090,7 @@ struct ComposeView: View {
             // Release the draft-card hide keyed to *this* request only; a newer
             // card that already appeared keeps its own claim.
             store.endComposingDrafts(requestId: request.id)
-            if let id = localDraft?.id { store.composingLocalDraftIds.remove(id) }
+            if let id = localDraft?.id { store.composingLocalDraftIds[id] = nil }
             store.composingEncryptedDrafts = store.composingEncryptedDrafts.filter { $0.value != request.id }
             store.composeUnsavedEncryptedRequestIds.remove(request.id)
             if store.composeRequest?.id == request.id { store.slashPickerVisible = false }
@@ -1171,7 +1184,7 @@ struct ComposeView: View {
                 store.composeUnsavedEncryptedRequestIds.remove(request.id)
             }
         }
-        .sheet(item: $signPrompt) { kind in
+        .sheet(item: unlessParked($signPrompt)) { kind in
             signPassphraseSheet(kind)
                 // However the sheet goes, the typed text goes with it.
                 .onDisappear { signPassphrase = "" }
@@ -2260,11 +2273,17 @@ struct ComposeView: View {
             selectFrom(replyIdentity)
             return
         }
+        // A card already sending from an account stays in that account.
+        if preferCurrent, !fromAccountId.isEmpty {
+            let all = options + store.sendIdentities
+            if let keep = SendIdentityResolver.refreshed(email: fromEmail, accountId: fromAccountId, in: all) {
+                selectFrom(keep)
+            }
+            return
+        }
         if preferCurrent,
            let keep = options.first(where: {
                $0.email.caseInsensitiveCompare(fromEmail) == .orderedSame
-                   && (fromAccountId.isEmpty
-                       || $0.accountId.caseInsensitiveCompare(fromAccountId) == .orderedSame)
            }) {
             selectFrom(keep)
             return
@@ -4432,7 +4451,7 @@ struct ComposeView: View {
         .accessibilityLabel(encryptOn ? "Encrypt: on" : "Encrypt: off")
         .accessibilityIdentifier("compose.encrypt")
         .confirmationDialog(PGPReplyQuote.encryptOffTitle(forward: request.forward),
-                            isPresented: $confirmingEncryptOff) {
+                            isPresented: unlessParked($confirmingEncryptOff)) {
             Button(holdsDecryptedContent ? PGPReplyQuote.encryptOffConfirm : PGPReplyQuote.encryptOffPlainConfirm,
                    role: .destructive) { turnOffEncryptionConfirmed() }
             Button("Cancel", role: .cancel) { }
@@ -4597,7 +4616,7 @@ struct ComposeView: View {
                                                     : "Encryption: every recipient has a key")
                             : "Encryption: off")
         .accessibilityIdentifier("compose.encryptionPadlock")
-        .popover(isPresented: $showingEncryptionPopover, arrowEdge: .bottom) {
+        .popover(isPresented: unlessParked($showingEncryptionPopover), arrowEdge: .bottom) {
             encryptionPopover
                 .onDisappear {
                     guard encryptOffAfterPopover else { return }
@@ -4996,7 +5015,7 @@ struct ComposeView: View {
     /// own view, as one view presents a single alert.
     private var plainTextAlertAnchor: some View {
         Color.clear
-            .alert("Plain text mode", isPresented: $confirmPlainText) {
+            .alert("Plain text mode", isPresented: unlessParked($confirmPlainText)) {
                 Button("Cancel", role: .cancel) {}
                 Button("OK", action: convertToPlainText)
             } message: {
@@ -5008,8 +5027,8 @@ struct ComposeView: View {
     private var sendPermissionAlertAnchor: some View {
         Color.clear
             .alert("Allow sending OpenPGP mail?",
-                   isPresented: Binding(get: { sendPermissionPrompt != nil },
-                                        set: { if !$0 { sendPermissionPrompt = nil } }),
+                   isPresented: unlessParked(Binding(get: { sendPermissionPrompt != nil },
+                                                     set: { if !$0 { sendPermissionPrompt = nil } })),
                    presenting: sendPermissionPrompt) { kind in
                 Button("Continue in Browser") { requestSendPermission(then: kind) }
                 Button("Cancel", role: .cancel) {}
@@ -5178,14 +5197,16 @@ struct ComposeView: View {
     /// its own view (one view presents one sheet or alert).
     private var driveAnchors: some View {
         ZStack {
-            Color.clear.sheet(isPresented: $drivePicker) {
+            Color.clear.sheet(isPresented: unlessParked($drivePicker)) {
                 DriveInsertSheet(accountId: signingAccountId,
                                  onInsert: insertFromDrive,
                                  onUpload: { urls in loadThenUpload(urls) })
             }
             // Cancel leaves the card as it is, unsent. The send goes once the
             // sheet is gone, so a passphrase sheet can follow it.
-            Color.clear.sheet(item: $driveShare, onDismiss: {
+            Color.clear.sheet(item: unlessParked($driveShare), onDismiss: {
+                // Hidden by a switch of account context: the question waits.
+                guard !parked else { return }
                 if driveShareApproved { resumeHeldFinish() } else { driveHeldFinish = nil }
                 driveShareApproved = false
             }) { prompt in
@@ -5193,8 +5214,8 @@ struct ComposeView: View {
             }
             // One alert per question; the next opens once this one is gone.
             Color.clear.alert(preSendQueue.first?.title ?? "",
-                              isPresented: Binding(get: { !preSendQueue.isEmpty },
-                                                   set: { _ in }),
+                              isPresented: unlessParked(Binding(get: { !preSendQueue.isEmpty },
+                                                                set: { _ in })),
                               presenting: preSendQueue.first) { check in
                 Button(check.confirmTitle) { answerPreSend(send: true) }
                 Button("Cancel", role: .cancel) { answerPreSend(send: false) }
@@ -5202,8 +5223,8 @@ struct ComposeView: View {
                 Text(check.message)
             }
             Color.clear.alert("Allow Google Drive access?",
-                              isPresented: Binding(get: { drivePending != nil },
-                                                   set: { if !$0 { drivePending = nil } }),
+                              isPresented: unlessParked(Binding(get: { drivePending != nil },
+                                                                set: { if !$0 { drivePending = nil } })),
                               presenting: drivePending) { action in
                 Button("Continue in Browser") { grantDrive(then: action) }
                 Button("Cancel", role: .cancel) {

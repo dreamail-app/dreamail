@@ -67,12 +67,20 @@ extension MailStore {
         return true
     }
 
+    typealias ContextPanels = AccountContextPanels<ParkedCompose, ParkedContacts>
+
+    /// The Contacts panel as its context left it: its search and an open
+    /// "Edit contact" form, with what was typed in it.
+    struct ParkedContacts {
+        var query: String
+        var editor: ContactEditor?
+    }
+
     /// Parks what the context `from` shows and brings back what `to` had.
     func switchContextPanels(from: String?, to: String?) {
-        typealias Panels = AccountContextPanels<ParkedCompose>
-        guard Panels.scope(from) != Panels.scope(to) else { return }
+        guard ContextPanels.scope(from) != ContextPanels.scope(to) else { return }
         let chat = ChatShell.shared, contacts = ContactsPanelShell.shared
-        var leaving = Panels.Open()
+        var leaving = ContextPanels.Open()
         if var request = composeRequest {
             // Docked in a conversation that is no longer on screen: it comes
             // back as the floating card (same request, same editor state).
@@ -80,40 +88,56 @@ extension MailStore {
             leaving.compose = ParkedCompose(request: request, mode: composeMode,
                                             fullScreen: composeFullScreen)
         }
-        leaving.contacts = contacts.panelShown
+        if contacts.panelShown {
+            leaving.contacts = ParkedContacts(query: contacts.query, editor: contacts.editor)
+        }
         if chat.panelShown {
             leaving.chat = .init(openedId: chat.openedId, minimized: chat.minimized,
                                  fullScreen: chat.fullScreen)
         }
         // Parked first, taken out last: see `mountedComposes`.
         parkedPanels.park(leaving, in: from)
-        let back = parkedPanels.parked[Panels.scope(to)] ?? Panels.Open()
+        let back = parkedPanels.parked[ContextPanels.scope(to)] ?? ContextPanels.Open()
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) { apply(back) }
-        _ = parkedPanels.remove(Panels.scope(to))
+        parkedPanels.remove(ContextPanels.scope(to))
+        // A link that waited for the card left behind opens here.
+        if composeRequest == nil { openPendingMailto() }
     }
 
     /// The context `scope` is gone (a removed account, the unified view
-    /// turned off): what it had parked comes to the context on screen when
-    /// that has nothing in its place; else it leaves (a compose that leaves
-    /// unmounts, which saves it to Drafts as any replaced card).
+    /// turned off): what it had parked comes to the context on screen where
+    /// that has nothing in its place. A compose with encrypted text saved
+    /// nowhere comes even then, and the card on screen leaves (saved as any
+    /// replaced card); if that one holds such text too, the parked one stays
+    /// parked, alive. Any other compose that cannot come leaves, saved to
+    /// Drafts on unmount as a replaced card.
     func adoptParkedPanels(of scope: SidebarSystemOrder.Scope) {
-        guard let parked = parkedPanels.parked[scope] else { return }
-        // Shown before it leaves `parkedPanels`: see `mountedComposes`.
-        defer { _ = parkedPanels.remove(scope) }
-        var open = AccountContextPanels<ParkedCompose>.Open()
-        if composeRequest == nil { open.compose = parked.compose }
+        guard var parked = parkedPanels.parked[scope] else { return }
+        var open = ContextPanels.Open()
+        if let compose = parked.compose {
+            let unsaved = { (id: UUID) in self.composeUnsavedEncryptedRequestIds.contains(id) }
+            if composeRequest == nil || (unsaved(compose.request.id) && !composeHoldsUnsavedEncryptedText) {
+                open.compose = compose
+                parked.compose = nil
+            } else if !unsaved(compose.request.id) {
+                parked.compose = nil
+            }
+        }
         if !ChatShell.shared.panelShown && !ContactsPanelShell.shared.panelShown {
             open.contacts = parked.contacts
             open.chat = parked.chat
         }
+        // Shown before it leaves `parkedPanels`: see `mountedComposes`.
         apply(open, keepingShown: true)
+        parkedPanels.remove(scope)
+        if let kept = parked.compose { parkedPanels.park(.init(compose: kept), at: scope) }
     }
 
     /// Puts `open` on screen. `keepingShown`: what is already shown stays
     /// where `open` has nothing.
-    private func apply(_ open: AccountContextPanels<ParkedCompose>.Open, keepingShown: Bool = false) {
+    private func apply(_ open: ContextPanels.Open, keepingShown: Bool = false) {
         let chat = ChatShell.shared, contacts = ContactsPanelShell.shared
         if let parked = open.compose {
             composeRequest = parked.request
@@ -135,7 +159,16 @@ extension MailStore {
             chat.panelShown = false
             if chat.openedId != nil { chat.back() }
         }
-        if open.contacts || !keepingShown { contacts.panelShown = open.contacts }
+        if let panel = open.contacts {
+            // Another context's search, form or pending delete never shows here.
+            contacts.panelShown = true
+            contacts.pendingDelete = nil
+            contacts.notice = nil
+            contacts.editorHasFocus = false
+            contacts.query = panel.query
+            contacts.editor = panel.editor
+        } else if !keepingShown {
+            contacts.panelShown = false
+        }
     }
 }
-

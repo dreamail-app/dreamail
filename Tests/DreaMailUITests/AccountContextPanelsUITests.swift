@@ -14,6 +14,8 @@ final class AccountContextPanelsUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        // CI's window: beside an expanded compose the panel is its bar.
+        app.launchEnvironment["DREAMAIL_UI_TEST_WINDOW_WIDTH"] = "1024"
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
@@ -30,6 +32,13 @@ final class AccountContextPanelsUITests: XCTestCase {
 
     private func element(_ root: XCUIElement, _ id: String) -> XCUIElement {
         root.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    /// The Contacts panel, open as the card or as its collapsed bar (the
+    /// bar when an expanded compose leaves it no room).
+    private func contactsPanel(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN {'contactsPanel', 'contactsPanel.bar'}")).firstMatch
     }
 
     private func composeCard(_ app: XCUIApplication) -> XCUIElement {
@@ -80,14 +89,14 @@ final class AccountContextPanelsUITests: XCTestCase {
         let contacts = app.buttons.matching(identifier: "accountRail.contacts").firstMatch
         XCTAssertTrue(contacts.appears(timeout: 5))
         contacts.click()
-        XCTAssertTrue(element(app, "contactsPanel").appears(timeout: 5))
+        XCTAssertTrue(contactsPanel(app).appears(timeout: 5))
         attachScreenshot(app, "account-a")
 
         // Account B: neither is there.
         b.click()
         XCTAssertTrue(UITestWait.until(5) { b.isSelected })
         XCTAssertTrue(UITestWait.until(5) { !self.composeCard(app).exists }, "A's compose is hidden in B")
-        XCTAssertFalse(element(app, "contactsPanel").exists, "A's Contacts panel is closed in B")
+        XCTAssertFalse(contactsPanel(app).exists, "A's Contacts panel is closed in B")
         attachScreenshot(app, "account-b")
 
         // B's own compose.
@@ -98,14 +107,14 @@ final class AccountContextPanelsUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { a.isSelected })
         XCTAssertTrue(bodyShows(app, "Typed in account A"), "A's compose is back with its text")
         XCTAssertFalse((bodyEditor(app).value as? String ?? "").contains("Typed in account B"))
-        XCTAssertTrue(element(app, "contactsPanel").appears(timeout: 5), "A's panel is back")
+        XCTAssertTrue(contactsPanel(app).appears(timeout: 5), "A's panel is back")
         attachScreenshot(app, "account-a-again")
 
         // All accounts is a context of its own: nothing opened there yet.
         all.click()
         XCTAssertTrue(UITestWait.until(5) { all.isSelected })
         XCTAssertTrue(UITestWait.until(5) { !self.composeCard(app).exists }, "nothing opened in All accounts")
-        XCTAssertFalse(element(app, "contactsPanel").exists)
+        XCTAssertFalse(contactsPanel(app).exists)
 
         // And B still has its own.
         b.click()

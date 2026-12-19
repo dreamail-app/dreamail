@@ -9,7 +9,7 @@ import Foundation
 /// again, as it was. The compose itself stays mounted, hidden, while parked
 /// (`MailStore.mountedComposes`): its text and attachments never leave
 /// memory. Pure and hostless-tested (`AccountContextPanelsTests`).
-struct AccountContextPanels<Compose> {
+struct AccountContextPanels<Compose, Contacts> {
     typealias Scope = SidebarSystemOrder.Scope
 
     /// The Chat card as it was left: shown (else nil), and how.
@@ -19,13 +19,14 @@ struct AccountContextPanels<Compose> {
         var fullScreen = false
     }
 
-    /// What one context shows.
+    /// What one context shows. `contacts`: the Contacts panel when shown,
+    /// with what it holds (its search, an open "Edit contact" form).
     struct Open {
         var compose: Compose?
-        var contacts = false
+        var contacts: Contacts?
         var chat: ChatCard?
 
-        var isEmpty: Bool { compose == nil && !contacts && chat == nil }
+        var isEmpty: Bool { compose == nil && contacts == nil && chat == nil }
     }
 
     private(set) var parked: [Scope: Open] = [:]
@@ -34,24 +35,19 @@ struct AccountContextPanels<Compose> {
         account.map(Scope.account) ?? .all
     }
 
-    /// Leaves `from`, which shows `leaving`, for `to`: parks `leaving` and
-    /// returns what `to` shows (nothing the first time). The same context
-    /// keeps what it shows.
-    mutating func switchContext(from: String?, leaving: Open, to: String?) -> Open {
-        guard Self.scope(from) != Self.scope(to) else { return leaving }
-        park(leaving, in: from)
-        return parked.removeValue(forKey: Self.scope(to)) ?? Open()
-    }
-
-    /// Records what `account`'s context shows as it is left.
+    /// Records what `account`'s context shows as it is left. A switch parks
+    /// first, shows what the other context had (`parked`, nothing the first
+    /// time), then `remove`s it: no compose is ever out of both places.
     mutating func park(_ open: Open, in account: String?) {
-        parked[Self.scope(account)] = open.isEmpty ? nil : open
+        park(open, at: Self.scope(account))
     }
 
-    /// The composes parked in other contexts, in a stable order.
-    var composes: [Compose] {
-        parked.sorted { Self.sortKey($0.key) < Self.sortKey($1.key) }.compactMap(\.value.compose)
+    mutating func park(_ open: Open, at scope: Scope) {
+        parked[scope] = open.isEmpty ? nil : open
     }
+
+    /// The composes parked in other contexts (the caller orders them).
+    var composes: [Compose] { parked.values.compactMap(\.compose) }
 
     /// Changes or removes (`update` returns nil) the parked compose that
     /// `matches`. False when none matches.
@@ -70,17 +66,10 @@ struct AccountContextPanels<Compose> {
         parked.first { $0.value.compose.map(matches) ?? false }?.key
     }
 
-    /// A context that is gone (a removed account, the unified view turned
-    /// off): what it had parked, which leaves.
+    /// Takes out what `scope` had parked: the context comes back, or is
+    /// gone (a removed account, the unified view turned off).
+    @discardableResult
     mutating func remove(_ scope: Scope) -> Open? {
         parked.removeValue(forKey: scope)
-    }
-
-    /// "All accounts" first, then by account.
-    private static func sortKey(_ scope: Scope) -> String {
-        switch scope {
-        case .all: return ""
-        case .account(let id): return id
-        }
     }
 }

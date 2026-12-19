@@ -469,7 +469,7 @@ extension MailStore {
             return false
         }
         if let retiringLocalID {
-            composingLocalDraftIds.remove(retiringLocalID)
+            composingLocalDraftIds[retiringLocalID] = nil
             reloadLocalDrafts()
         }
         if let retiringEncryptedID {
@@ -1358,6 +1358,9 @@ extension MailStore {
     /// Reopen an Outbox draft in compose. The row stays until the editor
     /// uploads or discards it; autosave keeps updating it while offline.
     func editLocalDraft(_ local: LocalDraft) {
+        // Already open, here or in another account context: that card comes
+        // forward; two editors on one row would overwrite each other.
+        if let id = local.id, let open = composingLocalDraftIds[id], bringComposeForward(open) { return }
         let replyTo = local.replyToMessageId.flatMap { messageBody(id: $0) }
         let draft = local.replacingDraftId.flatMap { messageBody(id: $0) }
         let restore = PendingSend(accountId: local.accountId, fromEmail: local.effectiveFromEmail,
@@ -1377,7 +1380,7 @@ extension MailStore {
     func deleteLocalDraft(_ local: LocalDraft, silent: Bool = false) {
         guard let id = local.id else { return }
         try? db.write { db in _ = try LocalDraft.deleteOne(db, key: id) }
-        composingLocalDraftIds.remove(id)
+        composingLocalDraftIds[id] = nil
         reloadLocalDrafts()
         if !silent { showNotice("Offline draft discarded") }
     }
@@ -1405,7 +1408,7 @@ extension MailStore {
         // connection or a sign-in to renew stops the run.
         var lastTried: LocalDraft?
         let report = await OutboxUpload.run(
-            rows.filter { !composingLocalDraftIds.contains($0.id ?? -1) },
+            rows.filter { $0.id.map { composingLocalDraftIds[$0] == nil } ?? true },
             isCancelled: { isShuttingDown },
             needsReauthorization: AccountLifecycle.isReauthRequired
         ) { local in
