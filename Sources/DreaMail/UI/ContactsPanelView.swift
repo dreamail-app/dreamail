@@ -310,38 +310,41 @@ struct ContactsPanelView: View {
             Section {
                 ForEach(rows) { row in
                     HStack(spacing: 0) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            line(row, to: row.email, label: row.name.isEmpty ? row.email : "\(row.name), \(row.email)",
-                                 id: "contactsPanel.row." + row.identifier) {
-                                HStack(spacing: 10) {
-                                    AccountAvatarView(name: row.title, key: row.email, size: 28,
-                                                      photo: store.peopleContacts.photos.photo(email: row.email),
-                                                      decorative: true)
-                                    Text(row.title).lineLimit(1)
-                                    if row.starred {
-                                        Image(systemName: "star.fill").font(.system(size: 9))
-                                            .foregroundStyle(.yellow).accessibilityHidden(true)
+                        // As Google Contacts: the avatar beside the whole block, level with the name.
+                        HStack(alignment: .top, spacing: 10) {
+                            AccountAvatarView(name: row.title, key: row.email, size: 28,
+                                              photo: store.peopleContacts.photos.photo(email: row.email),
+                                              decorative: true)
+                                .contentShape(Rectangle())
+                                // Acts like the name line: forgets the remembered address.
+                                .simultaneousGesture(TapGesture().onEnded { clicked = nil })
+                            VStack(alignment: .leading, spacing: 1) {
+                                line(row, to: row.email, label: row.name.isEmpty ? row.email : "\(row.name), \(row.email)",
+                                     id: "contactsPanel.row." + row.identifier) {
+                                    HStack(spacing: 10) {
+                                        Text(row.title).lineLimit(1)
+                                        if row.starred {
+                                            Image(systemName: "star.fill").font(.system(size: 9))
+                                                .foregroundStyle(.yellow).accessibilityHidden(true)
+                                        }
+                                        Spacer(minLength: 0)
                                     }
-                                    Spacer(minLength: 0)
                                 }
-                            }
-                            // An unnamed contact's title is its first address.
-                            ForEach(row.name.isEmpty ? Array(row.emails.dropFirst()) : row.emails, id: \.self) { email in
-                                line(row, to: email, label: email,
-                                     id: "contactsPanel.row." + row.identifier + ".address." + email) {
-                                    Text(email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                        .padding(.leading, 38)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                // An unnamed contact's title is its first address.
+                                ForEach(row.name.isEmpty ? Array(row.emails.dropFirst()) : row.emails, id: \.self) { email in
+                                    line(row, to: email, label: email,
+                                         id: "contactsPanel.row." + row.identifier + ".address." + email) {
+                                        Text(email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
                                 }
-                            }
-                            // As the conversation header: the account, when there are several.
-                            if showsAccount {
-                                Text(row.accountId).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    .padding(.leading, 38)
-                                    .accessibilityIdentifier("contactsPanel.row." + row.identifier + ".account")
+                                // As the conversation header: the account, when there are several.
+                                if showsAccount {
+                                    Text(row.accountId).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        .accessibilityIdentifier("contactsPanel.row." + row.identifier + ".account")
+                                }
                             }
                         }
-                        .padding(.vertical, 5)
                         actions(row)
                     }
                     .tag(row.id)
