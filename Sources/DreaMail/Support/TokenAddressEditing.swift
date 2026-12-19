@@ -166,7 +166,7 @@ enum TokenAddressEditing {
 
     /// Lowercased bare address of a mailbox: the identity used for dedup.
     static func addressKey(_ mailbox: String) -> String {
-        MessageParser.emailAddress(mailbox).lowercased()
+        chipAddress(mailbox).lowercased()
     }
 
     /// True when the draft's last character is a `,` or `;` that ends a

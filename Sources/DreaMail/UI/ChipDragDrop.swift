@@ -65,7 +65,14 @@ struct ChipDragSource: NSViewRepresentable {
             if window == nil { cancelPendingMenu() }
         }
 
+        /// The chip whose menu waits, for monitors that may swallow an event
+        /// before this one sees it (the field's chip-selection keys).
+        private static weak var waiting: SourceView?
+
+        static func cancelWaitingMenu() { waiting?.cancelPendingMenu() }
+
         private func cancelPendingMenu() {
+            if Self.waiting === self { Self.waiting = nil }
             pendingMenu?.cancel()
             pendingMenu = nil
             if let pendingMonitor { NSEvent.removeMonitor(pendingMonitor) }
@@ -105,13 +112,10 @@ struct ChipDragSource: NSViewRepresentable {
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.cancelPendingMenu()
-                // Not when the pointer has left the chip meanwhile.
-                guard let window = self.window,
-                      self.bounds.contains(self.convert(window.mouseLocationOutsideOfEventStream, from: nil))
-                else { return }
                 self.showMenu()
             }
             pendingMenu = work
+            Self.waiting = self
             pendingMonitor = NSEvent.addLocalMonitorForEvents(
                 matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
             ) { [weak self] event in

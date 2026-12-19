@@ -4375,7 +4375,7 @@ struct ComposeView: View {
         guard encryptsOutgoing, let readiness = currentEncryptReadiness else { return [] }
         let missing = Set(readiness.notReady)
         return Set((toTokens + ccTokens).filter {
-            missing.contains(PGPIdentityTable.normalized(MessageParser.emailAddress($0)))
+            missing.contains(PGPIdentityTable.normalized(TokenAddressEditing.chipAddress($0)))
         })
     }
 

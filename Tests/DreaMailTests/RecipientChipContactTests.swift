@@ -80,6 +80,19 @@ final class RecipientChipContactTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .string), "attacker@evil.example")
     }
 
+    /// Dedup reads the chip as send does: the crafted chip is the attacker's
+    /// address, so Jane is a new recipient and her chip survives a move.
+    func testDedupUsesTheAddressSendUses() {
+        let chip = "<attacker@evil.example> (\") <jane@corp.example> (\")"
+        XCTAssertEqual(TokenAddressEditing.commit(tokens: [chip], draft: "jane@corp.example").tokens,
+                       [chip, "jane@corp.example"])
+        XCTAssertEqual(TokenAddressEditing.move(token: "jane@corp.example", from: ["jane@corp.example"], to: [chip]).to,
+                       [chip, "jane@corp.example"])
+        XCTAssertEqual(TokenAddressEditing.replace(tokens: [chip, "x@example.com"], token: "x@example.com",
+                                                   with: "jane@corp.example"),
+                       [chip, "jane@corp.example"])
+    }
+
     func testOtherAddressesStayInTheFieldsAccount() {
         let saved = [contact("Max", "max@example.com", account: "b@example.com"),
                      contact("Max", "max.two@example.com", account: "b@example.com", position: 1)]

@@ -311,7 +311,7 @@ struct TokenAddressField: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { beginEdit(token) }
+            .accessibilityAction { if isEnabled { beginEdit(token) } }
             .accessibilityActions {
                 if isEnabled {
                     ForEach(otherAddresses(token), id: \.self) { address in
@@ -409,6 +409,9 @@ struct TokenAddressField: View {
             keyMonitor = NSEvent.addLocalMonitorForEvents(
                 matching: [.keyDown, .leftMouseDown]
             ) { event in
+                // This monitor may consume the key before the chip's own
+                // one-shot monitor sees it: cancel a waiting chip menu here too.
+                ChipDragSource.SourceView.cancelWaitingMenu()
                 if event.type == .leftMouseDown {
                     if keyboard.selection != nil {
                         keyboard.selection = nil
