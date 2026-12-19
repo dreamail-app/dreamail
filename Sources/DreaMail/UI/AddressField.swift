@@ -223,10 +223,10 @@ struct TokenAddressField: View {
                         } label: {
                             HStack {
                                 Text(contact.name.isEmpty ? contact.email : contact.name)
-                                    .font(.system(size: 12))
+                                    .font(.system(size: 12)).lineLimit(1)
                                 if !contact.name.isEmpty {
                                     Text(contact.email)
-                                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
                             }
@@ -239,7 +239,9 @@ struct TokenAddressField: View {
                         .onHover { if $0 { highlighted = idx } }
                     }
                 }
-                .frame(width: suggestionWidth, alignment: .leading)
+                // As wide as the widest row, between 200 pt and suggestionWidth.
+                .frame(minWidth: 200, maxWidth: suggestionWidth, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
                 .background(Color.mailContent, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
                 .shadow(radius: 10)
