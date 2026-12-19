@@ -7,9 +7,9 @@ enum ContactMiner {
         let name: String
         let email: String
         let weight: Int
-        /// The name is the one the address gives itself (its From, DMARC
-        /// authenticated) or the one the user wrote (sent mail), not a
-        /// stranger's To or Cc nor a spoofed From: only
+        /// The name is the one the address gives itself (its From, unless
+        /// Gmail's DMARC check did not pass) or the one the user wrote (sent
+        /// mail), not a stranger's To or Cc: only
         /// such a name goes into the user's outgoing headers (DEC-290).
         var nameFromSelf = false
         var id: String { email }
@@ -31,8 +31,9 @@ enum ContactMiner {
         /// Only the user's own sent mail carries one; received mail never does.
         var bccHeader: String = ""
         var labelIds: String
-        /// Gmail's aligned DMARC verdict for the From (`senderAuth`): only
-        /// an authenticated From vouches for the name it gives itself.
+        /// Gmail's aligned DMARC verdict for the From (`senderAuth`): a From
+        /// whose check did not pass (false) does not vouch for the name it
+        /// gives itself; no verdict (nil, older rows) still does.
         var senderAuth: Bool? = nil
     }
 
@@ -168,7 +169,7 @@ enum ContactMiner {
                     let chosen = preferredName(
                         current: prev.name, currentFromSelf: prev.nameFromSelf,
                         candidate: name,
-                        candidateFromSelf: ((isFrom && msg.senderAuth == true) || isSent) && !name.isEmpty)
+                        candidateFromSelf: ((isFrom && msg.senderAuth != false) || isSent) && !name.isEmpty)
                     weights[email] = (chosen.name, prev.weight + add, chosen.fromSelf)
                 }
             }

@@ -46,9 +46,10 @@ final class ContactMinerTests: XCTestCase {
         XCTAssertEqual(ranked["stranger@evil.example"]?.nameFromSelf, false, "no name at all")
     }
 
-    /// A From that Gmail did not authenticate (DMARC) does not vouch for
-    /// its name: a spoofed `From: "Payroll" <colleague@…>` stays a
-    /// suggestion only. Outlook's single quotes are not part of the name.
+    /// A From whose DMARC check did not pass does not vouch for its name: a
+    /// spoofed `From: "Payroll" <colleague@…>` stays a suggestion only. No
+    /// verdict (older rows) keeps vouching. Outlook's single quotes are not
+    /// part of the name.
     func testOnlyAnAuthenticatedFromVouchesForItsName() {
         var weights: ContactMiner.WeightMap = [:]
         ContactMiner.merge(
@@ -59,7 +60,7 @@ final class ContactMinerTests: XCTestCase {
         let ranked = Dictionary(uniqueKeysWithValues: ContactMiner.ranked(from: weights).map { ($0.email, $0) })
         XCTAssertEqual(ranked["colleague@x.com"]?.name, "Payroll")
         XCTAssertEqual(ranked["colleague@x.com"]?.nameFromSelf, false)
-        XCTAssertEqual(ranked["old@x.com"]?.nameFromSelf, false)
+        XCTAssertEqual(ranked["old@x.com"]?.nameFromSelf, true)
         XCTAssertEqual(ranked["jane@x.com"]?.name, "Jane Doe")
         XCTAssertEqual(ranked["jane@x.com"]?.nameFromSelf, true)
     }
