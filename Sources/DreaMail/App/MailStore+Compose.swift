@@ -469,11 +469,11 @@ extension MailStore {
             return false
         }
         if let retiringLocalID {
-            if composingLocalDraftId == retiringLocalID { composingLocalDraftId = nil }
+            composingLocalDraftIds[retiringLocalID] = nil
             reloadLocalDrafts()
         }
         if let retiringEncryptedID {
-            if composingEncryptedDraftId == retiringEncryptedID { composingEncryptedDraftId = nil }
+            composingEncryptedDrafts[retiringEncryptedID] = nil
             reloadEncryptedDrafts()
         }
         reloadScheduledSends()
@@ -1358,6 +1358,9 @@ extension MailStore {
     /// Reopen an Outbox draft in compose. The row stays until the editor
     /// uploads or discards it; autosave keeps updating it while offline.
     func editLocalDraft(_ local: LocalDraft) {
+        // Already open, here or in another account context: that card comes
+        // forward; two editors on one row would overwrite each other.
+        if let id = local.id, let open = composingLocalDraftIds[id], bringComposeForward(open) { return }
         let replyTo = local.replyToMessageId.flatMap { messageBody(id: $0) }
         let draft = local.replacingDraftId.flatMap { messageBody(id: $0) }
         let restore = PendingSend(accountId: local.accountId, fromEmail: local.effectiveFromEmail,
@@ -1377,7 +1380,7 @@ extension MailStore {
     func deleteLocalDraft(_ local: LocalDraft, silent: Bool = false) {
         guard let id = local.id else { return }
         try? db.write { db in _ = try LocalDraft.deleteOne(db, key: id) }
-        if composingLocalDraftId == id { composingLocalDraftId = nil }
+        composingLocalDraftIds[id] = nil
         reloadLocalDrafts()
         if !silent { showNotice("Offline draft discarded") }
     }
@@ -1405,7 +1408,7 @@ extension MailStore {
         // connection or a sign-in to renew stops the run.
         var lastTried: LocalDraft?
         let report = await OutboxUpload.run(
-            rows.filter { $0.id != composingLocalDraftId },
+            rows.filter { $0.id.map { composingLocalDraftIds[$0] == nil } ?? true },
             isCancelled: { isShuttingDown },
             needsReauthorization: AccountLifecycle.isReauthRequired
         ) { local in
@@ -1505,10 +1508,7 @@ extension MailStore {
         guard PGPFeatures.isEnabled else { return }
         // Already open: that card comes forward; two editors on one row
         // would overwrite each other.
-        if let id = row.id, composingEncryptedDraftId == id, composeRequest != nil {
-            if composeMinimized { composeMode = .expanded }
-            return
-        }
+        if let id = row.id, let open = composingEncryptedDrafts[id], bringComposeForward(open) { return }
         let replyTo = row.replyToMessageId.flatMap { messageBody(id: $0) }
         let restore = PendingSend(accountId: row.accountId, fromEmail: row.effectiveFromEmail,
                                   to: row.toHeader, cc: row.ccHeader, bcc: row.bccHeader,
@@ -1528,7 +1528,7 @@ extension MailStore {
     func deleteEncryptedDraft(_ row: EncryptedDraft, silent: Bool = false) {
         guard let id = row.id else { return }
         try? db.write { db in _ = try EncryptedDraft.deleteOne(db, key: id) }
-        if composingEncryptedDraftId == id { composingEncryptedDraftId = nil }
+        composingEncryptedDrafts[id] = nil
         reloadEncryptedDrafts()
         if !silent { showNotice(EncryptedDraft.discardedNotice) }
     }
@@ -1634,7 +1634,7 @@ extension MailStore {
         guard let id else { return }
         guard ComposingDraftVisibility.acceptsComposingNote(
             requestId: requestId,
-            activeComposeRequestId: composeRequest?.id) else { return }
+            liveComposeRequestIds: Set(mountedComposes.map(\.id))) else { return }
         composingDraftIdsByRequest[requestId, default: []].insert(id)
     }
 
@@ -1660,10 +1660,13 @@ extension MailStore {
         // compose autosaves). Reopening would remount the editor on an id
         // the outgoing card is about to replace — two drafts. Show the
         // open card instead.
+        // Parked in another account context counts too (DEC-288): that
+        // context comes back with its card.
         if ComposingDraftVisibility.reusesOpenCompose(
             draftId: draft.id, composingDraftIds: composing,
-            hasOpenCompose: composeRequest != nil) {
-            if composeMinimized { composeMode = .expanded }
+            hasOpenCompose: !mountedComposes.isEmpty),
+           let open = composingDraftIdsByRequest.first(where: { $0.value.contains(draft.id) })?.key,
+           bringComposeForward(open) {
             return
         }
         editDraft(draft)

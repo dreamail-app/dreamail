@@ -480,7 +480,7 @@ final class PGPLocalDraftsTests: XCTestCase {
         let send = try section(compose, from: "private func send() {", to: "// MARK: OpenPGP signing and encryption")
         XCTAssertTrue(send.contains("retireEncryptedDraft()"))
         let protected = try section(compose, from: "private func finishProtected(", to: "private func signPassphraseSheet(")
-        XCTAssertTrue(protected.contains("retireEncryptedDraft()\n                store.queueSend(pending)"))
+        XCTAssertTrue(protected.contains("retireEncryptedDraft()\n            store.queueSend(pending)"))
         XCTAssertTrue(protected.contains("retiringEncryptedID: encryptedDraft?.id"))
         let schedule = try section(compose, from: "private func scheduleSend(at date: Date) {", to: "\n    }\n")
         XCTAssertTrue(schedule.contains("retiringEncryptedID: encryptedDraft?.id"))

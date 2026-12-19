@@ -115,7 +115,7 @@ final class ContactsPanelShell {
 
     var panelShown = false {
         didSet {
-            if panelShown { refocusSearch = true } else { query = ""; hasFocus = false; listFocused = false; editor = nil; notice = nil }
+            if panelShown { refocusSearch = true } else { query = ""; hasFocus = false; listFocused = false; editor = nil; notice = nil; pendingDelete = nil }
         }
     }
     var query = ""
@@ -212,6 +212,9 @@ final class ContactEditor {
     private(set) var needsReconnect = false
     /// The contact changed elsewhere and the form now shows Google's version.
     private(set) var changedElsewhere = false
+    /// Google took the save: the form is done, even if it was parked in
+    /// another account context when the answer came (DEC-288).
+    private(set) var saved = false
 
     static let needsWriteNotice =
         "DreaMail needs permission to change your Google contacts. Reconnect and allow Contacts."
@@ -254,6 +257,7 @@ final class ContactEditor {
         do {
             switch try await people.saveContact(accountId: accountId, base: base, draft: draft) {
             case .saved:
+                saved = true
                 return true
             case .changedElsewhere(let fresh):
                 self.base = fresh

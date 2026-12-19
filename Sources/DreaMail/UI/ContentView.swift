@@ -594,9 +594,11 @@ struct ContentView: View {
         // flips keep editor state. Floating = bottom-trailing card; inline =
         // bottom of the reading-pane column (leading inset skips sidebar/list).
         .overlay(alignment: .bottomTrailing) {
-            Group {
-                if let request = store.composeRequest {
-                    composeChrome(request)
+            // One ForEach for the card on screen and those parked in other
+            // account contexts (DEC-288), so a switch never remounts one.
+            ZStack(alignment: .bottomTrailing) {
+                ForEach(store.mountedComposes) { request in
+                    composeChrome(request, parked: request.id != store.composeRequest?.id)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -1066,8 +1068,8 @@ struct ContentView: View {
     /// Floating card vs inline vs split. One ComposeView identity
     /// so pop-out / promote keep the typed body.
     @ViewBuilder
-    private func composeChrome(_ request: MailStore.ComposeRequest) -> some View {
-        let minimized = store.composeMinimized
+    private func composeChrome(_ request: MailStore.ComposeRequest, parked: Bool) -> some View {
+        let minimized = store.composeMinimized || parked
         let resolved = ComposePlacement.resolvedPresentation(
             request.presentation,
             paneHeight: readingPaneFrame.height)
@@ -1105,15 +1107,19 @@ struct ContentView: View {
                     .frame(width: chrome.leading)
                     .allowsHitTesting(false)
             }
-            ComposeView(request: request)
+            ComposeView(request: request, parked: parked)
                 .id(request.id)
                 // topLeading: an over-wide child must not center-clip under
                 // clipShape (footer fixedSize / long tokens on narrow cards).
-                .frame(width: chrome.width, height: cardHeight, alignment: .topLeading)
+                .frame(width: parked ? 0 : chrome.width, height: parked ? 0 : cardHeight,
+                       alignment: .topLeading)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .clipShape(RoundedRectangle(cornerRadius: minimized ? PMRadius.md : PMRadius.lg))
                 .pmCardElevation(cornerRadius: minimized ? PMRadius.md : PMRadius.lg,
                                  intense: true)
+                .opacity(parked ? 0 : 1)
+                .allowsHitTesting(!parked)
+                .accessibilityHidden(parked)
             if inline {
                 Spacer(minLength: 0)
                     .allowsHitTesting(false)

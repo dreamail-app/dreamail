@@ -38,10 +38,11 @@ enum ComposingDraftVisibility {
     }
 
     /// Autosave that outlives its compose card must not re-claim a dead
-    /// requestId (would permanently hide the draft card). Only the active
-    /// `composeRequest` may register ownership.
+    /// requestId (would permanently hide the draft card). Only a mounted
+    /// card may register ownership: the one on screen, or one parked in
+    /// another account context (DEC-288).
     static func acceptsComposingNote(requestId: UUID,
-                                     activeComposeRequestId: UUID?) -> Bool {
-        activeComposeRequestId == requestId
+                                     liveComposeRequestIds: Set<UUID>) -> Bool {
+        liveComposeRequestIds.contains(requestId)
     }
 }

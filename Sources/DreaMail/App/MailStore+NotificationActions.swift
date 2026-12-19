@@ -139,6 +139,11 @@ extension MailStore {
         else { return }
         if replyNeedsCompose(to: original) {
             NSApp.activate(ignoringOtherApps: true)
+            // Opens in its account's context, as Gmail's notification opens
+            // that account's tab; "All accounts" shows it already (DEC-288).
+            if let active = activeAccountId, active != thread.accountId {
+                setActiveAccount(thread.accountId)
+            }
             openCompose(ComposeRequest(replyTo: original, prefillBody: text))
             return
         }

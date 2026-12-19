@@ -244,7 +244,7 @@ final class DraftRecoveryTests: XCTestCase {
     func testTheComposeWindowDeletesTheCopy() throws {
         let compose = try source("Sources/DreaMail/UI/ComposeView.swift")
         let delete = "store.deleteDraftRecoveryCopy(request.id)"
-        let close = try section(compose, from: "private func close() {", to: "store.clearComposeRequest()")
+        let close = try section(compose, from: "private func close() {", to: "store.closeCompose(request.id)")
         XCTAssertTrue(close.contains(delete))
         // A save in flight at Send fails after `close()`: its copy goes too.
         let failed = try section(compose, from: "        case .failed:\n", to: "draftStatus = .failed")

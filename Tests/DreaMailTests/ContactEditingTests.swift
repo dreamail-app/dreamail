@@ -279,6 +279,7 @@ final class ContactEditingTests: XCTestCase {
             editor.draft.givenName = "Samuel"
             let saved = await editor.save(contacts)
             XCTAssertFalse(saved)
+            XCTAssertFalse(editor.saved)
             XCTAssertTrue(editor.changedElsewhere, "the user is told to review")
             XCTAssertEqual(editor.draft.givenName, "Samuel", "Google's name did not change: the typed one stays")
             XCTAssertTrue(editor.canSave, "saving again is the user's choice")
@@ -290,6 +291,7 @@ final class ContactEditingTests: XCTestCase {
             refuse.value = false
             let reviewed = await editor.save(contacts)
             XCTAssertTrue(reviewed, editor.error ?? "")
+            XCTAssertTrue(editor.saved, "a form parked meanwhile does not come back (DEC-288)")
             let patches = await requests(stub, "PATCH")
             let last = try XCTUnwrap(patches.last)
             let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: last.httpBody ?? Data()) as? [String: Any])
