@@ -515,7 +515,7 @@ struct ChatConversationView: View {
                 }
                 // The first messages of a transcript that loads after opening.
                 .onChange(of: messages.isEmpty) { _, empty in
-                    guard !placed, !empty else { return }
+                    guard !placed, !empty, shell.scrollAnchors[space.id] == nil else { return }
                     placed = true
                     openAtStart(proxy, messages)
                     DispatchQueue.main.async { openAtStart(proxy, messages) }

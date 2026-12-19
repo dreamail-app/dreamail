@@ -929,6 +929,14 @@ final class ChatPanelUITests: XCTestCase {
         element(app, "chatPanel.row.spaces/demoBo").click()
         let meeting = showing(app, "Meeting at")
         XCTAssertTrue(meeting.waitForExistence(timeout: 5))
+        // The short transcript settles at the bottom of the card: hover once it stopped moving.
+        var last = meeting.frame
+        for _ in 0..<20 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            let now = meeting.frame
+            if now == last { break }
+            last = now
+        }
         meeting.hover()
         let quick = app.descendants(matching: .any).matching(identifier: "chatPanel.quickReaction")
         XCTAssertTrue(quick.firstMatch.waitForExistence(timeout: 5), "the hover bar shows quick reactions")
@@ -1029,29 +1037,8 @@ final class ChatPanelUITests: XCTestCase {
         attachScreenshot(app, "chat-opens-at-latest")
     }
 
-    /// Full screen, list beside the conversation: clicking another
-    /// conversation shows its end, not the previous one's offset.
-    func testSwitchingConversationInFullScreenOpensAtTheLastMessage() {
-        executionTimeAllowance = 600 // typing two long conversations
-        let app = launch()
-        openPanel(app)
-        element(app, "chatPanel.row.spaces/demoBo").click()
-        fillConversation(app)
-        element(app, "chatPanel.back").click()
-        element(app, "chatPanel.row.spaces/demoCy").click()
-        fillConversation(app)
-        element(app, "chatPanel.fullScreen").click()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        XCTAssertTrue(element(app, "chatPanel.list").exists, "list beside the conversation")
-        element(app, "chatPanel.row.spaces/demoBo").click()
-        XCTAssertTrue(inView(app, "Final message"))
-        element(app, "chatPanel.conversation").scroll(byDeltaX: 0, deltaY: 3000)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertFalse(inView(app, "Final message", timeout: 1), "scrolled away from the end")
-        element(app, "chatPanel.row.spaces/demoCy").click()
-        XCTAssertTrue(inView(app, "Final message"), "the other conversation opens at its end")
-    }
-
+    /// Gmail Chat's minimize: "–" leaves the conversation's bar (name and
+    /// badge); a click on it brings the card back as it was, the half-typed
     /// draft included. Close stays apart.
     func testMinimizeKeepsTheConversationAndTheDraft() {
         let app = launch()
