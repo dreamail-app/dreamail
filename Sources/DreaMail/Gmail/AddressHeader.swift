@@ -293,6 +293,49 @@ enum AddressHeader {
         return fold("\(field): " + mailboxes.map(render).joined(separator: ", "))
     }
 
+    /// `list` with a display name for each mailbox that has none of its
+    /// own, as Gmail writes the name its chip shows: `name(address)`, when
+    /// it can be written safely (`safeName`). Entries that are not
+    /// mailboxes, and mailboxes with a name, stay as they are. The name
+    /// goes in as a quoted string; `line` encodes it as it needs.
+    static func naming(_ list: String, name: (String) -> String?) -> String {
+        split(list).map { text in
+            guard let mailbox = mailbox(text), mailbox.name.isEmpty,
+                  let name = name(mailbox.address).flatMap({ safeName($0, for: mailbox.address) })
+            else { return text }
+            return quoted(name) + " <" + mailbox.address + ">"
+        }.joined(separator: ", ")
+    }
+
+    /// `name`, white space collapsed, when it can be a display name for
+    /// `address`: not empty or the address itself, no control or format
+    /// character (CR, LF, NUL, bidi marks), at most `maxNameBytes`, and the
+    /// mailbox it makes reads back, as written and as sent, as exactly
+    /// `address`. Names come from contacts and from headers of incoming
+    /// mail; one that fails is left out (DEC-290).
+    static func safeName(_ name: String, for address: String) -> String? {
+        guard !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
+        let name = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !name.isEmpty, name.caseInsensitiveCompare(address) != .orderedSame,
+              name.utf8.count <= maxNameBytes,
+              let written = mailbox(quoted(name) + " <" + address + ">"),
+              written == Mailbox(name: name, address: address),
+              let line = line("To", quoted(name) + " <" + address + ">"),
+              entries(String(line.dropFirst(4)).replacingOccurrences(of: "\r\n", with: ""))
+                .map(\.mailbox?.address) == [renderAddress(address)]
+        else { return nil }
+        return name
+    }
+
+    /// A quoted name is never folded: this keeps the header line well
+    /// under RFC 5322's 998 bytes.
+    static let maxNameBytes = 200
+
+    private static func quoted(_ name: String) -> String {
+        "\"" + name.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
     /// `From: mailbox` for a sender written as one mailbox (a name with an
     /// unquoted comma stays one name); nil when its address is not valid.
     static func fromLine(_ from: String) -> String? {
@@ -321,7 +364,9 @@ enum AddressHeader {
     /// quoted string, anything non-ASCII as RFC 2047 encoded words.
     static func phrase(_ name: String) -> String {
         if name.unicodeScalars.allSatisfy(\.isASCII) {
+            // `=?` stays quoted: a reader would decode it as RFC 2047.
             let plain = name.unicodeScalars.allSatisfy { $0 == " " || atext.contains($0) }
+                && !name.contains("=?")
             if plain { return name }
             let escaped = name.replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "\"", with: "\\\"")
