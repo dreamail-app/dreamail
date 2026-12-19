@@ -159,9 +159,11 @@ enum TokenAddressEditing {
 
     /// The address a chip sends to: `AddressHeader`'s reading, the one the
     /// sent header uses, so what the chip shows, copies and offers cannot
-    /// name another address than the mail goes to (DEC-287).
+    /// name another address than the mail goes to (DEC-287). A chip that is
+    /// no mailbox (red, refused by Send) is its own text: a lenient reading
+    /// would name a contact the mail never goes to.
     static func chipAddress(_ token: String) -> String {
-        AddressHeader.mailbox(token)?.address ?? MessageParser.emailAddress(token)
+        AddressHeader.mailbox(token)?.address ?? token.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Lowercased bare address of a mailbox: the identity used for dedup.

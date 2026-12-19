@@ -125,9 +125,34 @@ enum SenderImpersonation {
         let from = MessageParser.emailAddress(fromHeader).lowercased()
         guard let fromDomain = domain(of: from), !ownAddresses.contains(from) else { return nil }
         let site = ListUnsubscribe.registrableDomain(fromDomain)
-        let name = MessageParser.displayName(fromHeader: fromHeader)
+        // A From that is no single mailbox (`Boss <boss@trusted.com>
+        // <attacker@evil.example>`) has no name to trust: all of it is read.
+        let single = AddressHeader.mailbox(fromHeader) != nil
+        let name = single ? MessageParser.displayName(fromHeader: fromHeader) : fromHeader
         let ns = name as NSString
-        for match in addressRegex.matches(in: name, range: NSRange(location: 0, length: ns.length)) {
+        let matches = addressRegex.matches(in: name, range: NSRange(location: 0, length: ns.length))
+        // No mailbox and an `@` the pattern cannot read: the real address
+        // may be one it cannot see (`<"x y"@evil.example>`,
+        // `<a@évil.example>`), so the site cannot be trusted either. Warn.
+        // Every `@` readable (a repeated carrier address, one site's author
+        // list): the site comparison below decides, as for any From.
+        // A match counts only when it stands alone: one cut short at a
+        // character the pattern cannot read (`<a@trusted.com.évil.example>`)
+        // leaves its `@` unread.
+        let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "<>\",;()'"))
+        let whole = matches.filter { match in
+            let before = match.range.location == 0 ? nil : ns.character(at: match.range.location - 1)
+            let end = match.range.location + match.range.length
+            let after = end >= ns.length ? nil : ns.character(at: end)
+            return [before, after].allSatisfy { unit in
+                unit.map { Unicode.Scalar($0).map(edges.contains) ?? false } ?? true
+            }
+        }
+        if !single, fromHeader.filter({ $0 == "@" }).count > whole.count {
+            return .nameHasOtherAddress(matches.first.map { ns.substring(with: $0.range).lowercased() }
+                ?? fromHeader.trimmingCharacters(in: .whitespaces))
+        }
+        for match in matches {
             let address = ns.substring(with: match.range).lowercased()
             if let d = domain(of: address), ListUnsubscribe.registrableDomain(d) != site {
                 return .nameHasOtherAddress(address)

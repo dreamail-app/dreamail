@@ -68,19 +68,23 @@ final class RecipientChipContactTests: XCTestCase {
     /// The chip follows the address the mail goes to (`AddressHeader`), not
     /// another reading of the same text: a quote inside a comment made
     /// `MessageParser` read Jane's address while send went to the attacker.
+    /// Read as RFC 5322 (a quote inside a comment is text) the chip holds
+    /// two angle addresses: it is no mailbox, so Send refuses it, and it
+    /// names nobody.
     func testAChipNamesTheAddressSendUses() {
         let chip = "<attacker@evil.example> (\") <jane@corp.example> (\")"
-        XCTAssertEqual(AddressHeader.mailbox(chip)?.address, "attacker@evil.example", "what send uses")
+        XCTAssertNil(AddressHeader.mailbox(chip), "what send uses: nothing")
+        XCTAssertNotNil(RecipientCheck.firstInvalid(chips: [chip], cc: [], bcc: []))
         let contacts = RecipientChipContact(saved: [contact("Jane Doe", "jane@corp.example")])
         XCTAssertNil(contacts.name(for: chip, accountId: "a@example.com", mined: nil))
         XCTAssertEqual(contacts.otherAddresses(of: chip, accountId: "a@example.com"), [])
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         RecipientChipContact.copy(chip, to: board)
-        XCTAssertEqual(board.string(forType: .string), "attacker@evil.example")
+        XCTAssertEqual(board.string(forType: .string), chip)
     }
 
-    /// Dedup reads the chip as send does: the crafted chip is the attacker's
+    /// Dedup reads the chip as send does: the crafted chip is not Jane's
     /// address, so Jane is a new recipient and her chip survives a move.
     func testDedupUsesTheAddressSendUses() {
         let chip = "<attacker@evil.example> (\") <jane@corp.example> (\")"
