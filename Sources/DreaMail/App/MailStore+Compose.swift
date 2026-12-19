@@ -837,7 +837,8 @@ extension MailStore {
         let style = signatureStyle ?? ComposeSignature.markedStyle(in: draft?.bodyHTML) ?? .legacy
         let envelope = MIMEBuilder.Envelope(
             from: fromHeader(accountId: apiAccountId, fromEmail: identityEmail),
-            to: to, cc: cc, bcc: bcc, subject: subject,
+            to: namedRecipients(to, accountId: accountId), cc: namedRecipients(cc, accountId: accountId),
+            bcc: namedRecipients(bcc, accountId: accountId), subject: subject,
             inReplyTo: threadParent?.messageIdHeader,
             references: threadParent?.referencesHeader ?? draft?.referencesHeader,
             messageId: messageId)
@@ -854,6 +855,29 @@ extension MailStore {
                                 draft: reusable, accountId: accountId, signatureStyle: style)
             }
         return (envelope, content, apiAccountId, identityEmail)
+    }
+
+    /// The name a recipient chip shows (DEC-287): the saved Google
+    /// contact's (the field's account first), then the one mined from mail
+    /// headers; nil when none is known. A mined name counts only when the
+    /// address gave it itself (its From) or the user wrote it (sent mail):
+    /// a stranger's To line must not name a colleague in the user's mail.
+    func recipientName(_ chip: String, accountId: String?) -> String? {
+        let address = TokenAddressEditing.chipAddress(chip)
+        let mined = contacts.first {
+            $0.nameFromSelf && $0.email.caseInsensitiveCompare(address) == .orderedSame
+        }?.name
+        return peopleContacts.chips.name(for: chip, accountId: accountId, mined: mined)
+    }
+
+    /// An address list for the header text, each mailbox with the name its
+    /// chip shows, as Gmail writes them. Only the header text carries the
+    /// names: the SMTP envelope (`GmailSMTP.envelope`) reads the addresses
+    /// back from it with `AddressHeader.entries`, the parser `safeName`
+    /// checks each name against, and every address lookup reads the chips
+    /// (DEC-290).
+    private func namedRecipients(_ list: String, accountId: String) -> String {
+        AddressHeader.naming(list) { recipientName($0, accountId: accountId.isEmpty ? nil : accountId) }
     }
 
     /// `p` as an OpenPGP-signed message (RFC 3156), built and signed now,
@@ -1001,7 +1025,8 @@ extension MailStore {
         let raw = MIMEBuilder.build(
             MIMEBuilder.Envelope(
                 from: fromHeader(accountId: apiAccountId, fromEmail: identityEmail),
-                to: to, cc: cc, bcc: bcc, subject: subject,
+                to: namedRecipients(to, accountId: accountId), cc: namedRecipients(cc, accountId: accountId),
+                bcc: namedRecipients(bcc, accountId: accountId), subject: subject,
                 inReplyTo: threadParent?.messageIdHeader,
                 references: threadParent?.referencesHeader ?? draft?.referencesHeader),
             ComposeInlineImages.content(

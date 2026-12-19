@@ -565,11 +565,10 @@ struct TokenAddressField: View {
         Self.chipName(email, store: store, accountId: accountId) ?? email
     }
 
-    /// The saved Google contact's name first, as Gmail, then the mined one.
+    /// The saved Google contact's name first, as Gmail, then the mined one:
+    /// the name the sent header carries too.
     private static func chipName(_ token: String, store: MailStore, accountId: String?) -> String? {
-        let address = TokenAddressEditing.chipAddress(token)
-        let mined = store.contacts.first { $0.email.caseInsensitiveCompare(address) == .orderedSame }?.name
-        return store.peopleContacts.chips.name(for: token, accountId: accountId, mined: mined)
+        store.recipientName(token, accountId: accountId)
     }
 
     private func chipHelp(_ token: String, name: String) -> String {

@@ -98,10 +98,79 @@ final class AddressHeaderTests: XCTestCase {
                        ["good@example.com"])
     }
 
-    /// A name with an unterminated quote does not swallow the entries after it.
+    /// A name with an unterminated quote does not swallow the entries after
+    /// it, and is itself no mailbox (Gmail refuses it).
     func testUnterminatedQuoteDoesNotSwallowTheList() {
-        XCTAssertEqual(to("\"Mario <mario@example.com>, anna@example.com"),
-                       "To: \"\\\"Mario\" <mario@example.com>, anna@example.com")
+        XCTAssertEqual(to("\"Mario <mario@example.com>, anna@example.com"), "To: anna@example.com")
+        XCTAssertEqual(AddressHeader.invalid("\"Mario <mario@example.com>, anna@example.com"),
+                       ["\"Mario <mario@example.com>"])
+    }
+
+    // MARK: - Quotes and comments that do not balance (security review 2026-12-19)
+
+    /// The reported case: `<a@example.com> (()` left a comment open in the
+    /// joined To list and swallowed the next chip, which was then not sent
+    /// to, and Send's check missed it.
+    func testOpenCommentChipIsInvalidAndDoesNotSwallowTheNext() {
+        XCTAssertFalse(AddressHeader.isValidMailbox("<a@example.com> (()"))
+        XCTAssertTrue(AddressHeader.isValidMailbox("b@example.com (b)"))
+        let joined = "<a@example.com> ((), b@example.com (b)"
+        XCTAssertEqual(AddressHeader.entries(joined).map(\.text), ["<a@example.com> (()", "b@example.com (b)"])
+        XCTAssertEqual(AddressHeader.invalid(joined), ["<a@example.com> (()"])
+        XCTAssertEqual(RecipientCheck.firstInvalid(to: joined, cc: "", bcc: "")?.text, "<a@example.com> (()")
+        XCTAssertEqual(to(joined), "To: b <b@example.com>")
+    }
+
+    func testUnbalancedChipsAreInvalid() {
+        for text in ["\"Ann <a@example.com>", "Ann\" <a@example.com>", "a@example.com (b",
+                     "a@example.com (b))", "a@example.com )", "<a@example.com> (x", "Ann) <a@example.com>",
+                     "\"Ann\\\" <a@example.com>", "a@example.com (x \\)", "<a@example.com> (x) (y)",
+                     "a@example.com (x) y", "x < y <a@example.com>", "Ann <a@example.com> >"] {
+            XCTAssertFalse(AddressHeader.isValidMailbox(text), text)
+        }
+    }
+
+    func testBalancedNestedAndEscapedChipsStayValid() {
+        XCTAssertEqual(AddressHeader.mailbox("a@example.com (x (y) z)")?.address, "a@example.com")
+        XCTAssertEqual(AddressHeader.mailbox("<a@example.com> (x \\) y)")?.address, "a@example.com")
+        XCTAssertEqual(AddressHeader.mailbox(#""Ann \" (" <a@example.com>"#),
+                       .init(name: "Ann \" (", address: "a@example.com"))
+        XCTAssertEqual(AddressHeader.mailbox(#""a(b"@example.com (N)"#)?.address, #""a(b"@example.com"#)
+    }
+
+    /// Two invalid chips that balance each other once joined (`(` in one,
+    /// `)` in the next) read as one valid mailbox: the compose check reads
+    /// each chip alone, so Send still refuses.
+    func testChipCheckReadsEachChipAlone() {
+        let chips = ["a@example.com (", "b@example.com )"]
+        XCTAssertEqual(RecipientCheck.firstInvalid(chips: chips, cc: [], bcc: [])?.text, "a@example.com (")
+        XCTAssertNil(RecipientCheck.firstInvalid(chips: ["a@example.com"], cc: ["B <b@example.com>"], bcc: []))
+        XCTAssertEqual(RecipientCheck.firstInvalid(chips: [], cc: [], bcc: ["x"])?.field, "Bcc")
+    }
+
+    /// Valid chips joined parse back to exactly their addresses.
+    func testValidChipsJoinedGiveExactlyTheirAddresses() {
+        let chips = ["\"Last, First\" <a@example.com>", "b@example.com (B; c@example.com)",
+                     "Odd <\"x<y>,z\"@example.com>", "<d@example.com> (d (e) \\) f)", "e@example.com"]
+        for chip in chips { XCTAssertTrue(AddressHeader.isValidMailbox(chip), chip) }
+        XCTAssertEqual(AddressHeader.entries(chips.joined(separator: ", ")).compactMap(\.mailbox?.address),
+                       ["a@example.com", "b@example.com", "\"x<y>,z\"@example.com", "d@example.com", "e@example.com"])
+    }
+
+    /// An undone send's chips come back as they went in (`splitAddresses`
+    /// once toggled at an escaped quote and split inside a comment).
+    func testSplitAddressesReadsTheListAsTheSendPathDoes() {
+        let chips = [#""Ann \", B" <a@example.com>"#, "b@example.com (x, y)", "c@example.com"]
+        XCTAssertEqual(MessageParser.splitAddresses(chips.joined(separator: ", ")), chips)
+    }
+
+    /// The chip, the reading pane and the send path read the same address.
+    func testMessageParserAgreesWithTheSendParser() {
+        for text in ["Ann <a@example.com>", "a@example.com (Ann)", "\"B <b@x.example>\" <a@example.com>",
+                     "<a@example.com> (<b@x.example>)", "Odd <\"a<b>c\"@example.com>"] {
+            XCTAssertEqual(MessageParser.emailAddress(text), AddressHeader.mailbox(text)?.address, text)
+            XCTAssertEqual(TokenAddressEditing.chipAddress(text), AddressHeader.mailbox(text)?.address, text)
+        }
     }
 
     // MARK: - Line breaks and control characters
