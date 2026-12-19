@@ -143,8 +143,9 @@ enum AddressHeader {
     /// the attacker, and `"x" (<boss@trusted.com>)` names nobody. A quote
     /// or comment that never closes is no quote or comment: its opening
     /// `"` or `(` is read as text (`Jane :-( <jane@x.com>`), at most
-    /// `maxStrayOpeners` times. The pair is the last `<` that is syntax and
-    /// the first `>` after it. Nil when there is no such pair.
+    /// `maxStrayOpeners` times. The pair is the one `<` that is syntax and
+    /// the first `>` after it. Nil when there is no such pair, or more than
+    /// one `<` is syntax. A list must be split first.
     static func angleAddress(in header: String) -> (lt: String.Index, gt: String.Index)? {
         guard header.contains("<") else { return nil }
         let chars = Array(header)
@@ -155,7 +156,10 @@ enum AddressHeader {
             plain.insert(open)
             syntax = Self.syntax(chars, plain: plain)
         }
-        guard let lt = chars.indices.last(where: { syntax.top[$0] && chars[$0] == "<" }),
+        // More than one angle address: no mailbox, and no way to tell the
+        // decoy (`<attacker@evil.example> <boss@trusted.com>`).
+        let lts = chars.indices.filter { syntax.top[$0] && chars[$0] == "<" }
+        guard lts.count == 1, let lt = lts.first,
               let gt = chars.indices.dropFirst(lt + 1).first(where: { syntax.top[$0] && chars[$0] == ">" })
         else { return nil }
         return (header.index(header.startIndex, offsetBy: lt), header.index(header.startIndex, offsetBy: gt))

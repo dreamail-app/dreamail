@@ -139,4 +139,14 @@ final class OutgoingRecipientNamesTests: XCTestCase {
                                           + "cc: namedRecipients(cc, accountId: accountId),").count - 1, 2)
         XCTAssertEqual(compose.components(separatedBy: "bcc: namedRecipients(bcc, accountId: accountId)").count - 1, 2)
     }
+
+    /// The chip and the header take a mined name only when the address gave
+    /// it itself or the user wrote it (`nameFromSelf`), never a stranger's.
+    func testRecipientNameTakesOnlyAVouchedMinedName() throws {
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
+        let start = try XCTUnwrap(compose.range(of: "func recipientName(_ chip: String, accountId: String?) -> String? {"))
+        let body = compose[start.upperBound...].prefix(400)
+        XCTAssertTrue(body.contains("$0.nameFromSelf && $0.email.caseInsensitiveCompare(address) == .orderedSame"))
+        XCTAssertEqual(compose.components(separatedBy: "contacts.first").count - 1, 1)
+    }
 }

@@ -711,7 +711,10 @@ enum MessageParser {
     /// uses. Either way the two describe the same mailbox.
     static func displayName(fromHeader: String) -> String {
         if let mailbox = AddressHeader.mailbox(fromHeader) {
-            return mailbox.name.isEmpty ? mailbox.address : mailbox.name
+            // Outlook writes `'Jane Doe' <jane@x.com>`: the quotes are not the name.
+            let name = mailbox.name.count >= 2 && mailbox.name.hasPrefix("'") && mailbox.name.hasSuffix("'")
+                ? mailbox.name.dropFirst().dropLast().trimmingCharacters(in: .whitespaces) : mailbox.name
+            return name.isEmpty ? mailbox.address : name
         }
         if let lt = AddressHeader.angleAddress(in: fromHeader)?.lt ?? fromHeader.firstIndex(of: "<") {
             let name = fromHeader[..<lt].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))

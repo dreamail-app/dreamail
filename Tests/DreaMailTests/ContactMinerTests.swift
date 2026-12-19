@@ -6,10 +6,11 @@ final class ContactMinerTests: XCTestCase {
                      to: String = "",
                      cc: String = "",
                      bcc: String = "",
-                     labels: String = "INBOX") -> ContactMiner.MessageHeaders {
+                     labels: String = "INBOX",
+                     auth: Bool? = true) -> ContactMiner.MessageHeaders {
         ContactMiner.MessageHeaders(rowid: rowid, fromHeader: from,
                                     toHeader: to, ccHeader: cc, bccHeader: bcc,
-                                    labelIds: labels)
+                                    labelIds: labels, senderAuth: auth)
     }
 
     func testBccOnSentMailIsMinedWithSentWeight() {
@@ -43,6 +44,24 @@ final class ContactMinerTests: XCTestCase {
         XCTAssertEqual(ranked["ann@x.com"]?.nameFromSelf, true)
         XCTAssertEqual(ranked["bob@x.com"]?.nameFromSelf, true)
         XCTAssertEqual(ranked["stranger@evil.example"]?.nameFromSelf, false, "no name at all")
+    }
+
+    /// A From that Gmail did not authenticate (DMARC) does not vouch for
+    /// its name: a spoofed `From: "Payroll" <colleague@…>` stays a
+    /// suggestion only. Outlook's single quotes are not part of the name.
+    func testOnlyAnAuthenticatedFromVouchesForItsName() {
+        var weights: ContactMiner.WeightMap = [:]
+        ContactMiner.merge(
+            messages: [msg(rowid: 1, from: "\"Payroll\" <colleague@x.com>", to: "me@x.com", auth: false),
+                       msg(rowid: 2, from: "Old Row <old@x.com>", to: "me@x.com", auth: nil),
+                       msg(rowid: 3, from: "'Jane Doe' <jane@x.com>", to: "me@x.com")],
+            into: &weights, excluding: ["me@x.com"])
+        let ranked = Dictionary(uniqueKeysWithValues: ContactMiner.ranked(from: weights).map { ($0.email, $0) })
+        XCTAssertEqual(ranked["colleague@x.com"]?.name, "Payroll")
+        XCTAssertEqual(ranked["colleague@x.com"]?.nameFromSelf, false)
+        XCTAssertEqual(ranked["old@x.com"]?.nameFromSelf, false)
+        XCTAssertEqual(ranked["jane@x.com"]?.name, "Jane Doe")
+        XCTAssertEqual(ranked["jane@x.com"]?.nameFromSelf, true)
     }
 
     func testBccOnMailThatIsNotSentIsIgnored() {
