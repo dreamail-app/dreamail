@@ -6,10 +6,11 @@ final class ContactMinerTests: XCTestCase {
                      to: String = "",
                      cc: String = "",
                      bcc: String = "",
-                     labels: String = "INBOX") -> ContactMiner.MessageHeaders {
+                     labels: String = "INBOX",
+                     auth: Bool? = true) -> ContactMiner.MessageHeaders {
         ContactMiner.MessageHeaders(rowid: rowid, fromHeader: from,
                                     toHeader: to, ccHeader: cc, bccHeader: bcc,
-                                    labelIds: labels)
+                                    labelIds: labels, senderAuth: auth)
     }
 
     func testBccOnSentMailIsMinedWithSentWeight() {
@@ -24,6 +25,44 @@ final class ContactMinerTests: XCTestCase {
         XCTAssertEqual(weights["r@x.com"]?.weight, 5)
         XCTAssertEqual(weights["a@x.com"]?.weight, 5)
         XCTAssertEqual(weights["c@x.com"]?.weight, 5)
+    }
+
+    /// Only a name the address gave itself (its From) or the user wrote
+    /// (sent mail) may name it in the user's outgoing mail (DEC-290): a
+    /// stranger's To line must not.
+    func testOnlyOwnOrSentNamesAreFromSelf() {
+        var weights: ContactMiner.WeightMap = [:]
+        ContactMiner.merge(
+            messages: [msg(rowid: 1, from: "stranger@evil.example",
+                           to: "\"Payroll - approved transfer\" <colleague@x.com>, me@x.com"),
+                       msg(rowid: 2, from: "Me <me@x.com>", to: "Ann Lee <ann@x.com>", labels: "SENT"),
+                       msg(rowid: 3, from: "Bob Ray <bob@x.com>", to: "me@x.com")],
+            into: &weights, excluding: ["me@x.com"])
+        let ranked = Dictionary(uniqueKeysWithValues: ContactMiner.ranked(from: weights).map { ($0.email, $0) })
+        XCTAssertEqual(ranked["colleague@x.com"]?.name, "Payroll - approved transfer", "still a suggestion")
+        XCTAssertEqual(ranked["colleague@x.com"]?.nameFromSelf, false)
+        XCTAssertEqual(ranked["ann@x.com"]?.nameFromSelf, true)
+        XCTAssertEqual(ranked["bob@x.com"]?.nameFromSelf, true)
+        XCTAssertEqual(ranked["stranger@evil.example"]?.nameFromSelf, false, "no name at all")
+    }
+
+    /// A From whose DMARC check did not pass does not vouch for its name: a
+    /// spoofed `From: "Payroll" <colleague@…>` stays a suggestion only. No
+    /// verdict (older rows) keeps vouching. Outlook's single quotes are not
+    /// part of the name.
+    func testOnlyAnAuthenticatedFromVouchesForItsName() {
+        var weights: ContactMiner.WeightMap = [:]
+        ContactMiner.merge(
+            messages: [msg(rowid: 1, from: "\"Payroll\" <colleague@x.com>", to: "me@x.com", auth: false),
+                       msg(rowid: 2, from: "Old Row <old@x.com>", to: "me@x.com", auth: nil),
+                       msg(rowid: 3, from: "'Jane Doe' <jane@x.com>", to: "me@x.com")],
+            into: &weights, excluding: ["me@x.com"])
+        let ranked = Dictionary(uniqueKeysWithValues: ContactMiner.ranked(from: weights).map { ($0.email, $0) })
+        XCTAssertEqual(ranked["colleague@x.com"]?.name, "Payroll")
+        XCTAssertEqual(ranked["colleague@x.com"]?.nameFromSelf, false)
+        XCTAssertEqual(ranked["old@x.com"]?.nameFromSelf, true)
+        XCTAssertEqual(ranked["jane@x.com"]?.name, "Jane Doe")
+        XCTAssertEqual(ranked["jane@x.com"]?.nameFromSelf, true)
     }
 
     func testBccOnMailThatIsNotSentIsIgnored() {

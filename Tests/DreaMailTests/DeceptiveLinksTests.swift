@@ -96,6 +96,26 @@ final class DeceptiveLinksTests: XCTestCase {
         XCTAssertNil(signal("\"help@bank.com\" <noreply@mail.bank.com>"))
         XCTAssertNil(signal("x@evil.example"))
         XCTAssertNil(signal("Jane Doe <jane@example.com>"))
+        // Two angle addresses: no mailbox, the whole header is read.
+        XCTAssertEqual(signal("Boss <boss@trusted.com> <attacker@evil.example>"),
+                       .nameHasOtherAddress("boss@trusted.com"))
+        XCTAssertEqual(signal("<attacker@evil.example> <boss@trusted.com>"),
+                       .nameHasOtherAddress("attacker@evil.example"))
+        // The real address may be one the pattern cannot read: still a warning.
+        XCTAssertEqual(signal(#"<"x y"@evil.example> <boss@trusted.com>"#),
+                       .nameHasOtherAddress("boss@trusted.com"))
+        XCTAssertEqual(signal("<a@évil.example> <boss@trusted.com>"),
+                       .nameHasOtherAddress("boss@trusted.com"))
+        // A match cut short at a character the pattern cannot read hides
+        // the real address: still a warning.
+        XCTAssertNotNil(signal("<a@trusted.com.évil.example> <boss@trusted.com>"))
+        XCTAssertNotNil(signal("<a@trusted.com_x.evil.example> <boss@trusted.com>"))
+        // Every `@` readable and one site: no false alarm (DEC-219), for a
+        // carrier address that is no valid mailbox and for an author list.
+        XCTAssertNil(signal(#""jane..doe@docomo.ne.jp" <jane..doe@docomo.ne.jp>"#))
+        XCTAssertNil(signal("Ann <ann@x-corp.example>, Bob <bob@x-corp.example>"))
+        // A broken From with one address warns of nothing.
+        XCTAssertNil(signal("Jane (Acme <jane@example.com>"))
     }
 
     func testReplyToOtherDomainOnlyWhenDMARCFails() {

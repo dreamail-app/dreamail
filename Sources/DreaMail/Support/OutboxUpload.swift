@@ -104,4 +104,17 @@ enum RecipientCheck {
         }
         return nil
     }
+
+    /// The same for compose chips, each checked alone: a chip whose quote
+    /// or comment does not close is refused even when, joined with the next
+    /// chip, the two would read as one valid mailbox. Valid chips joined
+    /// read back as exactly themselves, so the joined lists need no check.
+    static func firstInvalid(chips to: [String], cc: [String], bcc: [String]) -> Invalid? {
+        for (field, chips) in [("To", to), ("Cc", cc), ("Bcc", bcc)] {
+            if let bad = chips.first(where: { !AddressHeader.isValidMailbox($0) }) {
+                return Invalid(field: field, text: bad)
+            }
+        }
+        return nil
+    }
 }

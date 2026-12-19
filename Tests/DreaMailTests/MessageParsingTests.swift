@@ -144,10 +144,17 @@ final class MessageParsingTests: XCTestCase {
         let spoof = "\"Boss <boss@trusted.com>\" <attacker@evil.example>"
         XCTAssertEqual(MessageParser.emailAddress(spoof), "attacker@evil.example")
         XCTAssertEqual(MessageParser.displayName(fromHeader: spoof), "Boss <boss@trusted.com>")
-        // Unquoted decoy: the last angle pair is the mailbox.
-        let unquoted = "Boss <boss@trusted.com> <attacker@evil.example>"
-        XCTAssertEqual(MessageParser.emailAddress(unquoted), "attacker@evil.example")
-        XCTAssertEqual(MessageParser.displayName(fromHeader: unquoted), "Boss <boss@trusted.com>")
+        // Several angle addresses: no mailbox, and neither one is the
+        // address (either could be the decoy), stray quote or not.
+        for several in ["Boss <boss@trusted.com> <attacker@evil.example>",
+                        "<attacker@evil.example> <boss@trusted.com>",
+                        "\"<attacker@evil.example> <boss@trusted.com>",
+                        "\"Boss <boss@trusted.com> <attacker@evil.example>"] {
+            let address = MessageParser.emailAddress(several)
+            XCTAssertNotEqual(address, "boss@trusted.com", several)
+            XCTAssertNotEqual(address, "attacker@evil.example", several)
+            XCTAssertNil(AddressHeader.angleAddress(in: several), several)
+        }
         // Escaped quote inside the quoted name does not end the quoted run.
         XCTAssertEqual(
             MessageParser.emailAddress(#""Boss \" <boss@trusted.com>" <attacker@evil.example>"#),
@@ -161,10 +168,6 @@ final class MessageParsingTests: XCTestCase {
             "attacker@evil.example")
         // Quoted local part that contains brackets.
         XCTAssertEqual(MessageParser.emailAddress(#"Odd <"a<b>c"@x.com>"#), #""a<b>c"@x.com"#)
-        // Unbalanced quote: no unquoted pair exists, so use the last pair.
-        XCTAssertEqual(
-            MessageParser.emailAddress("\"Boss <boss@trusted.com> <attacker@evil.example>"),
-            "attacker@evil.example")
         // A stray quote must not make the real mailbox "quoted" and leave
         // the comment decoy as the only pair.
         XCTAssertEqual(
@@ -173,6 +176,22 @@ final class MessageParsingTests: XCTestCase {
         // Unbalanced comment in a display name still finds the mailbox.
         XCTAssertEqual(MessageParser.emailAddress("Jane :-( <jane@x.com>"), "jane@x.com")
         XCTAssertEqual(MessageParser.emailAddress("Jane Doe (Acme) <jane@x.com>"), "jane@x.com")
+        // An address inside a quoted string or a comment is never the
+        // address, even when the header is no valid mailbox.
+        for spoof in [#""x" (<boss@trusted.com>)"#, #""x" (<boss@trusted.com>) ("#,
+                      #""<boss@trusted.com>""#, #"(<boss@trusted.com>) "x"#] {
+            XCTAssertNotEqual(MessageParser.emailAddress(spoof), "boss@trusted.com", spoof)
+            XCTAssertFalse(MessageParser.emailAddress(spoof).hasPrefix("boss@"), spoof)
+        }
+        // An ordinary broken From still finds its mailbox.
+        XCTAssertEqual(MessageParser.emailAddress("Jane (Acme <jane@x.com>"), "jane@x.com")
+        XCTAssertEqual(MessageParser.emailAddress("\"Jane Doe <jane@x.com>"), "jane@x.com")
+        // displayName and emailAddress describe the same mailbox.
+        XCTAssertEqual(MessageParser.emailAddress("a@x.com (Bob <b@y.com>)"), "a@x.com")
+        XCTAssertEqual(MessageParser.displayName(fromHeader: "a@x.com (Bob <b@y.com>)"), "Bob <b@y.com>")
+        // Outlook's single quotes around a name are not part of it.
+        XCTAssertEqual(MessageParser.displayName(fromHeader: "'Jane Doe' <jane@x.com>"), "Jane Doe")
+        XCTAssertEqual(MessageParser.displayName(fromHeader: "\"'Jane Doe'\" <jane@x.com>"), "Jane Doe")
         // Apostrophes are not quotes.
         XCTAssertEqual(MessageParser.emailAddress("O'Brien <ob@x.com>"), "ob@x.com")
         XCTAssertEqual(MessageParser.displayName(fromHeader: "O'Brien <ob@x.com>"), "O'Brien")
