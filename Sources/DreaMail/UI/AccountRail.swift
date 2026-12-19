@@ -185,13 +185,11 @@ struct AccountRail: View {
             Rectangle()
                 .fill(AccountRailPalette.glyph.opacity(0.15))
                 .frame(width: Self.avatarSize, height: 1)
-            // Above Chat: the Google contacts, read-only (K3).
-            if !store.accounts.isEmpty { ContactsRailButton() }
+            // Above Chat: the Google contacts, read-only (K3). Both buttons
+            // only where the context's accounts connected them (DEC-289).
+            if store.contactsButtonShown { ContactsRailButton() }
             // Directly above the gear (DEC-118); absent with the switch off.
-            if ChatShell.railShown(enabled: ChatFeatures.isEnabled, demo: store.demoMode,
-                                   accountIds: store.accounts.map(\.id)) {
-                ChatRailButton()
-            }
+            if store.chatButtonShown { ChatRailButton() }
             SettingsLink {
                 Image(systemName: "gearshape")
                     .font(.system(size: 18))
@@ -205,6 +203,9 @@ struct AccountRail: View {
             .accessibilityIdentifier("accountRail.settings")
         }
         .padding(.bottom, 10)
+        // A disconnect in Settings; switches and adoptions close in `MailStore.apply`.
+        .onChange(of: store.contactsButtonShown) { _, _ in store.closeHiddenPanels(in: store.activeAccountId) }
+        .onChange(of: store.chatButtonShown) { _, _ in store.closeHiddenPanels(in: store.activeAccountId) }
     }
 }
 

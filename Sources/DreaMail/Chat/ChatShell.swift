@@ -543,12 +543,6 @@ final class ChatShell {
         }
     }
 
-    /// The rail button: with the switch on, in the demo, or with a personal
-    /// account (§10.1); never with the switch off.
-    static func railShown(enabled: Bool, demo: Bool, accountIds: [String]) -> Bool {
-        enabled && (demo || accountIds.contains(where: ChatFeatures.isOffered(accountId:)))
-    }
-
     /// The rail's scope: every account (nil), or one; only accounts the app
     /// has (`accounts`).
     func listed(scope: String?, accounts: [String]) -> [ChatSpaceItem] {

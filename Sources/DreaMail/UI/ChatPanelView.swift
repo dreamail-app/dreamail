@@ -139,12 +139,12 @@ struct ChatPanelView: View {
             Divider()
             if let integration = shell.integration {
                 ChatPanelNotices(integration: integration, offline: store.isOffline,
-                                 accounts: Self.scoped(store.activeAccountId, store.accounts.map(\.id)),
+                                 accounts: store.chatPanelAccounts,
                                  panelShown: shell.panelShown)
             }
             if frame.sideBySide {
                 HStack(spacing: 0) {
-                    ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.accounts.map(\.id))
+                    ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.chatPanelAccounts)
                         .frame(width: ChatPanelLayout.listWidth)
                     Divider()
                     if let opened {
@@ -158,7 +158,7 @@ struct ChatPanelView: View {
             } else if let opened {
                 ChatConversationView(shell: shell, space: opened).id(opened.id)
             } else {
-                ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.accounts.map(\.id))
+                ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.chatPanelAccounts)
             }
         }
         .frame(width: frame.width, height: frame.height)
