@@ -96,6 +96,13 @@ final class DeceptiveLinksTests: XCTestCase {
         XCTAssertNil(signal("\"help@bank.com\" <noreply@mail.bank.com>"))
         XCTAssertNil(signal("x@evil.example"))
         XCTAssertNil(signal("Jane Doe <jane@example.com>"))
+        // Two angle addresses: no mailbox, the whole header is read.
+        XCTAssertEqual(signal("Boss <boss@trusted.com> <attacker@evil.example>"),
+                       .nameHasOtherAddress("boss@trusted.com"))
+        XCTAssertEqual(signal("<attacker@evil.example> <boss@trusted.com>"),
+                       .nameHasOtherAddress("attacker@evil.example"))
+        // A broken From with one address warns of nothing.
+        XCTAssertNil(signal("Jane (Acme <jane@example.com>"))
     }
 
     func testReplyToOtherDomainOnlyWhenDMARCFails() {

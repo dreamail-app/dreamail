@@ -125,7 +125,10 @@ enum SenderImpersonation {
         let from = MessageParser.emailAddress(fromHeader).lowercased()
         guard let fromDomain = domain(of: from), !ownAddresses.contains(from) else { return nil }
         let site = ListUnsubscribe.registrableDomain(fromDomain)
-        let name = MessageParser.displayName(fromHeader: fromHeader)
+        // A From that is no single mailbox (`Boss <boss@trusted.com>
+        // <attacker@evil.example>`) has no name to trust: all of it is read.
+        let name = AddressHeader.mailbox(fromHeader) == nil
+            ? fromHeader : MessageParser.displayName(fromHeader: fromHeader)
         let ns = name as NSString
         for match in addressRegex.matches(in: name, range: NSRange(location: 0, length: ns.length)) {
             let address = ns.substring(with: match.range).lowercased()

@@ -15,7 +15,8 @@
   malformed From such as `"x" (<boss@example.com>)` no longer reads as
   `boss@example.com` for blocking, VIP, remote images or OpenPGP sender
   checks: an address inside quotes or a comment is never the sender, and a
-  From with several angle addresses names none of them.
+  From with several angle addresses names none of them (a reply to it is
+  not addressed to any of them, so an added mailbox gets no copy).
 - **Sent mail carries the recipients' names.** As in Gmail, To, Cc and Bcc
   now read `First Last <address>` with the name the chip shows (the saved
   Google contact's, else the one the person gave themselves or you wrote in
