@@ -529,12 +529,25 @@ enum ComposePrefillBaseline {
 /// content, not change: recipients (chips or typed text) count, as Gmail
 /// keeps a draft that has only recipients.
 enum ComposeBlankDraft {
+    /// What a reopened draft holds that compose may not show: its stored
+    /// attachment rows (files load later, or fail), PGP encryption (another
+    /// client's body is not decrypted into compose), and text only in its
+    /// HTML part. Any of them keeps the Gmail copy behind the confirmation.
+    struct Stored {
+        var attachmentCount = 0
+        var isEncrypted = false
+        var textOnlyInHTML = false
+
+        var hidesContent: Bool { attachmentCount > 0 || isEncrypted || textOnlyInHTML }
+    }
+
     /// `signatureBlock`: the block DreaMail put in the body
     /// (`ComposeSignatureState.block`); a body that is only that block, intact,
-    /// is blank.
+    /// is blank. `stored`: the draft reopened, if any.
     static func isBlank(recipients: [String], subject: String, body: String,
-                        signatureBlock: String?, attachmentCount: Int, hasMeeting: Bool) -> Bool {
-        guard attachmentCount == 0, !hasMeeting,
+                        signatureBlock: String?, attachmentCount: Int, hasMeeting: Bool,
+                        stored: Stored? = nil) -> Bool {
+        guard stored?.hidesContent != true, attachmentCount == 0, !hasMeeting,
               recipients.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }),
               subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         var rest = body

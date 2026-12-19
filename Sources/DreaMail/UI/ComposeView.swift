@@ -938,7 +938,14 @@ struct ComposeView: View {
             recipients: toTokens + ccTokens + bccTokens + [toDraft, ccDraft, bccDraft],
             subject: subject, body: body_ + quotedTail, signatureBlock: signatureState.block,
             attachmentCount: attachmentURLs.count + restoredAttachments.count + inlineImages.count,
-            hasMeeting: meeting != nil)
+            hasMeeting: meeting != nil,
+            stored: editingDraft.map { draft in
+                ComposeBlankDraft.Stored(
+                    attachmentCount: store.attachments(for: draft.id).count,
+                    isEncrypted: draft.isEncrypted == true,
+                    textOnlyInHTML: draft.bodyText.allSatisfy(\.isWhitespace)
+                        && !MessageParser.stripHTML(draft.bodyHTML ?? "").allSatisfy(\.isWhitespace))
+            })
     }
 
     private func discardAndCloseImmediately() {

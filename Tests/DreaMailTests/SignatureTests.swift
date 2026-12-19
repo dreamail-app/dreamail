@@ -381,6 +381,16 @@ final class SignatureTests: XCTestCase {
         XCTAssertFalse(blank(recipients: ["ann"], body: block), "typed recipient text counts")
         XCTAssertFalse(blank(body: block, attachments: 1))
         XCTAssertFalse(blank(body: block, meeting: true))
+        // A reopened draft holding what compose may not show is never blank.
+        func reopened(_ stored: ComposeBlankDraft.Stored) -> Bool {
+            ComposeBlankDraft.isBlank(recipients: [], subject: "", body: block,
+                                      signatureBlock: block, attachmentCount: 0,
+                                      hasMeeting: false, stored: stored)
+        }
+        XCTAssertTrue(reopened(.init()), "a reopened draft with nothing hidden is blank")
+        XCTAssertFalse(reopened(.init(attachmentCount: 1)), "its files may not have loaded")
+        XCTAssertFalse(reopened(.init(isEncrypted: true)), "another client's encrypted body")
+        XCTAssertFalse(reopened(.init(textOnlyInHTML: true)), "text only in the HTML part")
         // Another signature text is not the inserted one.
         XCTAssertFalse(ComposeBlankDraft.isBlank(recipients: [], subject: "", body: block,
                                                  signatureBlock: nil, attachmentCount: 0,

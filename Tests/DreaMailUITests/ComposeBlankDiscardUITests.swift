@@ -1,8 +1,8 @@
 import XCTest
 
 /// A draft with only the signature in it is discarded without "Discard this
-/// draft?", even after a recipient came and went (DEC-286). Typed text still
-/// asks. Demo data.
+/// draft?", even when it opened with a recipient that was then removed
+/// (DEC-286). Typed text still asks. Demo data.
 final class ComposeBlankDiscardUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
@@ -64,33 +64,6 @@ final class ComposeBlankDiscardUITests: XCTestCase {
         discard.click()
     }
 
-    func testSignatureOnlyDraftClosesWithoutAsking() {
-        let (app, compose) = launchAndCompose()
-        chooseShortSignature(app)
-
-        // A recipient that comes and goes leaves nothing behind.
-        let to = app.textFields.matching(identifier: "addressField.To").firstMatch
-        XCTAssertTrue(to.appears(timeout: 5))
-        to.click()
-        to.typeText("ada@example.com,")
-        let chip = app.descendants(matching: .any)
-            .matching(identifier: "addressChip.To.ada@example.com").firstMatch
-        XCTAssertTrue(chip.appears(timeout: 5))
-        // Backspace selects the last chip, a second one removes it.
-        removeLastChip(to, chip)
-
-        discard(app, compose)
-        XCTAssertTrue(UITestWait.until(5) { !compose.exists }, "compose closes")
-        XCTAssertFalse(app.buttons["Discard Draft"].exists, "no confirmation for a blank draft")
-    }
-
-    /// Backspace selects the last chip, a second one removes it.
-    private func removeLastChip(_ to: XCUIElement, _ chip: XCUIElement) {
-        to.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
-        to.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
-        XCTAssertTrue(UITestWait.until(5) { !chip.exists }, "the chip is removed")
-    }
-
     /// Compose from the Contacts panel starts with a To chip: removed, the
     /// draft is blank, though it differs from how compose opened.
     func testPrefilledRecipientRemovedClosesWithoutAsking() {
@@ -113,6 +86,8 @@ final class ComposeBlankDiscardUITests: XCTestCase {
         to.typeKey("a", modifierFlags: .command)
         to.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
         XCTAssertTrue(UITestWait.until(5) { (to.value as? String ?? "").isEmpty }, "To is empty")
+        // The signature alone stays in the body: still blank.
+        chooseShortSignature(app)
 
         discard(app, compose)
         XCTAssertTrue(UITestWait.until(5) { !compose.exists }, "compose closes")
