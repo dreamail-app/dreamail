@@ -97,13 +97,6 @@ enum ContactsPanelModel {
     }
 
     static let needsConsentNotice = "Google no longer gives DreaMail access to your contacts. Reconnect and allow Contacts."
-
-    /// What the panel offers without a consent: nothing while an account in
-    /// scope is connected; else the first account without one.
-    static func connectTarget(accounts: [String], status: (String) -> ContactsAccountStatus) -> String? {
-        guard !accounts.contains(where: { status($0) == .connected }) else { return nil }
-        return accounts.first { status($0) == .notConnected }
-    }
 }
 
 /// The Contacts panel's state: shown or not, the search text and whether the

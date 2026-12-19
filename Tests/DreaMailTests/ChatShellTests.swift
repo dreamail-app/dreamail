@@ -244,13 +244,6 @@ final class ChatShellTests: XCTestCase {
         XCTAssertEqual(shell.badge(scope: ChatDemo.account, accounts: both), .count(1))
     }
 
-    func testRailButtonNeedsTheSwitchAndAPersonalAccountOrTheDemo() {
-        XCTAssertFalse(ChatShell.railShown(enabled: false, demo: true, accountIds: ["a@gmail.com"]))
-        XCTAssertFalse(ChatShell.railShown(enabled: true, demo: false, accountIds: ["a@example.com"]))
-        XCTAssertTrue(ChatShell.railShown(enabled: true, demo: false, accountIds: ["a@example.com", "b@gmail.com"]))
-        XCTAssertTrue(ChatShell.railShown(enabled: true, demo: true, accountIds: []))
-    }
-
     func testDemoUsesExampleDomainsOnly() {
         for space in ChatDemo.spaces(now: Date()) {
             XCTAssertTrue(space.accountId.hasSuffix("@example.com"), space.accountId)

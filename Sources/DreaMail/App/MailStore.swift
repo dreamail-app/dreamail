@@ -2089,6 +2089,8 @@ struct ComposeRequest: Identifiable {
         // depth and its own older-mail paging (DEC-124).
         if id != activeAccountId { resetListWindow() }
         activeAccountId = id
+        // A panel carried along (`carryPanels`) meets the new context's buttons.
+        closeHiddenPanels(in: id)
         let restored = keepView
             ? selectedView : sidebarSelections.view(for: id, resolve: resolveSidebarView)
         // A label belongs to one account: never another account's.
