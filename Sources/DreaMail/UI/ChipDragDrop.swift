@@ -43,19 +43,33 @@ struct ChipDragSource: NSViewRepresentable {
         private var dragging = false
         /// The menu waits out the double-click interval: a second click edits.
         private var pendingMenu: DispatchWorkItem?
+        /// While the menu waits, any key or click (elsewhere too) cancels it:
+        /// a late menu must not take keys typed meanwhile.
+        private var pendingMonitor: Any?
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
-            pendingMenu?.cancel()
-            pendingMenu = nil
+            cancelPendingMenu()
             downEvent = event
             dragging = false
         }
 
         override func rightMouseDown(with event: NSEvent) {
-            pendingMenu?.cancel()
+            cancelPendingMenu()
             showMenu()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { cancelPendingMenu() }
+        }
+
+        private func cancelPendingMenu() {
+            pendingMenu?.cancel()
+            pendingMenu = nil
+            if let pendingMonitor { NSEvent.removeMonitor(pendingMonitor) }
+            pendingMonitor = nil
         }
 
         private func showMenu() {
@@ -87,11 +101,23 @@ struct ChipDragSource: NSViewRepresentable {
             defer { downEvent = nil }
             guard !dragging, downEvent != nil else { return }
             if event.clickCount >= 2 { onDoubleClick(); return }
+            cancelPendingMenu()
             let work = DispatchWorkItem { [weak self] in
-                self?.pendingMenu = nil
-                self?.showMenu()
+                guard let self else { return }
+                self.cancelPendingMenu()
+                // Not when the pointer has left the chip meanwhile.
+                guard let window = self.window,
+                      self.bounds.contains(self.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+                else { return }
+                self.showMenu()
             }
             pendingMenu = work
+            pendingMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+            ) { [weak self] event in
+                self?.cancelPendingMenu()
+                return event
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
         }
 

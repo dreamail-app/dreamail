@@ -157,6 +157,13 @@ enum TokenAddressEditing {
         return !word.contains(where: { "<>\"(),;".contains($0) })
     }
 
+    /// The address a chip sends to: `AddressHeader`'s reading, the one the
+    /// sent header uses, so what the chip shows, copies and offers cannot
+    /// name another address than the mail goes to (DEC-287).
+    static func chipAddress(_ token: String) -> String {
+        AddressHeader.mailbox(token)?.address ?? MessageParser.emailAddress(token)
+    }
+
     /// Lowercased bare address of a mailbox: the identity used for dedup.
     static func addressKey(_ mailbox: String) -> String {
         MessageParser.emailAddress(mailbox).lowercased()
@@ -319,15 +326,19 @@ enum TokenAddressEditing {
         return ChipSelection(anchor: anchor, focus: focus)
     }
 
-    /// Clipboard string for selected emails — Gmail / Superhuman form:
+    /// Clipboard string for selected chips — Gmail / Superhuman form:
     /// `Josh Yang <josh@glyphic.bio>`, bare email when no usable name,
-    /// comma-space joined for multiple.
+    /// comma-space joined for multiple. A chip holding `Name <address>` is
+    /// written once, not nested; the looked-up name wins over its own.
     static func clipboardText(
         emails: [String],
         nameForEmail: (String) -> String?
     ) -> String {
-        emails.map { formatMailbox(email: $0, name: nameForEmail($0)) }
-            .joined(separator: ", ")
+        emails.map { token in
+            formatMailbox(email: chipAddress(token),
+                          name: nameForEmail(token) ?? AddressHeader.mailbox(token)?.name)
+        }
+        .joined(separator: ", ")
     }
 
     /// Single mailbox for the clipboard / paste targets.

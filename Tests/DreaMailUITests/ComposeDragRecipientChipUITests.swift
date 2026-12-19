@@ -80,6 +80,15 @@ final class ComposeDragRecipientChipUITests: XCTestCase {
         for title in ["Copy email address", "Edit", "Remove"] {
             XCTAssertTrue(menu.menuItems[title].exists, title)
         }
+        // An icon on every item (owner rule), as ContactsPanelUITests.
+        let titles = ["max.second@example.com", "Copy email address", "Edit", "Remove"]
+        let measured = titles.map { title -> (label: String, runs: [ClosedRange<CGFloat>]) in
+            let item = menu.menuItems[title]
+            guard let cg = item.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  cg.width > 0 else { return (title, []) }
+            return (title, MenuInk.runs(cg, scale: CGFloat(cg.width) / max(item.frame.width, 1)))
+        }
+        XCTAssertEqual(MenuInk.problems(measured, minRows: titles.count), [], "an icon on every item")
         second.click()
 
         let switched = element(app, "addressChip.To.max.second@example.com")

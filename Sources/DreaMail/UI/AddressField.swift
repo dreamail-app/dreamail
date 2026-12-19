@@ -39,6 +39,9 @@ struct TokenAddressField: View {
     @Environment(\.mailAccent) private var accent
     @Environment(MailStore.self) var store
     @Environment(\.recipientMove) private var recipientMove
+    /// A read-only field (a guest list the user cannot change): its chips
+    /// offer Copy only.
+    @Environment(\.isEnabled) private var isEnabled
     let label: String
     @Binding var tokens: [String]
     @Binding var draft: String
@@ -271,6 +274,7 @@ struct TokenAddressField: View {
     private func chip(_ token: String, at index: Int) -> some View {
         let isHovered = hoveredToken == token
         let isSelected = keyboard.selection?.contains(index) == true
+        let name = displayName(token)
         HStack(spacing: 0) {
             // Address (or contact name). The overlay below turns a click
             // into the menu, a double click into edit and a drag into a move.
@@ -293,7 +297,7 @@ struct TokenAddressField: View {
                         .foregroundStyle(isSelected ? accent.onFill : Color.red)
                         .accessibilityLabel("No key to encrypt to")
                 }
-                Text(displayName(token))
+                Text(name)
                     .font(.system(size: 12))
                     .foregroundStyle(isSelected ? accent.onFill : Color.primary)
             }
@@ -303,20 +307,22 @@ struct TokenAddressField: View {
             .contentShape(Rectangle())
             .overlay {
                 ChipDragSource(token: token, label: label, menu: { chipMenu(token) },
-                               onDoubleClick: { beginEdit(token) })
+                               onDoubleClick: { if isEnabled { beginEdit(token) } })
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { beginEdit(token) }
             .accessibilityActions {
-                ForEach(otherAddresses(token), id: \.self) { address in
-                    Button("Use \(address)") { switchAddress(token, to: address) }
+                if isEnabled {
+                    ForEach(otherAddresses(token), id: \.self) { address in
+                        Button("Use \(address)") { switchAddress(token, to: address) }
+                    }
                 }
                 Button("Copy email address") { RecipientChipContact.copy(token) }
-                Button("Edit") { beginEdit(token) }
+                if isEnabled { Button("Edit") { beginEdit(token) } }
             }
             .accessibilityIdentifier("addressChip.\(label).\(token)")
-            .help(chipHelp(token))
+            .help(chipHelp(token, name: name))
 
             Button {
                 removeChip(token)
@@ -557,24 +563,22 @@ struct TokenAddressField: View {
     }
 
     /// The saved Google contact's name first, as Gmail, then the mined one.
-    private static func chipName(_ email: String, store: MailStore, accountId: String?) -> String? {
-        let mined = store.contacts.first { $0.email.caseInsensitiveCompare(email) == .orderedSame }?.name
-        return RecipientChipContact.name(for: email, accountId: accountId,
-                                         saved: store.peopleContacts.saved, mined: mined)
+    private static func chipName(_ token: String, store: MailStore, accountId: String?) -> String? {
+        let address = TokenAddressEditing.chipAddress(token)
+        let mined = store.contacts.first { $0.email.caseInsensitiveCompare(address) == .orderedSame }?.name
+        return store.peopleContacts.chips.name(for: token, accountId: accountId, mined: mined)
     }
 
-    private func chipHelp(_ token: String) -> String {
-        let action = "click for options, double-click to edit"
+    private func chipHelp(_ token: String, name: String) -> String {
+        let action = isEnabled ? "click for options, double-click to edit" : "click to copy"
         if invalid.contains(token) { return "\(token) is not a valid email address — \(action)" }
         if external.contains(token) { return "\(token) is outside your organization — \(action)" }
         if cannotRead(token) { return "\(token) has no key to encrypt to — \(action)" }
-        return token == displayName(token) ? "Click for options, double-click to edit" : "\(token) — \(action)"
+        return token == name ? action.prefix(1).uppercased() + action.dropFirst() : "\(token) — \(action)"
     }
 
     private func otherAddresses(_ token: String) -> [String] {
-        let people = store.peopleContacts
-        return RecipientChipContact.otherAddresses(of: token, accountId: accountId,
-                                                   saved: people.saved, other: people.other)
+        store.peopleContacts.chips.otherAddresses(of: token, accountId: accountId)
     }
 
     /// Switches the chip to another address of its contact, in its place.
@@ -594,15 +598,18 @@ struct TokenAddressField: View {
     /// edit, remove. SwiftUI in an `NSHostingMenu`: hand-built `NSMenuItem`
     /// images do not show (see the toolbar's More menu).
     private func chipMenu(_ token: String) -> NSMenu {
-        let others = otherAddresses(token)
+        let editable = isEnabled
+        let others = editable ? otherAddresses(token) : []
         return NSHostingMenu(rootView: Group {
             ForEach(others, id: \.self) { address in
                 Button { switchAddress(token, to: address) } label: { Label(address, systemImage: "envelope") }
             }
             if !others.isEmpty { Divider() }
             Button { RecipientChipContact.copy(token) } label: { Label("Copy email address", systemImage: "doc.on.doc") }
-            Button { beginEdit(token) } label: { Label("Edit", systemImage: "pencil") }
-            Button { removeChip(token) } label: { Label("Remove", systemImage: "xmark") }
+            if editable {
+                Button { beginEdit(token) } label: { Label("Edit", systemImage: "pencil") }
+                Button { removeChip(token) } label: { Label("Remove", systemImage: "xmark") }
+            }
         }
         // macOS menus draw a Label's icon only with this.
         .labelStyle(.titleAndIcon))

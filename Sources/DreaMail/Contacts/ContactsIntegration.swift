@@ -57,6 +57,8 @@ final class ContactsIntegration {
     /// The cached contacts of every connected account.
     private(set) var saved: [PeopleContact] = []
     private(set) var other: [PeopleContact] = []
+    /// Their lookups for the compose chips (DEC-287), built with the lists.
+    private(set) var chips = RecipientChipContact()
     /// Their photos, fetched for the people shown.
     let photos: ContactPhotos
 
@@ -117,6 +119,7 @@ final class ContactsIntegration {
         grants = read.0
         saved = read.1.filter { $0.source == .saved }
         other = read.1.filter { $0.source == .other }
+        chips = RecipientChipContact(saved: saved, other: other)
         photos.load(read.2.sources, images: read.2.images)
     }
 
