@@ -393,6 +393,9 @@ extension MailStore {
             != activeAccountId {
             setActiveAccount(nil)
         }
+        // Its context goes with it: a compose parked there unmounts, which
+        // saves it as any replaced card (DEC-288).
+        _ = parkedPanels.remove(.account(id))
         let badgeRaw = Self.badgeScope.rawValue
         if AccountLifecycle.badgeScopeRawAfterRemoval(raw: badgeRaw, removed: id) != badgeRaw {
             // The reload at the end of `removeAccount` recounts the badge.

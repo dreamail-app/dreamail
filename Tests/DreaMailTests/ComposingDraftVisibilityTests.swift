@@ -51,16 +51,19 @@ final class ComposingDraftVisibilityTests: XCTestCase {
             liveDraftIds: [], messageCount: 9, composingDraftIds: []))
     }
 
-    func testNoteAcceptedOnlyForActiveComposeRequest() {
+    func testNoteAcceptedOnlyForMountedComposeRequests() {
         let active = UUID()
         let stale = UUID()
         XCTAssertTrue(ComposingDraftVisibility.acceptsComposingNote(
-            requestId: active, activeComposeRequestId: active))
+            requestId: active, liveComposeRequestIds: [active]))
         XCTAssertFalse(ComposingDraftVisibility.acceptsComposingNote(
-            requestId: stale, activeComposeRequestId: active),
+            requestId: stale, liveComposeRequestIds: [active]),
             "late autosave from a replaced compose must not re-claim")
+        XCTAssertTrue(ComposingDraftVisibility.acceptsComposingNote(
+            requestId: stale, liveComposeRequestIds: [active, stale]),
+            "a card parked in another account context still owns its drafts")
         XCTAssertFalse(ComposingDraftVisibility.acceptsComposingNote(
-            requestId: active, activeComposeRequestId: nil),
+            requestId: active, liveComposeRequestIds: []),
             "closed compose must not accept notes")
     }
 
@@ -72,7 +75,7 @@ final class ComposingDraftVisibilityTests: XCTestCase {
         var claimed: Set<String> = []
         // Active compose claims the draft.
         if ComposingDraftVisibility.acceptsComposingNote(
-            requestId: requestId, activeComposeRequestId: requestId) {
+            requestId: requestId, liveComposeRequestIds: [requestId]) {
             claimed.insert(draftId)
         }
         XCTAssertTrue(ComposingDraftVisibility.hidesDraftCard(
@@ -81,7 +84,7 @@ final class ComposingDraftVisibilityTests: XCTestCase {
         claimed.removeAll()
         // Late autosave tries to re-claim with a dead request (compose nil).
         if ComposingDraftVisibility.acceptsComposingNote(
-            requestId: requestId, activeComposeRequestId: nil) {
+            requestId: requestId, liveComposeRequestIds: []) {
             claimed.insert(draftId)
         }
         XCTAssertFalse(ComposingDraftVisibility.hidesDraftCard(

@@ -9,6 +9,10 @@ struct ComposeView: View {
     @Environment(\.openSettings) private var openSettings
 
     let request: MailStore.ComposeRequest
+    /// Parked in an account context not on screen (DEC-288): it acts as a
+    /// minimized card, which keeps its state with no editor, and ContentView
+    /// does not draw it.
+    var parked = false
 
     /// The message being replied to (nil for new mail and forwards' threading).
     private var replyTo: Message? { request.forward ? nil : request.replyTo }
@@ -250,7 +254,7 @@ struct ComposeView: View {
     @State private var initialBody = ""
     @State private var initialSubject = ""
     @State private var initialRecipients: [String] = []
-    private var isMinimized: Bool { store.composeMinimized }
+    private var isMinimized: Bool { parked || store.composeMinimized }
     /// Claimed synchronously before an exit can suspend. Nil while editing.
     @State private var finish: ComposeFinish?
     private var didFinish: Bool { finish != nil }
@@ -348,10 +352,10 @@ struct ComposeView: View {
     /// Undo `beginFinish` when the action can't complete (e.g. empty To:).
     private func abortFinish() {
         finish = nil
-        // Only clear the flag if this card is still the mounted request —
-        // a newer compose opened during finish already reset it.
-        guard store.composeRequest?.id == request.id else { return }
-        store.composeMode = .expanded
+        // Only clear the flag if this card is still mounted (on screen or
+        // parked) — a newer compose opened during finish already reset it.
+        guard store.composeIsLive(request.id) else { return }
+        store.resumeCompose(request.id)
         // Send cancels autosave before packaging; re-arm so unsaved content
         // still lands in Drafts if the user keeps editing after abort.
         if hasContent { scheduleAutosave() }
@@ -369,11 +373,10 @@ struct ComposeView: View {
         autosaveTask = nil
         // Saved, sent, scheduled or discarded: the recovery copy is done.
         store.deleteDraftRecoveryCopy(request.id)
-        guard store.composeRequest?.id == request.id else { return }
-        // clearComposeRequest (not a bare nil) flushes a queued mailto: from
-        // an external link that waited on this expanded draft; also clears
-        // composeFinishing.
-        store.clearComposeRequest()
+        // On screen: clearComposeRequest (not a bare nil) flushes a queued
+        // mailto: from an external link that waited on this expanded draft;
+        // also clears composeFinishing. Parked: it just leaves its context.
+        store.closeCompose(request.id)
     }
 
     /// Title shown in the header and minimized strip.
@@ -709,8 +712,8 @@ struct ComposeView: View {
             // bound to that row so further typing updates it instead of
             // stacking copies; the reconnect flush uploads it after close.
             localDraft = row
-            if store.composeRequest?.id == request.id {
-                store.composingLocalDraftId = row.id
+            if store.composeIsLive(request.id), let id = row.id {
+                store.composingLocalDraftIds.insert(id)
             }
             // Encrypt was turned off: the copy on this Mac is superseded.
             if !encryptsOutgoing { retireEncryptedDraft() }
@@ -731,9 +734,9 @@ struct ComposeView: View {
             draftStatus = .failed
         case .uploaded(let saved):
             // A save that reached Gmail retires the Outbox copy.
-            if localDraft != nil {
+            if let retired = localDraft {
                 localDraft = nil
-                if store.composeRequest?.id == request.id { store.composingLocalDraftId = nil }
+                if let id = retired.id { store.composingLocalDraftIds.remove(id) }
             }
             // createDraft was already on the wire when Send cancelled the task:
             // delete the just-created draft so Gmail Drafts doesn't keep sent
@@ -751,9 +754,7 @@ struct ComposeView: View {
             // Only claim while *this* request is still the open compose; a
             // fire-and-forget save after onDisappear must not resurrect a
             // dead requestId (Fable M1).
-            if store.composeRequest?.id == request.id {
-                store.noteComposingDraft(saved.id, requestId: request.id)
-            }
+            store.noteComposingDraft(saved.id, requestId: request.id)
             lastSavedFingerprint = fingerprint
             if silent { didSilentSave = true }
             draftStatus = .saved
@@ -860,11 +861,14 @@ struct ComposeView: View {
             return
         }
         encryptedDraft = saved
-        if store.composeRequest?.id == request.id { store.composingEncryptedDraftId = saved.id }
+        if store.composeIsLive(request.id), let id = saved.id {
+            store.composingEncryptedDrafts = store.composingEncryptedDrafts.filter { $0.value != request.id }
+            store.composingEncryptedDrafts[id] = request.id
+        }
         // The Outbox copy is gone (it would have uploaded the text to Gmail).
         if let outbox, localDraft?.id == outbox.id {
             localDraft = nil
-            if store.composingLocalDraftId == outbox.id { store.composingLocalDraftId = nil }
+            if let id = outbox.id { store.composingLocalDraftIds.remove(id) }
         }
         // The Gmail draft is recorded for deletion with the save: from now
         // on that record, not this card, deletes it (now, or once the
@@ -907,7 +911,7 @@ struct ComposeView: View {
         guard beginFinish(.saveAndClose) else { return }
         Task { @MainActor in
             await enqueuePersist(silent: false, syncAfter: true)
-            if draftStatus == .failed, store.composeRequest?.id == request.id {
+            if draftStatus == .failed, store.composeIsLive(request.id) {
                 abortFinish()
                 return
             }
@@ -983,6 +987,9 @@ struct ComposeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // Parked: the minimized bar, never drawn (ContentView). Not an
+            // empty view, which SwiftUI takes for gone: onDisappear would
+            // fire, and onAppear would fill the card again from its request.
             if isMinimized {
                 minimizedBar
             } else {
@@ -1015,9 +1022,9 @@ struct ComposeView: View {
             // draft that Send was about to delete.
             replacingDraft = editingDraft ?? request.restore?.replacingDraft
             localDraft = request.localDraft
-            store.composingLocalDraftId = request.localDraft?.id
+            if let id = request.localDraft?.id { store.composingLocalDraftIds.insert(id) }
             encryptedDraft = request.encryptedDraft
-            store.composingEncryptedDraftId = request.encryptedDraft?.id
+            if let id = request.encryptedDraft?.id { store.composingEncryptedDrafts[id] = request.id }
             // Hide this draft's in-thread card while its editor is open.
             store.noteComposingDraft(editingDraft?.id, requestId: request.id)
             store.noteComposingDraft(replacingDraft?.id, requestId: request.id)
@@ -1070,15 +1077,9 @@ struct ComposeView: View {
             // Release the draft-card hide keyed to *this* request only; a newer
             // card that already appeared keeps its own claim.
             store.endComposingDrafts(requestId: request.id)
-            if let id = localDraft?.id, store.composingLocalDraftId == id {
-                store.composingLocalDraftId = nil
-            }
-            if let id = encryptedDraft?.id, store.composingEncryptedDraftId == id {
-                store.composingEncryptedDraftId = nil
-            }
-            if store.composeUnsavedEncryptedRequestId == request.id {
-                store.composeUnsavedEncryptedRequestId = nil
-            }
+            if let id = localDraft?.id { store.composingLocalDraftIds.remove(id) }
+            store.composingEncryptedDrafts = store.composingEncryptedDrafts.filter { $0.value != request.id }
+            store.composeUnsavedEncryptedRequestIds.remove(request.id)
             if store.composeRequest?.id == request.id { store.slashPickerVisible = false }
             autosaveTask?.cancel()
             suggestionsTask?.cancel()
@@ -1106,6 +1107,8 @@ struct ComposeView: View {
             guard minimized, suggestions.loading else { return }
             dismissSuggestions()
         }
+        // Back on screen with its account context: the caret returns.
+        .onChange(of: parked) { _, parked in if !parked { focusBody() } }
         .onChange(of: store.slashPickerDismissToken) {
             slashDismissed = true
             store.slashPickerVisible = false
@@ -1163,9 +1166,9 @@ struct ComposeView: View {
         // replace this card (`MailStore.composeMayBeReplaced`).
         .onChange(of: holdsUnsavedEncryptedText, initial: true) { _, holds in
             if holds {
-                store.composeUnsavedEncryptedRequestId = request.id
-            } else if store.composeUnsavedEncryptedRequestId == request.id {
-                store.composeUnsavedEncryptedRequestId = nil
+                store.composeUnsavedEncryptedRequestIds.insert(request.id)
+            } else {
+                store.composeUnsavedEncryptedRequestIds.remove(request.id)
             }
         }
         .sheet(item: $signPrompt) { kind in
@@ -4815,7 +4818,9 @@ struct ComposeView: View {
         guard selected else { return }
         if let window = NSApp.keyWindow, window.firstResponder is NSText { window.makeFirstResponder(nil) }
         meetingKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard [51, 117].contains(event.keyCode), meeting != nil,
+            // Never from a card minimized or parked in another context.
+            guard store.composeRequest?.id == request.id, !store.composeMinimized,
+                  [51, 117].contains(event.keyCode), meeting != nil,
                   event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
                   !(event.window?.firstResponder is NSText) else { return event }
             removeMeeting()

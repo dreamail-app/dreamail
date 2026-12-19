@@ -245,7 +245,7 @@ struct DreaMailApp: App {
                         await store?.prepareForTermination()
                     }
                     UpdateChecker.shared.hasOpenDraft = { [weak store] in
-                        store?.composeRequest != nil
+                        !(store?.mountedComposes.isEmpty ?? true)
                     }
                     UpdateChecker.shared.startPeriodicChecks()
                 }
