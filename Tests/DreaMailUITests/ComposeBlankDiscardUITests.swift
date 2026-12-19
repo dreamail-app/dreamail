@@ -79,8 +79,8 @@ final class ComposeBlankDiscardUITests: XCTestCase {
             .matching(identifier: "addressChip.To.sam.saved@example.com").firstMatch
         XCTAssertTrue(chip.appears(timeout: 5), "compose opened with the address in To")
         let compose = composeCard(app)
-        // A click opens the chip for editing; its text is then cleared.
-        chip.click()
+        // A double click opens the chip for editing; its text is then cleared.
+        chip.doubleClick()
         XCTAssertTrue(UITestWait.until(5) { !chip.exists }, "the chip opens for editing")
         let to = app.textFields.matching(identifier: "addressField.To").firstMatch
         to.typeKey("a", modifierFlags: .command)

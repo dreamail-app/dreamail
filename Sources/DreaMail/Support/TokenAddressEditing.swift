@@ -232,6 +232,19 @@ enum TokenAddressEditing {
         return next
     }
 
+    /// The chip menu's other address: `token` becomes `address` in its
+    /// place. An address already among the chips is not added twice; the
+    /// switched chip goes instead.
+    static func replace(tokens: [String], token: String, with address: String) -> [String] {
+        guard let idx = tokens.firstIndex(of: token) else { return tokens }
+        if tokens.contains(where: { addressKey($0) == addressKey(address) }) {
+            return remove(tokens: tokens, token: token)
+        }
+        var next = tokens
+        next[idx] = address
+        return next
+    }
+
     /// Remove every chip in `selection.range` (high → low so indices stay valid).
     static func removeSelected(tokens: [String], selection: ChipSelection) -> [String] {
         var next = tokens

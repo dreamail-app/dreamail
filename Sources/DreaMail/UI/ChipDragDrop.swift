@@ -15,34 +15,53 @@ final class ChipDragState {
     var active = false
 }
 
-/// Sits over a chip's address: a click edits it, a drag of a few points
-/// starts a drag session carrying the address (SwiftUI's `onDrag` never
-/// starts under a mouse that a Button or the scroll view tracks).
+/// Sits over a chip's address: a click (or a right click) opens the chip's
+/// menu, a double click edits it, a drag of a few points starts a drag
+/// session carrying the address (SwiftUI's `onDrag` never starts under a
+/// mouse that a Button or the scroll view tracks).
 struct ChipDragSource: NSViewRepresentable {
     let token: String
     let label: String
-    let onClick: () -> Void
+    let menu: () -> NSMenu
+    let onDoubleClick: () -> Void
 
     func makeNSView(context: Context) -> SourceView { SourceView() }
 
     func updateNSView(_ view: SourceView, context: Context) {
         view.token = token
         view.label = label
-        view.onClick = onClick
+        view.chipMenu = menu
+        view.onDoubleClick = onDoubleClick
     }
 
     final class SourceView: NSView, NSDraggingSource {
         var token = ""
         var label = ""
-        var onClick: () -> Void = {}
+        var chipMenu: () -> NSMenu = { NSMenu() }
+        var onDoubleClick: () -> Void = {}
         private var downEvent: NSEvent?
         private var dragging = false
+        /// The menu waits out the double-click interval: a second click edits.
+        private var pendingMenu: DispatchWorkItem?
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
+            pendingMenu?.cancel()
+            pendingMenu = nil
             downEvent = event
             dragging = false
+        }
+
+        override func rightMouseDown(with event: NSEvent) {
+            pendingMenu?.cancel()
+            showMenu()
+        }
+
+        private func showMenu() {
+            guard window != nil else { return }
+            // Just under the chip.
+            chipMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: isFlipped ? bounds.maxY + 4 : -4), in: self)
         }
 
         override func mouseDragged(with event: NSEvent) {
@@ -65,8 +84,15 @@ struct ChipDragSource: NSViewRepresentable {
         }
 
         override func mouseUp(with event: NSEvent) {
-            if !dragging { onClick() }
-            downEvent = nil
+            defer { downEvent = nil }
+            guard !dragging, downEvent != nil else { return }
+            if event.clickCount >= 2 { onDoubleClick(); return }
+            let work = DispatchWorkItem { [weak self] in
+                self?.pendingMenu = nil
+                self?.showMenu()
+            }
+            pendingMenu = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
         }
 
         func draggingSession(_ session: NSDraggingSession,

@@ -1,7 +1,7 @@
 import XCTest
 
-/// Gmail: a recipient chip dragged from one field to another moves there.
-/// Demo data.
+/// Gmail: a recipient chip dragged from one field to another moves there; a
+/// double click edits it; a click opens its menu (DEC-287). Demo data.
 final class ComposeDragRecipientChipUITests: XCTestCase {
     private func openComposeWithChip() -> XCUIApplication {
         let app = XCUIApplication()
@@ -34,9 +34,10 @@ final class ComposeDragRecipientChipUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    func testClickingAChipStillEditsIt() {
+    /// Gmail: a double click edits a chip.
+    func testDoubleClickingAChipEditsIt() {
         let app = openComposeWithChip()
-        element(app, "addressChip.To.ada@example.com").click()
+        element(app, "addressChip.To.ada@example.com").doubleClick()
         XCTAssertTrue(UITestWait.until {
             !self.element(app, "addressChip.To.ada@example.com").exists
         }, "the chip opens for editing")
@@ -59,4 +60,35 @@ final class ComposeDragRecipientChipUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until { !self.element(app, "addressChip.To.ada@example.com").exists },
                       "and leaves To")
     }
+
+    /// A click opens the chip's menu: the contact's other address switches
+    /// the chip in its place; Copy is there (never clicked: the real clipboard).
+    func testChipMenuSwitchesToTheContactsOtherAddress() {
+        let app = openComposeWithChip()
+        let to = app.textFields.matching(identifier: "addressField.To").firstMatch
+        to.typeText("max.first@example.com,lee@example.org,")
+        let first = element(app, "addressChip.To.max.first@example.com")
+        XCTAssertTrue(first.appears(timeout: 5))
+        XCTAssertTrue(element(app, "addressChip.To.lee@example.org").appears(timeout: 5))
+        XCTAssertTrue(UITestWait.until(5) { first.label.contains("Max Twomail") },
+                      "the chip shows the saved contact's name: \(first.label)")
+
+        first.click()
+        let second = app.menuItems["max.second@example.com"].firstMatch
+        XCTAssertTrue(second.appears(timeout: 5), "the menu offers the contact's other address")
+        let menu = app.menus.containing(NSPredicate(format: "title == %@", "max.second@example.com")).firstMatch
+        for title in ["Copy email address", "Edit", "Remove"] {
+            XCTAssertTrue(menu.menuItems[title].exists, title)
+        }
+        second.click()
+
+        let switched = element(app, "addressChip.To.max.second@example.com")
+        XCTAssertTrue(switched.appears(timeout: 5), "the chip is now the other address")
+        XCTAssertFalse(first.exists)
+        let ada = element(app, "addressChip.To.ada@example.com").frame
+        let lee = element(app, "addressChip.To.lee@example.org").frame
+        XCTAssertTrue(ada.maxX <= switched.frame.minX && switched.frame.maxX <= lee.minX,
+                      "it keeps its place: \(ada) \(switched.frame) \(lee)")
+    }
+
 }

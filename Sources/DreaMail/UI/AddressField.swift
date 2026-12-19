@@ -26,8 +26,9 @@ extension EnvironmentValues {
 /// Recipient field: accepted addresses render as chips,
 /// with autocomplete backed by contacts mined from synced mail.
 ///
-/// Chips are clickable: click the address to re-open it in the text field for
-/// editing (typos, wrong contact). × still removes without editing.
+/// A click on a chip opens its menu (DEC-287): the contact's other
+/// addresses, Copy email address, Edit, Remove. A double click re-opens it
+/// in the text field for editing, as Gmail. × still removes without editing.
 ///
 /// Keyboard (Gmail / Superhuman):
 /// - Empty draft + Backspace or ← selects the last chip (highlight).
@@ -265,14 +266,14 @@ struct TokenAddressField: View {
         }
     }
 
-    /// One recipient chip: click address → edit in the text field; × → remove.
+    /// One recipient chip: click → menu; double click → edit; × → remove.
     @ViewBuilder
     private func chip(_ token: String, at index: Int) -> some View {
         let isHovered = hoveredToken == token
         let isSelected = keyboard.selection?.contains(index) == true
         HStack(spacing: 0) {
-            // Address (or contact name) — click re-opens for editing.
-            // The overlay below turns a click into edit and a drag into a move.
+            // Address (or contact name). The overlay below turns a click
+            // into the menu, a double click into edit and a drag into a move.
             HStack(spacing: 3) {
                 if invalid.contains(token) {
                     Image(systemName: "exclamationmark.circle.fill")
@@ -300,25 +301,25 @@ struct TokenAddressField: View {
             .padding(.vertical, 3)
             .padding(.trailing, 3)
             .contentShape(Rectangle())
-            .overlay { ChipDragSource(token: token, label: label) { beginEdit(token) } }
+            .overlay {
+                ChipDragSource(token: token, label: label, menu: { chipMenu(token) },
+                               onDoubleClick: { beginEdit(token) })
+            }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { beginEdit(token) }
+            .accessibilityActions {
+                ForEach(otherAddresses(token), id: \.self) { address in
+                    Button("Use \(address)") { switchAddress(token, to: address) }
+                }
+                Button("Copy email address") { RecipientChipContact.copy(token) }
+                Button("Edit") { beginEdit(token) }
+            }
             .accessibilityIdentifier("addressChip.\(label).\(token)")
-            .help(invalid.contains(token)
-                  ? "\(token) is not a valid email address — click to edit"
-                  : external.contains(token)
-                  ? "\(token) is outside your organization — click to edit"
-                  : cannotRead(token)
-                  ? "\(token) has no key to encrypt to — click to edit"
-                  : token == displayName(token)
-                  ? "Click to edit"
-                  : "\(token) — click to edit")
+            .help(chipHelp(token))
 
             Button {
-                clearChipHoverChrome()
-                keyboard.selection = nil
-                tokens = TokenAddressEditing.remove(tokens: tokens, token: token)
+                removeChip(token)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 8, weight: .bold))
@@ -396,6 +397,7 @@ struct TokenAddressField: View {
             let tokensBinding = $tokens
             let draftBinding = $draft
             let store = self.store
+            let accountId = self.accountId
             // keyDown for chip keys; leftMouseDown clears chip selection when
             // the user clicks into the draft (Gmail) without changing draft text.
             keyMonitor = NSEvent.addLocalMonitorForEvents(
@@ -412,12 +414,7 @@ struct TokenAddressField: View {
                     tokens: tokensBinding,
                     draft: draftBinding,
                     keyboard: keyboard,
-                    nameForEmail: { email in
-                        store.contacts.first {
-                            $0.email.caseInsensitiveCompare(email) == .orderedSame
-                        }
-                        .flatMap { $0.name.isEmpty ? nil : $0.name }
-                    }
+                    nameForEmail: { Self.chipName($0, store: store, accountId: accountId) }
                 )
             }
         } else {
@@ -556,10 +553,59 @@ struct TokenAddressField: View {
     }
 
     private func displayName(_ email: String) -> String {
-        store.contacts.first {
-            $0.email.caseInsensitiveCompare(email) == .orderedSame
+        Self.chipName(email, store: store, accountId: accountId) ?? email
+    }
+
+    /// The saved Google contact's name first, as Gmail, then the mined one.
+    private static func chipName(_ email: String, store: MailStore, accountId: String?) -> String? {
+        let mined = store.contacts.first { $0.email.caseInsensitiveCompare(email) == .orderedSame }?.name
+        return RecipientChipContact.name(for: email, accountId: accountId,
+                                         saved: store.peopleContacts.saved, mined: mined)
+    }
+
+    private func chipHelp(_ token: String) -> String {
+        let action = "click for options, double-click to edit"
+        if invalid.contains(token) { return "\(token) is not a valid email address — \(action)" }
+        if external.contains(token) { return "\(token) is outside your organization — \(action)" }
+        if cannotRead(token) { return "\(token) has no key to encrypt to — \(action)" }
+        return token == displayName(token) ? "Click for options, double-click to edit" : "\(token) — \(action)"
+    }
+
+    private func otherAddresses(_ token: String) -> [String] {
+        let people = store.peopleContacts
+        return RecipientChipContact.otherAddresses(of: token, accountId: accountId,
+                                                   saved: people.saved, other: people.other)
+    }
+
+    /// Switches the chip to another address of its contact, in its place.
+    private func switchAddress(_ token: String, to address: String) {
+        clearChipHoverChrome()
+        keyboard.selection = nil
+        tokens = TokenAddressEditing.replace(tokens: tokens, token: token, with: address)
+    }
+
+    private func removeChip(_ token: String) {
+        clearChipHoverChrome()
+        keyboard.selection = nil
+        tokens = TokenAddressEditing.remove(tokens: tokens, token: token)
+    }
+
+    /// The chip's menu, as Gmail's chip menu: change the address, copy it,
+    /// edit, remove. SwiftUI in an `NSHostingMenu`: hand-built `NSMenuItem`
+    /// images do not show (see the toolbar's More menu).
+    private func chipMenu(_ token: String) -> NSMenu {
+        let others = otherAddresses(token)
+        return NSHostingMenu(rootView: Group {
+            ForEach(others, id: \.self) { address in
+                Button { switchAddress(token, to: address) } label: { Label(address, systemImage: "envelope") }
+            }
+            if !others.isEmpty { Divider() }
+            Button { RecipientChipContact.copy(token) } label: { Label("Copy email address", systemImage: "doc.on.doc") }
+            Button { beginEdit(token) } label: { Label("Edit", systemImage: "pencil") }
+            Button { removeChip(token) } label: { Label("Remove", systemImage: "xmark") }
         }
-        .flatMap { $0.name.isEmpty ? nil : $0.name } ?? email
+        // macOS menus draw a Label's icon only with this.
+        .labelStyle(.titleAndIcon))
     }
 
     private func accept(_ contact: MailStore.Contact) {
