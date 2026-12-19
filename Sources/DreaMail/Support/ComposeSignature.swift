@@ -541,6 +541,18 @@ enum ComposeBlankDraft {
         var hidesContent: Bool { attachmentCount > 0 || isEncrypted || textOnlyInHTML }
     }
 
+    /// From the saved draft: with an empty text part, visible HTML text or an
+    /// image (`stripHTML` drops `<img>`) is content compose may not show.
+    static func stored(bodyText: String, bodyHTML: String?, isEncrypted: Bool,
+                       attachmentCount: Int) -> Stored {
+        let html = bodyHTML ?? ""
+        let textOnlyInHTML = bodyText.allSatisfy(\.isWhitespace)
+            && (!MessageParser.stripHTML(html).allSatisfy(\.isWhitespace)
+                || html.range(of: "<img", options: .caseInsensitive) != nil)
+        return Stored(attachmentCount: attachmentCount, isEncrypted: isEncrypted,
+                      textOnlyInHTML: textOnlyInHTML)
+    }
+
     /// `signatureBlock`: the block DreaMail put in the body
     /// (`ComposeSignatureState.block`); a body that is only that block, intact,
     /// is blank. `stored`: the draft reopened, if any.

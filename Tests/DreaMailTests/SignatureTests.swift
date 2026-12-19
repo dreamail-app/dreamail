@@ -391,6 +391,20 @@ final class SignatureTests: XCTestCase {
         XCTAssertFalse(reopened(.init(attachmentCount: 1)), "its files may not have loaded")
         XCTAssertFalse(reopened(.init(isEncrypted: true)), "another client's encrypted body")
         XCTAssertFalse(reopened(.init(textOnlyInHTML: true)), "text only in the HTML part")
+        // The saved draft's parts, read into `Stored`.
+        func stored(_ text: String, _ html: String?) -> ComposeBlankDraft.Stored {
+            ComposeBlankDraft.stored(bodyText: text, bodyHTML: html, isEncrypted: false,
+                                     attachmentCount: 0)
+        }
+        XCTAssertFalse(reopened(stored("", "<div dir=\"ltr\">Hello</div>")),
+                       "HTML-only text is content")
+        XCTAssertTrue(reopened(stored(" \n", "<div dir=\"ltr\"><br></div>")),
+                      "an empty Gmail HTML part is still blank")
+        XCTAssertFalse(reopened(stored("", "<div><IMG src=\"https://example.com/a.png\"></div>")),
+                       "an HTML-only image is content")
+        XCTAssertTrue(reopened(stored(block, "<div>-- <br>Ann<img src=\"https://example.com/logo.png\"></div>")),
+                      "a signature image beside a text part is not hidden content")
+        XCTAssertTrue(reopened(stored("", nil)))
         // Another signature text is not the inserted one.
         XCTAssertFalse(ComposeBlankDraft.isBlank(recipients: [], subject: "", body: block,
                                                  signatureBlock: nil, attachmentCount: 0,

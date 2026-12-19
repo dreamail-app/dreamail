@@ -940,11 +940,10 @@ struct ComposeView: View {
             attachmentCount: attachmentURLs.count + restoredAttachments.count + inlineImages.count,
             hasMeeting: meeting != nil,
             stored: editingDraft.map { draft in
-                ComposeBlankDraft.Stored(
-                    attachmentCount: store.attachments(for: draft.id).count,
+                ComposeBlankDraft.stored(
+                    bodyText: draft.bodyText, bodyHTML: draft.bodyHTML,
                     isEncrypted: draft.isEncrypted == true,
-                    textOnlyInHTML: draft.bodyText.allSatisfy(\.isWhitespace)
-                        && !MessageParser.stripHTML(draft.bodyHTML ?? "").allSatisfy(\.isWhitespace))
+                    attachmentCount: store.attachments(for: draft.id).count)
             })
     }
 
