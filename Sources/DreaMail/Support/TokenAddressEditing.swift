@@ -157,9 +157,16 @@ enum TokenAddressEditing {
         return !word.contains(where: { "<>\"(),;".contains($0) })
     }
 
+    /// The address a chip sends to: `AddressHeader`'s reading, the one the
+    /// sent header uses, so what the chip shows, copies and offers cannot
+    /// name another address than the mail goes to (DEC-287).
+    static func chipAddress(_ token: String) -> String {
+        AddressHeader.mailbox(token)?.address ?? MessageParser.emailAddress(token)
+    }
+
     /// Lowercased bare address of a mailbox: the identity used for dedup.
     static func addressKey(_ mailbox: String) -> String {
-        MessageParser.emailAddress(mailbox).lowercased()
+        chipAddress(mailbox).lowercased()
     }
 
     /// True when the draft's last character is a `,` or `;` that ends a
@@ -229,6 +236,19 @@ enum TokenAddressEditing {
         if let idx = next.firstIndex(of: token) {
             next.remove(at: idx)
         }
+        return next
+    }
+
+    /// The chip menu's other address: `token` becomes `address` in its
+    /// place. An address already among the chips is not added twice; the
+    /// switched chip goes instead.
+    static func replace(tokens: [String], token: String, with address: String) -> [String] {
+        guard let idx = tokens.firstIndex(of: token) else { return tokens }
+        if tokens.contains(where: { addressKey($0) == addressKey(address) }) {
+            return remove(tokens: tokens, token: token)
+        }
+        var next = tokens
+        next[idx] = address
         return next
     }
 
@@ -306,15 +326,19 @@ enum TokenAddressEditing {
         return ChipSelection(anchor: anchor, focus: focus)
     }
 
-    /// Clipboard string for selected emails — Gmail / Superhuman form:
+    /// Clipboard string for selected chips — Gmail / Superhuman form:
     /// `Josh Yang <josh@glyphic.bio>`, bare email when no usable name,
-    /// comma-space joined for multiple.
+    /// comma-space joined for multiple. A chip holding `Name <address>` is
+    /// written once, not nested; the looked-up name wins over its own.
     static func clipboardText(
         emails: [String],
         nameForEmail: (String) -> String?
     ) -> String {
-        emails.map { formatMailbox(email: $0, name: nameForEmail($0)) }
-            .joined(separator: ", ")
+        emails.map { token in
+            formatMailbox(email: chipAddress(token),
+                          name: nameForEmail(token) ?? AddressHeader.mailbox(token)?.name)
+        }
+        .joined(separator: ", ")
     }
 
     /// Single mailbox for the clipboard / paste targets.
