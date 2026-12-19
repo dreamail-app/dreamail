@@ -481,7 +481,7 @@ struct ChatConversationView: View {
                     LazyVStack(alignment: .leading, spacing: 6) {
                         let firstUnread = messages.firstIndex(where: \.unread)
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                            if index == firstUnread { unreadLine }
+                            if index == firstUnread { unreadLine.id(Self.unreadId) }
                             ChatPanelMessageRow(shell: shell, spaceId: space.id, accountId: space.accountId,
                                                 message: message,
                                                 showsHeader: Self.startsGroup(messages, at: index),
@@ -497,16 +497,21 @@ struct ChatConversationView: View {
                 }
                 .scrollPosition(id: Binding(get: { shell.scrollAnchors[space.id] },
                                             set: { shell.scrollAnchors[space.id] = $0 }), anchor: .top)
+                // At the end on opening, and kept there while new messages arrive;
+                // scrolled up to read, a new message does not pull you down (Google Chat).
+                .defaultScrollAnchor(.bottom)
                 .onAppear {
                     // Restored from the bar (or a layout change): where it was.
                     if let top = shell.scrollAnchors[space.id] {
                         proxy.scrollTo(top, anchor: .top)
                     } else {
-                        scrollToEnd(proxy, messages)
+                        openAtStart(proxy, messages)
+                        // Rows below are estimates until laid out: once more after layout.
+                        DispatchQueue.main.async { openAtStart(proxy, messages) }
                     }
                 }
-                .onChange(of: messages.count) { scrollToEnd(proxy, messages) }
-                // ↑ may open a message scrolled out of sight.
+                // Your own message always shows.
+                .onChange(of: messages.last?.id) { if messages.last?.isOwn == true { scrollToEnd(proxy, messages) } }
                 .onChange(of: shell.editing) { _, open in
                     guard let open, open.spaceId == space.id else { return }
                     withAnimation { proxy.scrollTo(open.messageId) }
@@ -545,6 +550,14 @@ struct ChatConversationView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Unread")
         .accessibilityIdentifier("chatPanel.unreadLine")
+    }
+
+    private static let unreadId = "chatPanel.unreadLine"
+
+    /// The "Unread" line when there are unread messages, else the last message.
+    private func openAtStart(_ proxy: ScrollViewProxy, _ messages: [ChatMessageItem]) {
+        if messages.contains(where: \.unread) { proxy.scrollTo(Self.unreadId, anchor: .top) }
+        else { scrollToEnd(proxy, messages) }
     }
 
     private func scrollToEnd(_ proxy: ScrollViewProxy, _ messages: [ChatMessageItem]) {

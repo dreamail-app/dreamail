@@ -989,6 +989,34 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertTrue(waitGone(panel(app)), "Esc closed the panel")
     }
 
+    /// Opening a conversation shows its last message in full, also after it
+    /// was scrolled up and left (C-490).
+    func testConversationOpensAtTheLastMessage() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.click()
+        let filler = String(repeating: "word ", count: 40)
+        for n in 1...8 { box.typeText("Line \(n) \(filler)\r") }
+        box.typeText("Final message\r")
+        let conversation = element(app, "chatPanel.conversation")
+        func lastShown() -> Bool {
+            let last = showing(app, "Final message")
+            return last.waitForExistence(timeout: 5) && last.frame.maxY <= conversation.frame.maxY + 1
+                && last.frame.minY >= conversation.frame.minY
+        }
+        XCTAssertTrue(lastShown(), "sending keeps the last message in view")
+        conversation.scroll(byDeltaX: 0, deltaY: 2000)
+        element(app, "chatPanel.back").click()
+        XCTAssertTrue(element(app, "chatPanel.list").waitForExistence(timeout: 5))
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        XCTAssertTrue(conversation.waitForExistence(timeout: 5))
+        XCTAssertTrue(lastShown(), "reopened: the last message is at the bottom")
+        attachScreenshot(app, "chat-opens-at-latest")
+    }
+
     /// Gmail Chat's minimize: "–" leaves the conversation's bar (name and
     /// badge); a click on it brings the card back as it was, the half-typed
     /// draft included. Close stays apart.
