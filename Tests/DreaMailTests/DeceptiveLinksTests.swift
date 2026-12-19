@@ -106,6 +106,10 @@ final class DeceptiveLinksTests: XCTestCase {
                        .nameHasOtherAddress("boss@trusted.com"))
         XCTAssertEqual(signal("<a@évil.example> <boss@trusted.com>"),
                        .nameHasOtherAddress("boss@trusted.com"))
+        // A match cut short at a character the pattern cannot read hides
+        // the real address: still a warning.
+        XCTAssertNotNil(signal("<a@trusted.com.évil.example> <boss@trusted.com>"))
+        XCTAssertNotNil(signal("<a@trusted.com_x.evil.example> <boss@trusted.com>"))
         // Every `@` readable and one site: no false alarm (DEC-219), for a
         // carrier address that is no valid mailbox and for an author list.
         XCTAssertNil(signal(#""jane..doe@docomo.ne.jp" <jane..doe@docomo.ne.jp>"#))

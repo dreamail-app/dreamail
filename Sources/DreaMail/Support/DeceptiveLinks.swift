@@ -136,7 +136,19 @@ enum SenderImpersonation {
         // `<a@évil.example>`), so the site cannot be trusted either. Warn.
         // Every `@` readable (a repeated carrier address, one site's author
         // list): the site comparison below decides, as for any From.
-        if !single, fromHeader.filter({ $0 == "@" }).count > matches.count {
+        // A match counts only when it stands alone: one cut short at a
+        // character the pattern cannot read (`<a@trusted.com.évil.example>`)
+        // leaves its `@` unread.
+        let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "<>\",;()'"))
+        let whole = matches.filter { match in
+            let before = match.range.location == 0 ? nil : ns.character(at: match.range.location - 1)
+            let end = match.range.location + match.range.length
+            let after = end >= ns.length ? nil : ns.character(at: end)
+            return [before, after].allSatisfy { unit in
+                unit.map { Unicode.Scalar($0).map(edges.contains) ?? false } ?? true
+            }
+        }
+        if !single, fromHeader.filter({ $0 == "@" }).count > whole.count {
             return .nameHasOtherAddress(matches.first.map { ns.substring(with: $0.range).lowercased() }
                 ?? fromHeader.trimmingCharacters(in: .whitespaces))
         }
