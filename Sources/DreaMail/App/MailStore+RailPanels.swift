@@ -24,6 +24,7 @@ extension MailStore {
     /// is the context being shown, which a switch has not yet made current.
     func closeHiddenPanels(in scope: String?) {
         RailPanelAccess.closeHidden(contactsShown: contactsButtonShown(in: scope),
-                                    chatShown: chatButtonShown(in: scope))
+                                    chatShown: chatButtonShown(in: scope),
+                                    contacts: .shared, chat: .shared)
     }
 }

@@ -5,10 +5,11 @@ import Foundation
 /// lists all read these. "Connected" means a grant exists, even one that needs
 /// renewal, so a panel can still say what is wrong.
 enum RailPanelAccess {
-    /// Closes the panel of a button that is hidden. Shells are the app's, or a test's.
+    /// Closes the panel of a button that is hidden. Shells are the app's, or a test's
+    /// (no `.shared` defaults: Xcode 27.2 rejects a main-actor default argument).
     @MainActor
     static func closeHidden(contactsShown: Bool, chatShown: Bool,
-                            contacts: ContactsPanelShell = .shared, chat: ChatShell = .shared) {
+                            contacts: ContactsPanelShell, chat: ChatShell) {
         if !contactsShown { contacts.panelShown = false }
         if !chatShown { chat.panelShown = false }
     }
