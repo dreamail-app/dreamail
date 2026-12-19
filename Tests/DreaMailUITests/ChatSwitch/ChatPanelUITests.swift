@@ -930,11 +930,11 @@ final class ChatPanelUITests: XCTestCase {
         let meeting = showing(app, "Meeting at")
         XCTAssertTrue(meeting.waitForExistence(timeout: 5))
         // The short transcript settles at the bottom of the card: hover once it stopped moving.
-        var last = meeting.frame
-        for _ in 0..<20 {
+        var last = meeting.frame, still = 0
+        for _ in 0..<25 where still < 2 {
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             let now = meeting.frame
-            if now == last { break }
+            still = now == last ? still + 1 : 0
             last = now
         }
         meeting.hover()
