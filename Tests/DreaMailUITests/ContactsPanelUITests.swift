@@ -203,6 +203,25 @@ final class ContactsPanelUITests: XCTestCase {
         XCTAssertTrue(element(app, "addressChip.To.max.first@example.com").waitForExistence(timeout: 5))
     }
 
+    /// The avatar acts like the name line: a double click on it, after a click on the second address,
+    /// writes to the first address (the click on the name line forgets the remembered one).
+    func testDoubleClickOnTheAvatarWritesToTheFirstAddress() {
+        let app = launch()
+        app.buttons.matching(identifier: "accountRail.contacts").firstMatch.click()
+        let name = element(app, "contactsPanel.row.max.first@example.com")
+        let second = element(app, "contactsPanel.row.max.first@example.com.address.max.second@example.com")
+        XCTAssertTrue(second.waitForExistence(timeout: 10))
+        XCTAssertTrue(name.exists)
+        second.click()
+        let window = app.windows.firstMatch
+        let avatar = window.coordinate(withNormalizedOffset: .zero).withOffset(
+            CGVector(dx: name.frame.minX - 19 - window.frame.minX, dy: name.frame.minY + 14 - window.frame.minY))
+        avatar.doubleClick()
+        XCTAssertTrue(element(app, "addressChip.To.max.first@example.com").waitForExistence(timeout: 5),
+                      "compose went to the first address")
+        XCTAssertFalse(element(app, "addressChip.To.max.second@example.com").exists)
+    }
+
     /// DEC-161: contacts' Google photos in the panel and beside their mail
     /// in the conversation (Sam Saved and Sam Taylor have one in
     /// `ContactsDemo`), initials for the others.
@@ -211,7 +230,8 @@ final class ContactsPanelUITests: XCTestCase {
         app.buttons.matching(identifier: "accountRail.contacts").firstMatch.click()
         let sam = element(app, "contactsPanel.row.sam.saved@example.com")
         XCTAssertTrue(sam.waitForExistence(timeout: 10))
-        XCTAssertTrue(UITestWait.until { self.headPixels(sam) > 20 }, "Sam Saved's photo in the panel")
+        // The avatar is decorative (not an element): crop the window to where it sits, left of the name line.
+        XCTAssertTrue(UITestWait.until { self.headPixels(app, avatarOf: sam) > 20 }, "Sam Saved's photo in the panel")
         attachScreenshot(app, "contacts-panel-photos")
         element(app, "contactsPanel.close").click()
         XCTAssertTrue(UITestWait.until { !self.element(app, "contactsPanel").exists }, "the panel closed")
@@ -230,7 +250,23 @@ final class ContactsPanelUITests: XCTestCase {
     /// Pixels of the demo portraits' head (`ChatDemo.portrait`): a pale,
     /// warm, barely saturated color no initial disc has.
     private func headPixels(_ element: XCUIElement) -> Int {
-        guard let rep = NSBitmapImageRep(data: element.screenshot().pngRepresentation) else { return -1 }
+        headPixels(NSBitmapImageRep(data: element.screenshot().pngRepresentation))
+    }
+
+    /// The same, over the 28 pt avatar beside a row's name line.
+    private func headPixels(_ app: XCUIApplication, avatarOf line: XCUIElement) -> Int {
+        let window = app.windows.firstMatch
+        let shot = window.screenshot()
+        guard let rep = NSBitmapImageRep(data: shot.pngRepresentation), window.frame.width > 0 else { return -1 }
+        let scale = CGFloat(rep.pixelsWide) / window.frame.width
+        let area = CGRect(x: (line.frame.minX - 38 - window.frame.minX) * scale,
+                          y: (line.frame.minY - window.frame.minY) * scale, width: 38 * scale, height: 28 * scale)
+        guard let cg = rep.cgImage?.cropping(to: area) else { return -1 }
+        return headPixels(NSBitmapImageRep(cgImage: cg))
+    }
+
+    private func headPixels(_ rep: NSBitmapImageRep?) -> Int {
+        guard let rep else { return -1 }
         var count = 0
         for x in stride(from: 0, to: rep.pixelsWide, by: 1) {
             for y in 0..<rep.pixelsHigh {
