@@ -283,18 +283,25 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertFalse(element(app, "chatPanel.replyThread").exists, "the next message is a new one")
     }
 
-    /// ⋮ on a message: Copy text for anyone's, Edit and Delete for your own
-    /// only (DEC-154). Opens the menu of `message`.
-    private func openMenu(_ app: XCUIApplication, of message: XCUIElement) {
-        let more = element(app, "chatPanel.more")
-        // After a menu closes, a synthesized hover can start no hover: the
-        // pointer leaves for the panel's title and comes back.
+    /// Hovers `message` until `bar` exists, up to 3 tries. After a menu
+    /// closes, or when the pointer already rests there, a synthesized hover
+    /// can start no hover: the pointer leaves for the panel's title and comes back.
+    @discardableResult
+    private func hover(_ app: XCUIApplication, _ message: XCUIElement, until bar: XCUIElement) -> Bool {
         var shown = false
         for _ in 0..<3 where !shown {
             element(app, "chatPanel.title").hover()
             message.hover()
-            shown = more.waitForExistence(timeout: 3)
+            shown = bar.waitForExistence(timeout: 3)
         }
+        return shown
+    }
+
+    /// ⋮ on a message: Copy text for anyone's, Edit and Delete for your own
+    /// only (DEC-154). Opens the menu of `message`.
+    private func openMenu(_ app: XCUIApplication, of message: XCUIElement) {
+        let more = element(app, "chatPanel.more")
+        let shown = hover(app, message, until: more)
         XCTAssertTrue(shown, "the hover bar shows ⋮")
         more.click()
         XCTAssertTrue(element(app, "chatPanel.copyText").waitForExistence(timeout: 5), "the menu opened")
@@ -929,9 +936,16 @@ final class ChatPanelUITests: XCTestCase {
         element(app, "chatPanel.row.spaces/demoBo").click()
         let meeting = showing(app, "Meeting at")
         XCTAssertTrue(meeting.waitForExistence(timeout: 5))
-        meeting.hover()
+        // The short transcript settles at the bottom of the card: hover once it stopped moving.
+        var last = meeting.frame, still = 0
+        for _ in 0..<25 where still < 2 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            let now = meeting.frame
+            still = now == last ? still + 1 : 0
+            last = now
+        }
         let quick = app.descendants(matching: .any).matching(identifier: "chatPanel.quickReaction")
-        XCTAssertTrue(quick.firstMatch.waitForExistence(timeout: 5), "the hover bar shows quick reactions")
+        XCTAssertTrue(hover(app, meeting, until: quick.firstMatch), "the hover bar shows quick reactions")
         XCTAssertEqual(quick.count, 3)
         XCTAssertEqual(quick.firstMatch.label, "React with 👍", "Google Chat's defaults before any use")
         XCTAssertTrue(element(app, "chatPanel.addReaction").exists)
@@ -987,6 +1001,46 @@ final class ChatPanelUITests: XCTestCase {
         bo.click()
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         XCTAssertTrue(waitGone(panel(app)), "Esc closed the panel")
+    }
+
+    /// Sends enough long messages to fill the open conversation, the last
+    /// one reading "Final message".
+    private func fillConversation(_ app: XCUIApplication) {
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.click()
+        let filler = String(repeating: "word ", count: 30)
+        for n in 1...11 { box.typeText("Line \(n) \(filler)\r") }
+        box.typeText("Final message\r")
+    }
+
+    /// The message containing `fragment` is inside the conversation's frame.
+    private func inView(_ app: XCUIApplication, _ fragment: String, timeout: TimeInterval = 5) -> Bool {
+        let conversation = element(app, "chatPanel.conversation").frame
+        let message = showing(app, fragment)
+        guard message.waitForExistence(timeout: timeout) else { return false }
+        return message.frame.minY >= conversation.minY && message.frame.maxY <= conversation.maxY + 1
+    }
+
+    /// Opening a conversation shows its last message in full, also after it
+    /// was scrolled up and left (C-490).
+    func testConversationOpensAtTheLastMessage() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        fillConversation(app)
+        XCTAssertTrue(inView(app, "Final message"), "sending keeps the last message in view")
+        let conversation = element(app, "chatPanel.conversation")
+        conversation.scroll(byDeltaX: 0, deltaY: 3000)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(inView(app, "Line 1 "), "scrolled up to the start")
+        XCTAssertFalse(inView(app, "Final message", timeout: 1), "and away from the end")
+        element(app, "chatPanel.back").click()
+        XCTAssertTrue(element(app, "chatPanel.list").waitForExistence(timeout: 5))
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        XCTAssertTrue(inView(app, "Final message"), "reopened: the last message is at the bottom")
+        XCTAssertFalse(inView(app, "Line 1 ", timeout: 1))
+        attachScreenshot(app, "chat-opens-at-latest")
     }
 
     /// Gmail Chat's minimize: "–" leaves the conversation's bar (name and
