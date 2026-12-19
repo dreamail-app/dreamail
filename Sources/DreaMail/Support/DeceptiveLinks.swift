@@ -130,15 +130,17 @@ enum SenderImpersonation {
         let single = AddressHeader.mailbox(fromHeader) != nil
         let name = single ? MessageParser.displayName(fromHeader: fromHeader) : fromHeader
         let ns = name as NSString
-        // Several addresses and no mailbox: the real one may be one the
-        // pattern below cannot see (`<"x y"@evil.example>`, `<a@évil.example>`),
-        // so the site cannot be trusted either. Warn whatever they are.
-        if !single, fromHeader.filter({ $0 == "@" }).count > 1 {
-            let first = addressRegex.firstMatch(in: name, range: NSRange(location: 0, length: ns.length))
-            return .nameHasOtherAddress(first.map { ns.substring(with: $0.range).lowercased() }
+        let matches = addressRegex.matches(in: name, range: NSRange(location: 0, length: ns.length))
+        // No mailbox and an `@` the pattern cannot read: the real address
+        // may be one it cannot see (`<"x y"@evil.example>`,
+        // `<a@évil.example>`), so the site cannot be trusted either. Warn.
+        // Every `@` readable (a repeated carrier address, one site's author
+        // list): the site comparison below decides, as for any From.
+        if !single, fromHeader.filter({ $0 == "@" }).count > matches.count {
+            return .nameHasOtherAddress(matches.first.map { ns.substring(with: $0.range).lowercased() }
                 ?? fromHeader.trimmingCharacters(in: .whitespaces))
         }
-        for match in addressRegex.matches(in: name, range: NSRange(location: 0, length: ns.length)) {
+        for match in matches {
             let address = ns.substring(with: match.range).lowercased()
             if let d = domain(of: address), ListUnsubscribe.registrableDomain(d) != site {
                 return .nameHasOtherAddress(address)

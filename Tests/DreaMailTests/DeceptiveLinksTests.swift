@@ -106,6 +106,10 @@ final class DeceptiveLinksTests: XCTestCase {
                        .nameHasOtherAddress("boss@trusted.com"))
         XCTAssertEqual(signal("<a@évil.example> <boss@trusted.com>"),
                        .nameHasOtherAddress("boss@trusted.com"))
+        // Every `@` readable and one site: no false alarm (DEC-219), for a
+        // carrier address that is no valid mailbox and for an author list.
+        XCTAssertNil(signal(#""jane..doe@docomo.ne.jp" <jane..doe@docomo.ne.jp>"#))
+        XCTAssertNil(signal("Ann <ann@x-corp.example>, Bob <bob@x-corp.example>"))
         // A broken From with one address warns of nothing.
         XCTAssertNil(signal("Jane (Acme <jane@example.com>"))
     }
