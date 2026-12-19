@@ -53,6 +53,18 @@ enum SendIdentityResolver {
             ?? scoped.first
     }
 
+    /// The From after the identity list changed, for a card already sending
+    /// from `accountId`: the same address if that account still offers it,
+    /// else that account's preferred one, else nil (keep the From as it is,
+    /// so its save or send fails where the user sees it). Never another
+    /// account's: a card parked in another account context (DEC-288), or
+    /// whose account was removed, must not move its draft elsewhere.
+    static func refreshed(email: String, accountId: String, in identities: [SendIdentity]) -> SendIdentity? {
+        let scoped = available(all: identities, forMailbox: accountId)
+        return scoped.first { $0.email.caseInsensitiveCompare(email) == .orderedSame }
+            ?? preferred(identities, in: accountId)
+    }
+
     /// Find an identity by email, optionally restricted to one mailbox
     /// (so a send-as on gmail wins over a separate linked account with the
     /// same address when replying in gmail).

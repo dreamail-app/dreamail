@@ -9,6 +9,19 @@ struct ComposeView: View {
     @Environment(\.openSettings) private var openSettings
 
     let request: MailStore.ComposeRequest
+    /// Parked in an account context not on screen (DEC-288): it acts as a
+    /// minimized card, which keeps its state with no editor, and ContentView
+    /// does not draw it.
+    var parked = false
+    /// Parked now, read live: an async step must not trust the `parked` its
+    /// copy of the view was made with.
+    private var isParkedNow: Bool {
+        store.composeRequest?.id != request.id && store.composeIsLive(request.id)
+    }
+    /// A send held for Drive access, released while the card was parked.
+    @State private var resumeOnReturn = false
+    /// A signed or encrypted message ready while the card was parked.
+    @State private var protectedWaiting: (ComposeSignedFinish, MailStore.PendingSend)?
 
     /// The message being replied to (nil for new mail and forwards' threading).
     private var replyTo: Message? { request.forward ? nil : request.replyTo }
@@ -111,6 +124,9 @@ struct ComposeView: View {
     @State private var drivePending: ComposeDriveAction?
     @State private var driveShare: DriveSharePrompt?
     @State private var driveHeldFinish: ComposeSignedFinish?
+    /// The From at the time the send was held: a different one when it
+    /// resumes (an alias gone while parked) gives the send up.
+    @State private var driveHeldFrom = ""
     @State private var driveChecked = false
     /// The pre-send questions still to ask (DEC-255), the one on screen first.
     @State private var preSendQueue: [PreSendCheck] = []
@@ -129,10 +145,24 @@ struct ComposeView: View {
     @State private var accessory: Accessory?
 
     private func presenting(_ item: Accessory) -> Binding<Bool> {
+        // Parking closes these as minimizing does (`accessory = nil`).
         Binding(get: { accessory == item }, set: { visible in
             if visible { accessory = item }
             else if accessory == item { accessory = nil }
         })
+    }
+
+    /// A sheet or alert of a card parked in another account context
+    /// (DEC-288) is not shown; what asks for it stays, so it shows again
+    /// when the card comes back.
+    private func unlessParked(_ binding: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { binding.wrappedValue && !parked },
+                set: { if !parked { binding.wrappedValue = $0 } })
+    }
+
+    private func unlessParked<Item>(_ binding: Binding<Item?>) -> Binding<Item?> {
+        Binding(get: { parked ? nil : binding.wrappedValue },
+                set: { if !parked { binding.wrappedValue = $0 } })
     }
 
     @State private var showingDiscardConfirmation = false
@@ -250,7 +280,7 @@ struct ComposeView: View {
     @State private var initialBody = ""
     @State private var initialSubject = ""
     @State private var initialRecipients: [String] = []
-    private var isMinimized: Bool { store.composeMinimized }
+    private var isMinimized: Bool { parked || store.composeMinimized }
     /// Claimed synchronously before an exit can suspend. Nil while editing.
     @State private var finish: ComposeFinish?
     private var didFinish: Bool { finish != nil }
@@ -348,10 +378,10 @@ struct ComposeView: View {
     /// Undo `beginFinish` when the action can't complete (e.g. empty To:).
     private func abortFinish() {
         finish = nil
-        // Only clear the flag if this card is still the mounted request —
-        // a newer compose opened during finish already reset it.
-        guard store.composeRequest?.id == request.id else { return }
-        store.composeMode = .expanded
+        // Only clear the flag if this card is still mounted (on screen or
+        // parked) — a newer compose opened during finish already reset it.
+        guard store.composeIsLive(request.id) else { return }
+        store.resumeCompose(request.id)
         // Send cancels autosave before packaging; re-arm so unsaved content
         // still lands in Drafts if the user keeps editing after abort.
         if hasContent { scheduleAutosave() }
@@ -369,11 +399,10 @@ struct ComposeView: View {
         autosaveTask = nil
         // Saved, sent, scheduled or discarded: the recovery copy is done.
         store.deleteDraftRecoveryCopy(request.id)
-        guard store.composeRequest?.id == request.id else { return }
-        // clearComposeRequest (not a bare nil) flushes a queued mailto: from
-        // an external link that waited on this expanded draft; also clears
-        // composeFinishing.
-        store.clearComposeRequest()
+        // On screen: clearComposeRequest (not a bare nil) flushes a queued
+        // mailto: from an external link that waited on this expanded draft;
+        // also clears composeFinishing. Parked: it just leaves its context.
+        store.closeCompose(request.id)
     }
 
     /// Title shown in the header and minimized strip.
@@ -709,8 +738,8 @@ struct ComposeView: View {
             // bound to that row so further typing updates it instead of
             // stacking copies; the reconnect flush uploads it after close.
             localDraft = row
-            if store.composeRequest?.id == request.id {
-                store.composingLocalDraftId = row.id
+            if store.composeIsLive(request.id), let id = row.id {
+                store.composingLocalDraftIds[id] = request.id
             }
             // Encrypt was turned off: the copy on this Mac is superseded.
             if !encryptsOutgoing { retireEncryptedDraft() }
@@ -731,9 +760,9 @@ struct ComposeView: View {
             draftStatus = .failed
         case .uploaded(let saved):
             // A save that reached Gmail retires the Outbox copy.
-            if localDraft != nil {
+            if let retired = localDraft {
                 localDraft = nil
-                if store.composeRequest?.id == request.id { store.composingLocalDraftId = nil }
+                if let id = retired.id { store.composingLocalDraftIds[id] = nil }
             }
             // createDraft was already on the wire when Send cancelled the task:
             // delete the just-created draft so Gmail Drafts doesn't keep sent
@@ -751,9 +780,7 @@ struct ComposeView: View {
             // Only claim while *this* request is still the open compose; a
             // fire-and-forget save after onDisappear must not resurrect a
             // dead requestId (Fable M1).
-            if store.composeRequest?.id == request.id {
-                store.noteComposingDraft(saved.id, requestId: request.id)
-            }
+            store.noteComposingDraft(saved.id, requestId: request.id)
             lastSavedFingerprint = fingerprint
             if silent { didSilentSave = true }
             draftStatus = .saved
@@ -860,11 +887,14 @@ struct ComposeView: View {
             return
         }
         encryptedDraft = saved
-        if store.composeRequest?.id == request.id { store.composingEncryptedDraftId = saved.id }
+        if store.composeIsLive(request.id), let id = saved.id {
+            store.composingEncryptedDrafts = store.composingEncryptedDrafts.filter { $0.value != request.id }
+            store.composingEncryptedDrafts[id] = request.id
+        }
         // The Outbox copy is gone (it would have uploaded the text to Gmail).
         if let outbox, localDraft?.id == outbox.id {
             localDraft = nil
-            if store.composingLocalDraftId == outbox.id { store.composingLocalDraftId = nil }
+            if let id = outbox.id { store.composingLocalDraftIds[id] = nil }
         }
         // The Gmail draft is recorded for deletion with the save: from now
         // on that record, not this card, deletes it (now, or once the
@@ -907,7 +937,7 @@ struct ComposeView: View {
         guard beginFinish(.saveAndClose) else { return }
         Task { @MainActor in
             await enqueuePersist(silent: false, syncAfter: true)
-            if draftStatus == .failed, store.composeRequest?.id == request.id {
+            if draftStatus == .failed, store.composeIsLive(request.id) {
                 abortFinish()
                 return
             }
@@ -983,6 +1013,9 @@ struct ComposeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // Parked: the minimized bar, never drawn (ContentView). Not an
+            // empty view, which SwiftUI takes for gone: onDisappear would
+            // fire, and onAppear would fill the card again from its request.
             if isMinimized {
                 minimizedBar
             } else {
@@ -999,7 +1032,7 @@ struct ComposeView: View {
                                  : isInline ? "composeInline" : "composeCard")
         .confirmationDialog(
             "Discard this draft?",
-            isPresented: $showingDiscardConfirmation
+            isPresented: unlessParked($showingDiscardConfirmation)
         ) {
             Button("Discard Draft", role: .destructive) {
                 discardAndCloseImmediately()
@@ -1015,9 +1048,9 @@ struct ComposeView: View {
             // draft that Send was about to delete.
             replacingDraft = editingDraft ?? request.restore?.replacingDraft
             localDraft = request.localDraft
-            store.composingLocalDraftId = request.localDraft?.id
+            if let id = request.localDraft?.id { store.composingLocalDraftIds[id] = request.id }
             encryptedDraft = request.encryptedDraft
-            store.composingEncryptedDraftId = request.encryptedDraft?.id
+            if let id = request.encryptedDraft?.id { store.composingEncryptedDrafts[id] = request.id }
             // Hide this draft's in-thread card while its editor is open.
             store.noteComposingDraft(editingDraft?.id, requestId: request.id)
             store.noteComposingDraft(replacingDraft?.id, requestId: request.id)
@@ -1070,15 +1103,9 @@ struct ComposeView: View {
             // Release the draft-card hide keyed to *this* request only; a newer
             // card that already appeared keeps its own claim.
             store.endComposingDrafts(requestId: request.id)
-            if let id = localDraft?.id, store.composingLocalDraftId == id {
-                store.composingLocalDraftId = nil
-            }
-            if let id = encryptedDraft?.id, store.composingEncryptedDraftId == id {
-                store.composingEncryptedDraftId = nil
-            }
-            if store.composeUnsavedEncryptedRequestId == request.id {
-                store.composeUnsavedEncryptedRequestId = nil
-            }
+            if let id = localDraft?.id { store.composingLocalDraftIds[id] = nil }
+            store.composingEncryptedDrafts = store.composingEncryptedDrafts.filter { $0.value != request.id }
+            store.composeUnsavedEncryptedRequestIds.remove(request.id)
             if store.composeRequest?.id == request.id { store.slashPickerVisible = false }
             autosaveTask?.cancel()
             suggestionsTask?.cancel()
@@ -1105,6 +1132,23 @@ struct ComposeView: View {
             if minimized, drafting { stopAIProposal() }
             guard minimized, suggestions.loading else { return }
             dismissSuggestions()
+        }
+        // Back on screen with its account context: the caret returns.
+        .onChange(of: parked) { _, parked in
+            guard !parked else { return }
+            focusBody()
+            // Its account was removed meanwhile: nothing goes from it. The
+            // card stays, unsent, with its draft.
+            guard store.isKnownAccount(fromAccountId) else {
+                resumeOnReturn = false
+                protectedWaiting = nil
+                driveHeldFinish = nil
+                store.showNotice("Not sent: the From account is gone")
+                return
+            }
+            // A send that was under way when the card was parked goes on.
+            if resumeOnReturn { resumeOnReturn = false; resumeHeldFinish() }
+            if case let (kind, pending)? = protectedWaiting { protectedWaiting = nil; completeProtected(kind, pending) }
         }
         .onChange(of: store.slashPickerDismissToken) {
             slashDismissed = true
@@ -1163,12 +1207,12 @@ struct ComposeView: View {
         // replace this card (`MailStore.composeMayBeReplaced`).
         .onChange(of: holdsUnsavedEncryptedText, initial: true) { _, holds in
             if holds {
-                store.composeUnsavedEncryptedRequestId = request.id
-            } else if store.composeUnsavedEncryptedRequestId == request.id {
-                store.composeUnsavedEncryptedRequestId = nil
+                store.composeUnsavedEncryptedRequestIds.insert(request.id)
+            } else {
+                store.composeUnsavedEncryptedRequestIds.remove(request.id)
             }
         }
-        .sheet(item: $signPrompt) { kind in
+        .sheet(item: unlessParked($signPrompt)) { kind in
             signPassphraseSheet(kind)
                 // However the sheet goes, the typed text goes with it.
                 .onDisappear { signPassphrase = "" }
@@ -2257,11 +2301,17 @@ struct ComposeView: View {
             selectFrom(replyIdentity)
             return
         }
+        // A card already sending from an account stays in that account.
+        if preferCurrent, !fromAccountId.isEmpty {
+            let all = options + store.sendIdentities
+            if let keep = SendIdentityResolver.refreshed(email: fromEmail, accountId: fromAccountId, in: all) {
+                selectFrom(keep)
+            }
+            return
+        }
         if preferCurrent,
            let keep = options.first(where: {
                $0.email.caseInsensitiveCompare(fromEmail) == .orderedSame
-                   && (fromAccountId.isEmpty
-                       || $0.accountId.caseInsensitiveCompare(fromAccountId) == .orderedSame)
            }) {
             selectFrom(keep)
             return
@@ -4429,7 +4479,7 @@ struct ComposeView: View {
         .accessibilityLabel(encryptOn ? "Encrypt: on" : "Encrypt: off")
         .accessibilityIdentifier("compose.encrypt")
         .confirmationDialog(PGPReplyQuote.encryptOffTitle(forward: request.forward),
-                            isPresented: $confirmingEncryptOff) {
+                            isPresented: unlessParked($confirmingEncryptOff)) {
             Button(holdsDecryptedContent ? PGPReplyQuote.encryptOffConfirm : PGPReplyQuote.encryptOffPlainConfirm,
                    role: .destructive) { turnOffEncryptionConfirmed() }
             Button("Cancel", role: .cancel) { }
@@ -4594,7 +4644,7 @@ struct ComposeView: View {
                                                     : "Encryption: every recipient has a key")
                             : "Encryption: off")
         .accessibilityIdentifier("compose.encryptionPadlock")
-        .popover(isPresented: $showingEncryptionPopover, arrowEdge: .bottom) {
+        .popover(isPresented: unlessParked($showingEncryptionPopover), arrowEdge: .bottom) {
             encryptionPopover
                 .onDisappear {
                     guard encryptOffAfterPopover else { return }
@@ -4815,7 +4865,9 @@ struct ComposeView: View {
         guard selected else { return }
         if let window = NSApp.keyWindow, window.firstResponder is NSText { window.makeFirstResponder(nil) }
         meetingKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard [51, 117].contains(event.keyCode), meeting != nil,
+            // Never from a card minimized or parked in another context.
+            guard store.composeRequest?.id == request.id, !store.composeMinimized,
+                  [51, 117].contains(event.keyCode), meeting != nil,
                   event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
                   !(event.window?.firstResponder is NSText) else { return event }
             removeMeeting()
@@ -4991,7 +5043,7 @@ struct ComposeView: View {
     /// own view, as one view presents a single alert.
     private var plainTextAlertAnchor: some View {
         Color.clear
-            .alert("Plain text mode", isPresented: $confirmPlainText) {
+            .alert("Plain text mode", isPresented: unlessParked($confirmPlainText)) {
                 Button("Cancel", role: .cancel) {}
                 Button("OK", action: convertToPlainText)
             } message: {
@@ -5003,8 +5055,8 @@ struct ComposeView: View {
     private var sendPermissionAlertAnchor: some View {
         Color.clear
             .alert("Allow sending OpenPGP mail?",
-                   isPresented: Binding(get: { sendPermissionPrompt != nil },
-                                        set: { if !$0 { sendPermissionPrompt = nil } }),
+                   isPresented: unlessParked(Binding(get: { sendPermissionPrompt != nil },
+                                                     set: { if !$0 { sendPermissionPrompt = nil } })),
                    presenting: sendPermissionPrompt) { kind in
                 Button("Continue in Browser") { requestSendPermission(then: kind) }
                 Button("Cancel", role: .cancel) {}
@@ -5040,6 +5092,7 @@ struct ComposeView: View {
     /// queued unencrypted. From the sheet, the sheet stays open until the
     /// message is made, and a wrong passphrase is said there.
     private func finishProtected(_ kind: ComposeSignedFinish, passphrase: Data?) {
+        protectedWaiting = nil
         guard !didFinish, !isSigning else { return }
         // Fixed for this attempt: the card is locked from here on.
         let (encrypting, signing) = (encryptsOutgoing, signsOutgoing)
@@ -5089,24 +5142,31 @@ struct ComposeView: View {
                 return
             }
             signPrompt = nil
-            guard beginFinish(kind.finish) else { return }
-            switch kind {
-            case .send:
-                retireLocalDraft()
-                retireEncryptedDraft()
-                store.queueSend(pending)
-                archiveIfAsked(pending)
-            case .schedule(let date):
-                guard store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id,
-                                         retiringEncryptedID: encryptedDraft?.id) else {
-                    abortFinish()
-                    return
-                }
-                localDraft = nil
-                encryptedDraft = nil
-            }
-            close()
+            // Parked meanwhile (DEC-288): the protected message goes when
+            // the card comes back on screen, not silently never.
+            if isParkedNow { protectedWaiting = (kind, pending); return }
+            completeProtected(kind, pending)
         }
+    }
+
+    private func completeProtected(_ kind: ComposeSignedFinish, _ pending: MailStore.PendingSend) {
+        guard beginFinish(kind.finish) else { return }
+        switch kind {
+        case .send:
+            retireLocalDraft()
+            retireEncryptedDraft()
+            store.queueSend(pending)
+            archiveIfAsked(pending)
+        case .schedule(let date):
+            guard store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id,
+                                     retiringEncryptedID: encryptedDraft?.id) else {
+                abortFinish()
+                return
+            }
+            localDraft = nil
+            encryptedDraft = nil
+        }
+        close()
     }
 
     private func signPassphraseSheet(_ kind: ComposeSignedFinish) -> some View {
@@ -5173,14 +5233,16 @@ struct ComposeView: View {
     /// its own view (one view presents one sheet or alert).
     private var driveAnchors: some View {
         ZStack {
-            Color.clear.sheet(isPresented: $drivePicker) {
+            Color.clear.sheet(isPresented: unlessParked($drivePicker)) {
                 DriveInsertSheet(accountId: signingAccountId,
                                  onInsert: insertFromDrive,
                                  onUpload: { urls in loadThenUpload(urls) })
             }
             // Cancel leaves the card as it is, unsent. The send goes once the
             // sheet is gone, so a passphrase sheet can follow it.
-            Color.clear.sheet(item: $driveShare, onDismiss: {
+            Color.clear.sheet(item: unlessParked($driveShare), onDismiss: {
+                // Hidden by a switch of account context: the question waits.
+                guard !isParkedNow else { return }
                 if driveShareApproved { resumeHeldFinish() } else { driveHeldFinish = nil }
                 driveShareApproved = false
             }) { prompt in
@@ -5188,8 +5250,8 @@ struct ComposeView: View {
             }
             // One alert per question; the next opens once this one is gone.
             Color.clear.alert(preSendQueue.first?.title ?? "",
-                              isPresented: Binding(get: { !preSendQueue.isEmpty },
-                                                   set: { _ in }),
+                              isPresented: unlessParked(Binding(get: { !preSendQueue.isEmpty },
+                                                                set: { _ in })),
                               presenting: preSendQueue.first) { check in
                 Button(check.confirmTitle) { answerPreSend(send: true) }
                 Button("Cancel", role: .cancel) { answerPreSend(send: false) }
@@ -5197,8 +5259,8 @@ struct ComposeView: View {
                 Text(check.message)
             }
             Color.clear.alert("Allow Google Drive access?",
-                              isPresented: Binding(get: { drivePending != nil },
-                                                   set: { if !$0 { drivePending = nil } }),
+                              isPresented: unlessParked(Binding(get: { drivePending != nil },
+                                                                set: { if !$0 { drivePending = nil } })),
                               presenting: drivePending) { action in
                 Button("Continue in Browser") { grantDrive(then: action) }
                 Button("Cancel", role: .cancel) {
@@ -5320,6 +5382,7 @@ struct ComposeView: View {
               !DriveClient.fileIds(inBody: body_).isEmpty else { return false }
         driveChecking = true
         driveSnapshot = driveCheckKey
+        driveHeldFrom = fromEmail
         let (body, account) = (body_, signingAccountId)
         let bcc = Set(AddressHeader.entries((bccTokens + Self.typedRecipient(bccDraft)).joined(separator: ", "))
             .compactMap { $0.mailbox?.address.lowercased() })
@@ -5388,6 +5451,14 @@ struct ComposeView: View {
     /// again when the body or the recipients changed meanwhile.
     private func resumeHeldFinish() {
         guard let kind = driveHeldFinish else { return }
+        // Parked meanwhile (DEC-288): it goes on when the card is back.
+        if isParkedNow { resumeOnReturn = true; return }
+        // The From changed while it waited: nothing goes from another address.
+        guard fromEmail == driveHeldFrom else {
+            driveHeldFinish = nil
+            store.showNotice("Not sent: the From changed. Check it and send again")
+            return
+        }
         driveHeldFinish = nil
         driveChecked = driveSnapshot == driveCheckKey
         // The pre-send questions came first; they are not asked twice.

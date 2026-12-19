@@ -572,18 +572,21 @@ final class MailStore {
     /// launch, with the edit time it was reported for: each flush retries
     /// them, but the banner comes back only once the draft changes.
     @ObservationIgnored var reportedOutboxRejections: [Int64: Date] = [:]
-    /// The Outbox draft open in compose right now — the reconnect flush must
-    /// not upload it underneath the editor.
-    @ObservationIgnored var composingLocalDraftId: Int64?
-    /// The encrypted draft open in compose right now: the reconnect retry
-    /// leaves it to its editor, and Drafts brings that card forward instead
-    /// of opening it twice.
-    @ObservationIgnored var composingEncryptedDraftId: Int64?
-    /// The compose card whose encrypted text could not be saved on this Mac
+    /// The Outbox drafts open in compose right now (on screen or parked in
+    /// another account context), with the card of each — the reconnect
+    /// flush must not upload them underneath their editor, and the Outbox
+    /// brings that card forward instead of opening it twice.
+    @ObservationIgnored var composingLocalDraftIds: [Int64: UUID] = [:]
+    /// The encrypted drafts open in compose right now (on screen or parked),
+    /// with the card of each: the reconnect retry leaves them to their
+    /// editor, and Drafts brings that card forward instead of opening it
+    /// twice.
+    @ObservationIgnored var composingEncryptedDrafts: [Int64: UUID] = [:]
+    /// The compose cards whose encrypted text could not be saved on this Mac
     /// (the local save failed, or the demo, which saves nothing). Replacing
     /// that card would lose the text, so nothing replaces it. Any other card
     /// is saved on this Mac as it goes (DEC-097, plan item 8).
-    @ObservationIgnored var composeUnsavedEncryptedRequestId: UUID?
+    @ObservationIgnored var composeUnsavedEncryptedRequestIds: Set<UUID> = []
 
     /// Sends undone (or refused) while that card was open: not sent, and
     /// back in compose, oldest first, once the card closes
@@ -592,9 +595,13 @@ final class MailStore {
 
     /// The open card holds encrypted text saved nowhere.
     var composeHoldsUnsavedEncryptedText: Bool {
-        guard let id = composeUnsavedEncryptedRequestId else { return false }
-        return composeRequest?.id == id
+        guard let id = composeRequest?.id else { return false }
+        return composeUnsavedEncryptedRequestIds.contains(id)
     }
+
+    /// What the account contexts not on screen have open (DEC-288); see
+    /// `MailStore+ContextPanels`.
+    var parkedPanels = ContextPanels()
 
     /// Whether a new card may replace the open one; if not, the open one
     /// comes forward and says why.
@@ -1631,6 +1638,8 @@ final class MailStore {
     
 struct ComposeRequest: Identifiable {
         let id = UUID()
+        /// Orders the cards alive (`mountedComposes`).
+        let openedAt = Date()
         let replyTo: Message?
         var replyAll = false
         var forward = false
@@ -1852,6 +1861,11 @@ struct ComposeRequest: Identifiable {
             composeRequest = undoneSendsWaiting.removeFirst().restoredCompose
             return
         }
+        openPendingMailto()
+    }
+
+    /// The `mailto:` that waited for the card on screen, now that none is.
+    func openPendingMailto() {
         guard let mail = pendingMailto else { return }
         pendingMailto = nil
         openMailtoCompose(mail)
@@ -2003,6 +2017,14 @@ struct ComposeRequest: Identifiable {
                                         enabled: unifiedInboxEnabled,
                                         railOrder: accounts.map(\.id))
         let view = viewAfterUnifiedSetting(selectedView)
+        // No unified view, no context of its own: what it had parked, and
+        // what the account taking its place had, join the screen (DEC-288).
+        defer {
+            if !unifiedInboxEnabled {
+                adoptParkedPanels(of: .all)
+                if let account = activeAccountId { adoptParkedPanels(of: .account(account)) }
+            }
+        }
         guard scoped != activeAccountId || view != selectedView else { return }
         // One account: the same list either way. Nothing on screen changes,
         // so keep the open conversation and the checked threads.
@@ -2013,7 +2035,7 @@ struct ComposeRequest: Identifiable {
         }
         if reload {
             // A setting change, not a switch: the same view, one account.
-            setActiveAccount(scoped, keepView: true)
+            setActiveAccount(scoped, keepView: true, carryPanels: true)
         } else {
             activeAccountId = scoped
             selectedView = view
@@ -2050,9 +2072,12 @@ struct ComposeRequest: Identifiable {
 
     /// - Parameter keepView: Stay on the view on screen instead of the one
     ///   the new scope was last on (a setting change, not a switch).
-    func setActiveAccount(_ requested: String?, keepView: Bool = false) {
+    /// - Parameter carryPanels: What is on screen stays (a setting change):
+    ///   else each context keeps its own compose and panels (DEC-288).
+    func setActiveAccount(_ requested: String?, keepView: Bool = false, carryPanels: Bool = false) {
         let id = UnifiedInbox.scope(requested: requested, enabled: unifiedInboxEnabled,
                                     railOrder: accounts.map(\.id))
+        if !carryPanels { switchContextPanels(from: activeAccountId, to: id) }
         // The view being left is remembered for the scope being left (not
         // for a removed account), and the new scope gets back its own:
         // the Inbox the first time, or when that view is gone.
@@ -2737,6 +2762,7 @@ struct ComposeRequest: Identifiable {
         lastDeepLink = nil
         lastDeepLinkThreadId = nil
         composeRequest = nil
+        parkedPanels = .init()
         reloadAccounts()
         reloadSavedViews()
         loadVIPs()
