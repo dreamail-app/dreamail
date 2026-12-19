@@ -11,6 +11,21 @@ extension MailStore {
         ChatFeatures.isEnabled && !demoMode
     }
 
+    /// The accounts of the context on screen that connected Chat (DEC-289).
+    var chatPanelAccounts: [String] {
+        RailPanelAccess.chatAccounts(contextAccountIds(in: activeAccountId), demo: demoMode) {
+            ChatIntegration.shared.status(for: $0)
+        }
+    }
+
+    var chatButtonShown: Bool { chatButtonShown(in: activeAccountId) }
+
+    func chatButtonShown(in scope: String?) -> Bool {
+        RailPanelAccess.chatShown(contextAccountIds(in: scope), enabled: ChatFeatures.isEnabled, demo: demoMode) {
+            ChatIntegration.shared.status(for: $0)
+        }
+    }
+
     func connectChat(accountId: String) async {
         guard chatUIEnabled else { return }
         do {

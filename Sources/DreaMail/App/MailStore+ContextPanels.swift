@@ -100,7 +100,7 @@ extension MailStore {
         let back = parkedPanels.parked[ContextPanels.scope(to)] ?? ContextPanels.Open()
         var instant = Transaction()
         instant.disablesAnimations = true
-        withTransaction(instant) { apply(back) }
+        withTransaction(instant) { apply(back, in: to) }
         parkedPanels.remove(ContextPanels.scope(to))
         // A link that waited for the card left behind opens here.
         if composeRequest == nil { openPendingMailto() }
@@ -143,14 +143,15 @@ extension MailStore {
             }
         }
         // Shown before it leaves `parkedPanels`: see `mountedComposes`.
-        apply(open, keepingShown: true)
+        apply(open, in: activeAccountId, keepingShown: true)
         parkedPanels.remove(scope)
         if let kept = parked.compose { parkedPanels.park(.init(compose: kept), at: scope) }
     }
 
     /// Puts `open` on screen. `keepingShown`: what is already shown stays
     /// where `open` has nothing.
-    private func apply(_ open: ContextPanels.Open, keepingShown: Bool = false) {
+    private func apply(_ open: ContextPanels.Open, in scope: String?, keepingShown: Bool = false) {
+        defer { closeHiddenPanels(in: scope) }
         let chat = ChatShell.shared, contacts = ContactsPanelShell.shared
         if let parked = open.compose {
             composeRequest = parked.request

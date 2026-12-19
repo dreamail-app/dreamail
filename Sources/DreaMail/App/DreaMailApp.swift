@@ -388,7 +388,7 @@ struct DreaMailApp: App {
                     .appShortcut(.calendar)
                 }
                 // ⌥⌘J opens and closes the Chat panel (DEC-118).
-                if ChatFeatures.isEnabled {
+                if store.chatButtonShown {
                     Toggle("Chat", isOn: Binding(get: { ChatShell.shared.panelShown },
                                                  set: { _ in ChatShell.shared.toggle() }))
                         .appShortcut(.chat)
@@ -398,8 +398,8 @@ struct DreaMailApp: App {
                                                    set: { store.showAskAI = $0 }))
                         .appShortcut(.askAI)
                 }
-                // As the rail's Contacts button: there once an account is.
-                if !store.accounts.isEmpty {
+                // As the rail's Contacts button: there where it is (DEC-289).
+                if store.contactsButtonShown {
                     Toggle("Contacts", isOn: Binding(get: { ContactsPanelShell.shared.panelShown },
                                                      set: { _ in ContactsPanelShell.shared.toggle() }))
                         .appShortcut(.contacts)

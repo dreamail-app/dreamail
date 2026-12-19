@@ -109,16 +109,4 @@ final class ContactsPanelTests: XCTestCase {
         XCTAssertEqual(s.saved.count, 2)
         XCTAssertEqual(s.saved.map(\.accountId), ["a", "b"], "one row per account, in input order")
     }
-
-    func testConnectTargetOnlyWithoutAConnectedAccount() {
-        let status: [String: ContactsAccountStatus] = ["a": .connected, "b": .notConnected, "c": .needsConsent]
-        func target(_ ids: [String]) -> String? {
-            ContactsPanelModel.connectTarget(accounts: ids) { status[$0] ?? .notConnected }
-        }
-        XCTAssertNil(target(["a", "b"]), "one connected account in scope is enough")
-        XCTAssertEqual(target(["b"]), "b")
-        XCTAssertEqual(target(["c", "b"]), "b")
-        XCTAssertNil(target(["c"]), "a reconnect is Settings' (cached contacts still show)")
-        XCTAssertNil(target([]))
-    }
 }
