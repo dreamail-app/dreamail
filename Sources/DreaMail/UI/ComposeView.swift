@@ -1143,6 +1143,7 @@ struct ComposeView: View {
                 resumeOnReturn = false
                 protectedWaiting = nil
                 driveHeldFinish = nil
+                store.showNotice("Not sent: the From account is gone")
                 return
             }
             // A send that was under way when the card was parked goes on.
@@ -5381,6 +5382,7 @@ struct ComposeView: View {
               !DriveClient.fileIds(inBody: body_).isEmpty else { return false }
         driveChecking = true
         driveSnapshot = driveCheckKey
+        driveHeldFrom = fromEmail
         let (body, account) = (body_, signingAccountId)
         let bcc = Set(AddressHeader.entries((bccTokens + Self.typedRecipient(bccDraft)).joined(separator: ", "))
             .compactMap { $0.mailbox?.address.lowercased() })
@@ -5389,7 +5391,6 @@ struct ComposeView: View {
                                                               accountId: account)
             driveChecking = false
             driveHeldFinish = kind
-            driveHeldFrom = fromEmail
             if lacking.isEmpty {
                 resumeHeldFinish()
             } else {
@@ -5453,7 +5454,11 @@ struct ComposeView: View {
         // Parked meanwhile (DEC-288): it goes on when the card is back.
         if isParkedNow { resumeOnReturn = true; return }
         // The From changed while it waited: nothing goes from another address.
-        guard fromEmail == driveHeldFrom else { driveHeldFinish = nil; return }
+        guard fromEmail == driveHeldFrom else {
+            driveHeldFinish = nil
+            store.showNotice("Not sent: the From changed. Check it and send again")
+            return
+        }
         driveHeldFinish = nil
         driveChecked = driveSnapshot == driveCheckKey
         // The pre-send questions came first; they are not asked twice.
