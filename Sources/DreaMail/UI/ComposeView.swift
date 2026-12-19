@@ -13,6 +13,15 @@ struct ComposeView: View {
     /// minimized card, which keeps its state with no editor, and ContentView
     /// does not draw it.
     var parked = false
+    /// Parked now, read live: an async step must not trust the `parked` its
+    /// copy of the view was made with.
+    private var isParkedNow: Bool {
+        store.composeRequest?.id != request.id && store.composeIsLive(request.id)
+    }
+    /// A send held for Drive access, released while the card was parked.
+    @State private var resumeOnReturn = false
+    /// A signed or encrypted message ready while the card was parked.
+    @State private var protectedWaiting: (ComposeSignedFinish, MailStore.PendingSend)?
 
     /// The message being replied to (nil for new mail and forwards' threading).
     private var replyTo: Message? { request.forward ? nil : request.replyTo }
@@ -133,10 +142,11 @@ struct ComposeView: View {
     @State private var accessory: Accessory?
 
     private func presenting(_ item: Accessory) -> Binding<Bool> {
-        unlessParked(Binding(get: { accessory == item }, set: { visible in
+        // Parking closes these as minimizing does (`accessory = nil`).
+        Binding(get: { accessory == item }, set: { visible in
             if visible { accessory = item }
             else if accessory == item { accessory = nil }
-        }))
+        })
     }
 
     /// A sheet or alert of a card parked in another account context
@@ -1121,7 +1131,13 @@ struct ComposeView: View {
             dismissSuggestions()
         }
         // Back on screen with its account context: the caret returns.
-        .onChange(of: parked) { _, parked in if !parked { focusBody() } }
+        .onChange(of: parked) { _, parked in
+            guard !parked else { return }
+            focusBody()
+            // A send that was under way when the card was parked goes on.
+            if resumeOnReturn { resumeOnReturn = false; resumeHeldFinish() }
+            if case let (kind, pending)? = protectedWaiting { protectedWaiting = nil; completeProtected(kind, pending) }
+        }
         .onChange(of: store.slashPickerDismissToken) {
             slashDismissed = true
             store.slashPickerVisible = false
@@ -5113,24 +5129,31 @@ struct ComposeView: View {
                 return
             }
             signPrompt = nil
-            guard beginFinish(kind.finish) else { return }
-            switch kind {
-            case .send:
-                retireLocalDraft()
-                retireEncryptedDraft()
-                store.queueSend(pending)
-                archiveIfAsked(pending)
-            case .schedule(let date):
-                guard store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id,
-                                         retiringEncryptedID: encryptedDraft?.id) else {
-                    abortFinish()
-                    return
-                }
-                localDraft = nil
-                encryptedDraft = nil
-            }
-            close()
+            // Parked meanwhile (DEC-288): the protected message goes when
+            // the card comes back on screen, not silently never.
+            if isParkedNow { protectedWaiting = (kind, pending); return }
+            completeProtected(kind, pending)
         }
+    }
+
+    private func completeProtected(_ kind: ComposeSignedFinish, _ pending: MailStore.PendingSend) {
+        guard beginFinish(kind.finish) else { return }
+        switch kind {
+        case .send:
+            retireLocalDraft()
+            retireEncryptedDraft()
+            store.queueSend(pending)
+            archiveIfAsked(pending)
+        case .schedule(let date):
+            guard store.scheduleSend(pending, at: date, retiringLocalID: localDraft?.id,
+                                     retiringEncryptedID: encryptedDraft?.id) else {
+                abortFinish()
+                return
+            }
+            localDraft = nil
+            encryptedDraft = nil
+        }
+        close()
     }
 
     private func signPassphraseSheet(_ kind: ComposeSignedFinish) -> some View {
@@ -5414,6 +5437,8 @@ struct ComposeView: View {
     /// again when the body or the recipients changed meanwhile.
     private func resumeHeldFinish() {
         guard let kind = driveHeldFinish else { return }
+        // Parked meanwhile (DEC-288): it goes on when the card is back.
+        if isParkedNow { resumeOnReturn = true; return }
         driveHeldFinish = nil
         driveChecked = driveSnapshot == driveCheckKey
         // The pre-send questions came first; they are not asked twice.

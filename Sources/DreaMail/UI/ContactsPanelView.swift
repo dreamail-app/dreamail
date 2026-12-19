@@ -67,7 +67,10 @@ struct ContactsPanelView: View {
             header
             Divider()
             if let editor = shell.editor {
-                ContactEditView(editor: editor, showsAccount: accounts.count > 1, onClose: { shell.closeEditor(editor) },
+                // A form from another context (All accounts) names its account.
+                ContactEditView(editor: editor,
+                                showsAccount: accounts.count > 1 || !accounts.contains(editor.accountId),
+                                onClose: { shell.closeEditor(editor) },
                                 onFocus: { shell.editorHasFocus = $0 })
                     .id(ObjectIdentifier(editor))
             } else if let target {

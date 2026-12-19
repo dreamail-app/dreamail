@@ -125,9 +125,22 @@ extension MailStore {
                 parked.compose = nil
             }
         }
-        if !ChatShell.shared.panelShown && !ContactsPanelShell.shared.panelShown {
-            open.contacts = parked.contacts
-            open.chat = parked.chat
+        // A removed account's memory goes with it (DEC-019): only its compose
+        // comes, never its contact form or its Chat conversation.
+        let known: Bool
+        switch scope {
+        case .all: known = true
+        case .account(let id): known = isKnownAccount(id)
+        }
+        if known {
+            let contacts = ContactsPanelShell.shared
+            if !ChatShell.shared.panelShown && !contacts.panelShown {
+                open.contacts = parked.contacts
+                open.chat = parked.chat
+            } else if contacts.panelShown, contacts.editor == nil, parked.contacts?.editor != nil {
+                // A form with what was typed in it beats an empty list.
+                open.contacts = parked.contacts
+            }
         }
         // Shown before it leaves `parkedPanels`: see `mountedComposes`.
         apply(open, keepingShown: true)
@@ -166,7 +179,8 @@ extension MailStore {
             contacts.notice = nil
             contacts.editorHasFocus = false
             contacts.query = panel.query
-            contacts.editor = panel.editor
+            // A save that ended while parked closed its form.
+            contacts.editor = panel.editor?.saved == true ? nil : panel.editor
         } else if !keepingShown {
             contacts.panelShown = false
         }
