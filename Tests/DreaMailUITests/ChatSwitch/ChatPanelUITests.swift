@@ -283,18 +283,25 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertFalse(element(app, "chatPanel.replyThread").exists, "the next message is a new one")
     }
 
-    /// ⋮ on a message: Copy text for anyone's, Edit and Delete for your own
-    /// only (DEC-154). Opens the menu of `message`.
-    private func openMenu(_ app: XCUIApplication, of message: XCUIElement) {
-        let more = element(app, "chatPanel.more")
-        // After a menu closes, a synthesized hover can start no hover: the
-        // pointer leaves for the panel's title and comes back.
+    /// Hovers `message` until `bar` exists, up to 3 tries. After a menu
+    /// closes, or when the pointer already rests there, a synthesized hover
+    /// can start no hover: the pointer leaves for the panel's title and comes back.
+    @discardableResult
+    private func hover(_ app: XCUIApplication, _ message: XCUIElement, until bar: XCUIElement) -> Bool {
         var shown = false
         for _ in 0..<3 where !shown {
             element(app, "chatPanel.title").hover()
             message.hover()
-            shown = more.waitForExistence(timeout: 3)
+            shown = bar.waitForExistence(timeout: 3)
         }
+        return shown
+    }
+
+    /// ⋮ on a message: Copy text for anyone's, Edit and Delete for your own
+    /// only (DEC-154). Opens the menu of `message`.
+    private func openMenu(_ app: XCUIApplication, of message: XCUIElement) {
+        let more = element(app, "chatPanel.more")
+        let shown = hover(app, message, until: more)
         XCTAssertTrue(shown, "the hover bar shows ⋮")
         more.click()
         XCTAssertTrue(element(app, "chatPanel.copyText").waitForExistence(timeout: 5), "the menu opened")
@@ -937,12 +944,8 @@ final class ChatPanelUITests: XCTestCase {
             still = now == last ? still + 1 : 0
             last = now
         }
-        // The pointer may already rest on the row from the previous test: no
-        // move, no hover. Move it off first, as testHoverReplyQuotesTheMessage.
-        element(app, "chatPanel.title").hover()
-        meeting.hover()
         let quick = app.descendants(matching: .any).matching(identifier: "chatPanel.quickReaction")
-        XCTAssertTrue(quick.firstMatch.waitForExistence(timeout: 5), "the hover bar shows quick reactions")
+        XCTAssertTrue(hover(app, meeting, until: quick.firstMatch), "the hover bar shows quick reactions")
         XCTAssertEqual(quick.count, 3)
         XCTAssertEqual(quick.firstMatch.label, "React with 👍", "Google Chat's defaults before any use")
         XCTAssertTrue(element(app, "chatPanel.addReaction").exists)
