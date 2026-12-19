@@ -124,6 +124,9 @@ struct ComposeView: View {
     @State private var drivePending: ComposeDriveAction?
     @State private var driveShare: DriveSharePrompt?
     @State private var driveHeldFinish: ComposeSignedFinish?
+    /// The From at the time the send was held: a different one when it
+    /// resumes (an alias gone while parked) gives the send up.
+    @State private var driveHeldFrom = ""
     @State private var driveChecked = false
     /// The pre-send questions still to ask (DEC-255), the one on screen first.
     @State private var preSendQueue: [PreSendCheck] = []
@@ -1134,6 +1137,14 @@ struct ComposeView: View {
         .onChange(of: parked) { _, parked in
             guard !parked else { return }
             focusBody()
+            // Its account was removed meanwhile: nothing goes from it. The
+            // card stays, unsent, with its draft.
+            guard store.isKnownAccount(fromAccountId) else {
+                resumeOnReturn = false
+                protectedWaiting = nil
+                driveHeldFinish = nil
+                return
+            }
             // A send that was under way when the card was parked goes on.
             if resumeOnReturn { resumeOnReturn = false; resumeHeldFinish() }
             if case let (kind, pending)? = protectedWaiting { protectedWaiting = nil; completeProtected(kind, pending) }
@@ -5080,6 +5091,7 @@ struct ComposeView: View {
     /// queued unencrypted. From the sheet, the sheet stays open until the
     /// message is made, and a wrong passphrase is said there.
     private func finishProtected(_ kind: ComposeSignedFinish, passphrase: Data?) {
+        protectedWaiting = nil
         guard !didFinish, !isSigning else { return }
         // Fixed for this attempt: the card is locked from here on.
         let (encrypting, signing) = (encryptsOutgoing, signsOutgoing)
@@ -5229,7 +5241,7 @@ struct ComposeView: View {
             // sheet is gone, so a passphrase sheet can follow it.
             Color.clear.sheet(item: unlessParked($driveShare), onDismiss: {
                 // Hidden by a switch of account context: the question waits.
-                guard !parked else { return }
+                guard !isParkedNow else { return }
                 if driveShareApproved { resumeHeldFinish() } else { driveHeldFinish = nil }
                 driveShareApproved = false
             }) { prompt in
@@ -5377,6 +5389,7 @@ struct ComposeView: View {
                                                               accountId: account)
             driveChecking = false
             driveHeldFinish = kind
+            driveHeldFrom = fromEmail
             if lacking.isEmpty {
                 resumeHeldFinish()
             } else {
@@ -5439,6 +5452,8 @@ struct ComposeView: View {
         guard let kind = driveHeldFinish else { return }
         // Parked meanwhile (DEC-288): it goes on when the card is back.
         if isParkedNow { resumeOnReturn = true; return }
+        // The From changed while it waited: nothing goes from another address.
+        guard fromEmail == driveHeldFrom else { driveHeldFinish = nil; return }
         driveHeldFinish = nil
         driveChecked = driveSnapshot == driveCheckKey
         // The pre-send questions came first; they are not asked twice.
