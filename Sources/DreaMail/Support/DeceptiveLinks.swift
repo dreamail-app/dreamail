@@ -127,9 +127,17 @@ enum SenderImpersonation {
         let site = ListUnsubscribe.registrableDomain(fromDomain)
         // A From that is no single mailbox (`Boss <boss@trusted.com>
         // <attacker@evil.example>`) has no name to trust: all of it is read.
-        let name = AddressHeader.mailbox(fromHeader) == nil
-            ? fromHeader : MessageParser.displayName(fromHeader: fromHeader)
+        let single = AddressHeader.mailbox(fromHeader) != nil
+        let name = single ? MessageParser.displayName(fromHeader: fromHeader) : fromHeader
         let ns = name as NSString
+        // Several addresses and no mailbox: the real one may be one the
+        // pattern below cannot see (`<"x y"@evil.example>`, `<a@évil.example>`),
+        // so the site cannot be trusted either. Warn whatever they are.
+        if !single, fromHeader.filter({ $0 == "@" }).count > 1 {
+            let first = addressRegex.firstMatch(in: name, range: NSRange(location: 0, length: ns.length))
+            return .nameHasOtherAddress(first.map { ns.substring(with: $0.range).lowercased() }
+                ?? fromHeader.trimmingCharacters(in: .whitespaces))
+        }
         for match in addressRegex.matches(in: name, range: NSRange(location: 0, length: ns.length)) {
             let address = ns.substring(with: match.range).lowercased()
             if let d = domain(of: address), ListUnsubscribe.registrableDomain(d) != site {

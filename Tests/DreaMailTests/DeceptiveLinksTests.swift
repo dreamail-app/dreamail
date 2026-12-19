@@ -101,6 +101,11 @@ final class DeceptiveLinksTests: XCTestCase {
                        .nameHasOtherAddress("boss@trusted.com"))
         XCTAssertEqual(signal("<attacker@evil.example> <boss@trusted.com>"),
                        .nameHasOtherAddress("attacker@evil.example"))
+        // The real address may be one the pattern cannot read: still a warning.
+        XCTAssertEqual(signal(#"<"x y"@evil.example> <boss@trusted.com>"#),
+                       .nameHasOtherAddress("boss@trusted.com"))
+        XCTAssertEqual(signal("<a@évil.example> <boss@trusted.com>"),
+                       .nameHasOtherAddress("boss@trusted.com"))
         // A broken From with one address warns of nothing.
         XCTAssertNil(signal("Jane (Acme <jane@example.com>"))
     }
