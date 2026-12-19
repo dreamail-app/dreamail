@@ -937,6 +937,9 @@ final class ChatPanelUITests: XCTestCase {
             still = now == last ? still + 1 : 0
             last = now
         }
+        // The pointer may already rest on the row from the previous test: no
+        // move, no hover. Move it off first, as testHoverReplyQuotesTheMessage.
+        element(app, "chatPanel.title").hover()
         meeting.hover()
         let quick = app.descendants(matching: .any).matching(identifier: "chatPanel.quickReaction")
         XCTAssertTrue(quick.firstMatch.waitForExistence(timeout: 5), "the hover bar shows quick reactions")
