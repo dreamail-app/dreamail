@@ -7,11 +7,16 @@ enum ContactMiner {
         let name: String
         let email: String
         let weight: Int
+        /// The name is the one the address gives itself (its From) or the
+        /// one the user wrote (sent mail), not a stranger's To or Cc: only
+        /// such a name goes into the user's outgoing headers (DEC-290).
+        var nameFromSelf = false
         var id: String { email }
         var display: String { name.isEmpty ? email : "\(name) — \(email)" }
     }
 
-    /// email → (best display name, cumulative weight, whether name was seen on From)
+    /// email → (best display name, cumulative weight, whether the name came
+    /// from that address's own From or from the user's sent mail)
     typealias WeightMap = [String: (name: String, weight: Int, nameFromSelf: Bool)]
 
     /// One message's address headers + SQLite rowid for high-water marks.
@@ -158,7 +163,7 @@ enum ContactMiner {
                     let prev = weights[email] ?? ("", 0, false)
                     let chosen = preferredName(
                         current: prev.name, currentFromSelf: prev.nameFromSelf,
-                        candidate: name, candidateFromSelf: isFrom && !name.isEmpty)
+                        candidate: name, candidateFromSelf: (isFrom || isSent) && !name.isEmpty)
                     weights[email] = (chosen.name, prev.weight + add, chosen.fromSelf)
                 }
             }
@@ -186,7 +191,8 @@ enum ContactMiner {
                 .map { email, value in
                     let name = isUsableDisplayName(value.name, email: email)
                         ? value.name : ""
-                    return Contact(name: name, email: email, weight: value.weight)
+                    return Contact(name: name, email: email, weight: value.weight,
+                                   nameFromSelf: !name.isEmpty && value.nameFromSelf)
                 }
                 .sorted { $0.weight > $1.weight }
                 .prefix(limit)

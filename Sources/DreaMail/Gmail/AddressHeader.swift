@@ -85,7 +85,7 @@ enum AddressHeader {
     /// The text from `start` (white space skipped) to the end when it is
     /// empty or exactly one comment; nil otherwise.
     private static func comment(after start: Int, _ chars: [Character],
-                                _ syntax: (top: [Bool], opens: [Int], balanced: Bool)) -> String? {
+                                _ syntax: Syntax) -> String? {
         guard let first = chars.indices.dropFirst(start).first(where: { !chars[$0].isWhitespace }) else {
             return ""
         }
@@ -104,15 +104,21 @@ enum AddressHeader {
     /// strings and comments (RFC 5322 §3.2), `\` escaping the next
     /// character inside them, comments nesting. `opens` are the `(` that
     /// start a top-level comment. `balanced` is false when a quote or
-    /// comment does not close, or a `)` closes nothing. With `quotes` or
-    /// `comments` false, `"` or `(` `)` are plain text.
-    static func syntax(_ chars: [Character], quotes: Bool = true, comments: Bool = true)
-        -> (top: [Bool], opens: [Int], balanced: Bool) {
+    /// comment does not close, or a `)` closes nothing; `open` is then
+    /// where the run that does not close starts. With `quotes` or
+    /// `comments` false, `"` or `(` `)` are plain text; so is each index in
+    /// `plain`.
+    typealias Syntax = (top: [Bool], opens: [Int], balanced: Bool, open: Int?)
+
+    static func syntax(_ chars: [Character], quotes: Bool = true, comments: Bool = true,
+                       plain: Set<Int> = []) -> Syntax {
         var top = [Bool](repeating: false, count: chars.count)
         var opens: [Int] = []
         var inQuote = false, escaped = false, depth = 0, stray = false
+        var runStart = 0
         for (i, ch) in chars.enumerated() {
             if escaped { escaped = false; continue }
+            if plain.contains(i), !inQuote, depth == 0 { top[i] = true; continue }
             if inQuote || depth > 0 {
                 if ch == "\\" { escaped = true }
                 else if inQuote { if ch == "\"" { inQuote = false } }
@@ -121,33 +127,42 @@ enum AddressHeader {
                 continue
             }
             switch ch {
-            case "\"" where quotes: inQuote = true
-            case "(" where comments: depth = 1; opens.append(i)
+            case "\"" where quotes: inQuote = true; runStart = i
+            case "(" where comments: depth = 1; opens.append(i); runStart = i
             case ")" where comments: stray = true; top[i] = true
             default: top[i] = true
             }
         }
-        return (top, opens, !inQuote && !escaped && depth == 0 && !stray)
+        let open = inQuote || depth > 0 ? runStart : nil
+        return (top, opens, !inQuote && !escaped && depth == 0 && !stray, open)
     }
 
     /// The angle address of one mailbox in a header as received, read as
-    /// leniently as mail needs: the last `<` that is syntax and the first
-    /// `>` after it, in the first of `passes` that balances and has one.
-    /// `"Boss <boss@trusted.com>" <attacker@evil.example>` names the
-    /// attacker. Nil when there is no ordered pair at all.
+    /// leniently as mail needs, but never inside a quoted string or a
+    /// comment: `"Boss <boss@trusted.com>" <attacker@evil.example>` names
+    /// the attacker, and `"x" (<boss@trusted.com>)` names nobody. A quote
+    /// or comment that never closes is no quote or comment: its opening
+    /// `"` or `(` is read as text (`Jane :-( <jane@x.com>`), at most
+    /// `maxStrayOpeners` times. The pair is the last `<` that is syntax and
+    /// the first `>` after it. Nil when there is no such pair.
     static func angleAddress(in header: String) -> (lt: String.Index, gt: String.Index)? {
         guard header.contains("<") else { return nil }
         let chars = Array(header)
-        for (quotes, comments) in passes {
-            let syntax = syntax(chars, quotes: quotes, comments: comments)
-            guard syntax.balanced,
-                  let lt = chars.indices.last(where: { syntax.top[$0] && chars[$0] == "<" }),
-                  let gt = chars.indices.dropFirst(lt + 1).first(where: { syntax.top[$0] && chars[$0] == ">" })
-            else { continue }
-            return (header.index(header.startIndex, offsetBy: lt), header.index(header.startIndex, offsetBy: gt))
+        var plain = Set<Int>()
+        var syntax = syntax(chars)
+        while let open = syntax.open {
+            guard plain.count < maxStrayOpeners else { return nil }
+            plain.insert(open)
+            syntax = Self.syntax(chars, plain: plain)
         }
-        return nil
+        guard let lt = chars.indices.last(where: { syntax.top[$0] && chars[$0] == "<" }),
+              let gt = chars.indices.dropFirst(lt + 1).first(where: { syntax.top[$0] && chars[$0] == ">" })
+        else { return nil }
+        return (header.index(header.startIndex, offsetBy: lt), header.index(header.startIndex, offsetBy: gt))
     }
+
+    /// Bounds the rescans of a header crafted with many stray openers.
+    static let maxStrayOpeners = 16
 
     /// Splits at separators that are syntax and outside an angle address,
     /// in the first of `passes` that balances: an entry with a stray quote
@@ -297,9 +312,13 @@ enum AddressHeader {
     /// own, as Gmail writes the name its chip shows: `name(address)`, when
     /// it can be written safely (`safeName`). Entries that are not
     /// mailboxes, and mailboxes with a name, stay as they are. The name
-    /// goes in as a quoted string; `line` encodes it as it needs.
+    /// goes in as a quoted string; `line` encodes it as it needs. A list
+    /// whose quotes or comments do not balance (a draft's red chip `"Anna`)
+    /// stays unnamed: split with quotes as text, a quoted name added next
+    /// to the stray quote would cut its own mailbox apart.
     static func naming(_ list: String, name: (String) -> String?) -> String {
-        split(list).map { text in
+        guard syntax(Array(list)).balanced else { return list }
+        return split(list).map { text in
             guard let mailbox = mailbox(text), mailbox.name.isEmpty,
                   let name = name(mailbox.address).flatMap({ safeName($0, for: mailbox.address) })
             else { return text }

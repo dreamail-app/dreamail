@@ -173,6 +173,19 @@ final class MessageParsingTests: XCTestCase {
         // Unbalanced comment in a display name still finds the mailbox.
         XCTAssertEqual(MessageParser.emailAddress("Jane :-( <jane@x.com>"), "jane@x.com")
         XCTAssertEqual(MessageParser.emailAddress("Jane Doe (Acme) <jane@x.com>"), "jane@x.com")
+        // An address inside a quoted string or a comment is never the
+        // address, even when the header is no valid mailbox.
+        for spoof in [#""x" (<boss@trusted.com>)"#, #""x" (<boss@trusted.com>) ("#,
+                      #""<boss@trusted.com>""#, #"(<boss@trusted.com>) "x"#] {
+            XCTAssertNotEqual(MessageParser.emailAddress(spoof), "boss@trusted.com", spoof)
+            XCTAssertFalse(MessageParser.emailAddress(spoof).hasPrefix("boss@"), spoof)
+        }
+        // An ordinary broken From still finds its mailbox.
+        XCTAssertEqual(MessageParser.emailAddress("Jane (Acme <jane@x.com>"), "jane@x.com")
+        XCTAssertEqual(MessageParser.emailAddress("\"Jane Doe <jane@x.com>"), "jane@x.com")
+        // displayName and emailAddress describe the same mailbox.
+        XCTAssertEqual(MessageParser.emailAddress("a@x.com (Bob <b@y.com>)"), "a@x.com")
+        XCTAssertEqual(MessageParser.displayName(fromHeader: "a@x.com (Bob <b@y.com>)"), "Bob <b@y.com>")
         // Apostrophes are not quotes.
         XCTAssertEqual(MessageParser.emailAddress("O'Brien <ob@x.com>"), "ob@x.com")
         XCTAssertEqual(MessageParser.displayName(fromHeader: "O'Brien <ob@x.com>"), "O'Brien")

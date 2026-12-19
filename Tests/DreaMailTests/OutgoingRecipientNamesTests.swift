@@ -41,6 +41,29 @@ final class OutgoingRecipientNamesTests: XCTestCase {
                        "Pasted Name <a@example.com>, a@example.com (Mine), mario@")
     }
 
+    /// A draft keeps red chips: a stray quote or bracket next to a named
+    /// mailbox must not cut that mailbox apart (`"Anna, "Rossi, Mario"
+    /// <rossi@…>` read as three invalid pieces). Such a list stays unnamed;
+    /// the draft keeps every valid recipient and Send refuses the red chip.
+    func testStrayQuoteOrBracketNextToANamedMailboxKeepsIt() {
+        let table = ["rossi@example.com": "Rossi, Mario", "b@example.com": "Lee, Bob"]
+        for chips in [["\"Anna", "rossi@example.com"], ["\"Anna", "b@example.com"],
+                      ["a@example.com (", "b@example.com"], ["Ann) <a@example.com>", "rossi@example.com"]] {
+            let list = naming(chips.joined(separator: ", "), table)
+            let valid = chips[1]
+            // Draft path: the header keeps the valid recipient, the red
+            // chip travels in its own header (`DraftRecipients`).
+            XCTAssertEqual(sent(list), [valid], chips.description)
+            XCTAssertEqual(AddressHeader.entries(list).compactMap(\.mailbox?.address), [valid], chips.description)
+            XCTAssertEqual(AddressHeader.invalid(list), [chips[0]], chips.description)
+            // Send path: refused before anything is built.
+            XCTAssertEqual(RecipientCheck.firstInvalid(chips: chips, cc: [], bcc: [])?.text, chips[0])
+            XCTAssertEqual(RecipientCheck.firstInvalid(to: list, cc: "", bcc: "")?.text, chips[0])
+        }
+        // A list that balances is named, red chips and all.
+        XCTAssertEqual(naming("mario@, b@example.com", table), "mario@, \"Lee, Bob\" <b@example.com>")
+    }
+
     /// Every hostile name gives a header that reads back as exactly the one
     /// intended address, also after RFC 2047; a name that cannot be written
     /// safely is left out.

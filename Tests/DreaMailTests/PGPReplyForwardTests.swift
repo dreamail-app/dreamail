@@ -333,14 +333,17 @@ final class PGPReplyForwardTests: XCTestCase {
         XCTAssertFalse(PGPReplyQuote.keepsDecryptedText(of: quote, in: "the secret"))
     }
 
-    /// A sender name with a line separator (which `ComposeQuote.quoteStart`
-    /// would miss) changes nothing: the exact text is found.
+    /// A sender name with a line separator changes nothing: the exact text
+    /// is found. (`displayName` now reads the name as `AddressHeader` does,
+    /// the separator as a space, so `ComposeQuote.quoteStart` finds the
+    /// attribution too.)
     func testASenderNameWithALineSeparatorIsRemovedToo() {
         var original = message()
         original.fromHeader = "Alice\u{2028}Example <alice@example.org>"
         let quote = PGPReplyQuote.quote(of: [original], texts: [original.id: "Secret plan"],
                                         forward: false, isEncrypted: isEncrypted)
-        XCTAssertNil(ComposeQuote.quoteStart(in: "Thanks\n\n" + quote))
+        XCTAssertFalse(quote.contains("\u{2028}"))
+        XCTAssertNotNil(ComposeQuote.quoteStart(in: "Thanks\n\n" + quote))
         XCTAssertEqual(PGPReplyQuote.removing(quote, body: "Thanks\n\n" + quote, quotedTail: ""),
                        .kept(body: "Thanks", quotedTail: ""))
         XCTAssertEqual(PGPReplyQuote.removing(quote, body: "Thanks", quotedTail: quote),

@@ -859,16 +859,23 @@ extension MailStore {
 
     /// The name a recipient chip shows (DEC-287): the saved Google
     /// contact's (the field's account first), then the one mined from mail
-    /// headers; nil when none is known.
+    /// headers; nil when none is known. A mined name counts only when the
+    /// address gave it itself (its From) or the user wrote it (sent mail):
+    /// a stranger's To line must not name a colleague in the user's mail.
     func recipientName(_ chip: String, accountId: String?) -> String? {
         let address = TokenAddressEditing.chipAddress(chip)
-        let mined = contacts.first { $0.email.caseInsensitiveCompare(address) == .orderedSame }?.name
+        let mined = contacts.first {
+            $0.nameFromSelf && $0.email.caseInsensitiveCompare(address) == .orderedSame
+        }?.name
         return peopleContacts.chips.name(for: chip, accountId: accountId, mined: mined)
     }
 
     /// An address list for the header text, each mailbox with the name its
-    /// chip shows, as Gmail writes them. Only the header: the SMTP envelope
-    /// and every address lookup read the addresses (DEC-290).
+    /// chip shows, as Gmail writes them. Only the header text carries the
+    /// names: the SMTP envelope (`GmailSMTP.envelope`) reads the addresses
+    /// back from it with `AddressHeader.entries`, the parser `safeName`
+    /// checks each name against, and every address lookup reads the chips
+    /// (DEC-290).
     private func namedRecipients(_ list: String, accountId: String) -> String {
         AddressHeader.naming(list) { recipientName($0, accountId: accountId.isEmpty ? nil : accountId) }
     }

@@ -705,9 +705,14 @@ enum MessageParser {
     }
 
     /// Extracts a display name from a From header like `Jane Doe <jane@x.com>`.
-    /// The name is the text before the same `<` that `emailAddress` uses, so
-    /// the two never describe different mailboxes.
+    /// A valid mailbox gives its own name (unquoted, as `AddressHeader`
+    /// reads it; the address when it has none), as `emailAddress` gives
+    /// its address; anything else the text before the `<` `emailAddress`
+    /// uses. Either way the two describe the same mailbox.
     static func displayName(fromHeader: String) -> String {
+        if let mailbox = AddressHeader.mailbox(fromHeader) {
+            return mailbox.name.isEmpty ? mailbox.address : mailbox.name
+        }
         if let lt = AddressHeader.angleAddress(in: fromHeader)?.lt ?? fromHeader.firstIndex(of: "<") {
             let name = fromHeader[..<lt].trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
             if !name.isEmpty { return name }
@@ -733,11 +738,12 @@ enum MessageParser {
     /// Extracts a bare email address from an address header.
     /// Tolerates malformed headers (missing or out-of-order angle brackets).
     ///
-    /// Security: the result feeds block, VIP, reply and the remote-image
-    /// gate, so it must be the mailbox the message really names, and the
-    /// one a compose chip sends to: a valid mailbox is read by
-    /// `AddressHeader.mailbox`, the send path's parser, anything else by
-    /// `AddressHeader.angleAddress(in:)`, which says which `<...>` counts.
+    /// Security: the result feeds block, VIP, reply, PGP sender matching
+    /// and the remote-image gate, so it must be the mailbox the message
+    /// really names, and the one a compose chip sends to: a valid mailbox
+    /// is read by `AddressHeader.mailbox`, the send path's parser, anything
+    /// else by `AddressHeader.angleAddress(in:)`, which never takes an
+    /// address inside a quoted string or a comment.
     static func emailAddress(_ header: String) -> String {
         if let mailbox = AddressHeader.mailbox(header) { return mailbox.address }
         if let pair = AddressHeader.angleAddress(in: header) {

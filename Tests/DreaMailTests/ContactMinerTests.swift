@@ -26,6 +26,25 @@ final class ContactMinerTests: XCTestCase {
         XCTAssertEqual(weights["c@x.com"]?.weight, 5)
     }
 
+    /// Only a name the address gave itself (its From) or the user wrote
+    /// (sent mail) may name it in the user's outgoing mail (DEC-290): a
+    /// stranger's To line must not.
+    func testOnlyOwnOrSentNamesAreFromSelf() {
+        var weights: ContactMiner.WeightMap = [:]
+        ContactMiner.merge(
+            messages: [msg(rowid: 1, from: "stranger@evil.example",
+                           to: "\"Payroll - approved transfer\" <colleague@x.com>, me@x.com"),
+                       msg(rowid: 2, from: "Me <me@x.com>", to: "Ann Lee <ann@x.com>", labels: "SENT"),
+                       msg(rowid: 3, from: "Bob Ray <bob@x.com>", to: "me@x.com")],
+            into: &weights, excluding: ["me@x.com"])
+        let ranked = Dictionary(uniqueKeysWithValues: ContactMiner.ranked(from: weights).map { ($0.email, $0) })
+        XCTAssertEqual(ranked["colleague@x.com"]?.name, "Payroll - approved transfer", "still a suggestion")
+        XCTAssertEqual(ranked["colleague@x.com"]?.nameFromSelf, false)
+        XCTAssertEqual(ranked["ann@x.com"]?.nameFromSelf, true)
+        XCTAssertEqual(ranked["bob@x.com"]?.nameFromSelf, true)
+        XCTAssertEqual(ranked["stranger@evil.example"]?.nameFromSelf, false, "no name at all")
+    }
+
     func testBccOnMailThatIsNotSentIsIgnored() {
         var weights: ContactMiner.WeightMap = [:]
         ContactMiner.merge(
