@@ -363,6 +363,30 @@ final class SignatureTests: XCTestCase {
         XCTAssertFalse(ComposePrefillBaseline.isUntouched(body: "Hi" + head, initial: afterCollapse))
     }
 
+    func testBlankDraftIsOnlyTheSignature() {
+        let block = ComposeSignature.block(for: "Ann Example\nExample Co")!
+        func blank(recipients: [String] = [], subject: String = "", body: String = "",
+                   attachments: Int = 0, meeting: Bool = false) -> Bool {
+            ComposeBlankDraft.isBlank(recipients: recipients, subject: subject, body: body,
+                                      signatureBlock: block, attachmentCount: attachments,
+                                      hasMeeting: meeting)
+        }
+        XCTAssertTrue(blank(recipients: ["", " "], subject: "  ", body: " \n"))
+        XCTAssertTrue(blank(body: block))
+        XCTAssertTrue(blank(body: "\n" + block + "\n"))
+        XCTAssertFalse(blank(body: "x" + block))
+        XCTAssertFalse(blank(body: block + "x"), "typed below the delimiter edits the signature")
+        XCTAssertFalse(blank(subject: "Hi", body: block))
+        XCTAssertFalse(blank(recipients: ["ann@example.com"], body: block))
+        XCTAssertFalse(blank(recipients: ["ann"], body: block), "typed recipient text counts")
+        XCTAssertFalse(blank(body: block, attachments: 1))
+        XCTAssertFalse(blank(body: block, meeting: true))
+        // Another signature text is not the inserted one.
+        XCTAssertFalse(ComposeBlankDraft.isBlank(recipients: [], subject: "", body: block,
+                                                 signatureBlock: nil, attachmentCount: 0,
+                                                 hasMeeting: false))
+    }
+
     func testSaveAsSnippetKeepsOnlyTheAuthoredText() {
         XCTAssertEqual(ComposeSignature.authoredText(ofHead: "Thanks!\n\n-- \nAnn"), "Thanks!")
         XCTAssertEqual(ComposeSignature.authoredText(ofHead: "Thanks!"), "Thanks!")

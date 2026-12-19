@@ -525,6 +525,26 @@ enum ComposePrefillBaseline {
     }
 }
 
+/// A draft with nothing in it (DEC-286): discarding it never asks. Measures
+/// content, not change: recipients (chips or typed text) count, as Gmail
+/// keeps a draft that has only recipients.
+enum ComposeBlankDraft {
+    /// `signatureBlock`: the block DreaMail put in the body
+    /// (`ComposeSignatureState.block`); a body that is only that block, intact,
+    /// is blank.
+    static func isBlank(recipients: [String], subject: String, body: String,
+                        signatureBlock: String?, attachmentCount: Int, hasMeeting: Bool) -> Bool {
+        guard attachmentCount == 0, !hasMeeting,
+              recipients.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }),
+              subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        var rest = body
+        if let signatureBlock, let range = ComposeSignature.intactRange(of: signatureBlock, in: body) {
+            rest.removeSubrange(range)
+        }
+        return rest.allSatisfy(\.isWhitespace)
+    }
+}
+
 extension SignatureUse {
     /// For a draft opened again: threaded, or carrying a forwarded block,
     /// it is a reply or forward.
