@@ -51,3 +51,37 @@ final class RailPanelAccessTests: XCTestCase {
         XCTAssertFalse(chatShown([], demo: true) , "no account, nothing to show")
     }
 }
+
+@MainActor
+final class RailPanelCloseTests: XCTestCase {
+    func testAHiddenButtonClosesItsPanelAndKeepsTheOther() {
+        let contacts = ContactsPanelShell(), chat = ChatShell(demo: true)
+        contacts.panelShown = true
+        chat.panelShown = true
+        // The grant is dropped (Settings → Accounts): Contacts goes, Chat stays.
+        RailPanelAccess.closeHidden(contactsShown: false, chatShown: true, contacts: contacts, chat: chat)
+        XCTAssertFalse(contacts.panelShown)
+        XCTAssertTrue(chat.panelShown)
+        RailPanelAccess.closeHidden(contactsShown: true, chatShown: false, contacts: contacts, chat: chat)
+        XCTAssertFalse(chat.panelShown)
+    }
+
+    func testAPanelBroughtBackWhereItsButtonIsHiddenEndsClosed() {
+        let contacts = ContactsPanelShell(), chat = ChatShell(demo: true)
+        // A switch or an adoption puts both panels on screen, then the rule runs.
+        contacts.panelShown = true
+        chat.panelShown = true
+        contacts.query = "x"
+        RailPanelAccess.closeHidden(contactsShown: false, chatShown: false, contacts: contacts, chat: chat)
+        XCTAssertFalse(contacts.panelShown || chat.panelShown)
+        XCTAssertEqual(contacts.query, "", "its search and form go with it")
+    }
+
+    func testShownButtonsLeavePanelsOpen() {
+        let contacts = ContactsPanelShell(), chat = ChatShell(demo: true)
+        contacts.panelShown = true
+        chat.panelShown = true
+        RailPanelAccess.closeHidden(contactsShown: true, chatShown: true, contacts: contacts, chat: chat)
+        XCTAssertTrue(contacts.panelShown && chat.panelShown)
+    }
+}

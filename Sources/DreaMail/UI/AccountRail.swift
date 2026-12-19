@@ -203,16 +203,9 @@ struct AccountRail: View {
             .accessibilityIdentifier("accountRail.settings")
         }
         .padding(.bottom, 10)
-        // A panel whose button is gone in this context closes there: a
-        // disconnect in Settings, or a switch with the panel carried along.
-        .onChange(of: store.contactsButtonShown) { _, _ in closeHiddenPanels() }
-        .onChange(of: store.chatButtonShown) { _, _ in closeHiddenPanels() }
-        .onChange(of: store.activeAccountId) { _, _ in closeHiddenPanels() }
-    }
-
-    private func closeHiddenPanels() {
-        if !store.contactsButtonShown { ContactsPanelShell.shared.panelShown = false }
-        if !store.chatButtonShown { ChatShell.shared.panelShown = false }
+        // A disconnect in Settings; switches and adoptions close in `MailStore.apply`.
+        .onChange(of: store.contactsButtonShown) { _, _ in store.closeHiddenPanels(in: store.activeAccountId) }
+        .onChange(of: store.chatButtonShown) { _, _ in store.closeHiddenPanels(in: store.activeAccountId) }
     }
 }
 
