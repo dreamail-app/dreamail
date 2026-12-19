@@ -148,7 +148,7 @@ struct ChatPanelView: View {
                         .frame(width: ChatPanelLayout.listWidth)
                     Divider()
                     if let opened {
-                        ChatConversationView(shell: shell, space: opened)
+                        ChatConversationView(shell: shell, space: opened).id(opened.id)
                     } else {
                         Text("Select a conversation")
                             .foregroundStyle(.secondary)
@@ -156,7 +156,7 @@ struct ChatPanelView: View {
                     }
                 }
             } else if let opened {
-                ChatConversationView(shell: shell, space: opened)
+                ChatConversationView(shell: shell, space: opened).id(opened.id)
             } else {
                 ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.accounts.map(\.id))
             }
@@ -472,6 +472,8 @@ private struct ChatRow: View {
 struct ChatConversationView: View {
     @Bindable var shell: ChatShell
     let space: ChatSpaceItem
+    /// The opening position is set: once the first messages are there.
+    @State private var placed = false
 
     var body: some View {
         let messages = shell.messages[space.id] ?? []
@@ -501,6 +503,7 @@ struct ChatConversationView: View {
                 // scrolled up to read, a new message does not pull you down (Google Chat).
                 .defaultScrollAnchor(.bottom)
                 .onAppear {
+                    placed = !messages.isEmpty
                     // Restored from the bar (or a layout change): where it was.
                     if let top = shell.scrollAnchors[space.id] {
                         proxy.scrollTo(top, anchor: .top)
@@ -510,8 +513,19 @@ struct ChatConversationView: View {
                         DispatchQueue.main.async { openAtStart(proxy, messages) }
                     }
                 }
-                // Your own message always shows.
-                .onChange(of: messages.last?.id) { if messages.last?.isOwn == true { scrollToEnd(proxy, messages) } }
+                // The first messages of a transcript that loads after opening.
+                .onChange(of: messages.isEmpty) { _, empty in
+                    guard !placed, !empty else { return }
+                    placed = true
+                    openAtStart(proxy, messages)
+                    DispatchQueue.main.async { openAtStart(proxy, messages) }
+                }
+                // A message you send from here always shows.
+                .onChange(of: messages.last?.id) { _, id in
+                    if let id, shell.outbox[space.id]?.contains(where: { $0.id == id }) == true {
+                        scrollToEnd(proxy, messages)
+                    }
+                }
                 .onChange(of: shell.editing) { _, open in
                     guard let open, open.spaceId == space.id else { return }
                     withAnimation { proxy.scrollTo(open.messageId) }

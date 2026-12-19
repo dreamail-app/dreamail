@@ -989,36 +989,69 @@ final class ChatPanelUITests: XCTestCase {
         XCTAssertTrue(waitGone(panel(app)), "Esc closed the panel")
     }
 
+    /// Sends enough long messages to fill the open conversation, the last
+    /// one reading "Final message".
+    private func fillConversation(_ app: XCUIApplication) {
+        let box = element(app, "chatPanel.compose")
+        XCTAssertTrue(box.waitForExistence(timeout: 5))
+        box.click()
+        let filler = String(repeating: "word ", count: 30)
+        for n in 1...11 { box.typeText("Line \(n) \(filler)\r") }
+        box.typeText("Final message\r")
+    }
+
+    /// The message containing `fragment` is inside the conversation's frame.
+    private func inView(_ app: XCUIApplication, _ fragment: String, timeout: TimeInterval = 5) -> Bool {
+        let conversation = element(app, "chatPanel.conversation").frame
+        let message = showing(app, fragment)
+        guard message.waitForExistence(timeout: timeout) else { return false }
+        return message.frame.minY >= conversation.minY && message.frame.maxY <= conversation.maxY + 1
+    }
+
     /// Opening a conversation shows its last message in full, also after it
     /// was scrolled up and left (C-490).
     func testConversationOpensAtTheLastMessage() {
         let app = launch()
         openPanel(app)
         element(app, "chatPanel.row.spaces/demoBo").click()
-        let box = element(app, "chatPanel.compose")
-        XCTAssertTrue(box.waitForExistence(timeout: 5))
-        box.click()
-        let filler = String(repeating: "word ", count: 40)
-        for n in 1...8 { box.typeText("Line \(n) \(filler)\r") }
-        box.typeText("Final message\r")
+        fillConversation(app)
+        XCTAssertTrue(inView(app, "Final message"), "sending keeps the last message in view")
         let conversation = element(app, "chatPanel.conversation")
-        func lastShown() -> Bool {
-            let last = showing(app, "Final message")
-            return last.waitForExistence(timeout: 5) && last.frame.maxY <= conversation.frame.maxY + 1
-                && last.frame.minY >= conversation.frame.minY
-        }
-        XCTAssertTrue(lastShown(), "sending keeps the last message in view")
-        conversation.scroll(byDeltaX: 0, deltaY: 2000)
+        conversation.scroll(byDeltaX: 0, deltaY: 3000)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(inView(app, "Line 1 "), "scrolled up to the start")
+        XCTAssertFalse(inView(app, "Final message", timeout: 1), "and away from the end")
         element(app, "chatPanel.back").click()
         XCTAssertTrue(element(app, "chatPanel.list").waitForExistence(timeout: 5))
         element(app, "chatPanel.row.spaces/demoBo").click()
-        XCTAssertTrue(conversation.waitForExistence(timeout: 5))
-        XCTAssertTrue(lastShown(), "reopened: the last message is at the bottom")
+        XCTAssertTrue(inView(app, "Final message"), "reopened: the last message is at the bottom")
+        XCTAssertFalse(inView(app, "Line 1 ", timeout: 1))
         attachScreenshot(app, "chat-opens-at-latest")
     }
 
-    /// Gmail Chat's minimize: "–" leaves the conversation's bar (name and
-    /// badge); a click on it brings the card back as it was, the half-typed
+    /// Full screen, list beside the conversation: clicking another
+    /// conversation shows its end, not the previous one's offset.
+    func testSwitchingConversationInFullScreenOpensAtTheLastMessage() {
+        executionTimeAllowance = 600 // typing two long conversations
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        fillConversation(app)
+        element(app, "chatPanel.back").click()
+        element(app, "chatPanel.row.spaces/demoCy").click()
+        fillConversation(app)
+        element(app, "chatPanel.fullScreen").click()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertTrue(element(app, "chatPanel.list").exists, "list beside the conversation")
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        XCTAssertTrue(inView(app, "Final message"))
+        element(app, "chatPanel.conversation").scroll(byDeltaX: 0, deltaY: 3000)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertFalse(inView(app, "Final message", timeout: 1), "scrolled away from the end")
+        element(app, "chatPanel.row.spaces/demoCy").click()
+        XCTAssertTrue(inView(app, "Final message"), "the other conversation opens at its end")
+    }
+
     /// draft included. Close stays apart.
     func testMinimizeKeepsTheConversationAndTheDraft() {
         let app = launch()
