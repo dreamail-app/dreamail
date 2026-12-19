@@ -925,11 +925,26 @@ struct ComposeView: View {
 
     /// Discard without keeping a Gmail draft — deletes the live autosave chain.
     private func discardAndClose() {
-        guard hasContent else {
+        guard hasContent, !isBlankDraft else {
             discardAndCloseImmediately()
             return
         }
         showingDiscardConfirmation = true
+    }
+
+    /// Nothing in the draft but the signature DreaMail put there (DEC-286).
+    private var isBlankDraft: Bool {
+        ComposeBlankDraft.isBlank(
+            recipients: toTokens + ccTokens + bccTokens + [toDraft, ccDraft, bccDraft],
+            subject: subject, body: body_ + quotedTail, signatureBlock: signatureState.block,
+            attachmentCount: attachmentURLs.count + restoredAttachments.count + inlineImages.count,
+            hasMeeting: meeting != nil,
+            stored: editingDraft.map { draft in
+                ComposeBlankDraft.stored(
+                    bodyText: draft.bodyText, bodyHTML: draft.bodyHTML,
+                    isEncrypted: draft.isEncrypted == true,
+                    attachmentCount: store.attachments(for: draft.id).count)
+            })
     }
 
     private func discardAndCloseImmediately() {
