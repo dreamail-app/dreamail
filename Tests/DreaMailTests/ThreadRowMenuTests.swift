@@ -149,8 +149,7 @@ final class ThreadRowMenuTests: XCTestCase {
         XCTAssertNil(ThreadRowMenu.blockSender(fromHeaders: ["me@x.com", "alias@x.com"], own: own))
         XCTAssertNil(ThreadRowMenu.blockSender(fromHeaders: [], own: own))
         // The sender controls the header: spaces inside < > are still me.
-        XCTAssertEqual(MessageParser.emailAddress("Me < me@x.com >").contains(" "), true,
-                       "the parser keeps them, so the pick must trim")
+        XCTAssertEqual(MessageParser.emailAddress("Me < me@x.com >"), "me@x.com")
         XCTAssertEqual(ThreadRowMenu.blockSender(
             fromHeaders: ["Me < me@x.com >", "Ann <ann@y.com>"], own: own), "Ann <ann@y.com>")
         XCTAssertEqual(ThreadRowMenu.normalized(" Me@X.com\n"), "me@x.com")

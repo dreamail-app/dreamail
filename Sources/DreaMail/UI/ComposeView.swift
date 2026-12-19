@@ -4242,9 +4242,7 @@ struct ComposeView: View {
         guard !toTokens.isEmpty || !bccTokens.isEmpty else { return nil }
         // As Gmail: an entry that is not an address keeps the message here,
         // its chip red, with Gmail's message (DEC-130).
-        if let invalid = RecipientCheck.firstInvalid(
-            to: toTokens.joined(separator: ", "), cc: ccTokens.joined(separator: ", "),
-            bcc: bccTokens.joined(separator: ", ")) {
+        if let invalid = RecipientCheck.firstInvalid(chips: toTokens, cc: ccTokens, bcc: bccTokens) {
             error = invalid.errorDescription
             return nil
         }
@@ -4744,9 +4742,8 @@ struct ComposeView: View {
         // Before Google's permission and the passphrase, as a plain send
         // would refuse it (DEC-130).
         if let invalid = RecipientCheck.firstInvalid(
-            to: (toTokens + Self.typedRecipient(toDraft)).joined(separator: ", "),
-            cc: (ccTokens + Self.typedRecipient(ccDraft)).joined(separator: ", "),
-            bcc: bccTokens.joined(separator: ", ")) {
+            chips: toTokens + Self.typedRecipient(toDraft), cc: ccTokens + Self.typedRecipient(ccDraft),
+            bcc: bccTokens) {
             error = invalid.errorDescription
             return
         }
