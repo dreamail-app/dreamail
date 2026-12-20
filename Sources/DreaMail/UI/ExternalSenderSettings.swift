@@ -80,7 +80,7 @@ private struct ExternalSenderRow: View {
 
     private var status: String {
         switch sender.password {
-        case .notSaved: return "Sent by Gmail with its \"Send mail as\" setting. Add the password to send from DreaMail through this server (Gmail stops sending as other providers' addresses in January 2027)."
+        case .notSaved: return "Sent by Gmail with its \"Send mail as\" setting. Add the password to send from DreaMail through this server."
         case .saved: return "Password saved."
         case .rejected: return "\(sender.domain) rejected the password. Enter it again."
         }
