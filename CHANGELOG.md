@@ -7,6 +7,56 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.13.5] - 2026-12-20
+
+- **Contacts and Chat buttons only where connected.** In the account rail,
+  the Contacts and Chat buttons show only for an account that connected
+  them (as Gmail's page has no Chat icon with Chat off). "All accounts"
+  shows each button if at least one account connected it, and its panel
+  lists only those accounts. Connecting stays in Settings → Accounts.
+
+- **A recipient with an unclosed quote or bracket is refused.** A pasted
+  recipient such as `<a@example.com> (()` now shows as a red chip and Send
+  refuses it, as Gmail does. Before, it was accepted and could hide the
+  recipient after it, who then did not get the message.
+- **A sender address hidden in a quoted name or a comment is ignored.** A
+  malformed From such as `"x" (<boss@example.com>)` no longer reads as
+  `boss@example.com` for blocking, VIP, remote images or OpenPGP sender
+  checks: an address inside quotes or a comment is never the sender, and a
+  From with several angle addresses names none of them (a reply to it is
+  not addressed to any of them, so an added mailbox gets no copy).
+- **Sent mail carries the recipients' names.** As in Gmail, To, Cc and Bcc
+  now read `First Last <address>` with the name the chip shows (the saved
+  Google contact's, else the one the person gave themselves or you wrote in
+  earlier mail; never one a stranger wrote, or one from mail that failed
+  Gmail's sender check), quoted or encoded as needed. Drafts keep the names
+  too. A name that cannot be written safely is left out.
+
+- **Chat opens at the latest message.** Opening a conversation shows its last message in full, or the "Unread" line when there are unread messages, as in Google Chat. New messages keep you at the bottom, and leave you where you are if you scrolled up to read.
+
+- **Compose, Contacts and Chat stay with their account.** As with one
+  Gmail tab per account, a message you are writing and the Contacts or
+  Chat panel belong to the account where you opened them. Switching
+  account in the rail hides them; switching back shows them as you left
+  them, with the text and attachments of the draft. "All accounts" keeps
+  its own.
+
+- **Recipient chips: a menu, and the contact's own name.** As in Gmail, a
+  click (or right click) on a recipient chip opens a menu: switch to another
+  address of the same contact, copy the address, edit or remove it. A double
+  click edits the chip. A chip now shows the name saved in Google Contacts
+  rather than the one the sender's mail program writes.
+
+- **An empty draft is discarded without asking.** A draft with no
+  recipients, no subject, no attachment and nothing in the text but your
+  signature now closes at once when you press the trash button, and any
+  copy saved for it is deleted. A draft with anything else in it still
+  asks "Discard this draft?" first.
+
+- **Contacts panel: tighter rows.** As in Google Contacts, the avatar now sits beside the whole block, level with the name, with the addresses right under it, and the rows are closer together.
+
+- **Recipient suggestions fit their content.** The autocomplete list under a recipient is as wide as its longest suggestion, not a fixed wide bar; long names and addresses are cut with an ellipsis.
+
 ## [0.13.4] - 2026-12-19
 
 - **New defaults in Settings → General.** If you never changed them, new
