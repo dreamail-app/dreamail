@@ -2,8 +2,8 @@ import Foundation
 
 /// An address of another provider that a Gmail account sends as, and the
 /// SMTP server it can go through from DreaMail (DEC-270). The list is
-/// DreaMail's own, per account, so it outlives Gmail's "Send mail as" alias
-/// (Gmail stops sending as third-party addresses in January 2027).
+/// DreaMail's own, per account, so it outlives the alias if it is removed
+/// from Gmail's "Send mail as" settings.
 struct ExternalSender: Codable, Hashable, Identifiable {
     enum Security: String, Codable, CaseIterable {
         /// STARTTLS, usually on 587.
