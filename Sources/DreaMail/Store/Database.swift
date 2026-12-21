@@ -76,6 +76,10 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     var isEncrypted: Bool = false
     /// `PersonalLevel` raw value of the newest inbound message (v100).
     var personalLevel: Int = 0
+    /// When a snooze last woke the conversation on this Mac (v108), nil if
+    /// never. Local only: `lastDate` never derives below it, so the woken
+    /// conversation stays at the top until newer mail passes it (DEC-292).
+    var wokeAt: Date? = nil
 
     var labels: [String] { labelIds.split(separator: " ").map(String.init) }
 
@@ -3352,6 +3356,11 @@ final class AppDatabase: @unchecked Sendable {
         // rows go, so a link already seen is asked again once.
         m.registerMigration("v107") { db in
             try db.execute(sql: "DELETE FROM googleChatLinkPreview WHERE title IS NULL")
+        }
+        // v108: when a snooze woke the conversation (DEC-292). Rows woken
+        // before keep nil and their old place.
+        m.registerMigration("v108") { db in
+            try db.alter(table: "thread") { t in t.add(column: "wokeAt", .datetime) }
         }
         return m
     }

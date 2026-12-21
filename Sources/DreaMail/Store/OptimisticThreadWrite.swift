@@ -31,6 +31,7 @@ enum OptimisticThreadWrite {
             try ThreadLabels.rewrite(db, threadId: updated.id, labelIds: updated.labelIds)
         }
         if old.snoozeUntil != updated.snoozeUntil { try update("snoozeUntil", updated.snoozeUntil) }
+        if old.wokeAt != updated.wokeAt { try update("wokeAt", updated.wokeAt) }
         if old.mutedAt != updated.mutedAt {
             try update("mutedAt", updated.mutedAt)
             try MutedThreads.store(db, thread: updated)

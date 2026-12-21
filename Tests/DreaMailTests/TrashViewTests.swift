@@ -103,8 +103,8 @@ final class TrashViewTests: XCTestCase {
         let stub = StubThreadEditing()
         try await RemoteThreadSend.send(change, via: stub, gmailThreadId: "partly")
         let calls = await stub.calls
-        XCTAssertEqual(calls, [.modifyMessages(ids: ["p1"], add: ["Label_1"],
-                                               remove: ["INBOX", "TRASH"])])
+        XCTAssertEqual(calls, [.modifyMessage(id: "p1", add: ["Label_1"],
+                                              remove: ["INBOX", "TRASH"])])
     }
 
     /// The trash already reached Gmail (possibly a reply not synced yet):
@@ -123,7 +123,7 @@ final class TrashViewTests: XCTestCase {
         try await RemoteThreadSend.send(undo, via: stub, gmailThreadId: "t1")
         let calls = await stub.calls
         XCTAssertEqual(calls, [.modify(id: "t1", add: ["INBOX"], remove: ["TRASH"]),
-                               .modifyMessages(ids: ["a"], add: ["TRASH"], remove: ["INBOX"])])
+                               .modifyMessage(id: "a", add: ["TRASH"], remove: ["INBOX"])])
     }
 
     func testUndoWithoutEarlierDeletionsIsTheThreadUntrash() {
@@ -202,7 +202,7 @@ final class TrashViewTests: XCTestCase {
         let calls = await stub.calls
         XCTAssertFalse(calls.contains(.trash(id: "t1")))
         XCTAssertEqual(calls, [.modify(id: "t1", add: ["INBOX"], remove: ["TRASH"]),
-                               .modifyMessages(ids: ["a"], add: ["TRASH"], remove: ["INBOX"])])
+                               .modifyMessage(id: "a", add: ["TRASH"], remove: ["INBOX"])])
         // Without earlier deletions, as on main: one modify, no trash.
         XCTAssertEqual(RemoteThreadChange.trash.merged(
             with: ThreadUndo.undoTrashRemote(wasInInbox: true,
@@ -225,7 +225,7 @@ final class TrashViewTests: XCTestCase {
         try await RemoteThreadSend.send(undo, via: stub, gmailThreadId: "t1")
         let calls = await stub.calls
         XCTAssertEqual(calls, [.modify(id: "t1", add: [], remove: ["TRASH"]),
-                               .modifyMessages(ids: ["a"], add: ["TRASH"], remove: [])])
+                               .modifyMessage(id: "a", add: ["TRASH"], remove: [])])
     }
 
     func testFoldingKeepsEveryStep() {
@@ -281,9 +281,9 @@ final class TrashViewTests: XCTestCase {
         try await RemoteThreadSend.send(change, via: stub, gmailThreadId: "t1")
         let calls = await stub.calls
         XCTAssertEqual(calls, [.modify(id: "t1", add: [], remove: ["TRASH"]),
-                               .modifyMessages(ids: ["a"], add: ["TRASH"], remove: []),
+                               .modifyMessage(id: "a", add: ["TRASH"], remove: []),
                                .modify(id: "t1", add: [], remove: ["TRASH"]),
-                               .modifyMessages(ids: ["a"], add: ["TRASH"], remove: [])])
+                               .modifyMessage(id: "a", add: ["TRASH"], remove: [])])
     }
 }
 
@@ -369,8 +369,8 @@ final class TrashUndoEdgeTests: XCTestCase {
             XCTAssertEqual(RemoteThreadSend.disposition(for: error), .revert)
         }
         let calls = await client.calls
-        XCTAssertEqual(calls, [.modifyMessages(ids: ["a"], add: ["Label_9"], remove: []),
-                               .modifyMessage(id: "a", add: ["Label_9"], remove: [])])
+        // One id goes straight to `messages.modify` (a tenth of the quota).
+        XCTAssertEqual(calls, [.modifyMessage(id: "a", add: ["Label_9"], remove: [])])
     }
 
     /// A single id Gmail no longer has (404): nothing left to change.
@@ -379,8 +379,7 @@ final class TrashUndoEdgeTests: XCTestCase {
         try await RemoteThreadSend.send(.modifyMessages(ids: ["gone"], add: ["TRASH"]),
                                         via: client, gmailThreadId: "t1")
         let calls = await client.calls
-        XCTAssertEqual(calls, [.modifyMessages(ids: ["gone"], add: ["TRASH"], remove: []),
-                               .modifyMessage(id: "gone", add: ["TRASH"], remove: [])])
+        XCTAssertEqual(calls, [.modifyMessage(id: "gone", add: ["TRASH"], remove: [])])
     }
 
     /// Several ids all gone: done, without an error.

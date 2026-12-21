@@ -72,7 +72,9 @@ enum MenuBarContent {
     /// The rows `snapshot` takes. `unread`: the Dock badge's own predicate
     /// and scope (`SidebarCounts.inboxUnreadSQL`), newest first, the newest
     /// `perAccountLimit` of each account; `recent`: Inbox mail of every
-    /// account that arrived within `codeWindow`. The per-account counts are
+    /// account that arrived within `codeWindow` (`isFreshForCode`; the
+    /// `lastDate` range keeps the index, a woken snooze's wake is no
+    /// arrival). The per-account counts are
     /// the caller's (`MailStore.accountUnread`, same predicate), not read again.
     static func fetch(_ db: Database, badgeAccount: String?, hideCategories: Set<String>,
                       categoryRowsOff: Set<String>, now: Date = Date())
@@ -92,8 +94,9 @@ enum MenuBarContent {
             """, arguments: StatementArguments(arguments))
         let recent = try MailThread.fetchAll(db, sql: """
             SELECT * FROM thread WHERE inInbox = 1 AND inTrash = 0 AND inSpam = 0
-            AND lastDate >= ? ORDER BY lastDate DESC LIMIT 10
-            """, arguments: [now.addingTimeInterval(-codeWindow)])
+            AND lastDate >= ? AND lastInboundDate >= ?
+            ORDER BY lastDate DESC LIMIT 10
+            """, arguments: [now.addingTimeInterval(-codeWindow), now.addingTimeInterval(-codeWindow)])
         return (unread, recent, NotificationContent.detailAccounts(db))
     }
 
@@ -110,10 +113,17 @@ enum MenuBarContent {
         text.count > limit ? String(text.prefix(limit)) + "…" : text
     }
 
+    /// Mail from others that arrived within `codeWindow`: only its code is
+    /// fresh. Not a woken snooze's, nor old mail restored or put back.
+    static func isFreshForCode(_ t: MailThread, now: Date = Date()) -> Bool {
+        guard let inbound = t.lastInboundDate else { return false }
+        return now.timeIntervalSince(inbound) <= codeWindow
+    }
+
     /// The newest code of mail that arrived within `codeWindow`.
     static func code(in recent: [MailThread], detailAccounts: Set<String>,
                      now: Date = Date()) -> Code? {
-        for thread in recent where now.timeIntervalSince(thread.lastDate) <= codeWindow {
+        for thread in recent where isFreshForCode(thread, now: now) {
             guard let value = VerificationCode.find(in: thread.subject + "\n" + thread.snippet)
             else { continue }
             let shown = detailAccounts.contains(thread.accountId)

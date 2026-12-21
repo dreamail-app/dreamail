@@ -1992,6 +1992,12 @@ actor SyncEngine {
         }
         var edited = message
         edited.labelIds = applyLabelDelta(labelIds: message.labelIds, add: add, remove: remove)
+        // INBOX never lands on spam or trash: a queued wake laid over mail
+        // Gmail has filed there since would put it in the Inbox list.
+        if add.contains("INBOX"), !labelIdsContain(message.labelIds, "INBOX"),
+           labelIdsContain(edited.labelIds, "SPAM") || labelIdsContain(edited.labelIds, "TRASH") {
+            edited.labelIds = applyLabelDelta(labelIds: edited.labelIds, add: [], remove: ["INBOX"])
+        }
         if add.contains("UNREAD") || remove.contains("UNREAD") {
             edited.isUnread = labelIdsContain(edited.labelIds, "UNREAD")
         }
@@ -2288,12 +2294,26 @@ actor SyncEngine {
             let labels = try ThreadLabel.filter(ids.contains(Column("threadId")))
                 .order(Column("labelId")).fetchAll(db)
             let labelsByThread = Dictionary(grouping: labels, by: \.threadId)
+            let gmailIds = ids.map { String($0.split(separator: ":").last ?? "") }
             let mutes = try MutedThread
                 .filter(Column("accountId") == accountId)
-                .filter(ids.map { String($0.split(separator: ":").last ?? "") }
-                    .contains(Column("gmailThreadId")))
+                .filter(gmailIds.contains(Column("gmailThreadId")))
                 .fetchAll(db)
             let muteByThread = Dictionary(uniqueKeysWithValues: mutes.map { ($0.gmailThreadId, $0) })
+            // Edits still waiting in the offline queue (`PendingThreadOp`):
+            // the row already shows them and the replay will send them, so a
+            // derive before the replay (a server error kept the row, a
+            // `sync(accountId:)` that does not replay first, a backfill page)
+            // must not take them back. Without this a woken snooze whose
+            // INBOX was still queued came out neither snoozed nor in the
+            // Inbox (DEC-292).
+            let queued = try PendingThreadOp
+                .filter(Column("accountId") == accountId)
+                .filter(gmailIds.contains(Column("gmailThreadId")))
+                .fetchAll(db)
+            let queuedByThread = Dictionary(queued.compactMap { row in
+                row.change.map { (row.gmailThreadId, LocalThreadEdits.Edit(change: $0, at: row.updatedAt)) }
+            }, uniquingKeysWith: { first, _ in first })
 
             for threadKey in chunk {
                 let gmailThreadId = String(threadKey.split(separator: ":").last ?? "")
@@ -2316,6 +2336,11 @@ actor SyncEngine {
                 }
                 if let mute, let verdict { try MutedThreads.settle(db, mute, verdict: verdict) }
                 messages = MutedThreads.applying(verdict?.filed ?? [], to: messages)
+                // After the mute's verdict, which reads what Gmail holds. Last:
+                // a later edit to a queued thread folds into its queued row.
+                if let pending = queuedByThread[gmailThreadId] {
+                    messages = applyingLocalEdits([pending], to: messages)
+                }
                 derivationCount?()
                 guard var thread = deriveThread(
                     threadKey: threadKey, gmailThreadId: gmailThreadId,
@@ -2383,7 +2408,8 @@ actor SyncEngine {
             snippet: newest.snippet,
             fromDisplay: MessageParser.displayName(fromHeader: newest.fromHeader),
             // Newest any message — Sent/Drafts/search/row timestamps need this.
-            lastDate: newest.date,
+            // Never below a snooze's wake (DEC-292): newer mail passes it.
+            lastDate: max(newest.date, existing?.wokeAt ?? newest.date),
             isUnread: messages.contains { $0.isUnread },
             isStarred: allLabels.contains("STARRED"),
             inInbox: allLabels.contains("INBOX"),
@@ -2413,7 +2439,8 @@ actor SyncEngine {
             personalLevel: messages.first { !isOwnOutbound($0, accountEmail: accountId.lowercased()) }
                 .map { PersonalLevel.of(to: $0.toHeader, cc: $0.ccHeader,
                                         listUnsubscribe: $0.listUnsubscribe,
-                                        own: ownAddresses ?? [accountId.lowercased()]).rawValue } ?? 0
+                                        own: ownAddresses ?? [accountId.lowercased()]).rawValue } ?? 0,
+            wokeAt: existing?.wokeAt
         )
     }
 
