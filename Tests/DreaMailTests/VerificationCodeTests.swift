@@ -88,6 +88,8 @@ final class VerificationCodeTests: XCTestCase {
             "Log in to pay € 2400 before Friday",                             // amount
             "Accedi per usare i tuoi 1500 punti",                             // points
             "Log in to redeem your 2500 miles",                               // miles
+            "Log in to see your 2500 points",                                 // points
+            "Accedi per usare 3000 miglia",                                   // miglia
             "Logging in at 10:42 on 05.12.2026",                              // time, date
             "Signing in from a new device in December 2026",                  // year
             "Questions about logging in? ExampleNet, Springfield, IL 62704",  // US postal code

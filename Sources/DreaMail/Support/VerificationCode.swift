@@ -71,7 +71,7 @@ enum VerificationCode {
         let start = max(0, range.location - 30)
         let before = ns.substring(with: NSRange(location: start, length: range.location - start))
         let afterIndex = range.location + range.length
-        let after = ns.substring(with: NSRange(location: afterIndex, length: min(6, ns.length - afterIndex)))
+        let after = ns.substring(with: NSRange(location: afterIndex, length: min(12, ns.length - afterIndex)))
         func hit(_ re: NSRegularExpression, _ s: String) -> Bool {
             re.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
         }
