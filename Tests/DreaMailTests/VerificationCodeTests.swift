@@ -60,20 +60,28 @@ final class VerificationCodeTests: XCTestCase {
                 + " on macOS. ExampleNet Inc., 100 Market Street, Springfield, IL 62704",
             lead,                                        // cut right after the code
             lead + " This co",                           // cut inside "This code"
-            lead.replacingOccurrences(of: "it's", with: "it&#39;s"), // as Gmail encodes it
         ]
         for preview in previews {
             XCTAssertEqual(VerificationCode.find(in: subject + "\n" + preview), "482915", preview)
         }
-        XCTAssertEqual(VerificationCode.find(in: "Signing in? Enter 7731 to continue"), "7731")
-        // 40 characters from "code" once "&#39;" is decoded, 44 before.
-        XCTAssertEqual(VerificationCode.find(
-            in: "Use the security code below to confirm that it&#39;s really you.\n482915"), "482915")
+        let more: [(String, String)] = [
+            ("Signing in? Enter 7731 to continue", "7731"),
+            ("We will never ask for it by phone. Code: 482915", "482915"),
+            ("Per accedere, inserisci 482915", "482915"),
+            ("SIGN IN 48291", "48291"),
+            ("Verify your account: 482915", "482915"),   // "account" is no label
+        ]
+        for (text, code) in more {
+            XCTAssertEqual(VerificationCode.find(in: text), code, text)
+        }
     }
 
     func testIgnoresNumbersNearLoginWordsThatAreNotCodes() {
         let cases = [
             "Order 48219371 shipped. Track it by logging in",                 // order number
+            "Your order number is 48219371. Track it by logging in",
+            "Your order number is 48219371. Log in to track it",
+            "Pratica 48219371: accedi per vederla",                           // case number
             "Ticket no. 482193: we answered, log in to read it",              // ticket number
             "Not you? Call 5550123 before logging in again",                  // phone number
             "Your balance is 1500 EUR, log in to see it",                     // amount

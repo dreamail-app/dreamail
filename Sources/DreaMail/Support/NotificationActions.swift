@@ -123,9 +123,12 @@ enum NotificationActions {
     /// Whether copying `code` moves the thread whose subject and snippet
     /// are `threadText` to Trash (DEC-248): only with the setting on, and
     /// only when that thread's own text yields that same code, so another
-    /// thread (or one that is not a code mail) is never trashed.
-    static func trashesAfterCopy(_ code: String, threadText: String, enabled: Bool) -> Bool {
-        enabled && VerificationCode.find(in: threadText) == code
+    /// thread (or one that is not a code mail) is never trashed. Nor is a
+    /// conversation of several messages: a code that came as a reply would
+    /// take the rest of it to Trash.
+    static func trashesAfterCopy(_ code: String, threadText: String, enabled: Bool,
+                                 messageCount: Int = 1) -> Bool {
+        enabled && messageCount <= 1 && VerificationCode.find(in: threadText) == code
     }
 
     /// With the setting on, the code of the newest item that holds one

@@ -33,6 +33,12 @@ final class DeleteCodeAfterCopyTests: XCTestCase {
         XCTAssertFalse(NotificationActions.trashesAfterCopy("", threadText: "", enabled: true))
     }
 
+    func testNeverTrashesAConversationOfSeveralMessages() {
+        XCTAssertFalse(NotificationActions.trashesAfterCopy(
+            "482193", threadText: codeMail, enabled: true, messageCount: 2),
+            "a code that came as a reply in an existing conversation")
+    }
+
     func testTheKeyIsBackedUp() {
         XCTAssertEqual(SettingsBackup.preferences[NotificationActions.deleteAfterCopyKey], .bool)
         XCTAssertNotNil(SettingsBackup.notable[NotificationActions.deleteAfterCopyKey])

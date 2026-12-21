@@ -91,7 +91,8 @@ extension MailStore {
                   self.accounts.contains(where: { $0.id == thread.accountId }),
                   NotificationActions.trashesAfterCopy(
                       code, threadText: thread.subject + "\n" + thread.snippet,
-                      enabled: UserDefaults.standard.bool(forKey: NotificationActions.deleteAfterCopyKey))
+                      enabled: UserDefaults.standard.bool(forKey: NotificationActions.deleteAfterCopyKey),
+                      messageCount: thread.messageCount)
             else { return }
             self.trash(thread)
         }
