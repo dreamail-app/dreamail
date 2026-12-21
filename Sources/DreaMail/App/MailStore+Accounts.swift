@@ -58,6 +58,10 @@ extension MailStore {
                         let isNew = try await pool.read { db in
                             try Account.fetchOne(db, key: info.email) == nil
                         }
+                        // Before the new token can reach any request: after a
+                        // relaunch the account is not flagged yet, and a token
+                        // refresh in flight would pick the new one up.
+                        if !isNew { await self.dropStaleDiscards(accountId: info.email) }
                         try Keychain.set(refresh, forKey: "refreshToken.\(info.email)")
                         // The shared client may hold an access token from the
                         // old sign-in (other scopes, or a different grant).

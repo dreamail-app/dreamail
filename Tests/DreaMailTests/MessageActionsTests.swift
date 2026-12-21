@@ -644,7 +644,8 @@ final class MessageActionsTests: XCTestCase {
         try await RemoteThreadSend.send(.modifyMessages(ids: ["b"], add: ["TRASH"]),
                                         via: stub, gmailThreadId: "t1")
         let calls = await stub.calls
-        XCTAssertEqual(calls, [.modifyMessages(ids: ["b"], add: ["TRASH"], remove: [])])
+        // One id: `messages.modify`, a tenth of `batchModify`'s quota.
+        XCTAssertEqual(calls, [.modifyMessage(id: "b", add: ["TRASH"], remove: [])])
     }
 
     func testAReplyInItsUndoWindowNeverReachesGmail() async throws {
@@ -655,7 +656,7 @@ final class MessageActionsTests: XCTestCase {
         try await RemoteThreadSend.send(.modifyMessages(ids: [echo], add: ["STARRED"]),
                                         via: stub, gmailThreadId: "t1")
         let calls = await stub.calls
-        XCTAssertEqual(calls, [.modifyMessages(ids: ["b"], add: ["STARRED"], remove: [])])
+        XCTAssertEqual(calls, [.modifyMessage(id: "b", add: ["STARRED"], remove: [])])
     }
 
     func testOfflineDeleteThenUndoFoldsInTheQueue() throws {

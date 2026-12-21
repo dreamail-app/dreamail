@@ -3239,6 +3239,8 @@ struct ComposeRequest: Identifiable {
         sendWindow?.timer.invalidate()
         scheduledSendTimer?.invalidate()
         scheduledSendTimer = nil
+        snoozeWake?.stop()
+        snoozeWake = nil
 
         // Snapshot then clear so a late completion cannot re-schedule work.
         // Only these tracked tasks are cancelled and awaited — anything
@@ -4366,7 +4368,9 @@ struct ComposeRequest: Identifiable {
         if let window = chips.dateWindow {
             let cutoff = Calendar.current.startOfDay(
                 for: Date().addingTimeInterval(Double(-(window.rawValue - 1)) * 86400))
-            q = q.filter(Column("lastDate") >= cutoff)
+            // Message dates, as `after:` (DEC-292).
+            let (sql, arguments) = SearchThreadQuery.messageSince(cutoff)
+            q = q.filter(sql: sql, arguments: arguments)
         }
         if chips.calendarOnly || chips.hideCalendar {
             let invite = """
@@ -5848,6 +5852,11 @@ struct ComposeRequest: Identifiable {
     var scheduledSends: [ScheduledSend] = []
     @ObservationIgnored
     var scheduledSendTimer: Timer?
+    /// Wakes snoozes at their time and on system wake (`SnoozeWakeTimer`).
+    @ObservationIgnored
+    var snoozeWake: SnoozeWakeTimer?
+    @ObservationIgnored
+    var snoozeSweepInFlight = false
     /// Due rows the last sweep had to keep, by row id (see
     /// `ScheduledSendPolicy`). Observed: the Scheduled list labels rows
     /// from it. In memory only — the first sweep after launch rebuilds it.

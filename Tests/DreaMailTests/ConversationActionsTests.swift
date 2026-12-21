@@ -304,6 +304,15 @@ final class ConversationActionsTests: XCTestCase {
         XCTAssertEqual(RemoteThreadSend.disposition(for: GmailError.http(503, "")), .queue)
         XCTAssertEqual(RemoteThreadSend.disposition(for: GmailError.http(429, "")), .queue)
         XCTAssertEqual(RemoteThreadSend.disposition(for: GmailError.http(404, "")), .revert)
+        // A dead sign-in, as the token refresh reports it: queued until the
+        // user signs in again, never reverted (DEC-292).
+        XCTAssertEqual(RemoteThreadSend.disposition(for: OAuthError.invalidGrant), .queueReauthorize)
+        XCTAssertEqual(RemoteThreadSend.disposition(for: GmailError.noRefreshToken("a@x.com")),
+                       .queueReauthorize)
+        // The replay keeps such a row until then.
+        XCTAssertEqual(ThreadOpReplay.replayDisposition(error: OAuthError.invalidGrant, accountIsKnown: true,
+                                                        createdAt: .distantPast),
+                       .skipAccount(reauthorize: true))
     }
 
     /// Queued offline, mute then unmute fold into the archive (unmute does

@@ -88,7 +88,8 @@ final class PGPCenter {
         /// The row's side: the thread's newest message as the list has it.
         init(thread: MailThread) {
             threadId = thread.id
-            millis = Self.millis(thread.lastDate)
+            // A woken row shows its wake time, not its message's (DEC-292).
+            millis = Self.millis(SnoozeWake.newestMessageDate(thread))
             fromEmail = thread.fromEmail
             snippet = thread.snippet
         }

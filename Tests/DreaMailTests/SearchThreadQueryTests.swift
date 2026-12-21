@@ -492,6 +492,42 @@ final class SearchThreadQueryTests: XCTestCase {
         }
     }
 
+    /// A woken snooze sorts at its wake (DEC-292); search still goes by
+    /// its messages' dates, as Gmail. A conversation matches when one of
+    /// its messages does.
+    func testDatesSearchMessagesNotTheWake() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "woken", messages: [Msg(date: Self.day(2026, 6, 20))]) {
+                $0.lastDate = Self.day(2026, 8, 5)
+                $0.wokeAt = Self.day(2026, 8, 5)
+            }
+            try seed(db, "both", messages: [Msg(date: Self.day(2026, 6, 20)),
+                                            Msg(date: Self.day(2026, 8, 5))])
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "after:2026/07/01"), ["a:both"])
+            XCTAssertEqual(try ids(db, "before:2026/07/01").sorted(), ["a:both", "a:woken"])
+        }
+    }
+
+    /// `after:`, `newer_than:` and the "Date" chip keep the `lastDate`
+    /// range in front of the message check, so they walk an index.
+    func testMessageSinceKeepsTheLastDateRange() throws {
+        let q = try makeDB()
+        try q.read { db in
+            let (sql, arguments) = SearchThreadQuery.messageSince(Self.day(2026, 7, 1))
+            let request = MailThread.filter(sql: sql, arguments: arguments)
+                .order(Column("lastDate").desc, Column("id").desc).limit(300)
+            let prepared = try request.makePreparedRequest(db, forSingleResult: false)
+            let plan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + prepared.statement.sql,
+                                        arguments: prepared.statement.arguments)
+                .map { $0["detail"] as String }.joined(separator: " | ")
+            XCTAssertTrue(plan.contains("SEARCH thread USING INDEX") && plan.contains("lastDate>?"), plan)
+            XCTAssertFalse(plan.contains("SCAN thread"), plan)
+        }
+    }
+
     // MARK: - Labels
 
     func testLabelNameResolvesToUserLabelIds() throws {

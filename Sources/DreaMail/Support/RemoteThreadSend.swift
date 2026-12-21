@@ -28,6 +28,14 @@ enum RemoteThreadSend {
             // A reply still in its undo window (`SentEcho`) is not on Gmail.
             let ids = all.filter { !$0.hasPrefix(SentEcho.idPrefix) }
             guard !ids.isEmpty, !(add.isEmpty && remove.isEmpty) else { return }
+            // One id: `messages.modify` costs a tenth of `batchModify`'s
+            // quota. Gone (404) is skipped, as in the batch's fallback.
+            if ids.count == 1 {
+                do {
+                    try await client.modifyMessage(id: ids[0], add: add, remove: remove)
+                } catch let error where isNotFound(error) {}
+                return
+            }
             do {
                 try await client.modifyMessages(ids: ids, add: add, remove: remove)
             } catch let error where isRejectedId(error) {
@@ -72,6 +80,12 @@ enum RemoteThreadSend {
         /// Quota or server error: park the edit for the replay before the
         /// next sync; Gmail is reachable.
         case queue
+        /// The account's sign-in is dead (`AccountLifecycle.isReauthRequired`,
+        /// what the token refresh throws for a revoked or expired refresh
+        /// token): park the edit and ask for sign-in. The replay keeps the
+        /// row until then (`ThreadOpReplay`); nothing the user did is
+        /// reverted because the sign-in expired.
+        case queueReauthorize
         /// Gmail refused the edit: show the error, re-derive the thread from
         /// its message rows (Gmail's last known state) and resync.
         case revert
@@ -79,6 +93,7 @@ enum RemoteThreadSend {
 
     static func disposition(for error: Error) -> FailureDisposition {
         if OfflinePolicy.shouldDefer(error) { return .queueOffline }
+        if AccountLifecycle.isReauthRequired(error) { return .queueReauthorize }
         if ThreadEditRetryPolicy.shouldRequeue(error) { return .queue }
         return .revert
     }

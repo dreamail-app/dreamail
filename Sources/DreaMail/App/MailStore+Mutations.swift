@@ -127,7 +127,9 @@ extension MailStore {
                         && Column("gmailThreadId") == gmailThreadId)
                 .fetchCount(db) > 0
         }) ?? false
-        if isOffline || alreadyQueued {
+        // An account waiting for sign-in queues too: each call would only
+        // ask Google's token endpoint again with the dead token.
+        if isOffline || alreadyQueued || accountsNeedingReauth.contains(accountId) {
             await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
             return
         }
@@ -145,6 +147,9 @@ extension MailStore {
                 // Quota or server error: Gmail is reachable (not offline)
                 // but did not take the edit. Keep it for the replay ahead
                 // of the next sync instead of reverting the thread.
+                await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
+            case .queueReauthorize:
+                requireReauthorization(for: accountId)
                 await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
             case .revert:
                 lastError = error.localizedDescription
@@ -187,6 +192,9 @@ extension MailStore {
         let pool = db
         do {
             try await pool.write { db in
+                // Removed meanwhile (DEC-019): a late edit must not outlive
+                // it and replay if the address is added again.
+                guard try Account.fetchOne(db, key: accountId) != nil else { return }
                 try PendingThreadOp.enqueue(db, accountId: accountId,
                                             gmailThreadId: gmailThreadId, change: change)
             }
@@ -239,7 +247,27 @@ extension MailStore {
             return reverted
         }) ?? false
         if reverted { applyThreadContentChange(.threads([threadId])) }
+        if let snooze { snoozeWake?.arm(snooze) }
         scheduleThreadMutationReconciliation()
+    }
+
+    /// Sign-in of an account that was signed out: its queued trash and spam
+    /// edits older than a day (`ThreadOpReplay.staleDiscards`) are dropped
+    /// and the conversations put back to Gmail's state, before any replay.
+    /// Every other queued edit stays and replays, a snooze's wake above all.
+    func dropStaleDiscards(accountId: String) async {
+        let pool = db
+        let rows = (try? await pool.read { db in
+            try PendingThreadOp.filter(Column("accountId") == accountId).fetchAll(db)
+        }) ?? []
+        for row in ThreadOpReplay.staleDiscards(rows) {
+            let deleted = (try? await pool.write { db in try PendingThreadOp.deleteOne(db, key: row.id) }) ?? false
+            if deleted {
+                await rederiveThreadFromMessages(accountId: accountId, gmailThreadId: row.gmailThreadId,
+                                                 refused: row.change)
+            }
+        }
+        await reloadPendingThreadOpCount()
     }
 
     /// Replay queued thread edits, oldest first. Runs ahead of every sync so
@@ -276,13 +304,20 @@ extension MailStore {
                 }
                 continue
             }
-            guard !pass.skips(row.accountId) else { continue }
+            // Waiting for sign-in: each try would only ask Google's token
+            // endpoint again with the dead token. Sign-in clears the flag.
+            guard !pass.skips(row.accountId), !accountsNeedingReauth.contains(row.accountId)
+            else { continue }
             guard let change = row.change, !change.isEmpty else {
                 await rederiveThreadFromMessages(
                     accountId: row.accountId, gmailThreadId: row.gmailThreadId)
                 _ = try? await pool.write { db in try PendingThreadOp.deleteOne(db, key: row.id) }
                 continue
             }
+            // Read at the start of the pass: a row deleted since (the stale
+            // discards dropped at sign-in) is not sent.
+            guard (try? await pool.read({ db in try PendingThreadOp.exists(db, key: row.id) })) == true
+            else { continue }
             let gmail = client(for: row.accountId)
             var shouldDelete = false
             var shouldRederive = false
@@ -1364,6 +1399,7 @@ extension MailStore {
                                  remote: ThreadUndo.remote(action)) {
             ThreadUndo.apply(action, &$0)
         }
+        snoozeWake?.arm(date)
         // Reuse the shared formatter path — allocating DateFormatter on the
         // triage hot path is needlessly expensive on the main thread.
         offerUndo(SnoozeDateParser.undoLabel(until: date)) { [weak self] in
@@ -1403,6 +1439,7 @@ extension MailStore {
                                   remote: ThreadUndo.remote(action), local: {
             ThreadUndo.apply(action, &$0)
         })
+        snoozeWake?.arm(date)
         clearCheckedThreads()
         let n = targets.count
         let ids = targets.map(\.id)
@@ -1417,14 +1454,63 @@ extension MailStore {
         }
     }
 
-    /// Wakes snoozed threads whose date has passed: clears the snooze and
-    /// restores INBOX (locally and on Gmail). Runs on the sync tick.
+    /// Wakes snoozed threads whose date has passed, as Gmail web: back to
+    /// the top of the Inbox, unread (`SnoozeWake`, DEC-292), locally and on
+    /// Gmail; offline, the Gmail side waits in the edit queue. Runs at each
+    /// snooze's time and on system wake (`snoozeWake`), at launch and on the
+    /// poll tick, then arms the timer for the next one.
     func fireDueSnoozes() async {
+        // Read-only cache (F-02): the wake could not be stored.
+        guard !isShuttingDown, !snoozeSweepInFlight, cacheAcceptsWrites(silent: true) else { return }
+        snoozeSweepInFlight = true
+        defer { snoozeSweepInFlight = false }
+        // The notification baseline first, so a wake at launch notifies as a
+        // later one, and no suspension sits between the read and the wake.
+        await seedUnreadBaseline()
         let now = Date()
         let pool = db
         let due = (try? await pool.read { db in
-            try ThreadListQuery.dueSnoozes(now: now).fetchAll(db)
+            try ThreadListQuery.dueSnoozes(now: now).fetchAll(db).map {
+                ($0, try SnoozeWake.newestMessageId(db, threadId: $0.id))
+            }
         }) ?? []
-        for thread in due { snooze(thread, until: nil) }
+        // An account removed during the read gets no wake. One that must
+        // sign in again wakes locally; Gmail gets it on the replay after
+        // sign-in (`RemoteThreadSend.FailureDisposition.queueReauthorize`).
+        let woken = due.filter { isKnownAccount($0.0.accountId) }
+        if !woken.isEmpty, !isShuttingDown {
+            let threads = woken.map(\.0)
+            var newest: [String: String] = [:]
+            for (thread, id) in woken { newest[thread.id] = id }
+            // A blocked sender's goes to Spam instead (`SnoozeWake.blockedRemote`).
+            let blocked = Set(threads.filter {
+                NewMailNotifications.hasBlockedSender(
+                    fromEmail: $0.fromEmail, allFromEmails: $0.allFromEmails,
+                    own: ownAddresses(accountId: $0.accountId), isBlocked: { isBlocked($0) })
+            }.map(\.id))
+            // Same picker rule as unsnooze: close it only for these threads.
+            if let picked = snoozingThread?.id, threads.contains(where: { $0.id == picked }) {
+                dismissSnoozePicker()
+            }
+            // One bulk mutation: one transaction, Gmail calls bounded per account.
+            mutateThreads(threads, remote: .modify(), remotes: Dictionary(uniqueKeysWithValues: threads.map {
+                ($0.id, blocked.contains($0.id) ? SnoozeWake.blockedRemote
+                    : SnoozeWake.remote(newestMessageId: newest[$0.id]))
+            })) {
+                if blocked.contains($0.id) {
+                    SnoozeWake.applyBlocked(&$0)
+                } else {
+                    SnoozeWake.apply(&$0, now: now, markUnread: newest[$0.id] != nil)
+                }
+            }
+            // As for new mail, under its rules (`NewMailNotifications`).
+            await notifyNewMail()
+        }
+        _ = await threadMutationPersistenceTask?.value
+        guard !isShuttingDown else { return }
+        let next = (try? await pool.read { try ThreadListQuery.nextSnoozeDue($0) }) ?? nil
+        // One that came due during this sweep fires at once; the minute's
+        // retry (`overdueRetry`) is for a wake that failed.
+        snoozeWake?.arm(next.map { $0 > now ? max($0, Date().addingTimeInterval(1)) : $0 })
     }
 }

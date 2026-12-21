@@ -53,6 +53,55 @@ final class NewMailNotificationsTests: XCTestCase {
         XCTAssertEqual(fresh(&state, [candidate("a:t1", inbound: nineAM)]), [])
     }
 
+    // MARK: Snooze wake (DEC-292)
+
+    private func woken(_ c: NewMailNotifications.Candidate, at date: Date) -> NewMailNotifications.Candidate {
+        var c = c
+        c.wokeAt = date
+        return c
+    }
+
+    /// Unread and known, snoozed (out of the Inbox), then woken: the wake
+    /// is news once, whatever the session saw before; mark-unread is not.
+    func testKnownUnreadThreadNotifiesOnceWhenItsSnoozeWakes() {
+        let mail = candidate("a:t1", inbound: nineAM)
+        var state = seeded([mail])
+        XCTAssertEqual(fresh(&state, [mail]), [])
+        XCTAssertEqual(fresh(&state, []), [], "snoozed: not in the Inbox")
+        XCTAssertEqual(fresh(&state, [woken(mail, at: tenAM)]), ["a:t1"])
+        XCTAssertEqual(fresh(&state, [woken(mail, at: tenAM)]), [])
+        // Read, then marked unread by hand: same dates, quiet.
+        XCTAssertEqual(fresh(&state, []), [])
+        XCTAssertEqual(fresh(&state, [woken(mail, at: tenAM)]), [])
+    }
+
+    /// The launch case: the baseline is the cache before the wake, where
+    /// the snoozed conversation is not, so its wake notifies.
+    func testWakeRightAfterTheLaunchSeedNotifies() {
+        var state = seeded([])
+        let mail = woken(candidate("a:t1", inbound: nineAM), at: tenAM)
+        XCTAssertEqual(fresh(&state, [mail]), ["a:t1"])
+    }
+
+    /// The read selects the wake.
+    func testCandidatesReadTheWake() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        try q.write { db in
+            try Account(id: "a@x.com", displayName: "A", historyId: nil,
+                        lastSyncAt: nil, senderName: "").insert(db)
+            try MailThread(id: "a@x.com:t1", accountId: "a@x.com", gmailThreadId: "t1",
+                           subject: "s", snippet: "", fromDisplay: "A", lastDate: tenAM,
+                           isUnread: true, isStarred: false, inInbox: true, inTrash: false,
+                           labelIds: "INBOX", snoozeUntil: nil, participants: "", messageCount: 1,
+                           hasAttachment: false, reminderAt: nil, lastInboundDate: nineAM,
+                           wokeAt: tenAM).insert(db)
+        }
+        let read = try q.read { try NewMailNotifications.unreadInboxCandidates($0, now: self.now) }
+        XCTAssertEqual(read.map(\.wokeAt), [tenAM])
+        XCTAssertEqual(read.first.flatMap(NewMailNotifications.newsDate), tenAM)
+    }
+
     // MARK: New mail
 
     func testNewThreadNotifiesOnce() {

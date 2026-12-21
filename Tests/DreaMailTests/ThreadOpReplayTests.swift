@@ -13,6 +13,39 @@ final class ThreadOpReplayTests: XCTestCase {
             createdAt: now.addingTimeInterval(-age), now: now)
     }
 
+    // MARK: - Sign-in after a long sign-out
+
+    private func row(_ change: RemoteThreadChange, age: TimeInterval) -> PendingThreadOp {
+        PendingThreadOp(id: nil, accountId: "a@x.com", gmailThreadId: "t", changeJSON: PendingThreadOp.encode(change),
+                        createdAt: now.addingTimeInterval(-age), updatedAt: now)
+    }
+
+    /// Old trash and spam edits go; a wake, an archive and anything recent stay.
+    func testStaleDiscardsAreOldTrashAndSpamEditsOnly() {
+        let day = ThreadEditRetryPolicy.maxQueuedAge
+        let wake = RemoteThreadChange.sequence([.modify(add: ["INBOX"]),
+                                                .modifyMessages(ids: ["m"], add: ["UNREAD"])])
+        let dropped: [RemoteThreadChange] = [
+            .trash,
+            .modify(add: ["SPAM"], remove: ["INBOX"]),  // the blocked sender's wake
+            .modify(add: ["TRASH"]),
+            .sequence([.modify(add: ["STARRED"]), .trash]),
+        ]
+        let kept: [RemoteThreadChange] = [
+            wake, .modify(remove: ["INBOX"]), .modify(add: ["STARRED"]),
+            .modify(add: ["INBOX"], remove: ["SPAM"]),
+            // Message edits name their messages: never a discard.
+            .modifyMessages(ids: ["m"], add: ["TRASH"]),
+            .modifyMessages(ids: ["m"], add: ["SPAM"]),
+            // The undo of a trash (`ThreadUndo.undoTrashRemote`).
+            ThreadUndo.undoTrashRemote(wasInInbox: true,
+                                       before: .init(liveIds: ["a"], trashedIds: ["m"])),
+        ]
+        let rows = dropped.map { row($0, age: day + 60) } + kept.map { row($0, age: day + 60) }
+            + dropped.map { row($0, age: day - 60) }
+        XCTAssertEqual(ThreadOpReplay.staleDiscards(rows, now: now).compactMap(\.change), dropped)
+    }
+
     // MARK: - Disposition
 
     func testConnectivityFailureStopsThePass() {

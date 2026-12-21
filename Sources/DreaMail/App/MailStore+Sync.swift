@@ -20,6 +20,11 @@ extension MailStore {
         // whose clearing write is refused re-fires every tick — one overdue
         // reminder would notify once a minute. One gate for all of them.
         guard storageState.allowsWrites else { return }
+        // At each snooze's time and on system wake; the poll tick is the
+        // backstop.
+        if snoozeWake == nil {
+            snoozeWake = SnoozeWakeTimer { [weak self] in self?.sweepDueSnoozesNow() }
+        }
         // Catch snoozes that came due while the app was closed.
         await fireDueSnoozes()
         guard !isShuttingDown else { return }
@@ -101,6 +106,23 @@ extension MailStore {
         // `TimerTolerance`.
         syncTimer?.tolerance = TimerTolerance.forInterval(
             interval, cap: TimerTolerance.pollCap)
+    }
+
+    /// The wake timer's and system wake's sweep, in the poll tick's due
+    /// slot, which quit waits for. A busy slot (a long scheduled send, say)
+    /// is tried again shortly: its own snooze sweep may have read too early.
+    private func sweepDueSnoozesNow() {
+        guard !isShuttingDown else { return }
+        guard dueSweepTask == nil else {
+            snoozeWake?.arm(Date().addingTimeInterval(5))
+            return
+        }
+        dueSweepTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.dueSweepTask = nil }
+            guard !self.isShuttingDown else { return }
+            await self.fireDueSnoozes()
+        }
     }
 
     /// Re-arm only when the cadence actually changed. Focus flaps between two
@@ -456,7 +478,7 @@ extension MailStore {
                    uniquingKeysWith: { first, _ in first })
     }
 
-    private func notifyNewMail() async {
+    func notifyNewMail() async {
         // `applyBlocklist` runs just before this and moves blocked senders'
         // mail to Spam optimistically; the row write is still queued. Reading
         // ahead of it would see that mail as unread inbox and notify for it.
@@ -509,7 +531,10 @@ extension MailStore {
         }.map {
             NotificationContent.MailItem(accountId: $0.accountId, threadId: $0.id,
                                          sender: $0.fromDisplay, subject: $0.subject,
-                                         code: VerificationCode.find(in: $0.subject + "\n" + $0.snippet))
+                                         // Only a code that just arrived: not a woken
+                                         // snooze's or restored mail's (DEC-292).
+                                         code: MenuBarContent.isFreshForCode($0)
+                                             ? VerificationCode.find(in: $0.subject + "\n" + $0.snippet) : nil)
         }
         // Only mail that gets an alert (each account's "Mail notifications").
         if alertsShow { autoCopyCode(&items) }

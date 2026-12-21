@@ -25,6 +25,13 @@ enum ThreadListQuery {
                           && Column("inTrash") == false && Column("inSpam") == false)
     }
 
+    /// When the wake timer must fire next: the earliest snooze the sweep
+    /// would wake (`dueSnoozes`), past or future. Nil with none.
+    static func nextSnoozeDue(_ db: Database) throws -> Date? {
+        try dueSnoozes(now: .distantFuture)
+            .select(min(Column("snoozeUntil")), as: Date.self).fetchOne(db)
+    }
+
     /// Snoozed list: a future snooze set on this Mac, out of trash. Gmail's
     /// own snoozes are not in the API, so they never show here.
     static func snoozed(now: Date) -> QueryInterfaceRequest<MailThread> {
