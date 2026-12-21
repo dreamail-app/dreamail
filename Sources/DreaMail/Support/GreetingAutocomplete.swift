@@ -143,6 +143,20 @@ enum GreetingAutocomplete {
         "accounts", "account", "service", "services", "customerservice",
         "customer-service", "customersuccess", "success",
         "robot", "bot", "system", "automated", "auto",
+        "reply", "segreteria", "ufficio", "assistenza", "amministrazione", "direzione",
+        "supporto", "ordini", "fatturazione", "contabilita", "contabilità",
+        "privacy", "careers", "orders", "webmaster",
+        "reception", "marketing", "updates", "clienti", "personale",
+        "didattica", "acquisti", "vendite", "commerciale", "prenotazioni", "booking",
+        "bookings", "reservations", "payments", "invoices", "recruiting", "hiring",
+        "stampa", "events", "eventi", "feedback", "enquiries", "inquiries",
+        "postmaster", "abuse", "compliance", "procurement",
+    ]
+
+    /// Role words that are also surnames or ordinary name parts ("Steve Jobs",
+    /// "Anna Care"): refused in an address local part only, never in a name.
+    private static let localPartRoleLabels: Set<String> = [
+        "jobs", "press", "care", "staff", "legal", "security", "customer", "general",
     ]
 
     /// True when `name` is safe to put after Hi/Hey (not empty, not email-shaped,
@@ -246,9 +260,14 @@ enum GreetingAutocomplete {
         return map
     }
 
+    /// Surname particles: never a first name, so `de.luca@` gives nothing.
+    private static let surnameParticles: Set<String> = [
+        "de", "di", "da", "del", "della", "van", "von", "le", "la", "mc", "mac",
+    ]
+
     /// Display name only when the token used angle-bracket form
-    /// (`"Alice <a@x.com>"`). Bare addresses return `nil` so greetings never
-    /// invent a name from the email local-part.
+    /// (`"Alice <a@x.com>"`). Bare addresses return `nil`; the greeting's only
+    /// local-part guess is `nameFromLocalPart`, applied last.
     static func explicitDisplayName(from token: String) -> String? {
         guard let lt = token.firstIndex(of: "<"),
               let gt = token.firstIndex(of: ">"),
@@ -264,23 +283,27 @@ enum GreetingAutocomplete {
     /// 1. `headerName` — From display of the message being replied to (last
     ///    sender). Most accurate when contacts only know the bare address.
     /// 2. `contactName` — mined contact display name.
-    /// 3. Explicit token display name (`"Alice <a@x.com>"` only — never a
-    ///    local-part title-case guess from a bare address).
+    /// 3. Explicit token display name (`"Alice <a@x.com>"`).
+    /// 4. Last, only for a token without a display name: a clear
+    ///    `first.last` local part (`nameFromLocalPart`).
     ///
     /// Never returns email-shaped or role/shared mailbox labels (Backoffice,
-    /// Support, noreply, …). Bare address + no contact + no header → `""`.
+    /// Support, noreply, …). A single-word local part, no contact, no header → `""`.
     static func recipientFirstName(token: String,
                                    contactName: String?,
-                                   headerName: String? = nil) -> String {
+                                   headerName: String? = nil,
+                                   guessFromAddress: Bool = true) -> String {
         firstName(of: recipientFullName(
-            token: token, contactName: contactName, headerName: headerName))
+            token: token, contactName: contactName, headerName: headerName,
+            guessFromAddress: guessFromAddress))
     }
 
     /// Same choice as `recipientFirstName`, whole name ("Alice Smith"): the
     /// formal Italian opener uses it.
     static func recipientFullName(token: String,
                                   contactName: String?,
-                                  headerName: String? = nil) -> String {
+                                  headerName: String? = nil,
+                                  guessFromAddress: Bool = true) -> String {
         let tokenName = explicitDisplayName(from: token)
         for candidate in [headerName, contactName, tokenName] {
             guard let candidate, isUsablePersonName(candidate) else { continue }
@@ -288,7 +311,40 @@ enum GreetingAutocomplete {
                 return candidate.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
-        return ""
+        return tokenName == nil && guessFromAddress ? nameFromLocalPart(person(from: token).email) : ""
+    }
+
+    /// True for an address typed to the end: an `@`, and a letter after the
+    /// last dot of the domain (`anna@un.` and `anna@un` are still being typed).
+    static func isCompleteAddress(_ text: String) -> Bool {
+        guard let at = text.lastIndex(of: "@"), let dot = text[at...].lastIndex(of: ".") else { return false }
+        return text[text.index(after: dot)...].first?.isLetter == true
+    }
+
+    /// Name guessed from a `first.last` local part, as Gmail does: at least
+    /// two tokens split on `.`/`_`/`-` (`+tag` dropped), all letters only, the
+    /// first of 2+ letters, no role label. Else `""` (`tomconerly`, `j.doe`,
+    /// `info.office`, `no.reply`, `mario2.rossi`, `anna.2024`). So
+    /// `rossi.anna` reads "Anna Rossi" (the given name leads, see `GivenNames`) and `anna-maria.rossi` reads "Anna Maria Rossi" and greets "Anna".
+    static func nameFromLocalPart(_ email: String) -> String {
+        let local = String(email.split(separator: "@", maxSplits: 1,
+                                       omittingEmptySubsequences: false).first ?? "")
+        let untagged = String(local.split(separator: "+", maxSplits: 1,
+                                          omittingEmptySubsequences: false).first ?? "")
+        let tokens = untagged.split(whereSeparator: { $0 == "." || $0 == "_" || $0 == "-" })
+            .map(String.init)
+        guard tokens.count >= 2, !isGenericMailboxLabel(untagged),
+              !tokens.contains(where: { localPartRoleLabels.contains($0.lowercased()) }),
+              let first = tokens.first, first.count >= 2,
+              !surnameParticles.contains(first.lowercased()),
+              tokens.allSatisfy({ $0.allSatisfy(\.isLetter) }) else { return "" }
+        // `rossi.anna.maria` → "Anna Maria Rossi": the listed given names lead,
+        // in order, then the rest. Address order stays when the first token is
+        // already a given name (`maria.de.luca`) or none is listed.
+        let ordered = GivenNames.contains(first) ? tokens : tokens.filter { GivenNames.contains($0) } + tokens.filter { !GivenNames.contains($0) }
+        return ordered
+            .map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() }
+            .joined(separator: " ")
     }
 
     /// Guess tone from the prior message body (reply target). Looks at the
