@@ -120,15 +120,21 @@ enum NotificationActions {
         defaults.object(forKey: autoCopyKey) == nil ? autoCopyDefault : defaults.bool(forKey: autoCopyKey)
     }
 
-    /// Whether copying `code` moves the thread whose subject and snippet
-    /// are `threadText` to Trash (DEC-248): only with the setting on, and
-    /// only when that thread's own text yields that same code, so another
-    /// thread (or one that is not a code mail) is never trashed. Nor is a
-    /// conversation of several messages: a code that came as a reply would
-    /// take the rest of it to Trash.
-    static func trashesAfterCopy(_ code: String, threadText: String, enabled: Bool,
-                                 messageCount: Int = 1) -> Bool {
-        enabled && messageCount <= 1 && VerificationCode.find(in: threadText) == code
+    /// The message that copying `code` moves to Trash (DEC-248, DEC-294):
+    /// with the setting on, the newest of `messages` not sent by the user
+    /// and not in Trash whose own subject and snippet yield that same code.
+    /// Only that message, never the rest of its conversation: earlier codes
+    /// from the same sender, replies from others and the user's own
+    /// messages stay. Nil when none matches, so a mail without the code is
+    /// never touched.
+    static func messageToTrash(after code: String, in messages: [Message], accountId: String,
+                               enabled: Bool) -> Message? {
+        guard enabled else { return nil }
+        return messages.sorted { $0.date > $1.date }.first { m in
+            !SyncEngine.isOwnOutbound(m, accountEmail: accountId.lowercased())
+                && !SyncEngine.labelIdsContain(m.labelIds, "TRASH")
+                && VerificationCode.find(in: m.subject + "\n" + m.snippet) == code
+        }
     }
 
     /// With the setting on, the code of the newest item that holds one

@@ -29,9 +29,10 @@ enum VerificationCode {
         options: [.caseInsensitive])
     private static let stateBefore = try! NSRegularExpression(
         pattern: #",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DC|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY) $"#)
-    /// An amount: a currency right after the number ("1500 EUR").
+    /// An amount: a currency or a unit right after the number ("1500 EUR",
+    /// "1500 punti").
     private static let currencyAfter = try! NSRegularExpression(
-        pattern: #"^\s*(?:[€$£]|(?:eur|euro|usd|gbp|chf)\b)"#, options: [.caseInsensitive])
+        pattern: #"^\s*(?:[€$£]|(?:eur|euro|usd|gbp|chf|punti|points|pts|miglia|miles)\b)"#, options: [.caseInsensitive])
 
     /// Characters that may stand right before a code, besides whitespace.
     private static let openers = Set(":([\"'*“«")

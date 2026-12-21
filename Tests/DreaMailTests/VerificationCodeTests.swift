@@ -86,6 +86,8 @@ final class VerificationCodeTests: XCTestCase {
             "Not you? Call 5550123 before logging in again",                  // phone number
             "Your balance is 1500 EUR, log in to see it",                     // amount
             "Log in to pay € 2400 before Friday",                             // amount
+            "Accedi per usare i tuoi 1500 punti",                             // points
+            "Log in to redeem your 2500 miles",                               // miles
             "Logging in at 10:42 on 05.12.2026",                              // time, date
             "Signing in from a new device in December 2026",                  // year
             "Questions about logging in? ExampleNet, Springfield, IL 62704",  // US postal code
