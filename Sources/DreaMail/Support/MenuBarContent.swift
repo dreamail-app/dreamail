@@ -72,8 +72,9 @@ enum MenuBarContent {
     /// The rows `snapshot` takes. `unread`: the Dock badge's own predicate
     /// and scope (`SidebarCounts.inboxUnreadSQL`), newest first, the newest
     /// `perAccountLimit` of each account; `recent`: Inbox mail of every
-    /// account that arrived within `codeWindow` (a woken snooze with no
-    /// newer mail did not, `SnoozeWake.isWokenOnly`). The per-account counts are
+    /// account that arrived within `codeWindow` (`isFreshForCode`; the
+    /// `lastDate` range keeps the index, a woken snooze's wake is no
+    /// arrival). The per-account counts are
     /// the caller's (`MailStore.accountUnread`, same predicate), not read again.
     static func fetch(_ db: Database, badgeAccount: String?, hideCategories: Set<String>,
                       categoryRowsOff: Set<String>, now: Date = Date())
@@ -93,9 +94,9 @@ enum MenuBarContent {
             """, arguments: StatementArguments(arguments))
         let recent = try MailThread.fetchAll(db, sql: """
             SELECT * FROM thread WHERE inInbox = 1 AND inTrash = 0 AND inSpam = 0
-            AND lastDate >= ? AND (wokeAt IS NULL OR lastInboundDate > wokeAt)
+            AND lastDate >= ? AND lastInboundDate >= ?
             ORDER BY lastDate DESC LIMIT 10
-            """, arguments: [now.addingTimeInterval(-codeWindow)])
+            """, arguments: [now.addingTimeInterval(-codeWindow), now.addingTimeInterval(-codeWindow)])
         return (unread, recent, NotificationContent.detailAccounts(db))
     }
 
@@ -122,9 +123,7 @@ enum MenuBarContent {
     /// The newest code of mail that arrived within `codeWindow`.
     static func code(in recent: [MailThread], detailAccounts: Set<String>,
                      now: Date = Date()) -> Code? {
-        // A woken snooze sorts at its wake, but its code is old (DEC-292).
-        for thread in recent where now.timeIntervalSince(thread.lastDate) <= codeWindow
-            && !SnoozeWake.isWokenOnly(thread) {
+        for thread in recent where isFreshForCode(thread, now: now) {
             guard let value = VerificationCode.find(in: thread.subject + "\n" + thread.snippet)
             else { continue }
             let shown = detailAccounts.contains(thread.accountId)

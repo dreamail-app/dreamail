@@ -48,13 +48,6 @@ enum SnoozeWake {
         return t.lastInboundDate ?? .distantPast
     }
 
-    /// Back from a snooze with no mail from others since: nothing in it is
-    /// new, so a sign-in code in it is not copied as one that just arrived.
-    static func isWokenOnly(_ t: MailThread) -> Bool {
-        guard let woke = t.wokeAt else { return false }
-        return (t.lastInboundDate ?? .distantPast) <= woke
-    }
-
     /// Gmail id of the conversation's newest message, drafts and trashed
     /// messages left out.
     static func newestMessageId(_ db: Database, threadId: String) throws -> String? {

@@ -15,7 +15,8 @@ final class MenuBarContentTests: XCTestCase {
             lastDate: now.addingTimeInterval(-minutesAgo * 60), isUnread: labels.contains("UNREAD"),
             isStarred: false, inInbox: labels.contains("INBOX"), inTrash: false,
             labelIds: labels, snoozeUntil: nil, participants: "Dana Okafor",
-            messageCount: 1, hasAttachment: false, reminderAt: nil)
+            messageCount: 1, hasAttachment: false, reminderAt: nil,
+            lastInboundDate: now.addingTimeInterval(-minutesAgo * 60))
     }
 
     private func account(_ id: String, label: String, color: String? = nil) -> Account {

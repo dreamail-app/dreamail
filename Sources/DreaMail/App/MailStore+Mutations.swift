@@ -314,6 +314,10 @@ extension MailStore {
                 _ = try? await pool.write { db in try PendingThreadOp.deleteOne(db, key: row.id) }
                 continue
             }
+            // Read at the start of the pass: a row deleted since (the stale
+            // discards dropped at sign-in) is not sent.
+            guard (try? await pool.read({ db in try PendingThreadOp.exists(db, key: row.id) })) == true
+            else { continue }
             let gmail = client(for: row.accountId)
             var shouldDelete = false
             var shouldRederive = false

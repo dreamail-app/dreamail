@@ -151,7 +151,6 @@ final class SnoozeWakeTests: XCTestCase {
         XCTAssertEqual(woken.wokeAt, wake)
         // Reminders and the snooze rules read this one: untouched.
         XCTAssertEqual(woken.lastInboundDate, inbound)
-        XCTAssertTrue(SnoozeWake.isWokenOnly(woken))
         // Messages keep their own dates.
         let dates = try q.read { try Date.fetchAll($0, sql: "SELECT date FROM message ORDER BY date") }
         XCTAssertEqual(dates, [daysAgo, daysAgo.addingTimeInterval(60)])
@@ -255,7 +254,7 @@ final class SnoozeWakeTests: XCTestCase {
         try add(q, thread: "t1", message: "m2", date: reply, labels: "INBOX UNREAD")
         let row = try row(q)
         XCTAssertEqual(row.lastDate, reply)
-        XCTAssertFalse(SnoozeWake.isWokenOnly(row))
+        XCTAssertTrue(MenuBarContent.isFreshForCode(row, now: reply))
     }
 
     /// Above mail that arrived after the woken conversation's own messages
@@ -358,7 +357,8 @@ final class SnoozeWakeTests: XCTestCase {
         var woken = try row(q)
         woken.subject = "Your verification code is 482913"
         XCTAssertNil(MenuBarContent.code(in: [woken], detailAccounts: [], now: wake))
-        woken.wokeAt = nil
+        // A reply that just came in has a fresh code.
+        woken.lastInboundDate = wake
         XCTAssertNotNil(MenuBarContent.code(in: [woken], detailAccounts: [], now: wake))
     }
 }
