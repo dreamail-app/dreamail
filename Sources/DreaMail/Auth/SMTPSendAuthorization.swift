@@ -243,6 +243,14 @@ enum FullMailGrant {
     static func forgetAfterRemoval(accountId: String, defaults: UserDefaults = .standard,
                                    forget: (String) -> Void = { Keychain.delete($0) }) {
         guard !AccountLifecycle.pendingRemovals(defaults: defaults).contains(accountId) else { return }
+        forgetAll(accountId: accountId, defaults: defaults, forget: forget)
+    }
+
+    /// The token, the uses and the pending mark. Account removal runs it
+    /// last, right before the removal stops being pending, for a consent
+    /// that saved its token during the removal's waits.
+    static func forgetAll(accountId: String, defaults: UserDefaults = .standard,
+                          forget: (String) -> Void = { Keychain.delete($0) }) {
         forget(SMTPSendAuthorization.keychainKey(accountId: accountId))
         defaults.removeObject(forKey: defaultsKey(accountId: accountId))
         defaults.removeObject(forKey: pendingKey(accountId: accountId))

@@ -588,6 +588,18 @@ final class FullMailGrantTests: XCTestCase {
         XCTAssertEqual(defaults.integer(forKey: "syncWindowDays.\(id)"), 30)
     }
 
+    func testForgetAllDeletesTheGrantWhateverIsPending() {
+        FullMailGrant.add(.openPGPSending, accountId: id, defaults: defaults)
+        defaults.set(["instantMail"], forKey: FullMailGrant.pendingKey(accountId: id))
+        defaults.set(["x"], forKey: ExternalSenders.defaultsKey(accountId: id))
+        AccountLifecycle.markRemovalPending(id, defaults: defaults)
+        FullMailGrant.forgetAll(accountId: id, defaults: defaults, forget: forget)
+        XCTAssertEqual(forgotten, [SMTPSendAuthorization.keychainKey(accountId: id)])
+        XCTAssertNil(defaults.object(forKey: FullMailGrant.defaultsKey(accountId: id)))
+        XCTAssertNil(defaults.object(forKey: FullMailGrant.pendingKey(accountId: id)))
+        XCTAssertNotNil(defaults.object(forKey: ExternalSenders.defaultsKey(accountId: id)))
+    }
+
     func testAccountRemovalClearsTheList() {
         let keys = AccountLifecycle.accountDefaultsKeys(accountId: id, in: defaults)
         XCTAssertTrue(keys.contains(FullMailGrant.defaultsKey(accountId: id)))
