@@ -4,19 +4,34 @@ import Foundation
 /// action of its notification (DEC-217). Conservative on purpose: a code is
 /// 4–8 digits, or 6–8 capital letters and digits with at least one of each,
 /// standing alone within a short distance of a keyword (code, OTP,
-/// verification, sign-in, login, codice, accesso…). A number glued to `#`,
-/// `-`, `/`, a currency sign or a decimal part (order numbers, phone
-/// numbers, dates, prices), a 4-digit year and a group of a longer digit
-/// run are never taken.
+/// verification, sign-in, signing in, login, logging in, codice, accesso…).
+/// A number glued to `#`, `-`, `/`, a currency sign or a decimal part (order
+/// numbers, phone numbers, dates, prices), a 4-digit year, a group of a
+/// longer digit run and a number labelled as something else (an order,
+/// ticket or phone number, an amount, a postal code) are never taken
+/// (DEC-294).
 enum VerificationCode {
     /// How far, in characters, a keyword may sit from the code.
     static let reach = 40
 
     private static let keyword = try! NSRegularExpression(
-        pattern: #"\b(codes?|otp|passcode|pin|verification|verify|sign[- ]?in|log[- ]?in|2fa|one[- ]time|codice|codici|accesso|verifica)\b"#,
+        pattern: #"\b(codes?|otp|passcode|pin|verification|verify|sign(?:ing)?[- ]?in|log(?:ging)?[- ]?in|2fa|one[- ]time|codice|codici|accesso|verifica)\b"#,
         options: [.caseInsensitive])
     private static let candidate = try! NSRegularExpression(
         pattern: #"(?<![\p{L}\p{N}])([0-9]{4,8}|[A-Z0-9]{6,8})(?![\p{L}\p{N}])"#)
+
+    /// Words just before a number that make it something else: an order,
+    /// ticket or phone number ("Ticket no. 482193", "call 5550123"), an
+    /// amount ("EUR 1500", "€ 2400") or a postal code ("zip code 62704",
+    /// "Via Roma 1, 00184", "IL 62704").
+    private static let labelBefore = try! NSRegularExpression(
+        pattern: #"(?:\b(?:order|ordine|ticket|invoice|fattura|booking|prenotazione|reference|ref|tracking|call|phone|tel|telefono|chiama|zip|postal|cap)\b[^\p{L}\p{N}]*(?:\b(?:number|no|nr|n|numero|code|id)\b[^\p{L}\p{N}]*)?|(?:[€$£]|\b(?:eur|usd|gbp|chf)\b)\s*|\b\p{N}{1,4}\p{L}?,\s*)$"#,
+        options: [.caseInsensitive])
+    private static let stateBefore = try! NSRegularExpression(
+        pattern: #"\b(?:AL|AK|AZ|AR|CA|CO|CT|DC|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY) $"#)
+    /// An amount: a currency right after the number ("1500 EUR").
+    private static let currencyAfter = try! NSRegularExpression(
+        pattern: #"^\s*(?:[€$£]|(?:eur|euro|usd|gbp|chf)\b)"#, options: [.caseInsensitive])
 
     /// Characters that may stand right before a code, besides whitespace.
     private static let openers = Set(":([\"'*“«")
@@ -25,7 +40,8 @@ enum VerificationCode {
 
     /// The code in `text` (subject and preview), or nil.
     static func find(in text: String) -> String? {
-        let text = String(text.prefix(2_000)) // a preview; bounds the scan
+        // A preview, as Gmail sends it ("it&#39;s"); the prefix bounds the scan.
+        let text = String(text.decodingHTMLEntities().prefix(2_000))
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
         let keywords = keyword.matches(in: text, range: whole).map(\.range)
@@ -34,6 +50,7 @@ enum VerificationCode {
             let range = match.range
             let token = ns.substring(with: range)
             guard isCodeShaped(token), standsAlone(range, in: ns),
+                  !isLabelled(token, range, in: ns),
                   keywords.contains(where: { near($0, range) }) else { continue }
             return token
         }
@@ -48,6 +65,19 @@ enum VerificationCode {
             return true
         }
         return token.count >= 6 && digits > 0
+    }
+
+    private static func isLabelled(_ token: String, _ range: NSRange, in ns: NSString) -> Bool {
+        let start = max(0, range.location - 30)
+        let before = ns.substring(with: NSRange(location: start, length: range.location - start))
+        let afterIndex = range.location + range.length
+        let after = ns.substring(with: NSRange(location: afterIndex, length: min(6, ns.length - afterIndex)))
+        func hit(_ re: NSRegularExpression, _ s: String) -> Bool {
+            re.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
+        }
+        // A US ZIP code is 5 digits after the state.
+        let zip = token.count == 5 && token.allSatisfy(\.isNumber) && hit(stateBefore, before)
+        return zip || hit(labelBefore, before) || hit(currencyAfter, after)
     }
 
     private static func standsAlone(_ range: NSRange, in ns: NSString) -> Bool {

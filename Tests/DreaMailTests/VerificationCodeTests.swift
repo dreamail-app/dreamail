@@ -47,4 +47,45 @@ final class VerificationCodeTests: XCTestCase {
         XCTAssertNil(VerificationCode.find(in: "Your login: welcome back"))
         XCTAssertNil(VerificationCode.find(in: "Verification CODEWORD pending"), "no digit")
     }
+
+    // A "new login" mail whose code sits after a long sentence: the
+    // keyword "code" is ~50 characters away, so the code is found through
+    // "logging in" right before it, whatever the preview leaves out.
+    func testFindsTheCodeOfANewLoginMail() {
+        let subject = "New login attempt from Safari on macOS"
+        let lead = "ExampleNet New login to ExampleNet Alex, we noticed a login attempt from a new"
+            + " device. Use the security code below to confirm it's you and finish logging in. 482915"
+        let previews = [
+            lead + " This code expires after 20 minutes and can only be used once. Device: Safari"
+                + " on macOS. ExampleNet Inc., 100 Market Street, Springfield, IL 62704",
+            lead,                                        // cut right after the code
+            lead + " This co",                           // cut inside "This code"
+            lead.replacingOccurrences(of: "it's", with: "it&#39;s"), // as Gmail encodes it
+        ]
+        for preview in previews {
+            XCTAssertEqual(VerificationCode.find(in: subject + "\n" + preview), "482915", preview)
+        }
+        XCTAssertEqual(VerificationCode.find(in: "Signing in? Enter 7731 to continue"), "7731")
+        // 40 characters from "code" once "&#39;" is decoded, 44 before.
+        XCTAssertEqual(VerificationCode.find(
+            in: "Use the security code below to confirm that it&#39;s really you.\n482915"), "482915")
+    }
+
+    func testIgnoresNumbersNearLoginWordsThatAreNotCodes() {
+        let cases = [
+            "Order 48219371 shipped. Track it by logging in",                 // order number
+            "Ticket no. 482193: we answered, log in to read it",              // ticket number
+            "Not you? Call 5550123 before logging in again",                  // phone number
+            "Your balance is 1500 EUR, log in to see it",                     // amount
+            "Log in to pay € 2400 before Friday",                             // amount
+            "Logging in at 10:42 on 05.12.2026",                              // time, date
+            "Signing in from a new device in December 2026",                  // year
+            "Questions about logging in? ExampleNet, Springfield, IL 62704",  // US postal code
+            "Problemi di accesso? ExampleNet, Via Roma 1, 00184 Roma",        // CAP
+            "Login help: zip code 62704",                                     // postal code
+        ]
+        for text in cases {
+            XCTAssertNil(VerificationCode.find(in: text), text)
+        }
+    }
 }
