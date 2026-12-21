@@ -182,6 +182,60 @@ enum FullMailGrant {
         if definite, !accountIds.isEmpty { defaults.set(true, forKey: migratedKey) }
     }
 
+    static func pendingKey(accountId: String) -> String { "fullMailGrantPending.\(accountId)" }
+
+    /// The browser consent per account, one at a time: a second caller
+    /// waits for it instead of opening another tab.
+    @MainActor private static var consents: [String: Task<Void, Error>] = [:]
+
+    /// Turns `use` on: the browser consent only when no token is saved. The
+    /// use is recorded, and marked pending, before the token is saved, so a
+    /// quit in between leaves no token that nothing uses; a failed consent
+    /// takes it back unless a token is there by then.
+    @MainActor
+    static func allow(_ use: Use, accountId: String, steps: SMTPSendAuthorization.Steps = .openPGPSending,
+                      defaults: UserDefaults = .standard,
+                      isGranted: (String) -> Bool = { SMTPSendAuthorization.isGranted(accountId: $0) },
+                      forget: (String) -> Void = { Keychain.delete($0) }) async throws {
+        let listed = uses(accountId: accountId, defaults: defaults).contains(use)
+        add(use, accountId: accountId, defaults: defaults)
+        guard !isGranted(accountId) else { return }
+        let pending = pendingKey(accountId: accountId)
+        if !listed { defaults.set((defaults.stringArray(forKey: pending) ?? []) + [use.rawValue], forKey: pending) }
+        defer { defaults.set(defaults.stringArray(forKey: pending)?.filter { $0 != use.rawValue }, forKey: pending) }
+        do {
+            if let running = consents[accountId] {
+                try await running.value
+            } else {
+                let consent = Task { try await SMTPSendAuthorization.request(accountId: accountId, steps: steps) }
+                consents[accountId] = consent
+                defer { consents[accountId] = nil }
+                try await consent.value
+            }
+            add(use, accountId: accountId, defaults: defaults)
+        } catch {
+            if !listed && !isGranted(accountId) { release(use, accountId: accountId, defaults: defaults, forget: forget) }
+            throw error
+        }
+    }
+
+    /// At launch: a use still pending is from a consent abandoned by a quit
+    /// or crash. Without a token it goes, so a later consent for the other
+    /// use does not turn it on unasked.
+    static func dropAbandoned(accountIds: [String], defaults: UserDefaults = .standard,
+                              read: (String) -> KeychainReadResult = { Keychain.read($0) }) {
+        for id in accountIds {
+            let pending = Set((defaults.stringArray(forKey: pendingKey(accountId: id)) ?? []).compactMap(Use.init))
+            guard !pending.isEmpty else { continue }
+            switch read(SMTPSendAuthorization.keychainKey(accountId: id)) {
+            case .value: break
+            case .notFound: save(uses(accountId: id, defaults: defaults).subtracting(pending), accountId: id, defaults: defaults)
+            case .unavailable: continue
+            }
+            defaults.removeObject(forKey: pendingKey(accountId: id))
+        }
+    }
+
     /// Google withdrew the grant (`invalid_grant`), seen by a send or by
     /// IDLE: the token goes. Signed sending stays listed, shown as
     /// withdrawn until a new consent; instant new mail is turned off, so

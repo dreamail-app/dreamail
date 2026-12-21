@@ -468,9 +468,107 @@ final class FullMailGrantTests: XCTestCase {
         XCTAssertFalse(FullMailGrant.isRevoked(.openPGPSending, accountId: id, defaults: defaults, isGranted: isGranted))
     }
 
+    /// A browser consent the test ends: it saves a token or fails.
+    private final class Consent: @unchecked Sendable {
+        let lock = NSLock()
+        var opened = 0
+        var saved = false
+        var waiting: [CheckedContinuation<Bool, Never>] = []
+
+        var steps: SMTPSendAuthorization.Steps {
+            SMTPSendAuthorization.Steps(
+                authorize: { _, _ in
+                    let ok = await withCheckedContinuation { continuation in
+                        self.lock.withLock {
+                            self.opened += 1
+                            self.waiting.append(continuation)
+                        }
+                    }
+                    guard ok else { throw SMTPSendPermissionError.notGranted }
+                    return .init(refreshToken: "r", accessToken: "a", grantedScopes: SMTPSendAuthorization.scope)
+                },
+                signedInEmail: { _ in "a@example.com" },
+                saveRefreshToken: { _, _ in self.lock.withLock { self.saved = true } })
+        }
+
+        func end(granting ok: Bool) {
+            let next = lock.withLock { waiting.isEmpty ? nil : waiting.removeFirst() }
+            next?.resume(returning: ok)
+        }
+    }
+
+    @MainActor
+    func testOverlappingConsentsShareOneBrowserTab() async throws {
+        let consent = Consent()
+        let first = Task { @MainActor in
+            try await FullMailGrant.allow(.openPGPSending, accountId: self.id, steps: consent.steps,
+                                          defaults: self.defaults, isGranted: { _ in consent.lock.withLock { consent.saved } },
+                                          forget: self.forget)
+        }
+        let second = Task { @MainActor in
+            try await FullMailGrant.allow(.instantMail, accountId: self.id, steps: consent.steps,
+                                          defaults: self.defaults, isGranted: { _ in consent.lock.withLock { consent.saved } },
+                                          forget: self.forget)
+        }
+        while consent.lock.withLock({ consent.waiting.isEmpty }) { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
+        consent.end(granting: true)
+        try await first.value
+        try await second.value
+        XCTAssertEqual(consent.opened, 1)
+        XCTAssertTrue(consent.saved)
+        XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults), [.openPGPSending, .instantMail])
+        XCTAssertEqual(forgotten, [])
+        XCTAssertNil(defaults.stringArray(forKey: FullMailGrant.pendingKey(accountId: id)).flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    @MainActor
+    func testAFailedConsentKeepsAUseWhoseTokenCameMeanwhile() async throws {
+        // The first consent fails, but by then another one saved a token
+        // (granted flips): the use stays and the token is not deleted.
+        let consent = Consent()
+        var tokenThere = false
+        let first = Task { @MainActor in
+            try await FullMailGrant.allow(.instantMail, accountId: self.id, steps: consent.steps,
+                                          defaults: self.defaults, isGranted: { _ in tokenThere },
+                                          forget: self.forget)
+        }
+        while consent.lock.withLock({ consent.waiting.isEmpty }) { try await Task.sleep(for: .milliseconds(10)) }
+        tokenThere = true
+        consent.end(granting: false)
+        do { try await first.value; XCTFail("refused") } catch {}
+        XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults), [.instantMail])
+        XCTAssertEqual(forgotten, [])
+    }
+
+    @MainActor
+    func testAFailedConsentTakesItsUseBack() async throws {
+        let consent = Consent()
+        let first = Task { @MainActor in
+            try await FullMailGrant.allow(.instantMail, accountId: self.id, steps: consent.steps,
+                                          defaults: self.defaults, isGranted: { _ in false }, forget: self.forget)
+        }
+        while consent.lock.withLock({ consent.waiting.isEmpty }) { try await Task.sleep(for: .milliseconds(10)) }
+        consent.end(granting: false)
+        do { try await first.value; XCTFail("refused") } catch {}
+        XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults), [])
+    }
+
+    func testAnAbandonedConsentsUseGoesAtLaunch() {
+        FullMailGrant.add(.instantMail, accountId: id, defaults: defaults)
+        defaults.set(["instantMail"], forKey: FullMailGrant.pendingKey(accountId: id))
+        // Keychain unreadable: kept for the next launch.
+        FullMailGrant.dropAbandoned(accountIds: [id], defaults: defaults, read: { _ in .unavailable(-25308) })
+        XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults), [.instantMail])
+        FullMailGrant.dropAbandoned(accountIds: [id], defaults: defaults, read: { _ in .notFound })
+        XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults), [])
+        XCTAssertNil(defaults.object(forKey: FullMailGrant.pendingKey(accountId: id)))
+    }
+
     func testAccountRemovalClearsTheList() {
-        XCTAssertTrue(AccountLifecycle.accountDefaultsKeys(accountId: id, in: defaults)
-            .contains(FullMailGrant.defaultsKey(accountId: id)))
+        let keys = AccountLifecycle.accountDefaultsKeys(accountId: id, in: defaults)
+        XCTAssertTrue(keys.contains(FullMailGrant.defaultsKey(accountId: id)))
+        XCTAssertTrue(keys.contains(FullMailGrant.pendingKey(accountId: id)))
     }
 }
 

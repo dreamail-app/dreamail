@@ -85,6 +85,7 @@ final class MailStore {
                 if !grantUsesMigrated, !accounts.isEmpty {
                     grantUsesMigrated = true
                     FullMailGrant.migrate(accountIds: accounts.map(\.id))
+                    FullMailGrant.dropAbandoned(accountIds: accounts.map(\.id))
                 }
                 updateInstantMail()
             }

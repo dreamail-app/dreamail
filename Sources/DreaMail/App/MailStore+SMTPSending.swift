@@ -16,24 +16,10 @@ extension MailStore {
         try await allowFullMail(.openPGPSending, accountId: accountId)
     }
 
-    /// Turns `use` of the full-mail grant on: the browser consent only when
-    /// no token is saved. The use is recorded before the token, so a quit
-    /// in between cannot leave a token that nothing uses; a failed consent
-    /// takes it back.
+    /// Turns `use` of the full-mail grant on (`FullMailGrant.allow`).
     func allowFullMail(_ use: FullMailGrant.Use, accountId: String) async throws {
-        if !SMTPSendAuthorization.isGranted(accountId: accountId) {
-            let listed = FullMailGrant.uses(accountId: accountId).contains(use)
-            FullMailGrant.add(use, accountId: accountId)
-            do {
-                try await SMTPSendAuthorization.request(accountId: accountId, steps: .openPGPSending)
-            } catch {
-                if !listed { FullMailGrant.release(use, accountId: accountId) }
-                throw error
-            }
-        } else {
-            FullMailGrant.add(use, accountId: accountId)
-        }
-        updateInstantMail()
+        defer { updateInstantMail() }
+        try await FullMailGrant.allow(use, accountId: accountId)
     }
 
     /// Forgets the permission on this Mac, unless instant new mail still
