@@ -22,10 +22,7 @@ extension MailStore {
             if isKnownAccount(accountId) {
                 updateInstantMail()
             } else {
-                // Removed while the browser was open (DEC-019): what the
-                // consent saved after the removal goes too.
-                Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: accountId))
-                AccountLifecycle.clearAccountDefaults(accountId: accountId)
+                FullMailGrant.forgetAfterRemoval(accountId: accountId)
             }
         }
         try await FullMailGrant.allow(use, accountId: accountId)

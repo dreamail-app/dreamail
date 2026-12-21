@@ -565,6 +565,29 @@ final class FullMailGrantTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: FullMailGrant.pendingKey(accountId: id)))
     }
 
+    func testAConsentEndingDuringARemovalTouchesNothing() {
+        FullMailGrant.add(.instantMail, accountId: id, defaults: defaults)
+        defaults.set(["x"], forKey: ExternalSenders.defaultsKey(accountId: id))
+        AccountLifecycle.markRemovalPending(id, defaults: defaults)
+        FullMailGrant.forgetAfterRemoval(accountId: id, defaults: defaults, forget: forget)
+        XCTAssertEqual(forgotten, [])
+        XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults), [.instantMail])
+        XCTAssertNotNil(defaults.object(forKey: ExternalSenders.defaultsKey(accountId: id)))
+    }
+
+    func testAConsentEndingAfterTheRemovalDeletesOnlyWhatItSaved() {
+        FullMailGrant.add(.instantMail, accountId: id, defaults: defaults)
+        defaults.set(["instantMail"], forKey: FullMailGrant.pendingKey(accountId: id))
+        defaults.set(["x"], forKey: ExternalSenders.defaultsKey(accountId: id))
+        defaults.set(30, forKey: "syncWindowDays.\(id)")
+        FullMailGrant.forgetAfterRemoval(accountId: id, defaults: defaults, forget: forget)
+        XCTAssertEqual(forgotten, [SMTPSendAuthorization.keychainKey(accountId: id)])
+        XCTAssertNil(defaults.object(forKey: FullMailGrant.defaultsKey(accountId: id)))
+        XCTAssertNil(defaults.object(forKey: FullMailGrant.pendingKey(accountId: id)))
+        XCTAssertNotNil(defaults.object(forKey: ExternalSenders.defaultsKey(accountId: id)))
+        XCTAssertEqual(defaults.integer(forKey: "syncWindowDays.\(id)"), 30)
+    }
+
     func testAccountRemovalClearsTheList() {
         let keys = AccountLifecycle.accountDefaultsKeys(accountId: id, in: defaults)
         XCTAssertTrue(keys.contains(FullMailGrant.defaultsKey(accountId: id)))

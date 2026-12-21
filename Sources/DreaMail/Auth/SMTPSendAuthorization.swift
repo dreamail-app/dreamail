@@ -236,6 +236,18 @@ enum FullMailGrant {
         }
     }
 
+    /// A consent that ended after its account was removed (DEC-019): what it
+    /// saved goes, and nothing else. A removal still running deletes the
+    /// token itself (`removeOutsideDatabase`), with the defaults it still
+    /// needs, so then nothing is touched here.
+    static func forgetAfterRemoval(accountId: String, defaults: UserDefaults = .standard,
+                                   forget: (String) -> Void = { Keychain.delete($0) }) {
+        guard !AccountLifecycle.pendingRemovals(defaults: defaults).contains(accountId) else { return }
+        forget(SMTPSendAuthorization.keychainKey(accountId: accountId))
+        defaults.removeObject(forKey: defaultsKey(accountId: accountId))
+        defaults.removeObject(forKey: pendingKey(accountId: accountId))
+    }
+
     /// Google withdrew the grant (`invalid_grant`), seen by a send or by
     /// IDLE: the token goes. Signed sending stays listed, shown as
     /// withdrawn until a new consent; instant new mail is turned off, so
