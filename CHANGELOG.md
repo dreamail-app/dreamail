@@ -7,6 +7,37 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.13.6] - 2026-12-21
+
+- **Greeting from a first.last address.** In a new message to an address
+  like `anna.rossi@example.com` with no saved contact, typing "Ciao " or "Hi "
+  now suggests the first name, as Gmail does. Single-word and role addresses
+  (`annarossi@`, `info.office@`) still suggest nothing.
+
+- **Snoozed conversations come back on time, unread, at the top of the
+  Inbox.** As in Gmail web, a snooze now ends at its time while the app
+  runs, and at once after the Mac wakes from sleep or the app starts. The
+  conversation returns unread to the top of the Inbox, placed at the
+  snooze's time, where the Snoozed count, the Inbox count and the Dock
+  badge show it straight away, and it notifies as new mail does. A muted
+  conversation comes back too and is no longer muted, as after Move to
+  inbox; a blocked sender's goes to Spam. Before,
+  it could wait for the next sync and came back read, at its old date, so
+  it looked lost. Offline, it still wakes and Gmail gets the change once
+  the network is back; its messages keep their dates.
+- **Changes are kept when the sign-in has expired.** An action on a
+  conversation (archive, star, a snooze that wakes, …) made while the
+  account's Google sign-in has expired is no longer undone: it waits until
+  you sign in again, then reaches Gmail. A conversation's move to Trash or
+  Spam waiting for more than a day is dropped at sign-in instead, so it
+  cannot reach mail that arrived since.
+
+- **No more January 2027 notice for external senders.** Settings →
+  Accounts no longer says that Gmail stops sending as other providers'
+  addresses in January 2027: on 16 December 2026 Google confirmed that
+  "Send mail as" for them stays. Without a password, such an address keeps
+  sending through Gmail, as before.
+
 ## [0.13.5] - 2026-12-20
 
 - **Contacts and Chat buttons only where connected.** In the account rail,
