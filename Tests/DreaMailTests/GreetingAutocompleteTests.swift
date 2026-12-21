@@ -13,6 +13,38 @@ final class GreetingAutocompleteTests: XCTestCase {
         XCTAssertEqual(GreetingAutocomplete.firstName(of: "Ann\tLee"), "Ann")
     }
 
+    // MARK: - "Last, First" display names
+
+    func testLastFirstDisplayNameGreetsFirstName() {
+        func check(_ header: String, _ first: String, _ full: String,
+                   line: UInt = #line) {
+            XCTAssertEqual(GreetingAutocomplete.recipientFirstName(
+                token: "m@example.com", contactName: nil, headerName: header), first, line: line)
+            XCTAssertEqual(GreetingAutocomplete.recipientFullName(
+                token: "m@example.com", contactName: nil, headerName: header), full, line: line)
+        }
+        check("Rossi, Mario", "Mario", "Mario Rossi")
+        check("Rossi, Mario Luigi", "Mario", "Mario Luigi Rossi")
+        // Suffixes and titles are dropped, in both languages.
+        check("Mario Rossi, PhD", "Mario", "Mario Rossi")
+        check("John Smith, Jr.", "John", "John Smith")
+        check("Mario Rossi, Ph.D.", "Mario", "Mario Rossi")
+        check("Rossi, Dott.", "Rossi", "Rossi")
+        check("Rossi, Mario, PhD", "Mario", "Mario Rossi")
+        // Company forms too.
+        check("Acme, Inc.", "Acme", "Acme")
+        // Two commas without a suffix stay as they are; no trailing comma.
+        check("Rossi, Mario, Luigi", "Rossi", "Rossi, Mario, Luigi")
+        XCTAssertEqual(GreetingAutocomplete.firstName(of: "Rossi, Mario"), "Rossi")
+        XCTAssertEqual(GreetingAutocomplete.firstName(of: "Rossi;"), "Rossi")
+        // Through the token's own display name.
+        XCTAssertEqual(GreetingAutocomplete.recipientFirstName(
+            token: "\"Rossi, Mario\" <m@example.com>", contactName: nil), "Mario")
+        // A lone comma gives no name at all.
+        XCTAssertEqual(GreetingAutocomplete.recipientFirstName(
+            token: "m@example.com", contactName: nil, headerName: ",", guessFromAddress: false), "")
+    }
+
     // MARK: - usable names / recipient resolution
 
     func testUsablePersonNameRejectsEmailShaped() {

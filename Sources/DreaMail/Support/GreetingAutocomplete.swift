@@ -123,10 +123,36 @@ enum GreetingAutocomplete {
         return preferredLanguages.first?.lowercased().hasPrefix("it") == true ? .italian : .english
     }
 
-    /// First whitespace-delimited token of a display name.
+    /// First whitespace-delimited token of a display name, without trailing
+    /// `,` `;` `:` ("Rossi," never reaches the greeting).
     static func firstName(of name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = name.trimmingCharacters(in: .whitespacesAndNewlines)
             .split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+        return token.trimmingCharacters(in: CharacterSet(charactersIn: ",;:"))
+    }
+
+    /// Suffixes and titles that follow a comma ("Mario Rossi, PhD"): dropped, not put first.
+    private static let nameSuffixes: Set<String> = [
+        "phd", "jr", "sr", "md", "mba", "dr", "prof", "dott", "dottssa", "ing", "avv", "arch",
+        "rag", "geom", "esq", "cpa", "ii", "iii", "iv",
+        "inc", "llc", "ltd", "corp", "co", "gmbh", "ag", "srl", "spa", "sas", "snc",
+    ]
+
+    /// "Rossi, Mario" becomes "Mario Rossi" (Gmail greets "Hi Mario,"); a
+    /// suffix after the comma ("Mario Rossi, PhD", "Rossi, Dott.") is dropped.
+    /// Two or more commas stay as they are unless the trailing parts are only
+    /// suffixes ("Rossi, Mario, PhD" gives "Mario Rossi"); no comma or an `@` stays too.
+    static func normalizedDisplayName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.contains("@") else { return trimmed }
+        var parts = trimmed.split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        // Trailing parts that are only suffixes (or empty) go first, then the one-comma rule.
+        while parts.count > 1, parts.last!.split(whereSeparator: \.isWhitespace).allSatisfy({
+            nameSuffixes.contains($0.lowercased().replacingOccurrences(of: ".", with: ""))
+        }) { parts.removeLast() }
+        guard parts.count == 2 else { return parts.count == 1 ? parts[0] : trimmed }
+        return parts[0].isEmpty ? parts[1] : "\(parts[1]) \(parts[0])"
     }
 
     /// Role / shared-mailbox labels that must not become "Hi Backoffice,".
@@ -199,7 +225,7 @@ enum GreetingAutocomplete {
             let name = String(token[..<lt])
                 .trimmingCharacters(in: CharacterSet(charactersIn: " \""))
             let email = String(token[token.index(after: lt)..<gt])
-            return (name, email)
+            return (normalizedDisplayName(name), email)
         }
         let email = token.trimmingCharacters(in: .whitespaces)
         // Keep empty local parts (`@host`) — default split drops empties and
@@ -232,7 +258,7 @@ enum GreetingAutocomplete {
         }
         let key = base.email.lowercased()
         if let mapped = nameByEmail[key], isUsablePersonName(mapped) {
-            return (mapped.trimmingCharacters(in: .whitespacesAndNewlines), base.email)
+            return (normalizedDisplayName(mapped), base.email)
         }
         return base
     }
@@ -305,11 +331,11 @@ enum GreetingAutocomplete {
                                   headerName: String? = nil,
                                   guessFromAddress: Bool = true) -> String {
         let tokenName = explicitDisplayName(from: token)
-        for candidate in [headerName, contactName, tokenName] {
-            guard let candidate, isUsablePersonName(candidate) else { continue }
-            if isUsablePersonName(firstName(of: candidate)) {
-                return candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+        for raw in [headerName, contactName, tokenName] {
+            guard let raw else { continue }
+            let candidate = normalizedDisplayName(raw)
+            guard isUsablePersonName(candidate) else { continue }
+            if isUsablePersonName(firstName(of: candidate)) { return candidate }
         }
         return tokenName == nil && guessFromAddress ? nameFromLocalPart(person(from: token).email) : ""
     }
