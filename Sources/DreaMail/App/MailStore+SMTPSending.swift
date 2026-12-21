@@ -18,7 +18,16 @@ extension MailStore {
 
     /// Turns `use` of the full-mail grant on (`FullMailGrant.allow`).
     func allowFullMail(_ use: FullMailGrant.Use, accountId: String) async throws {
-        defer { updateInstantMail() }
+        defer {
+            if isKnownAccount(accountId) {
+                updateInstantMail()
+            } else {
+                // Removed while the browser was open (DEC-019): what the
+                // consent saved after the removal goes too.
+                Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: accountId))
+                AccountLifecycle.clearAccountDefaults(accountId: accountId)
+            }
+        }
         try await FullMailGrant.allow(use, accountId: accountId)
     }
 
