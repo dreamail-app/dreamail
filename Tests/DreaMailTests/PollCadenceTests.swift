@@ -46,5 +46,53 @@ final class PollCadenceTests: XCTestCase {
         XCTAssertEqual(TimerTolerance.forInterval(-5, cap: 1), 0)
         XCTAssertEqual(TimerTolerance.forInterval(10, cap: 0), 0)
     }
-}
 
+    // MARK: - Check for new mail (DEC-297)
+
+    private let now = Date(timeIntervalSince1970: 1_000_000)
+    private func ago(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
+    private func allows(_ mode: MailCheckFrequency, lastAttempt: Date?) -> Bool {
+        PollCadence.shouldAutoSync(mode, lastAttempt: lastAttempt, now: now)
+    }
+
+    /// Automatically leaves today's rules to the callers: every tick syncs.
+    func testAutomaticallyKeepsTodaysCadence() {
+        for last in [nil, ago(0), ago(10), ago(3_600)] {
+            XCTAssertTrue(allows(.automatic, lastAttempt: last))
+        }
+    }
+
+    func testEveryNMinutesSkipsBeforeAndSyncsAfter() {
+        for (mode, minutes) in [(MailCheckFrequency.every5, 5.0), (.every15, 15), (.every30, 30)] {
+            let interval = minutes * 60
+            XCTAssertTrue(allows(mode, lastAttempt: nil), "\(mode)")
+            XCTAssertFalse(allows(mode, lastAttempt: ago(60)), "\(mode)")
+            XCTAssertFalse(allows(mode, lastAttempt: ago(interval - PollCadence.dueSlack - 1)), "\(mode)")
+            // The due tick syncs although the last pass ended a few seconds
+            // after the previous tick.
+            XCTAssertTrue(allows(mode, lastAttempt: ago(interval - 5)), "\(mode)")
+            XCTAssertTrue(allows(mode, lastAttempt: ago(interval + 60)), "\(mode)")
+        }
+    }
+
+    /// Every mode checks once per session, at the first chance after launch.
+    func testManuallyNeverAutoSyncsAfterTheFirstCheck() {
+        XCTAssertTrue(allows(.manual, lastAttempt: nil))
+        for last in [ago(0), ago(86_400)] {
+            XCTAssertFalse(allows(.manual, lastAttempt: last))
+        }
+    }
+
+    func testUnknownStoredValueMeansAutomatically() {
+        XCTAssertEqual(MailCheckFrequency.from(raw: nil), .automatic)
+        XCTAssertEqual(MailCheckFrequency.from(raw: ""), .automatic)
+        XCTAssertEqual(MailCheckFrequency.from(raw: "every2"), .automatic)
+        for mode in MailCheckFrequency.allCases {
+            XCTAssertEqual(MailCheckFrequency.from(raw: mode.rawValue), mode)
+        }
+    }
+
+    func testTheChoiceTravelsInSettingsBackup() {
+        XCTAssertEqual(SettingsBackup.preferences[MailCheckFrequency.storageKey], .string(maxLength: 200))
+    }
+}

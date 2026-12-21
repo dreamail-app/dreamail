@@ -564,10 +564,14 @@ final class MailStore {
     var isOffline = false {
         // Back online: the older-mail footer may try Gmail again, once; Chat polls if due.
         didSet {
+            if isOffline { offlineMarks &+= 1 }
             if !isOffline, olderMail.phase == .offline { olderMail.phase = .idle }
             if oldValue, !isOffline, chatUIEnabled { ChatIntegration.shared.wakeSync() }
         }
     }
+    /// Bumped each time `isOffline` is set: the offline probe clears the
+    /// flag only if no request marked it again while the probe ran.
+    @ObservationIgnored var offlineMarks = 0
     /// Drafts saved while offline (the Outbox). Uploaded on reconnect.
     var localDrafts: [LocalDraft] = []
     /// Drafts of encrypted messages, on this Mac only (DEC-097): shown in
@@ -587,6 +591,7 @@ final class MailStore {
     @ObservationIgnored var pendingOpsFlushInFlight = false
     @ObservationIgnored var localDraftFlushInFlight = false
     @ObservationIgnored var scheduledSendFlushInFlight = false
+    @ObservationIgnored var draftDeletionRetryInFlight = false
     /// Outbox drafts whose refusal by Gmail was already reported in this
     /// launch, with the edit time it was reported for: each flush retries
     /// them, but the banner comes back only once the draft changes.
@@ -5118,6 +5123,9 @@ struct ComposeRequest: Identifiable {
     @ObservationIgnored var activityObservers: [NSObjectProtocol] = []
     /// When a sync last began. Rate-limits the become-frontmost catch-up.
     @ObservationIgnored var lastSyncAttemptedAt: Date?
+    /// When an automatic pass that did not fetch mail (queue replay only,
+    /// DEC-297) last ran. Rate-limits the catch-up with the one above.
+    @ObservationIgnored var lastQueueReplayAt: Date?
     /// Trash view rows shown from their trashed messages only: their stored
     /// row is a live conversation (`TrashedMessages.projectTrashView`).
     /// Observed: the reading pane remounts when the open thread enters or

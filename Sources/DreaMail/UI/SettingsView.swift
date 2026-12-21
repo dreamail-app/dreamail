@@ -1283,6 +1283,7 @@ struct GeneralSettings: View {
     @AppStorage(NotchDisplays.storageKey) private var notchDisplaysRaw = NotchDisplays.main.rawValue
     @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.defaultStyle.rawValue
     @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
+    @AppStorage(MailCheckFrequency.storageKey) private var mailCheckRaw = MailCheckFrequency.automatic.rawValue
     @AppStorage(NotificationActions.autoCopyKey) private var autoCopyCodes = NotificationActions.autoCopyDefault
     @AppStorage(NotificationActions.deleteAfterCopyKey) private var deleteCodeMails = false
     /// Read when "Send test notification" is clicked: anything but allowed
@@ -1376,6 +1377,23 @@ struct GeneralSettings: View {
                 } footer: {
                     Text("Scheduled sends and notifications need DreaMail running.")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    Picker("Check for new mail", selection: Binding(
+                        get: { MailCheckFrequency.from(raw: mailCheckRaw) },
+                        set: { mailCheckRaw = $0.rawValue })) {
+                        ForEach(MailCheckFrequency.allCases) { mode in
+                            Text(mode == .automatic ? "\(mode.title) (default)" : mode.title)
+                                .tag(mode)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.mailCheckFrequency")
+                    if MailCheckFrequency.from(raw: mailCheckRaw) == .manual {
+                        Text("New mail arrives only when you check, or through Instant new mail.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Mail checks")
                 }
                 Section {
                     Text("Whether notifications show sender and subject is set for each account, in Accounts.")

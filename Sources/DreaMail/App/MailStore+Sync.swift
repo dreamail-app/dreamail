@@ -55,11 +55,56 @@ extension MailStore {
                 guard let self else { return }
                 defer { self.syncTickTask = nil }
                 guard !self.isShuttingDown else { return }
-                await self.syncAll(interactive: false)
+                await self.autoSync()
             }
         }
         monitor.start()
         connectivity = monitor
+    }
+
+    /// The automatic sync of the poll tick, the activation catch-up and the
+    /// reconnect edge. Mail is fetched only when "Check for new mail" allows
+    /// it; otherwise only the offline queues replay, so queued sends and
+    /// edits still leave without a manual check.
+    private func autoSync() async {
+        if PollCadence.shouldAutoSync(
+            MailCheckFrequency.current, lastAttempt: lastSyncAttemptedAt, now: Date()) {
+            await syncAll(interactive: false)
+        } else {
+            await replayOfflineQueues()
+        }
+    }
+
+    /// syncAll's offline flushes alone, under the same F-02 gate. Each is a
+    /// local read when its queue is empty. No accounts: the last one is
+    /// being purged, and its Outbox must not be uploaded meanwhile.
+    private func replayOfflineQueues() async {
+        guard !isShuttingDown, !accounts.isEmpty, cacheAcceptsWrites(silent: true) else { return }
+        defer { lastQueueReplayAt = Date() }
+        await flushPendingThreadOps()
+        await flushLocalDrafts()
+        await retryServerDraftDeletions()
+        await fireDueScheduledSends()
+        await probeConnectivityIfOffline()
+    }
+
+    /// Only a successful Gmail request clears "Offline". With the fetch
+    /// skipped and the queues empty, none is made, and the app would stay
+    /// offline (edits queued, drafts kept on this Mac) until a manual check.
+    /// One profile read, only while offline.
+    private func probeConnectivityIfOffline() async {
+        guard isOffline, !isShuttingDown,
+              let id = accounts.map(\.id).first(where: { !accountsNeedingReauth.contains($0) })
+        else { return }
+        let marks = offlineMarks
+        var failure: Error?
+        do { _ = try await client(for: id).profile() } catch { failure = error }
+        guard !isShuttingDown else { return }
+        let outcome = OfflinePolicy.probeOutcome(failure)
+        // A dead token is sent again on every pass otherwise; the next probe
+        // moves on to another account.
+        if outcome == .needsReauth { requireReauthorization(for: id) }
+        if outcome != .offline, offlineMarks == marks { isOffline = false }
     }
 
     private var currentPollInterval: TimeInterval {
@@ -85,7 +130,7 @@ extension MailStore {
                         guard let self else { return }
                         defer { self.syncTickTask = nil }
                         guard !self.isShuttingDown else { return }
-                        await self.syncAll(interactive: false)
+                        await self.autoSync()
                     }
                 }
                 // Due sweeps are independent of syncAll and do not wait for
@@ -156,11 +201,14 @@ extension MailStore {
                 // alt-tabbing back and forth would fire a full multi-account
                 // sync per switch — more requests against Gmail's quota than
                 // the poll it is supposed to be relieving.
-                if let last = self.lastSyncAttemptedAt,
-                   Date().timeIntervalSince(last) < PollCadence.active {
+                // A replay-only pass counts too (DEC-297): otherwise each
+                // switch would retry the queues against Gmail.
+                let last = [self.lastSyncAttemptedAt, self.lastQueueReplayAt]
+                    .compactMap { $0 }.max()
+                if let last, Date().timeIntervalSince(last) < PollCadence.active {
                     return
                 }
-                await self.syncAll(interactive: false)
+                await self.autoSync()
             }
         })
         for name in [NSApplication.didResignActiveNotification,
