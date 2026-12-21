@@ -606,12 +606,20 @@ final class NWSMTPTransport: SMTPTransport, @unchecked Sendable {
 
     private init(connection: NWConnection) { self.connection = connection }
 
+    /// `keepalive`: TCP probes after 4 idle minutes, for a connection that
+    /// stays open (IMAP IDLE), so a dead path shows before the next command.
     static func connect(host: String = GmailSMTP.host, port: UInt16 = GmailSMTP.port,
-                        timeout: Duration = .seconds(20)) async throws -> NWSMTPTransport {
+                        timeout: Duration = .seconds(20), keepalive: Bool = false) async throws -> NWSMTPTransport {
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
         let tcp = NWProtocolTCP.Options()
         tcp.connectionTimeout = Int(timeout.components.seconds)
+        if keepalive {
+            tcp.enableKeepalive = true
+            tcp.keepaliveIdle = 240
+            tcp.keepaliveInterval = 30
+            tcp.keepaliveCount = 4
+        }
         let parameters = NWParameters(tls: tls, tcp: tcp)
         let connection = NWConnection(host: NWEndpoint.Host(host),
                                       port: NWEndpoint.Port(rawValue: port)!,

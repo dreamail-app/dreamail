@@ -336,7 +336,9 @@ enum AccountLifecycle {
                     "syncWindowDays.\(accountId)",
                     CategoryRows.defaultsKey(accountId: accountId),
                     PGPComposeDefault.defaultsKey(accountId: accountId),
-                    ExternalSenders.defaultsKey(accountId: accountId)]
+                    ExternalSenders.defaultsKey(accountId: accountId),
+                    FullMailGrant.defaultsKey(accountId: accountId),
+                    FullMailGrant.pendingKey(accountId: accountId)]
         // Which of its labels are open in the sidebar (label ids only).
         keys += SidebarDisclosure.keys(accountId: accountId)
         // `categoryFilter.label.<account>.<labelId>` (`MailboxView.prefsKey`).

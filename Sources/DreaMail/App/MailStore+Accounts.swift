@@ -368,6 +368,9 @@ extension MailStore {
         _ = await Task.detached(priority: .utility) {
             AttachmentCache.removeAccount(id)
         }.value
+        // No await from here on: a consent that saved its token during the
+        // waits above loses it now; one ending later sees the removal done.
+        FullMailGrant.forgetAll(accountId: id)
         AccountLifecycle.clearRemovalPending(id)
     }
 

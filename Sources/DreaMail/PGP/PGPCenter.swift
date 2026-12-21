@@ -182,7 +182,8 @@ final class PGPCenter {
          signingPassphrases: PGPSigningPassphrases = PGPSigningPassphrases(),
          makeEngine: @escaping (any PGPKeyStore) -> any OpenPGPEngine = PGPEngines.engine(store:),
          forgetSendPermission: @escaping (String) -> Void = {
-             Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: $0))
+             // Kept while instant new mail still uses the grant (DEC-295).
+             FullMailGrant.release(.openPGPSending, accountId: $0)
          }) {
         self.database = database
         self.forgetSendPermission = forgetSendPermission
