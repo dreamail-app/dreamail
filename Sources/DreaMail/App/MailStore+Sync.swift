@@ -20,6 +20,13 @@ extension MailStore {
         // whose clearing write is refused re-fires every tick — one overdue
         // reminder would notify once a minute. One gate for all of them.
         guard storageState.allowsWrites else { return }
+        // At each snooze's time and on system wake; the poll tick is the
+        // backstop.
+        if snoozeWake == nil {
+            snoozeWake = SnoozeWakeTimer { [weak self] in
+                Task { @MainActor in await self?.fireDueSnoozes() }
+            }
+        }
         // Catch snoozes that came due while the app was closed.
         await fireDueSnoozes()
         guard !isShuttingDown else { return }
@@ -456,7 +463,7 @@ extension MailStore {
                    uniquingKeysWith: { first, _ in first })
     }
 
-    private func notifyNewMail() async {
+    func notifyNewMail() async {
         // `applyBlocklist` runs just before this and moves blocked senders'
         // mail to Spam optimistically; the row write is still queued. Reading
         // ahead of it would see that mail as unread inbox and notify for it.
@@ -509,7 +516,9 @@ extension MailStore {
         }.map {
             NotificationContent.MailItem(accountId: $0.accountId, threadId: $0.id,
                                          sender: $0.fromDisplay, subject: $0.subject,
-                                         code: VerificationCode.find(in: $0.subject + "\n" + $0.snippet))
+                                         // A woken snooze's code is old: not copied (DEC-292).
+                                         code: SnoozeWake.isWokenOnly($0) ? nil
+                                             : VerificationCode.find(in: $0.subject + "\n" + $0.snippet))
         }
         // Only mail that gets an alert (each account's "Mail notifications").
         if alertsShow { autoCopyCode(&items) }

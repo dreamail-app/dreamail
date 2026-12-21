@@ -111,6 +111,8 @@ extension MailStore {
             self.endedSnoozes.undone(ids)
             self.mutateThreads(acted, remote: .modify(), remotes: plan.undoRemotes,
                                local: { plan.restore(&$0) })
+            // The undo puts the ended snoozes back: wake them on time.
+            for date in plan.endedSnoozes.values { self.snoozeWake?.arm(date) }
             self.restoreSelectionFocus(focus)
         }
     }

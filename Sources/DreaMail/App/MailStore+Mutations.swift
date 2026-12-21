@@ -239,6 +239,7 @@ extension MailStore {
             return reverted
         }) ?? false
         if reverted { applyThreadContentChange(.threads([threadId])) }
+        if let snooze { snoozeWake?.arm(snooze) }
         scheduleThreadMutationReconciliation()
     }
 
@@ -1364,6 +1365,7 @@ extension MailStore {
                                  remote: ThreadUndo.remote(action)) {
             ThreadUndo.apply(action, &$0)
         }
+        snoozeWake?.arm(date)
         // Reuse the shared formatter path — allocating DateFormatter on the
         // triage hot path is needlessly expensive on the main thread.
         offerUndo(SnoozeDateParser.undoLabel(until: date)) { [weak self] in
@@ -1403,6 +1405,7 @@ extension MailStore {
                                   remote: ThreadUndo.remote(action), local: {
             ThreadUndo.apply(action, &$0)
         })
+        snoozeWake?.arm(date)
         clearCheckedThreads()
         let n = targets.count
         let ids = targets.map(\.id)
@@ -1417,14 +1420,36 @@ extension MailStore {
         }
     }
 
-    /// Wakes snoozed threads whose date has passed: clears the snooze and
-    /// restores INBOX (locally and on Gmail). Runs on the sync tick.
+    /// Wakes snoozed threads whose date has passed, as Gmail web: back to
+    /// the top of the Inbox, unread (`SnoozeWake`, DEC-292), locally and on
+    /// Gmail; offline, the Gmail side waits in the edit queue. Runs at each
+    /// snooze's time and on system wake (`snoozeWake`), at launch and on the
+    /// poll tick, then arms the timer for the next one.
     func fireDueSnoozes() async {
+        // Read-only cache (F-02): the wake could not be stored.
+        guard !isShuttingDown, !snoozeSweepInFlight, cacheAcceptsWrites(silent: true) else { return }
+        snoozeSweepInFlight = true
+        defer { snoozeSweepInFlight = false }
         let now = Date()
         let pool = db
         let due = (try? await pool.read { db in
-            try ThreadListQuery.dueSnoozes(now: now).fetchAll(db)
+            try ThreadListQuery.dueSnoozes(now: now).fetchAll(db).map {
+                ($0, try SnoozeWake.newestMessageId(db, threadId: $0.id))
+            }
         }) ?? []
-        for thread in due { snooze(thread, until: nil) }
+        for (thread, newest) in due where !isShuttingDown {
+            // Same picker rule as unsnooze: close it only for this thread.
+            if snoozingThread?.id == thread.id { dismissSnoozePicker() }
+            mutateThread(thread, remote: SnoozeWake.remote(newestMessageId: newest)) {
+                SnoozeWake.apply(&$0, at: now)
+            }
+        }
+        // As for new mail, under its rules (`NewMailNotifications`). It
+        // waits for the writes above, so the next read sees them.
+        if !due.isEmpty { await notifyNewMail() }
+        _ = await threadMutationPersistenceTask?.value
+        guard !isShuttingDown else { return }
+        let next = (try? await pool.read { try ThreadListQuery.nextSnoozeDue($0) }) ?? nil
+        snoozeWake?.arm(next)
     }
 }

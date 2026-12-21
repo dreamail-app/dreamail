@@ -113,7 +113,9 @@ enum MenuBarContent {
     /// The newest code of mail that arrived within `codeWindow`.
     static func code(in recent: [MailThread], detailAccounts: Set<String>,
                      now: Date = Date()) -> Code? {
-        for thread in recent where now.timeIntervalSince(thread.lastDate) <= codeWindow {
+        // A woken snooze sorts at its wake, but its code is old (DEC-292).
+        for thread in recent where now.timeIntervalSince(thread.lastDate) <= codeWindow
+            && !SnoozeWake.isWokenOnly(thread) {
             guard let value = VerificationCode.find(in: thread.subject + "\n" + thread.snippet)
             else { continue }
             let shown = detailAccounts.contains(thread.accountId)

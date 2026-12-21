@@ -3239,6 +3239,8 @@ struct ComposeRequest: Identifiable {
         sendWindow?.timer.invalidate()
         scheduledSendTimer?.invalidate()
         scheduledSendTimer = nil
+        snoozeWake?.stop()
+        snoozeWake = nil
 
         // Snapshot then clear so a late completion cannot re-schedule work.
         // Only these tracked tasks are cancelled and awaited — anything
@@ -5848,6 +5850,11 @@ struct ComposeRequest: Identifiable {
     var scheduledSends: [ScheduledSend] = []
     @ObservationIgnored
     var scheduledSendTimer: Timer?
+    /// Wakes snoozes at their time and on system wake (`SnoozeWakeTimer`).
+    @ObservationIgnored
+    var snoozeWake: SnoozeWakeTimer?
+    @ObservationIgnored
+    var snoozeSweepInFlight = false
     /// Due rows the last sweep had to keep, by row id (see
     /// `ScheduledSendPolicy`). Observed: the Scheduled list labels rows
     /// from it. In memory only — the first sweep after launch rebuilds it.
