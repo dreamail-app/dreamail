@@ -140,7 +140,8 @@ enum GreetingAutocomplete {
 
     /// "Rossi, Mario" becomes "Mario Rossi" (Gmail greets "Hi Mario,"); a
     /// suffix after the comma ("Mario Rossi, PhD", "Rossi, Dott.") is dropped.
-    /// Anything else (no comma, two or more, an `@`) stays as it is.
+    /// Two or more commas stay as they are unless the trailing parts are only
+    /// suffixes ("Rossi, Mario, PhD" gives "Mario Rossi"); no comma or an `@` stays too.
     static func normalizedDisplayName(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.contains("@") else { return trimmed }
