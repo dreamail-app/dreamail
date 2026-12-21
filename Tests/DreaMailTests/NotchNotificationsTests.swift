@@ -328,4 +328,23 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertTrue(presenting([NotchQuiet.Window(pid: 7, layer: 1_000_000, bounds: display)]),
                       "a captured display's shield, whoever owns it")
     }
+
+    /// A missed "mouse exited" or focus change must not hold a pill for good.
+    func testRealHoldDropsStaleHoverAndTyping() {
+        let frames = [1: CGRect(x: 0, y: 0, width: 100, height: 50), 2: CGRect(x: 500, y: 0, width: 100, height: 50)]
+        let inside = CGPoint(x: 10, y: 10)
+        let away = CGPoint(x: 300, y: 300)
+        var held = NotchQueue.realHold(hovered: [1], typing: false, pointer: inside, panelFrames: frames, hasKeyPanel: false)
+        XCTAssertEqual(held.hovered, [1], "pointer over the pill: still held")
+        held = NotchQueue.realHold(hovered: [1, 2], typing: false, pointer: away, panelFrames: frames, hasKeyPanel: false)
+        XCTAssertTrue(held.hovered.isEmpty, "stale hover with the pointer elsewhere")
+        held = NotchQueue.realHold(hovered: [1, 2], typing: false, pointer: inside, panelFrames: frames, hasKeyPanel: false)
+        XCTAssertEqual(held.hovered, [1], "only the display under the pointer")
+        held = NotchQueue.realHold(hovered: [3], typing: false, pointer: inside, panelFrames: frames, hasKeyPanel: false)
+        XCTAssertTrue(held.hovered.isEmpty, "a hidden panel has no frame")
+        held = NotchQueue.realHold(hovered: [], typing: true, pointer: away, panelFrames: frames, hasKeyPanel: false)
+        XCTAssertFalse(held.typing, "typing with no key panel")
+        held = NotchQueue.realHold(hovered: [], typing: true, pointer: away, panelFrames: frames, hasKeyPanel: true)
+        XCTAssertTrue(held.typing, "typing in the key panel")
+    }
 }

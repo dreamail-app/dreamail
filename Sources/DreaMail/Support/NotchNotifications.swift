@@ -211,6 +211,15 @@ struct NotchQueue: Equatable {
         if !on, let current { deadline = Self.deadline(for: current, now: now) }
     }
 
+    /// What still holds the pill, checked against reality: a display counts
+    /// as hovered only while the pointer is in its panel's frame, and typing
+    /// only while a panel is the key window. A missed "mouse exited" or focus
+    /// change would otherwise hold the pill for good.
+    static func realHold(hovered: Set<Int>, typing: Bool, pointer: CGPoint, panelFrames: [Int: CGRect],
+                         hasKeyPanel: Bool) -> (hovered: Set<Int>, typing: Bool) {
+        (hovered.filter { panelFrames[$0]?.contains(pointer) == true }, typing && hasKeyPanel)
+    }
+
     /// The current pill's time is up. Read-only, so a holder can ask
     /// without publishing a change (`tick` is a mutation even when idle).
     func isDue(now: Date) -> Bool {
