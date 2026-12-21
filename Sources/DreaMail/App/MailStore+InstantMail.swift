@@ -12,9 +12,7 @@ extension MailStore {
         instantMail = IMAPIdleCenter(environment: .init(
             accessToken: { try await SMTPSendAuthorization.accessToken(accountId: $0) },
             connect: { try await NWSMTPTransport.connect(host: IMAPIdle.host, port: IMAPIdle.port, keepalive: true) },
-            sync: { [weak self] in await self?.sync(accountId: $0) },
-            // A later consent for signed sending must not turn it on again.
-            revoked: { FullMailGrant.release(.instantMail, accountId: $0) }))
+            sync: { [weak self] in await self?.sync(accountId: $0) }))
         // Sockets do not survive sleep: connect again on wake.
         activityObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main

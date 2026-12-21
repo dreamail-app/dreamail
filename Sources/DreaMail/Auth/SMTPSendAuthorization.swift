@@ -78,16 +78,18 @@ enum SMTPSendAuthorization {
         return true
     }
 
-    /// A fresh access token for one send. Not cached: it is used for one
-    /// AUTH command and dropped. A refresh token Google no longer accepts
-    /// is forgotten, so the next send asks for the permission again.
+    /// A fresh access token for one send or IMAP sign-in. Not cached: it is
+    /// used for one AUTH command and dropped. A refresh token Google no
+    /// longer accepts is forgotten (`FullMailGrant.withdrawn`), so the next
+    /// send asks for the permission again.
     static func accessToken(
         accountId: String,
         read: (String) -> KeychainReadResult = { Keychain.read($0) },
         refresh: (String) async throws -> String = {
             try await OAuthService.refreshAccessToken(refreshToken: $0).token
         },
-        forget: (String) -> Void = { Keychain.delete($0) }
+        forget: (String) -> Void = { Keychain.delete($0) },
+        defaults: UserDefaults = .standard
     ) async throws -> String {
         let key = keychainKey(accountId: accountId)
         let stored: String
@@ -99,7 +101,7 @@ enum SMTPSendAuthorization {
         do {
             return try await refresh(stored)
         } catch OAuthError.invalidGrant {
-            forget(key)
+            FullMailGrant.withdrawn(accountId: accountId, defaults: defaults, forget: forget)
             throw SMTPSendPermissionError.notGranted
         }
     }
@@ -159,14 +161,36 @@ enum FullMailGrant {
             .compactMap(Use.init(rawValue:)))
     }
 
-    /// Once, for a token saved before the list existed: it was asked for
-    /// signed and encrypted sending only. Instant new mail stays off until
-    /// the user turns it on.
+    static let migratedKey = "fullMailGrantUses.migrated"
+
+    /// Once, at launch, before any consent can start: a token saved before
+    /// the list existed was asked for signed and encrypted sending only.
+    /// Instant new mail stays off until the user turns it on. Done only
+    /// when every Keychain read was definite; an unreadable Keychain tries
+    /// again at the next launch.
     static func migrate(accountIds: [String], defaults: UserDefaults = .standard,
-                        isGranted: (String) -> Bool = { SMTPSendAuthorization.isGranted(accountId: $0) }) {
-        for id in accountIds where defaults.object(forKey: defaultsKey(accountId: id)) == nil && isGranted(id) {
-            save([.openPGPSending], accountId: id, defaults: defaults)
+                        read: (String) -> KeychainReadResult = { Keychain.read($0) }) {
+        guard !defaults.bool(forKey: migratedKey) else { return }
+        var definite = true
+        for id in accountIds where defaults.object(forKey: defaultsKey(accountId: id)) == nil {
+            switch read(SMTPSendAuthorization.keychainKey(accountId: id)) {
+            case .value: save([.openPGPSending], accountId: id, defaults: defaults)
+            case .notFound: break
+            case .unavailable: definite = false
+            }
         }
+        if definite, !accountIds.isEmpty { defaults.set(true, forKey: migratedKey) }
+    }
+
+    /// Google withdrew the grant (`invalid_grant`), seen by a send or by
+    /// IDLE: the token goes. Signed sending stays listed, shown as
+    /// withdrawn until a new consent; instant new mail is turned off, so
+    /// that consent does not bring it back unasked.
+    static func withdrawn(accountId: String, defaults: UserDefaults = .standard,
+                          forget: (String) -> Void = { Keychain.delete($0) }) {
+        forget(SMTPSendAuthorization.keychainKey(accountId: accountId))
+        var list = uses(accountId: accountId, defaults: defaults)
+        if list.remove(.instantMail) != nil { save(list, accountId: accountId, defaults: defaults) }
     }
 
     /// The token is there and `use` is recorded.

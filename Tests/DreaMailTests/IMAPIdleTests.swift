@@ -222,7 +222,6 @@ final class IMAPIdleCenterTests: XCTestCase {
     private var pauses: [Duration] = []
     private var connectFailures = 0
     private var tokenError: Error?
-    private var revoked: [String] = []
     /// Each new server: the standard one unless set.
     private var makeServer: () -> FakeIMAPServer = { FakeIMAPServer.idling() }
     /// Syncs wait here until released, when set.
@@ -250,10 +249,10 @@ final class IMAPIdleCenterTests: XCTestCase {
                 syncs.append($0)
                 if holdSyncs { await withCheckedContinuation { self.held.append($0) } }
             },
-            revoked: { [unowned self] in revoked.append($0) },
             pause: { [unowned self] in
                 pauses.append($0)
-                try await Task.sleep(for: .milliseconds(10))
+                // Debounce waits as given (milliseconds here); backoffs scaled down.
+                try await Task.sleep(for: $0 < .seconds(1) ? $0 : $0 / 200)
             },
             reidleAfter: .seconds(3600), debounce: debounce, quietDebounce: quietDebounce,
             stableAfter: stableAfter))
@@ -366,7 +365,6 @@ final class IMAPIdleCenterTests: XCTestCase {
         XCTAssertTrue(servers.isEmpty)
         XCTAssertTrue(pauses.isEmpty)
         XCTAssertEqual(center.revoked, ["a@example.com"])
-        XCTAssertEqual(revoked, ["a@example.com"])
     }
 
     func testRefusedSignInRetriesOnceThenStops() async throws {
@@ -423,14 +421,33 @@ final class FullMailGrantTests: XCTestCase {
     }
 
     func testMigrationGivesAnOldTokenSigningOnly() {
+        let key = SMTPSendAuthorization.keychainKey(accountId: id)
         FullMailGrant.migrate(accountIds: [id, "b@example.com"], defaults: defaults,
-                              isGranted: { $0 == self.id })
+                              read: { $0 == key ? .value("r") : .notFound })
         XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults), [.openPGPSending])
         XCTAssertNil(defaults.object(forKey: FullMailGrant.defaultsKey(accountId: "b@example.com")))
-        // Once: a list written later is left alone.
-        FullMailGrant.release(.openPGPSending, accountId: id, defaults: defaults, forget: forget)
-        FullMailGrant.migrate(accountIds: [id], defaults: defaults, isGranted: { _ in true })
-        XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults), [])
+        // Done: a later launch reads nothing and writes nothing.
+        FullMailGrant.migrate(accountIds: ["b@example.com"], defaults: defaults, read: { _ in
+            XCTFail("read after the migration was done")
+            return .value("r")
+        })
+        XCTAssertNil(defaults.object(forKey: FullMailGrant.defaultsKey(accountId: "b@example.com")))
+    }
+
+    func testAnUnreadableKeychainMigratesNothingAndTriesAgain() {
+        FullMailGrant.migrate(accountIds: [id], defaults: defaults, read: { _ in .unavailable(-25308) })
+        XCTAssertNil(defaults.object(forKey: FullMailGrant.defaultsKey(accountId: id)))
+        XCTAssertFalse(defaults.bool(forKey: FullMailGrant.migratedKey))
+        FullMailGrant.migrate(accountIds: [id], defaults: defaults, read: { _ in .value("r") })
+        XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults), [.openPGPSending])
+    }
+
+    func testWithdrawnForgetsTheTokenAndTurnsInstantMailOff() {
+        FullMailGrant.add(.openPGPSending, accountId: id, defaults: defaults)
+        FullMailGrant.add(.instantMail, accountId: id, defaults: defaults)
+        FullMailGrant.withdrawn(accountId: id, defaults: defaults, forget: forget)
+        XCTAssertEqual(forgotten, [SMTPSendAuthorization.keychainKey(accountId: id)])
+        XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults), [.openPGPSending])
     }
 
     func testTheTokenGoesOnlyWithTheLastUse() {

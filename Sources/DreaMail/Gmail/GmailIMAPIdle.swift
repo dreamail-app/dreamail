@@ -253,8 +253,6 @@ final class IMAPIdleCenter {
         var accessToken: @MainActor (String) async throws -> String
         var connect: @MainActor () async throws -> SMTPTransport
         var sync: @MainActor (String) async -> Void
-        /// Google withdrew the grant: the account's instant mail is off.
-        var revoked: @MainActor (String) -> Void = { _ in }
         /// Backoff and debounce waits.
         var pause: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
         var reidleAfter: Duration = IMAPIdle.reidleInterval
@@ -268,7 +266,7 @@ final class IMAPIdleCenter {
     /// Gmail refused the sign-in twice, with fresh tokens: no connection
     /// until the switch is turned off and on again, or the app restarts.
     private(set) var refused: Set<String> = []
-    /// Google withdrew the grant while connected (`invalid_grant`).
+    /// The token was gone at a reconnect (withdrawn by Google, or deleted).
     private(set) var revoked: Set<String> = []
 
     @ObservationIgnored private let environment: Environment
@@ -380,11 +378,11 @@ final class IMAPIdleCenter {
                     transport.close()
                 }
             } catch SMTPSendPermissionError.notGranted {
-                // Google withdrew the grant (`invalid_grant`): the poll goes on.
+                // No token any more (`FullMailGrant.withdrawn` on
+                // `invalid_grant`, or deleted on this Mac): the poll goes on.
                 if isCurrent(account, id) {
                     sessions[account] = nil
                     revoked.insert(account)
-                    environment.revoked(account)
                 }
                 return
             } catch IMAPIdleError.authenticationFailed where !authRetried {
@@ -429,8 +427,9 @@ final class IMAPIdleCenter {
                 guard let self, !Task.isCancelled, let at = self.due[account] else { break }
                 let left = at - ContinuousClock.now
                 if left > .zero {
-                    // `due` may move meanwhile: looked at again after the wait.
-                    do { try await self.environment.pause(left) } catch { break }
+                    // `due` may move earlier meanwhile (new mail during a
+                    // flag change's wait): looked at again at least every `debounce`.
+                    do { try await self.environment.pause(min(left, self.environment.debounce)) } catch { break }
                     continue
                 }
                 self.due[account] = nil

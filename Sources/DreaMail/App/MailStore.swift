@@ -81,7 +81,11 @@ final class MailStore {
         didSet {
             rebuildOwnDisplayNames()
             if accounts.map(\.id) != oldValue.map(\.id) {
-                FullMailGrant.migrate(accountIds: accounts.map(\.id))
+                // The launch's first accounts, before any consent can start.
+                if !grantUsesMigrated, !accounts.isEmpty {
+                    grantUsesMigrated = true
+                    FullMailGrant.migrate(accountIds: accounts.map(\.id))
+                }
                 updateInstantMail()
             }
         }
@@ -574,6 +578,7 @@ final class MailStore {
     /// Instant new mail's IMAP IDLE connections (DEC-295); nil until the
     /// poll starts, so never in demo mode.
     var instantMail: IMAPIdleCenter?
+    @ObservationIgnored var grantUsesMigrated = false
     /// One-at-a-time guards: the poll tick, the reconnect edge and the due
     /// sweep can all ask for a flush at once; a second pass over the same
     /// rows would double-send. Stored here (not in the `MailStore+…` files
