@@ -59,9 +59,8 @@ final class SnoozeWakeTests: XCTestCase {
     /// The wake as `MailStore.fireDueSnoozes` stores it.
     private func wakeThread(_ q: DatabaseQueue) throws -> RemoteThreadChange {
         let newest = try q.read { try SnoozeWake.newestMessageId($0, threadId: self.key("t1")) }
-        let thread = try row(q)
         try write(q) { SnoozeWake.apply(&$0, now: self.wake, markUnread: newest != nil) }
-        return SnoozeWake.remote(thread, newestMessageId: newest)
+        return SnoozeWake.remote(newestMessageId: newest)
     }
 
     private func derive(_ q: DatabaseQueue) throws {
@@ -164,7 +163,7 @@ final class SnoozeWakeTests: XCTestCase {
         let q = try makeDB()
         try snoozedThread(q)
         let thread = try row(q)
-        XCTAssertEqual(SnoozeWake.remote(thread, newestMessageId: nil), .modify(add: ["INBOX"]))
+        XCTAssertEqual(SnoozeWake.remote(newestMessageId: nil), .modify(add: ["INBOX"]))
         var woken = thread
         SnoozeWake.apply(&woken, now: wake, markUnread: false)
         XCTAssertTrue(woken.inInbox)
@@ -181,22 +180,37 @@ final class SnoozeWakeTests: XCTestCase {
         XCTAssertEqual(woken.lastDate, wake)
     }
 
-    /// Muted: the snooze ends, nothing else. No INBOX, no UNREAD, so no
-    /// notification either, and the mute's own archive stands.
-    func testMutedConversationOnlyLeavesTheSnooze() throws {
+    /// Muted: it comes back like any other (the snooze is not lost), and
+    /// the mute ends, as with "Move to inbox".
+    func testMutedConversationWakesAndIsUnmuted() throws {
         let q = try makeDB()
         try snoozedThread(q)
         try write(q) { $0.mutedAt = self.daysAgo }
-        let muted = try row(q)
-        XCTAssertEqual(SnoozeWake.remote(muted, newestMessageId: "m1"), .modify())
-        XCTAssertTrue(SnoozeWake.remote(muted, newestMessageId: "m1").isEmpty)
-        try write(q) { SnoozeWake.apply(&$0, now: self.wake) }
+        XCTAssertEqual(try q.read { try MutedThread.fetchCount($0) }, 1)
+        let remote = try wakeThread(q)
+        XCTAssertEqual(remote, .sequence([.modify(add: ["INBOX"]),
+                                          .modifyMessages(ids: ["m1"], add: ["UNREAD"])]))
         let row = try row(q)
         XCTAssertNil(row.snoozeUntil)
+        XCTAssertNil(row.mutedAt)
+        XCTAssertTrue(row.inInbox)
+        XCTAssertTrue(row.isUnread)
+        XCTAssertEqual(row.lastDate, wake)
+        XCTAssertEqual(try q.read { try MutedThread.fetchCount($0) }, 0)
+    }
+
+    /// A blocked sender's conversation coming due goes to Spam, not the Inbox.
+    func testBlockedSendersConversationGoesToSpamInstead() throws {
+        let q = try makeDB()
+        try snoozedThread(q)
+        try write(q) { SnoozeWake.applyBlocked(&$0) }
+        let row = try row(q)
+        XCTAssertNil(row.snoozeUntil)
+        XCTAssertTrue(row.inSpam)
         XCTAssertFalse(row.inInbox)
-        XCTAssertFalse(row.isUnread)
         XCTAssertNil(row.wokeAt)
-        XCTAssertEqual(row.lastDate, daysAgo)
+        XCTAssertEqual(SnoozeWake.blockedRemote, .modify(add: ["SPAM"], remove: ["INBOX"]))
+        XCTAssertNil(try q.read { try ThreadListQuery.nextSnoozeDue($0) })
     }
 
     // MARK: - The sync

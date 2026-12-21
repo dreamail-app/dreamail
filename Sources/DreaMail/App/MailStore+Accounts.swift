@@ -81,6 +81,8 @@ extension MailStore {
                     }) else { return }
                 accountsNeedingReauth.remove(info.email)
                 reloadAccounts()
+                // Its snoozes that came due meanwhile wake now (DEC-292).
+                sweepDueSnoozesNow()
                 // Sign-in already returned the photo URL; fetch it in the
                 // background, never holding up the first sync.
                 let picture = info.picture

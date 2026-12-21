@@ -511,6 +511,23 @@ final class SearchThreadQueryTests: XCTestCase {
         }
     }
 
+    /// `after:`, `newer_than:` and the "Date" chip keep the `lastDate`
+    /// range in front of the message check, so they walk an index.
+    func testMessageSinceKeepsTheLastDateRange() throws {
+        let q = try makeDB()
+        try q.read { db in
+            let (sql, arguments) = SearchThreadQuery.messageSince(Self.day(2026, 7, 1))
+            let request = MailThread.filter(sql: sql, arguments: arguments)
+                .order(Column("lastDate").desc, Column("id").desc).limit(300)
+            let prepared = try request.makePreparedRequest(db, forSingleResult: false)
+            let plan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + prepared.statement.sql,
+                                        arguments: prepared.statement.arguments)
+                .map { $0["detail"] as String }.joined(separator: " | ")
+            XCTAssertTrue(plan.contains("SEARCH thread USING INDEX") && plan.contains("lastDate>?"), plan)
+            XCTAssertFalse(plan.contains("SCAN thread"), plan)
+        }
+    }
+
     // MARK: - Labels
 
     func testLabelNameResolvesToUserLabelIds() throws {

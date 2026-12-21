@@ -111,7 +111,7 @@ extension MailStore {
     /// The wake timer's and system wake's sweep, in the poll tick's due
     /// slot, which quit waits for. A busy slot (a long scheduled send, say)
     /// is tried again shortly: its own snooze sweep may have read too early.
-    private func sweepDueSnoozesNow() {
+    func sweepDueSnoozesNow() {
         guard !isShuttingDown else { return }
         guard dueSweepTask == nil else {
             snoozeWake?.arm(Date().addingTimeInterval(5))

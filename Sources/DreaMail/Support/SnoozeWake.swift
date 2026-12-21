@@ -9,16 +9,13 @@ enum SnoozeWake {
     /// Local side: out of the snooze, into the Inbox and unread, placed at
     /// the snooze's own time even when this Mac wakes it later (asleep or
     /// closed then), as Gmail does. `markUnread` is false when no message
-    /// can carry the UNREAD (see `remote`). A muted conversation only leaves
-    /// the snooze: it stays archived and read, as its later mail does
-    /// (`MutedThreads`), and so notifies nothing.
+    /// can carry the UNREAD (see `remote`). A muted conversation comes back
+    /// too, and its mute ends, as with "Move to inbox"
+    /// (`ConversationAction.apply`): the snooze the user set is not lost.
     static func apply(_ t: inout MailThread, now: Date, markUnread: Bool = true) {
         let woke = min(t.snoozeUntil ?? now, now)
-        guard t.mutedAt == nil else {
-            t.snoozeUntil = nil
-            return
-        }
         ThreadUndo.unsnooze(&t)
+        t.mutedAt = nil
         if markUnread { t.isUnread = true }
         t.wokeAt = woke
         t.lastDate = max(t.lastDate, woke)
@@ -26,11 +23,20 @@ enum SnoozeWake {
 
     /// Gmail side: INBOX on the conversation, UNREAD on its newest message.
     /// With no such message known, INBOX only: a thread-wide UNREAD would
-    /// reach its drafts and trashed messages. Nothing for a muted one.
-    static func remote(_ t: MailThread, newestMessageId: String?) -> RemoteThreadChange {
-        guard t.mutedAt == nil else { return .modify() }
+    /// reach its drafts and trashed messages.
+    static func remote(newestMessageId: String?) -> RemoteThreadChange {
         guard let id = newestMessageId else { return .modify(add: ["INBOX"]) }
         return .sequence([.modify(add: ["INBOX"]), .modifyMessages(ids: [id], add: ["UNREAD"])])
+    }
+
+    /// A blocked sender's conversation coming due goes to Spam instead, as
+    /// `MailStore.applyBlocklist` would move it once in the Inbox: one Gmail
+    /// change, never an Inbox moment in between.
+    static let blockedRemote = RemoteThreadChange.modify(add: ["SPAM"], remove: ["INBOX"])
+
+    static func applyBlocked(_ t: inout MailThread) {
+        t.snoozeUntil = nil
+        t.applyLabelMutation(add: ["SPAM"], remove: ["INBOX"])
     }
 
     /// The newest message's date as far as the row tells. `lastDate`,

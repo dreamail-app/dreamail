@@ -165,10 +165,17 @@ enum SearchThreadQuery {
         // Message dates, as Gmail: a woken snooze's `lastDate` is its wake
         // (DEC-292). A conversation matches when one of its messages does.
         case .after(let date):
-            return (messageExists("message.date >= ?"), [date])
+            return messageSince(date)
         case .before(let date):
             return (messageExists("message.date < ?"), [date])
         }
+    }
+
+    /// A message dated `date` or later. `lastDate` is never below a shown
+    /// message's date, so its range, on the `lastDate` index, narrows the
+    /// threads first without changing the result. Also the "Date" chip's.
+    static func messageSince(_ date: Date) -> (String, StatementArguments) {
+        ("lastDate >= ? AND \(messageExists("message.date >= ?"))", [date, date])
     }
 
     private static func messageExists(_ predicate: String) -> String {

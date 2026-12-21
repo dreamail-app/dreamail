@@ -4369,10 +4369,8 @@ struct ComposeRequest: Identifiable {
             let cutoff = Calendar.current.startOfDay(
                 for: Date().addingTimeInterval(Double(-(window.rawValue - 1)) * 86400))
             // Message dates, as `after:` (DEC-292).
-            q = q.filter(sql: """
-                EXISTS (SELECT 1 FROM message
-                        WHERE message.threadId = thread.id AND message.date >= ?)
-                """, arguments: [cutoff])
+            let (sql, arguments) = SearchThreadQuery.messageSince(cutoff)
+            q = q.filter(sql: sql, arguments: arguments)
         }
         if chips.calendarOnly || chips.hideCalendar {
             let invite = """

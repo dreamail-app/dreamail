@@ -1430,6 +1430,9 @@ extension MailStore {
         guard !isShuttingDown, !snoozeSweepInFlight, cacheAcceptsWrites(silent: true) else { return }
         snoozeSweepInFlight = true
         defer { snoozeSweepInFlight = false }
+        // The notification baseline first, so a wake at launch notifies as a
+        // later one, and no suspension sits between the read and the wake.
+        await seedUnreadBaseline()
         let now = Date()
         let pool = db
         let due = (try? await pool.read { db in
@@ -1437,29 +1440,39 @@ extension MailStore {
                 ($0, try SnoozeWake.newestMessageId(db, threadId: $0.id))
             }
         }) ?? []
-        // An account removed during the read gets no wake.
-        let woken = due.filter { isKnownAccount($0.0.accountId) }
+        // Not an account removed during the read, nor one that must sign in
+        // again: Gmail would refuse the wake, and the refusal rebuilds the
+        // row archived and unsnoozed. Those stay due and wake on a later
+        // sweep (the timer retries each minute, and sign-in sweeps).
+        let woken = due.filter {
+            isKnownAccount($0.0.accountId) && !accountsNeedingReauth.contains($0.0.accountId)
+        }
         if !woken.isEmpty, !isShuttingDown {
-            // The baseline first, so a wake at launch notifies as a later one.
-            await seedUnreadBaseline()
             let threads = woken.map(\.0)
             var newest: [String: String] = [:]
             for (thread, id) in woken { newest[thread.id] = id }
+            // A blocked sender's goes to Spam instead (`SnoozeWake.blockedRemote`).
+            let blocked = Set(threads.filter {
+                NewMailNotifications.hasBlockedSender(
+                    fromEmail: $0.fromEmail, allFromEmails: $0.allFromEmails,
+                    own: ownAddresses(accountId: $0.accountId), isBlocked: { isBlocked($0) })
+            }.map(\.id))
             // Same picker rule as unsnooze: close it only for these threads.
             if let picked = snoozingThread?.id, threads.contains(where: { $0.id == picked }) {
                 dismissSnoozePicker()
             }
             // One bulk mutation: one transaction, Gmail calls bounded per account.
             mutateThreads(threads, remote: .modify(), remotes: Dictionary(uniqueKeysWithValues: threads.map {
-                ($0.id, SnoozeWake.remote($0, newestMessageId: newest[$0.id]))
+                ($0.id, blocked.contains($0.id) ? SnoozeWake.blockedRemote
+                    : SnoozeWake.remote(newestMessageId: newest[$0.id]))
             })) {
-                SnoozeWake.apply(&$0, now: now, markUnread: newest[$0.id] != nil)
+                if blocked.contains($0.id) {
+                    SnoozeWake.applyBlocked(&$0)
+                } else {
+                    SnoozeWake.apply(&$0, now: now, markUnread: newest[$0.id] != nil)
+                }
             }
-            // As `syncAll`: a blocked sender's conversation goes to Spam
-            // before anything notifies for it; then as for new mail, under
-            // its rules (`NewMailNotifications`).
-            _ = await threadMutationPersistenceTask?.value
-            await applyBlocklist()
+            // As for new mail, under its rules (`NewMailNotifications`).
             await notifyNewMail()
         }
         _ = await threadMutationPersistenceTask?.value
