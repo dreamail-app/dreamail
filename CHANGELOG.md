@@ -7,6 +7,32 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-21
+
+- **Instant new mail.** With Settings ▸ Accounts ▸ "Instant new mail" on, new
+  mail in the Inbox shows up within seconds, as in Gmail, instead of at the
+  next check. DreaMail keeps one IMAP IDLE connection per account, only to
+  learn when to sync; all mail still comes from the Gmail API. It uses
+  Google's permission for full access to your Gmail, the same one signed and
+  encrypted sending asks for. It is off until you turn it on; an account
+  that already gave that permission is not asked again.
+
+- **Reply greeting for a "Last, First" sender.** A display name written
+  "Rossi, Mario" now greets "Hello Mario," (it read "Hello Rossi,,"), and
+  the formal Italian opener uses "Mario Rossi". A suffix after the comma
+  ("Mario Rossi, PhD") or a company form ("Acme, Inc.") is dropped.
+  Snippets and BCC placeholders use the same name.
+
+- **Sign-in codes after a long sentence are found.** A code in a "new
+  login" mail ("… confirm it's you and finish logging in. 482915") now
+  shows in the notification, the notch pill and the menu bar, and is
+  copied as it arrives; so does one after "accedi" or "accedere". Order,
+  ticket and phone numbers, amounts, loyalty points and postal codes near
+  the words "log in" or "sign in" are never taken for a code. "Delete code mails
+  after copying" now moves only the mail that carries the code to Trash,
+  not its conversation: earlier codes from the same sender, replies from
+  others and your own messages stay.
+
 ## [0.13.6] - 2026-12-21
 
 - **Greeting from a first.last address.** In a new message to an address
