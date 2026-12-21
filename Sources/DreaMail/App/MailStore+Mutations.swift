@@ -127,7 +127,9 @@ extension MailStore {
                         && Column("gmailThreadId") == gmailThreadId)
                 .fetchCount(db) > 0
         }) ?? false
-        if isOffline || alreadyQueued {
+        // An account waiting for sign-in queues too: each call would only
+        // ask Google's token endpoint again with the dead token.
+        if isOffline || alreadyQueued || accountsNeedingReauth.contains(accountId) {
             await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
             return
         }
@@ -145,6 +147,9 @@ extension MailStore {
                 // Quota or server error: Gmail is reachable (not offline)
                 // but did not take the edit. Keep it for the replay ahead
                 // of the next sync instead of reverting the thread.
+                await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
+            case .queueReauthorize:
+                requireReauthorization(for: accountId)
                 await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
             case .revert:
                 lastError = error.localizedDescription
@@ -1440,13 +1445,10 @@ extension MailStore {
                 ($0, try SnoozeWake.newestMessageId(db, threadId: $0.id))
             }
         }) ?? []
-        // Not an account removed during the read, nor one that must sign in
-        // again: Gmail would refuse the wake, and the refusal rebuilds the
-        // row archived and unsnoozed. Those stay due and wake on a later
-        // sweep (the timer retries each minute, and sign-in sweeps).
-        let woken = due.filter {
-            isKnownAccount($0.0.accountId) && !accountsNeedingReauth.contains($0.0.accountId)
-        }
+        // An account removed during the read gets no wake. One that must
+        // sign in again wakes locally; Gmail gets it on the replay after
+        // sign-in (`RemoteThreadSend.FailureDisposition.queueReauthorize`).
+        let woken = due.filter { isKnownAccount($0.0.accountId) }
         if !woken.isEmpty, !isShuttingDown {
             let threads = woken.map(\.0)
             var newest: [String: String] = [:]
