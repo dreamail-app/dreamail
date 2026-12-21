@@ -28,6 +28,14 @@ enum RemoteThreadSend {
             // A reply still in its undo window (`SentEcho`) is not on Gmail.
             let ids = all.filter { !$0.hasPrefix(SentEcho.idPrefix) }
             guard !ids.isEmpty, !(add.isEmpty && remove.isEmpty) else { return }
+            // One id: `messages.modify` costs a tenth of `batchModify`'s
+            // quota. Gone (404) is skipped, as in the batch's fallback.
+            if ids.count == 1 {
+                do {
+                    try await client.modifyMessage(id: ids[0], add: add, remove: remove)
+                } catch let error where isNotFound(error) {}
+                return
+            }
             do {
                 try await client.modifyMessages(ids: ids, add: add, remove: remove)
             } catch let error where isRejectedId(error) {

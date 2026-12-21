@@ -492,6 +492,25 @@ final class SearchThreadQueryTests: XCTestCase {
         }
     }
 
+    /// A woken snooze sorts at its wake (DEC-292); search still goes by
+    /// its messages' dates, as Gmail. A conversation matches when one of
+    /// its messages does.
+    func testDatesSearchMessagesNotTheWake() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "woken", messages: [Msg(date: Self.day(2026, 6, 20))]) {
+                $0.lastDate = Self.day(2026, 8, 5)
+                $0.wokeAt = Self.day(2026, 8, 5)
+            }
+            try seed(db, "both", messages: [Msg(date: Self.day(2026, 6, 20)),
+                                            Msg(date: Self.day(2026, 8, 5))])
+        }
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "after:2026/07/01"), ["a:both"])
+            XCTAssertEqual(try ids(db, "before:2026/07/01").sorted(), ["a:both", "a:woken"])
+        }
+    }
+
     // MARK: - Labels
 
     func testLabelNameResolvesToUserLabelIds() throws {

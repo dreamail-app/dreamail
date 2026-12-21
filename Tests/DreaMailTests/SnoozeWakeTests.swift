@@ -59,8 +59,9 @@ final class SnoozeWakeTests: XCTestCase {
     /// The wake as `MailStore.fireDueSnoozes` stores it.
     private func wakeThread(_ q: DatabaseQueue) throws -> RemoteThreadChange {
         let newest = try q.read { try SnoozeWake.newestMessageId($0, threadId: self.key("t1")) }
-        try write(q) { SnoozeWake.apply(&$0, at: self.wake) }
-        return SnoozeWake.remote(newestMessageId: newest)
+        let thread = try row(q)
+        try write(q) { SnoozeWake.apply(&$0, now: self.wake, markUnread: newest != nil) }
+        return SnoozeWake.remote(thread, newestMessageId: newest)
     }
 
     private func derive(_ q: DatabaseQueue) throws {
@@ -157,8 +158,45 @@ final class SnoozeWakeTests: XCTestCase {
         XCTAssertEqual(dates, [daysAgo, daysAgo.addingTimeInterval(60)])
     }
 
-    func testWakeWithNoKnownMessageMarksTheConversationUnread() {
-        XCTAssertEqual(SnoozeWake.remote(newestMessageId: nil), .modify(add: ["INBOX", "UNREAD"]))
+    /// No message can carry UNREAD: INBOX only, never a thread-wide UNREAD
+    /// that would reach drafts and trashed messages; the row stays read.
+    func testWakeWithNoKnownMessageOnlyGoesBackToTheInbox() throws {
+        let q = try makeDB()
+        try snoozedThread(q)
+        let thread = try row(q)
+        XCTAssertEqual(SnoozeWake.remote(thread, newestMessageId: nil), .modify(add: ["INBOX"]))
+        var woken = thread
+        SnoozeWake.apply(&woken, now: wake, markUnread: false)
+        XCTAssertTrue(woken.inInbox)
+        XCTAssertFalse(woken.isUnread)
+    }
+
+    /// Asleep or closed past the snooze: woken later, placed at its time.
+    func testLateWakeSortsAtTheSnoozeTime() throws {
+        let q = try makeDB()
+        try snoozedThread(q)
+        var woken = try row(q)
+        SnoozeWake.apply(&woken, now: wake.addingTimeInterval(3 * 3600))
+        XCTAssertEqual(woken.wokeAt, wake)
+        XCTAssertEqual(woken.lastDate, wake)
+    }
+
+    /// Muted: the snooze ends, nothing else. No INBOX, no UNREAD, so no
+    /// notification either, and the mute's own archive stands.
+    func testMutedConversationOnlyLeavesTheSnooze() throws {
+        let q = try makeDB()
+        try snoozedThread(q)
+        try write(q) { $0.mutedAt = self.daysAgo }
+        let muted = try row(q)
+        XCTAssertEqual(SnoozeWake.remote(muted, newestMessageId: "m1"), .modify())
+        XCTAssertTrue(SnoozeWake.remote(muted, newestMessageId: "m1").isEmpty)
+        try write(q) { SnoozeWake.apply(&$0, now: self.wake) }
+        let row = try row(q)
+        XCTAssertNil(row.snoozeUntil)
+        XCTAssertFalse(row.inInbox)
+        XCTAssertFalse(row.isUnread)
+        XCTAssertNil(row.wokeAt)
+        XCTAssertEqual(row.lastDate, daysAgo)
     }
 
     // MARK: - The sync
@@ -226,6 +264,60 @@ final class SnoozeWakeTests: XCTestCase {
                 .fetchAll($0).map(\.gmailThreadId)
         }
         XCTAssertEqual(promotions, ["t1", "t2"])
+    }
+
+    /// Gmail filed the mail in Spam while the wake was still queued: the
+    /// queued INBOX does not bring it back to the Inbox list.
+    func testQueuedWakeDoesNotPutSpamInTheInbox() throws {
+        let q = try makeDB()
+        try snoozedThread(q)
+        let remote = try wakeThread(q)
+        try q.write { db in
+            try PendingThreadOp.enqueue(db, accountId: self.account, gmailThreadId: "t1",
+                                        change: remote, now: self.wake)
+        }
+        try add(q, thread: "t1", message: "m1", date: daysAgo, labels: "SPAM")
+        let row = try row(q)
+        XCTAssertFalse(row.inInbox)
+        XCTAssertTrue(row.inSpam)
+        XCTAssertEqual(try q.read { try ThreadListQuery.inbox(now: self.wake).fetchCount($0) }, 0)
+        // A change that takes the message out of spam still adds INBOX.
+        let msg = try XCTUnwrap(try q.read { try Message.fetchOne($0, key: self.key("m1")) })
+        let notSpam = SyncEngine.applyingLocalEdit(.modify(add: ["INBOX"], remove: ["SPAM"]), to: msg)
+        XCTAssertTrue(SyncEngine.labelIdsContain(notSpam.labelIds, "INBOX"))
+        let trashed = SyncEngine.applyingLocalEdit(.modify(add: ["INBOX"]),
+                                                   to: { var m = msg; m.labelIds = "TRASH"; return m }())
+        XCTAssertFalse(SyncEngine.labelIdsContain(trashed.labelIds, "INBOX"))
+    }
+
+    /// The list seal and the MCP staleness read the message's date, not
+    /// the wake the row sorts at.
+    func testWokenRowKeepsItsMessageDateForTheSeal() throws {
+        let q = try makeDB()
+        try snoozedThread(q)
+        _ = try wakeThread(q)
+        let row = try row(q)
+        XCTAssertEqual(SnoozeWake.newestMessageDate(row), daysAgo)
+        XCTAssertEqual(PGPCenter.ListSealKey(thread: row),
+                       PGPCenter.ListSealKey(threadId: row.id, date: daysAgo,
+                                             fromHeader: "Ann <ann@example.com>", snippet: row.snippet))
+        var replied = row
+        replied.lastDate = wake.addingTimeInterval(60)
+        XCTAssertEqual(SnoozeWake.newestMessageDate(replied), replied.lastDate)
+    }
+
+    /// The menu bar's ten recent rows leave woken-only ones out, so they
+    /// cannot push a code that just arrived off the list.
+    func testMenuBarRecentLeavesWokenRowsOut() throws {
+        let q = try makeDB()
+        try snoozedThread(q)
+        _ = try wakeThread(q)
+        try add(q, thread: "t2", message: "m2", date: wake.addingTimeInterval(-30), labels: "INBOX")
+        let recent = try q.read {
+            try MenuBarContent.fetch($0, badgeAccount: nil, hideCategories: [], categoryRowsOff: [],
+                                     now: self.wake).recent.map(\.gmailThreadId)
+        }
+        XCTAssertEqual(recent, ["t2"])
     }
 
     /// A woken snooze's old sign-in code is not offered as a new one.

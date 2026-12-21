@@ -30,6 +30,14 @@ struct NewMailNotifications {
         var isStarred: Bool = false
         /// Space-separated Gmail label ids, for an Updates / Forums hide.
         var labelIds: String = ""
+        /// When a snooze last woke it (DEC-292): news, like a reply.
+        var wokeAt: Date? = nil
+    }
+
+    /// The date a notification is about: the newest inbound message, or a
+    /// later snooze wake. Nil for own mail only, which never notifies.
+    static func newsDate(_ c: Candidate) -> Date? {
+        c.lastInboundDate.map { max($0, c.wokeAt ?? $0) }
     }
 
     /// False until the launch baseline (or the first sync pass, whichever
@@ -97,8 +105,8 @@ struct NewMailNotifications {
     ///
     /// Silent when: this is the first pass (it becomes the baseline), the
     /// thread is first seen and its mail is backlog (`quietBacklog`), demo
-    /// mode, the thread has no inbound message (own sent mail), the inbound
-    /// date did not advance, a blocked sender wrote in the thread, the
+    /// mode, the thread has no inbound message (own sent mail), neither the
+    /// inbound date nor a snooze wake advanced (`newsDate`), a blocked sender wrote in the thread, the
     /// user's Inbox category hide (`hide`) keeps it out of the Inbox list,
     /// or the account's "Mail notifications" (`modes`, absent = all) does
     /// not allow it. Silent passes still record what they saw, so
@@ -117,7 +125,7 @@ struct NewMailNotifications {
         }
         var ids: [String] = []
         for c in current where Self.isEligible(c, now: now) {
-            guard let inbound = c.lastInboundDate else { continue }
+            guard let inbound = Self.newsDate(c) else { continue }
             if let known = knownInbound[c.id], inbound <= known { continue }
             let unseen = knownInbound[c.id] == nil
             knownInbound[c.id] = inbound
@@ -139,7 +147,7 @@ struct NewMailNotifications {
     private mutating func record(_ c: Candidate) {
         // No inbound date: nothing to compare a later reply against, and the
         // first inbound message in the thread should notify.
-        guard let inbound = c.lastInboundDate else { return }
+        guard let inbound = Self.newsDate(c) else { return }
         knownInbound[c.id] = max(knownInbound[c.id] ?? inbound, inbound)
     }
 
@@ -176,7 +184,7 @@ struct NewMailNotifications {
                     Column("lastInboundDate"), Column("isUnread"), Column("inInbox"),
                     Column("inTrash"), Column("inSpam"), Column("inPromotions"),
                     Column("inSocial"), Column("snoozeUntil"),
-                    Column("isStarred"), Column("labelIds"))
+                    Column("isStarred"), Column("labelIds"), Column("wokeAt"))
             .asRequest(of: Candidate.self)
             .fetchAll(db)
     }

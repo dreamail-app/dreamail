@@ -72,7 +72,8 @@ enum MenuBarContent {
     /// The rows `snapshot` takes. `unread`: the Dock badge's own predicate
     /// and scope (`SidebarCounts.inboxUnreadSQL`), newest first, the newest
     /// `perAccountLimit` of each account; `recent`: Inbox mail of every
-    /// account that arrived within `codeWindow`. The per-account counts are
+    /// account that arrived within `codeWindow` (a woken snooze with no
+    /// newer mail did not, `SnoozeWake.isWokenOnly`). The per-account counts are
     /// the caller's (`MailStore.accountUnread`, same predicate), not read again.
     static func fetch(_ db: Database, badgeAccount: String?, hideCategories: Set<String>,
                       categoryRowsOff: Set<String>, now: Date = Date())
@@ -92,7 +93,8 @@ enum MenuBarContent {
             """, arguments: StatementArguments(arguments))
         let recent = try MailThread.fetchAll(db, sql: """
             SELECT * FROM thread WHERE inInbox = 1 AND inTrash = 0 AND inSpam = 0
-            AND lastDate >= ? ORDER BY lastDate DESC LIMIT 10
+            AND lastDate >= ? AND (wokeAt IS NULL OR lastInboundDate > wokeAt)
+            ORDER BY lastDate DESC LIMIT 10
             """, arguments: [now.addingTimeInterval(-codeWindow)])
         return (unread, recent, NotificationContent.detailAccounts(db))
     }

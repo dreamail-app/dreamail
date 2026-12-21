@@ -6,19 +6,40 @@ import GRDB
 /// row sorts and shows at the wake (`MailThread.wokeAt`) until newer mail
 /// passes it. Pure so the round trip is tested against the database.
 enum SnoozeWake {
-    /// Local side: out of the snooze, into the Inbox, unread, at `now`.
-    static func apply(_ t: inout MailThread, at now: Date) {
+    /// Local side: out of the snooze, into the Inbox and unread, placed at
+    /// the snooze's own time even when this Mac wakes it later (asleep or
+    /// closed then), as Gmail does. `markUnread` is false when no message
+    /// can carry the UNREAD (see `remote`). A muted conversation only leaves
+    /// the snooze: it stays archived and read, as its later mail does
+    /// (`MutedThreads`), and so notifies nothing.
+    static func apply(_ t: inout MailThread, now: Date, markUnread: Bool = true) {
+        let woke = min(t.snoozeUntil ?? now, now)
+        guard t.mutedAt == nil else {
+            t.snoozeUntil = nil
+            return
+        }
         ThreadUndo.unsnooze(&t)
-        t.isUnread = true
-        t.wokeAt = now
-        t.lastDate = max(t.lastDate, now)
+        if markUnread { t.isUnread = true }
+        t.wokeAt = woke
+        t.lastDate = max(t.lastDate, woke)
     }
 
-    /// Gmail side: INBOX on the conversation, UNREAD on its newest message
-    /// (the whole conversation when none is known).
-    static func remote(newestMessageId: String?) -> RemoteThreadChange {
-        guard let id = newestMessageId else { return .modify(add: ["INBOX", "UNREAD"]) }
+    /// Gmail side: INBOX on the conversation, UNREAD on its newest message.
+    /// With no such message known, INBOX only: a thread-wide UNREAD would
+    /// reach its drafts and trashed messages. Nothing for a muted one.
+    static func remote(_ t: MailThread, newestMessageId: String?) -> RemoteThreadChange {
+        guard t.mutedAt == nil else { return .modify() }
+        guard let id = newestMessageId else { return .modify(add: ["INBOX"]) }
         return .sequence([.modify(add: ["INBOX"]), .modifyMessages(ids: [id], add: ["UNREAD"])])
+    }
+
+    /// The newest message's date as far as the row tells. `lastDate`,
+    /// except while the row sorts at its wake: then the newest inbound
+    /// date, which is the newest message's unless that one is the user's
+    /// own (then nothing matches it, `distantPast`).
+    static func newestMessageDate(_ t: MailThread) -> Date {
+        guard let woke = t.wokeAt, woke == t.lastDate else { return t.lastDate }
+        return t.lastInboundDate ?? .distantPast
     }
 
     /// Back from a snooze with no mail from others since: nothing in it is

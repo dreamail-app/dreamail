@@ -23,9 +23,7 @@ extension MailStore {
         // At each snooze's time and on system wake; the poll tick is the
         // backstop.
         if snoozeWake == nil {
-            snoozeWake = SnoozeWakeTimer { [weak self] in
-                Task { @MainActor in await self?.fireDueSnoozes() }
-            }
+            snoozeWake = SnoozeWakeTimer { [weak self] in self?.sweepDueSnoozesNow() }
         }
         // Catch snoozes that came due while the app was closed.
         await fireDueSnoozes()
@@ -108,6 +106,23 @@ extension MailStore {
         // `TimerTolerance`.
         syncTimer?.tolerance = TimerTolerance.forInterval(
             interval, cap: TimerTolerance.pollCap)
+    }
+
+    /// The wake timer's and system wake's sweep, in the poll tick's due
+    /// slot, which quit waits for. A busy slot (a long scheduled send, say)
+    /// is tried again shortly: its own snooze sweep may have read too early.
+    private func sweepDueSnoozesNow() {
+        guard !isShuttingDown else { return }
+        guard dueSweepTask == nil else {
+            snoozeWake?.arm(Date().addingTimeInterval(5))
+            return
+        }
+        dueSweepTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.dueSweepTask = nil }
+            guard !self.isShuttingDown else { return }
+            await self.fireDueSnoozes()
+        }
     }
 
     /// Re-arm only when the cadence actually changed. Focus flaps between two

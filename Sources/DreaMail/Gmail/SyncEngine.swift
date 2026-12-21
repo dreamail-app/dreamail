@@ -1992,6 +1992,12 @@ actor SyncEngine {
         }
         var edited = message
         edited.labelIds = applyLabelDelta(labelIds: message.labelIds, add: add, remove: remove)
+        // INBOX never lands on spam or trash: a queued wake laid over mail
+        // Gmail has filed there since would put it in the Inbox list.
+        if add.contains("INBOX"), !labelIdsContain(message.labelIds, "INBOX"),
+           labelIdsContain(edited.labelIds, "SPAM") || labelIdsContain(edited.labelIds, "TRASH") {
+            edited.labelIds = applyLabelDelta(labelIds: edited.labelIds, add: [], remove: ["INBOX"])
+        }
         if add.contains("UNREAD") || remove.contains("UNREAD") {
             edited.isUnread = labelIdsContain(edited.labelIds, "UNREAD")
         }

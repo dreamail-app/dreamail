@@ -162,10 +162,12 @@ enum SearchThreadQuery {
         case .userLabels:
             // `thread_label` holds user labels only (`ThreadLabels`).
             return ("EXISTS (SELECT 1 FROM thread_label WHERE thread_label.threadId = thread.id)", [])
+        // Message dates, as Gmail: a woken snooze's `lastDate` is its wake
+        // (DEC-292). A conversation matches when one of its messages does.
         case .after(let date):
-            return ("lastDate >= ?", [date])
+            return (messageExists("message.date >= ?"), [date])
         case .before(let date):
-            return ("lastDate < ?", [date])
+            return (messageExists("message.date < ?"), [date])
         }
     }
 

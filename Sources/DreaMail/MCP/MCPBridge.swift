@@ -113,7 +113,8 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                 row["summaryUpdatedAt"] = ISO8601DateFormatter().string(from: summary.updatedAt)
                 // New mail arrived after the summary was written, so it no
                 // longer describes the whole thread.
-                row["summaryStale"] = thread.lastDate > summary.updatedAt
+                // A wake is no new message (DEC-292).
+                row["summaryStale"] = SnoozeWake.newestMessageDate(thread) > summary.updatedAt
             }
             return row
         }
