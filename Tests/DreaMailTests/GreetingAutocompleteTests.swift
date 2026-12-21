@@ -79,7 +79,7 @@ final class GreetingAutocompleteTests: XCTestCase {
     func testRecipientFirstNameRejectsEmailShapedContact() {
         // contact.name was the bare address (MessageParser.displayName on a
         // From without angle brackets). Email-shaped contact is unusable, and
-        // bare tokens must not fall back to a local-part title-case guess.
+        // a single-word local part gives no guess (see nameFromLocalPart).
         XCTAssertEqual(
             GreetingAutocomplete.recipientFirstName(
                 token: "John@ormoni.bio", contactName: "John@ormoni.bio"),
@@ -118,15 +118,96 @@ final class GreetingAutocompleteTests: XCTestCase {
 
     func testRecipientFirstNameIgnoresBareAddressLocalPart() {
         // Bare address not in contacts must not invent "Hi Tomconerly," /
-        // "Hi John," from the local-part.
+        // "Hi John," from a single-word local-part (first.last is covered below).
         XCTAssertEqual(
             GreetingAutocomplete.recipientFirstName(
                 token: "tomconerly@gmail.com", contactName: nil, headerName: nil),
             "")
         XCTAssertEqual(
             GreetingAutocomplete.recipientFirstName(
-                token: "john.doe@x.com", contactName: nil, headerName: nil),
+                token: "jdoe@x.com", contactName: nil, headerName: nil),
             "")
+    }
+
+    func testLocalPartFirstLastGivesName() {
+        func first(_ t: String) -> String {
+            GreetingAutocomplete.recipientFirstName(token: t, contactName: nil)
+        }
+        func full(_ t: String) -> String {
+            GreetingAutocomplete.recipientFullName(token: t, contactName: nil)
+        }
+        XCTAssertEqual(first("giulia.verdi@university.example"), "Giulia")
+        XCTAssertEqual(full("giulia.verdi@university.example"), "Giulia Verdi")
+        XCTAssertEqual(first("tom_conerly@example.com"), "Tom")
+        XCTAssertEqual(first("Anna.Rossi+news@example.com"), "Anna")
+        XCTAssertEqual(first("anna-maria.rossi@example.com"), "Anna")
+        XCTAssertEqual(full("anna-maria.rossi@example.com"), "Anna Maria Rossi")
+        XCTAssertEqual(first("José.García@example.com"), "José")
+        XCTAssertEqual(full("José.García@example.com"), "José García")
+        XCTAssertEqual(first("<anna.rossi@example.com>"), "Anna")
+        // Surname first: the given name leads. Both or none known: first token.
+        XCTAssertEqual(first("rossi.anna@example.com"), "Anna")
+        XCTAssertEqual(full("rossi.anna@example.com"), "Anna Rossi")
+        XCTAssertEqual(first("verdi.giulia@example.com"), "Giulia")
+        XCTAssertEqual(first("maria.de.luca@example.com"), "Maria")
+        XCTAssertEqual(full("maria.de.luca@example.com"), "Maria De Luca")
+        XCTAssertEqual(first("zanzibar.quux@example.com"), "Zanzibar")
+        XCTAssertEqual(first("marco.luca@example.com"), "Marco")
+        // A surname that is not a listed given name must not lead.
+        XCTAssertEqual(first("rossi.luca@example.com"), "Luca")
+        XCTAssertEqual(first("luca.rossi@example.com"), "Luca")
+        XCTAssertEqual(first("ahmed.lee@example.com"), "Ahmed")
+        XCTAssertEqual(first("rossi.anna@example.com"), "Anna")
+        XCTAssertEqual(full("rossi.anna.maria@example.com"), "Anna Maria Rossi")
+        XCTAssertEqual(first("rossi.anna.maria@example.com"), "Anna")
+        // Names that look like role labels stay usable in a display name.
+        XCTAssertEqual(first("Steve Jobs <sj@example.com>"), "Steve")
+        XCTAssertEqual(first("Anna Care <ac@example.com>"), "Anna")
+    }
+
+    func testIsCompleteAddress() {
+        XCTAssertTrue(GreetingAutocomplete.isCompleteAddress("anna.rossi@un.example"))
+        for t in ["anna.rossi@un.", "anna.rossi@un", "anna.rossi", "a.b@"] {
+            XCTAssertFalse(GreetingAutocomplete.isCompleteAddress(t), t)
+        }
+        // A dotless domain still matches a contact name, but is never guessed from.
+        XCTAssertEqual(GreetingAutocomplete.recipientFirstName(
+            token: "bob.lane@localhost", contactName: "Robert Lane", guessFromAddress: false), "Robert")
+        XCTAssertEqual(GreetingAutocomplete.recipientFirstName(
+            token: "giulia.verdi@un", contactName: nil, guessFromAddress: false), "")
+    }
+
+    func testLocalPartRefusals() {
+        for t in ["tomconerly@example.com", "j.doe@example.com", "jdoe@example.com",
+                  "info.office@example.com", "no-reply@example.com",
+                  "mario2.rossi@example.com", "123.456@example.com",
+                  "@example.com", "elena.rossi2@example.com", "anna.2024@example.com",
+                  "web.1@example.com", "no.reply@example.com", "do.not.reply@example.com",
+                  "segreteria.didattica@example.com", "customer.care@example.com",
+                  "anna+rossi@example.com", "steve.jobs@example.com", "anna.care@example.com", "de.luca@example.com", "di.maria@example.com", "\"anna.rossi\"@example.com", "Support <anna.rossi@example.com>"] {
+            XCTAssertEqual(GreetingAutocomplete.recipientFirstName(token: t, contactName: nil),
+                           "", t)
+        }
+    }
+
+    func testLocalPartLosesToRealNames() {
+        let t = "anna.rossi@example.com"
+        XCTAssertEqual(GreetingAutocomplete.recipientFirstName(
+            token: t, contactName: "Annalisa Verdi"), "Annalisa")
+        XCTAssertEqual(GreetingAutocomplete.recipientFirstName(
+            token: t, contactName: "Annalisa Verdi", headerName: "Anny Bianchi"), "Anny")
+        XCTAssertEqual(GreetingAutocomplete.recipientFirstName(
+            token: "Anny <anna.rossi@example.com>", contactName: nil), "Anny")
+    }
+
+    func testGhostAfterCiaoForBareFirstLastAddress() {
+        let token = "giulia.verdi@university.example"
+        let s = GreetingAutocomplete.suggestion(
+            authoredBody: "Ciao ", caretUTF16: 5,
+            firstName: GreetingAutocomplete.recipientFirstName(token: token, contactName: nil),
+            fullName: GreetingAutocomplete.recipientFullName(token: token, contactName: nil),
+            language: .italian)
+        XCTAssertEqual(s?.full, "Ciao Giulia, ")
     }
 
     func testRecipientFirstNameEmptyWhenNothingUsable() {

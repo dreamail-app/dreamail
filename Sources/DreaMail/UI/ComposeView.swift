@@ -3813,7 +3813,9 @@ struct ComposeView: View {
             }
         }
         return GreetingAutocomplete.recipientFullName(
-            token: token, contactName: contactName, headerName: headerName)
+            token: token, contactName: contactName, headerName: headerName,
+            // A half-typed draft still matches a contact, but is not guessed from.
+            guessFromAddress: !toTokens.isEmpty || GreetingAutocomplete.isCompleteAddress(token))
     }
 
     /// Live Hi/Hey/Hello ghost at the start of a thread. Hidden while the
