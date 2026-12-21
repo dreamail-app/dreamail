@@ -21,14 +21,15 @@ enum IMAPIdle {
     /// Signs in, examines the Inbox (read-only) and idles until the
     /// connection fails, the server says BYE, or the task is cancelled.
     /// `onIdling` runs once, the first time the server accepts IDLE;
-    /// `onChange` for each untagged EXISTS, EXPUNGE or FETCH while idling.
+    /// `onChange` for each untagged EXISTS (`newMail`), EXPUNGE or FETCH
+    /// while idling.
     /// On the main actor, as the callbacks are: the transport does its own
     /// waiting on its queue.
     @MainActor
     static func run(over transport: SMTPTransport, user: String, accessToken: String,
                     reidleAfter: Duration = reidleInterval,
                     sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-                    onIdling: () -> Void, onChange: () -> Void) async throws {
+                    onIdling: () -> Void, onChange: (_ newMail: Bool) -> Void) async throws {
         var connection = IMAPConnection(transport: transport)
         switch try await connection.next(until: .now + commandTimeout) {
         case .ok: break
@@ -51,10 +52,11 @@ enum IMAPIdle {
             let tag = "a\(counter)"
             counter += 1
             try await connection.send("\(tag) IDLE")
+            let accepted = ContinuousClock.now + commandTimeout
             waiting: while true {
-                switch try await connection.next(until: .now + commandTimeout) {
+                switch try await connection.next(until: accepted) {
                 case .continuation: break waiting
-                case .mailboxChanged: onChange()
+                case .mailboxChanged(let newMail): onChange(newMail)
                 case .bye: throw IMAPIdleError.closed
                 case .tagged: throw IMAPIdleError.protocolError
                 case .ok, .other: continue
@@ -75,7 +77,7 @@ enum IMAPIdle {
             let deadline = ContinuousClock.now + reidleAfter + commandTimeout
             idling: while true {
                 switch try await connection.next(until: deadline) {
-                case .mailboxChanged: onChange()
+                case .mailboxChanged(let newMail): onChange(newMail)
                 case .tagged(tag, .ok): break idling
                 case .tagged: throw IMAPIdleError.protocolError
                 case .bye: throw IMAPIdleError.closed
@@ -109,8 +111,8 @@ enum IMAPResponse: Equatable {
     /// `* OK …`, the greeting among others.
     case ok
     case bye
-    /// `* n EXISTS`, `* n EXPUNGE`, `* n FETCH …`.
-    case mailboxChanged
+    /// `* n EXISTS` (`newMail`), `* n EXPUNGE`, `* n FETCH …`.
+    case mailboxChanged(newMail: Bool)
     /// `+ …`
     case continuation
     case tagged(String, Status)
@@ -180,7 +182,11 @@ struct IMAPResponseReader {
             case "BYE": return .bye
             default:
                 guard words.count >= 3, words[1].allSatisfy({ ("0"..."9").contains($0) }) else { return .other }
-                return ["EXISTS", "EXPUNGE", "FETCH"].contains(words[2]) ? .mailboxChanged : .other
+                switch words[2] {
+                case "EXISTS": return .mailboxChanged(newMail: true)
+                case "EXPUNGE", "FETCH": return .mailboxChanged(newMail: false)
+                default: return .other
+                }
             }
         }
         switch words[1] {
@@ -238,38 +244,44 @@ struct IMAPConnection {
 
 /// Keeps one IDLE connection for each account `update` names, reconnects
 /// after failures with a capped backoff, and turns the server's nudges
-/// into at most about one sync a second. The poll stays as the backstop.
+/// into syncs: new mail about a second later, flag changes and removals
+/// (often the user's own, made in DreaMail) once they have been quiet for
+/// `quietDebounce`. The poll stays as the backstop.
 @MainActor @Observable
 final class IMAPIdleCenter {
-    enum StopReason: Equatable {
-        /// Gmail refused the sign-in twice, with fresh tokens.
-        case refused
-    }
-
     struct Environment {
         var accessToken: @MainActor (String) async throws -> String
         var connect: @MainActor () async throws -> SMTPTransport
         var sync: @MainActor (String) async -> Void
+        /// Google withdrew the grant: the account's instant mail is off.
+        var revoked: @MainActor (String) -> Void = { _ in }
         /// Backoff and debounce waits.
         var pause: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
         var reidleAfter: Duration = IMAPIdle.reidleInterval
         var debounce: Duration = .seconds(1)
+        var quietDebounce: Duration = .seconds(10)
+        /// IDLE held this long counts as a working connection: the backoff
+        /// starts again from its first step.
+        var stableAfter: Duration = .seconds(60)
     }
 
-    /// Accounts whose connection gave up until the switch is turned off
-    /// and on again, or the app restarts. A revoked grant is not here: it
-    /// shows as the missing token (`FullMailGrant.isRevoked`).
-    private(set) var stopped: [String: StopReason] = [:]
+    /// Gmail refused the sign-in twice, with fresh tokens: no connection
+    /// until the switch is turned off and on again, or the app restarts.
+    private(set) var refused: Set<String> = []
+    /// Google withdrew the grant while connected (`invalid_grant`).
+    private(set) var revoked: Set<String> = []
 
     @ObservationIgnored private let environment: Environment
-    private struct Session {
+    private struct Running {
         let id: Int
         let task: Task<Void, Never>
     }
 
-    @ObservationIgnored private var sessions: [String: Session] = [:]
-    @ObservationIgnored private var syncs: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var dirty: Set<String> = []
+    @ObservationIgnored private var sessions: [String: Running] = [:]
+    @ObservationIgnored private var syncs: [String: Running] = [:]
+    /// When each account's next sync is due, and whether new mail set it.
+    @ObservationIgnored private var due: [String: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var urgent: Set<String> = []
     @ObservationIgnored private var nextId = 0
 
     init(environment: Environment) { self.environment = environment }
@@ -281,15 +293,16 @@ final class IMAPIdleCenter {
     /// others.
     func update(accounts: Set<String>) {
         for account in Set(sessions.keys).subtracting(accounts) { stop(account) }
-        for account in Set(stopped.keys).subtracting(accounts) { stopped[account] = nil }
-        for account in accounts where sessions[account] == nil && stopped[account] == nil {
+        refused.formIntersection(accounts)
+        for account in accounts where sessions[account] == nil && !refused.contains(account) {
             start(account)
         }
     }
 
     /// Forgets that the account's connection gave up; `update` decides.
     func retry(_ account: String) {
-        stopped[account] = nil
+        refused.remove(account)
+        revoked.remove(account)
     }
 
     /// After a network change or system wake: every connection is made
@@ -301,30 +314,39 @@ final class IMAPIdleCenter {
         }
     }
 
-    /// Quit: every connection closes. Returns the syncs still running, for
-    /// the caller to await before the database closes.
+    /// Quit: every connection closes and no sync starts. Returns the syncs
+    /// still running, cancelled, for the caller to await before the
+    /// database closes.
     func stopAll() -> [Task<Void, Never>] {
         for account in Array(sessions.keys) { sessions.removeValue(forKey: account)?.task.cancel() }
-        let running = Array(syncs.values)
+        due.removeAll()
+        urgent.removeAll()
+        let running = syncs.values.map(\.task)
+        running.forEach { $0.cancel() }
         syncs.removeAll()
-        dirty.removeAll()
         return running
     }
 
+    /// A sync already running finishes and stays tracked (its task clears
+    /// its own entry); none is due any more.
     private func stop(_ account: String) {
         sessions.removeValue(forKey: account)?.task.cancel()
-        syncs.removeValue(forKey: account)?.cancel()
-        dirty.remove(account)
+        due[account] = nil
+        urgent.remove(account)
+    }
+
+    private func newId() -> Int {
+        nextId += 1
+        return nextId
     }
 
     private func start(_ account: String) {
-        nextId += 1
-        let id = nextId
+        let id = newId()
         let task = Task { [weak self] in
             guard let self else { return }
             await self.run(account, id: id)
         }
-        sessions[account] = Session(id: id, task: task)
+        sessions[account] = Running(id: id, task: task)
     }
 
     private func isCurrent(_ account: String, _ id: Int) -> Bool {
@@ -334,6 +356,7 @@ final class IMAPIdleCenter {
     private func run(_ account: String, id: Int) async {
         var failures = 0
         var authRetried = false
+        var idlingSince: ContinuousClock.Instant?
         while isCurrent(account, id) {
             do {
                 let token = try await environment.accessToken(account)
@@ -346,20 +369,23 @@ final class IMAPIdleCenter {
                         over: transport, user: account, accessToken: token,
                         reidleAfter: environment.reidleAfter,
                         onIdling: {
-                            failures = 0
                             authRetried = false
+                            idlingSince = .now
                             // Mail may have come while the connection was down.
-                            changed(account, id)
+                            changed(account, id, newMail: true)
                         },
-                        onChange: { changed(account, id) })
+                        onChange: { changed(account, id, newMail: $0) })
                 } onCancel: {
                     // Ends the pending read.
                     transport.close()
                 }
-                failures += 1
             } catch SMTPSendPermissionError.notGranted {
                 // Google withdrew the grant (`invalid_grant`): the poll goes on.
-                if isCurrent(account, id) { sessions[account] = nil }
+                if isCurrent(account, id) {
+                    sessions[account] = nil
+                    revoked.insert(account)
+                    environment.revoked(account)
+                }
                 return
             } catch IMAPIdleError.authenticationFailed where !authRetried {
                 // Once more with a fresh token, at once.
@@ -368,10 +394,14 @@ final class IMAPIdleCenter {
             } catch IMAPIdleError.authenticationFailed {
                 if isCurrent(account, id) {
                     sessions[account] = nil
-                    stopped[account] = .refused
+                    refused.insert(account)
                 }
                 return
             } catch {
+                // A server that accepts IDLE and drops it at once must not
+                // reset the backoff.
+                if let since = idlingSince, ContinuousClock.now - since >= environment.stableAfter { failures = 0 }
+                idlingSince = nil
                 failures += 1
             }
             guard isCurrent(account, id) else { return }
@@ -379,23 +409,36 @@ final class IMAPIdleCenter {
         }
     }
 
-    /// The first nudge of a burst syncs after `debounce`; those during the
-    /// wait or the sync add one more sync after it.
-    private func changed(_ account: String, _ id: Int) {
+    /// New mail syncs `debounce` after the first nudge; flag changes and
+    /// removals `quietDebounce` after the last one, unless new mail is
+    /// already due sooner. Nudges during a sync add one sync after it.
+    private func changed(_ account: String, _ id: Int, newMail: Bool) {
         guard sessions[account]?.id == id else { return }
-        guard syncs[account] == nil else {
-            dirty.insert(account)
-            return
+        let now = ContinuousClock.now
+        if newMail {
+            let at = now + environment.debounce
+            due[account] = min(due[account] ?? at, at)
+            urgent.insert(account)
+        } else if !urgent.contains(account) {
+            due[account] = now + environment.quietDebounce
         }
-        syncs[account] = Task { [weak self] in
-            repeat {
-                guard let self else { return }
-                do { try await self.environment.pause(self.environment.debounce) } catch { return }
-                guard !Task.isCancelled else { return }
-                self.dirty.remove(account)
+        guard syncs[account] == nil else { return }
+        let syncId = newId()
+        let task = Task { [weak self] in
+            while true {
+                guard let self, !Task.isCancelled, let at = self.due[account] else { break }
+                let left = at - ContinuousClock.now
+                if left > .zero {
+                    // `due` may move meanwhile: looked at again after the wait.
+                    do { try await self.environment.pause(left) } catch { break }
+                    continue
+                }
+                self.due[account] = nil
+                self.urgent.remove(account)
                 await self.environment.sync(account)
-            } while !Task.isCancelled && self?.dirty.contains(account) == true
-            self?.syncs[account] = nil
+            }
+            if self?.syncs[account]?.id == syncId { self?.syncs[account] = nil }
         }
+        syncs[account] = Running(id: syncId, task: task)
     }
 }

@@ -141,9 +141,10 @@ extension SMTPSendAuthorization.Steps {
 
 /// What uses an account's full-mail grant (`SMTPSendAuthorization`): signed and encrypted
 /// sending (DEC-104), instant new mail over IMAP IDLE (DEC-295), or both.
-/// One consent and one token serve both. Releasing one use keeps the token
-/// while the other still needs it; account removal deletes it whatever the
-/// list says (`MailStore.removeOutsideDatabase`).
+/// One consent and one token serve both, but each use is turned on by the
+/// user on its own. Releasing one use keeps the token while the other still
+/// needs it; account removal deletes it whatever the list says
+/// (`MailStore.removeOutsideDatabase`).
 enum FullMailGrant {
     enum Use: String, CaseIterable {
         case openPGPSending, instantMail
@@ -152,41 +153,44 @@ enum FullMailGrant {
     static func defaultsKey(accountId: String) -> String { "fullMailGrantUses.\(accountId)" }
 
     /// The uses recorded for the account, whether or not the token is still
-    /// there. A token saved before the list existed was asked for signed and encrypted
-    /// sending, and gives instant new mail too.
-    static func uses(accountId: String, defaults: UserDefaults = .standard,
-                     isGranted: (String) -> Bool = { SMTPSendAuthorization.isGranted(accountId: $0) }) -> Set<Use> {
-        guard let raw = defaults.stringArray(forKey: defaultsKey(accountId: accountId)) else {
-            return isGranted(accountId) ? Set(Use.allCases) : []
+    /// there. No list: none.
+    static func uses(accountId: String, defaults: UserDefaults = .standard) -> Set<Use> {
+        Set((defaults.stringArray(forKey: defaultsKey(accountId: accountId)) ?? [])
+            .compactMap(Use.init(rawValue:)))
+    }
+
+    /// Once, for a token saved before the list existed: it was asked for
+    /// signed and encrypted sending only. Instant new mail stays off until
+    /// the user turns it on.
+    static func migrate(accountIds: [String], defaults: UserDefaults = .standard,
+                        isGranted: (String) -> Bool = { SMTPSendAuthorization.isGranted(accountId: $0) }) {
+        for id in accountIds where defaults.object(forKey: defaultsKey(accountId: id)) == nil && isGranted(id) {
+            save([.openPGPSending], accountId: id, defaults: defaults)
         }
-        return Set(raw.compactMap(Use.init(rawValue:)))
     }
 
     /// The token is there and `use` is recorded.
     static func isOn(_ use: Use, accountId: String, defaults: UserDefaults = .standard,
                      isGranted: (String) -> Bool = { SMTPSendAuthorization.isGranted(accountId: $0) }) -> Bool {
-        isGranted(accountId) && uses(accountId: accountId, defaults: defaults, isGranted: isGranted).contains(use)
+        uses(accountId: accountId, defaults: defaults).contains(use) && isGranted(accountId)
     }
 
-    /// `use` is recorded but Google withdrew the token (or it was never saved).
+    /// `use` is recorded but the token is gone: Google withdrew it, or
+    /// Gmail's SMTP server refused it.
     static func isRevoked(_ use: Use, accountId: String, defaults: UserDefaults = .standard,
                           isGranted: (String) -> Bool = { SMTPSendAuthorization.isGranted(accountId: $0) }) -> Bool {
-        !isGranted(accountId) && uses(accountId: accountId, defaults: defaults, isGranted: isGranted).contains(use)
+        uses(accountId: accountId, defaults: defaults).contains(use) && !isGranted(accountId)
     }
 
     /// Records `use`, after the token is saved.
-    static func add(_ use: Use, accountId: String, defaults: UserDefaults = .standard,
-                    isGranted: (String) -> Bool = { SMTPSendAuthorization.isGranted(accountId: $0) }) {
-        var list = uses(accountId: accountId, defaults: defaults, isGranted: isGranted)
-        list.insert(use)
-        save(list, accountId: accountId, defaults: defaults)
+    static func add(_ use: Use, accountId: String, defaults: UserDefaults = .standard) {
+        save(uses(accountId: accountId, defaults: defaults).union([use]), accountId: accountId, defaults: defaults)
     }
 
     /// Drops `use`; the token goes when no use is left.
     static func release(_ use: Use, accountId: String, defaults: UserDefaults = .standard,
-                        isGranted: (String) -> Bool = { SMTPSendAuthorization.isGranted(accountId: $0) },
                         forget: (String) -> Void = { Keychain.delete($0) }) {
-        var list = uses(accountId: accountId, defaults: defaults, isGranted: isGranted)
+        var list = uses(accountId: accountId, defaults: defaults)
         list.remove(use)
         save(list, accountId: accountId, defaults: defaults)
         if list.isEmpty { forget(SMTPSendAuthorization.keychainKey(accountId: accountId)) }

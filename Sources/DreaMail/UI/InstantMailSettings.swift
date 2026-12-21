@@ -12,7 +12,7 @@ struct InstantMailSettings: View {
     @State private var error: String?
 
     static let explanation = "Needs Google’s permission for full access to your Gmail. "
-        + "DreaMail uses it only to learn when new mail arrives."
+        + "Instant new mail uses it only to learn when new mail arrives."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -31,8 +31,10 @@ struct InstantMailSettings: View {
 
     private var note: String? {
         if let error { return error }
-        if revoked { return "Google withdrew the permission. Turn on to allow it again." }
-        if on, store.instantMail?.stopped[accountId] == .refused {
+        if revoked || store.instantMail?.revoked.contains(accountId) == true {
+            return "Google withdrew the permission. Turn on to allow it again."
+        }
+        if on, store.instantMail?.refused.contains(accountId) == true {
             return "Gmail refused the connection. New mail arrives at the next check."
         }
         return nil

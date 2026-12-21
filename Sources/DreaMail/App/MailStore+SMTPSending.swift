@@ -29,7 +29,7 @@ extension MailStore {
     }
 
     /// Sends `raw` as it is from `accountId`'s mailbox over SMTP. A refused
-    /// token forgets the permission, so the next send asks for it again.
+    /// token is forgotten, so the next send asks for the permission again.
     func sendOverSMTP(raw: Data, accountId: String, messageId: String?) async throws {
         // A message SMTP cannot carry fails here, before any network.
         _ = try GmailSMTP.envelope(of: raw)
@@ -39,7 +39,10 @@ extension MailStore {
         do {
             try await GmailSMTP.send(raw: raw, user: accountId, accessToken: token, over: transport)
         } catch SMTPError.authenticationFailed {
-            removeOpenPGPSendPermission(accountId: accountId)
+            // The token goes, the uses stay: both show as withdrawn, and
+            // one new consent brings both back.
+            Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: accountId))
+            updateInstantMail()
             throw SMTPError.authenticationFailed
         }
     }

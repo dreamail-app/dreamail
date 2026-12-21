@@ -80,7 +80,10 @@ final class MailStore {
     var accounts: [Account] = [] {
         didSet {
             rebuildOwnDisplayNames()
-            if accounts.map(\.id) != oldValue.map(\.id) { updateInstantMail() }
+            if accounts.map(\.id) != oldValue.map(\.id) {
+                FullMailGrant.migrate(accountIds: accounts.map(\.id))
+                updateInstantMail()
+            }
         }
     }
     /// Orders account reloads, so an older snapshot never replaces a newer one.
