@@ -6,33 +6,58 @@ import Foundation
 extension MailStore {
     /// Whether `accountId` has Google's permission to send signed or encrypted mail.
     func hasOpenPGPSendPermission(accountId: String) -> Bool {
-        SMTPSendAuthorization.isGranted(accountId: accountId)
+        FullMailGrant.isOn(.openPGPSending, accountId: accountId)
     }
 
     /// The separate consent in the browser, for this account only, on an
     /// explicit user action (first signed or encrypted send, or Settings).
+    /// A grant already saved for instant new mail is reused: no browser.
     func allowOpenPGPSending(accountId: String) async throws {
-        try await SMTPSendAuthorization.request(accountId: accountId, steps: .openPGPSending)
+        try await allowFullMail(.openPGPSending, accountId: accountId)
     }
 
-    /// Forgets the permission on this Mac. The grant itself stays in the
-    /// Google account until the user removes it there, as for Calendar.
+    /// Turns `use` of the full-mail grant on (`FullMailGrant.allow`).
+    func allowFullMail(_ use: FullMailGrant.Use, accountId: String) async throws {
+        defer {
+            if isKnownAccount(accountId) {
+                updateInstantMail()
+            } else {
+                FullMailGrant.forgetAfterRemoval(accountId: accountId)
+            }
+        }
+        try await FullMailGrant.allow(use, accountId: accountId)
+    }
+
+    /// Forgets the permission on this Mac, unless instant new mail still
+    /// uses it. The grant itself stays in the Google account until the user
+    /// removes it there, as for Calendar.
     func removeOpenPGPSendPermission(accountId: String) {
-        Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: accountId))
+        FullMailGrant.release(.openPGPSending, accountId: accountId)
+        updateInstantMail()
     }
 
     /// Sends `raw` as it is from `accountId`'s mailbox over SMTP. A refused
-    /// token forgets the permission, so the next send asks for it again.
+    /// token is forgotten, so the next send asks for the permission again.
     func sendOverSMTP(raw: Data, accountId: String, messageId: String?) async throws {
         // A message SMTP cannot carry fails here, before any network.
         _ = try GmailSMTP.envelope(of: raw)
-        let token = try await SMTPSendAuthorization.accessToken(accountId: accountId)
+        let token: String
+        do {
+            token = try await SMTPSendAuthorization.accessToken(accountId: accountId)
+        } catch SMTPSendPermissionError.notGranted {
+            // `invalid_grant` turned instant mail off too: its socket closes now.
+            updateInstantMail()
+            throw SMTPSendPermissionError.notGranted
+        }
         let transport = try await NWSMTPTransport.connect()
         if let messageId { smtpAttemptAt[messageId] = Date() }
         do {
             try await GmailSMTP.send(raw: raw, user: accountId, accessToken: token, over: transport)
         } catch SMTPError.authenticationFailed {
-            removeOpenPGPSendPermission(accountId: accountId)
+            // The token goes, the uses stay: both show as withdrawn, and
+            // one new consent brings both back.
+            Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: accountId))
+            updateInstantMail()
             throw SMTPError.authenticationFailed
         }
     }
