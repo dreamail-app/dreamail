@@ -40,10 +40,7 @@ extension MailStore {
     /// unless signed and encrypted sending still uses it.
     func setInstantMail(_ on: Bool, accountId: String) async throws {
         if on {
-            if !SMTPSendAuthorization.isGranted(accountId: accountId) {
-                try await SMTPSendAuthorization.request(accountId: accountId, steps: .openPGPSending)
-            }
-            FullMailGrant.add(.instantMail, accountId: accountId)
+            try await allowFullMail(.instantMail, accountId: accountId)
         } else {
             FullMailGrant.release(.instantMail, accountId: accountId)
         }

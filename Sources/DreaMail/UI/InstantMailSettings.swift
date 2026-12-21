@@ -32,7 +32,8 @@ struct InstantMailSettings: View {
     private var note: String? {
         if let error { return error }
         if revoked || store.instantMail?.revoked.contains(accountId) == true {
-            return "Google withdrew the permission. Turn on to allow it again."
+            // Withdrawn by Google, or forgotten after Gmail refused it.
+            return "Permission needed again. Turn on to allow it."
         }
         if on, store.instantMail?.refused.contains(accountId) == true {
             return "Gmail refused the connection. New mail arrives at the next check."

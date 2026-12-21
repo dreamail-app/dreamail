@@ -13,10 +13,26 @@ extension MailStore {
     /// explicit user action (first signed or encrypted send, or Settings).
     /// A grant already saved for instant new mail is reused: no browser.
     func allowOpenPGPSending(accountId: String) async throws {
+        try await allowFullMail(.openPGPSending, accountId: accountId)
+    }
+
+    /// Turns `use` of the full-mail grant on: the browser consent only when
+    /// no token is saved. The use is recorded before the token, so a quit
+    /// in between cannot leave a token that nothing uses; a failed consent
+    /// takes it back.
+    func allowFullMail(_ use: FullMailGrant.Use, accountId: String) async throws {
         if !SMTPSendAuthorization.isGranted(accountId: accountId) {
-            try await SMTPSendAuthorization.request(accountId: accountId, steps: .openPGPSending)
+            let listed = FullMailGrant.uses(accountId: accountId).contains(use)
+            FullMailGrant.add(use, accountId: accountId)
+            do {
+                try await SMTPSendAuthorization.request(accountId: accountId, steps: .openPGPSending)
+            } catch {
+                if !listed { FullMailGrant.release(use, accountId: accountId) }
+                throw error
+            }
+        } else {
+            FullMailGrant.add(use, accountId: accountId)
         }
-        FullMailGrant.add(.openPGPSending, accountId: accountId)
         updateInstantMail()
     }
 
@@ -33,7 +49,14 @@ extension MailStore {
     func sendOverSMTP(raw: Data, accountId: String, messageId: String?) async throws {
         // A message SMTP cannot carry fails here, before any network.
         _ = try GmailSMTP.envelope(of: raw)
-        let token = try await SMTPSendAuthorization.accessToken(accountId: accountId)
+        let token: String
+        do {
+            token = try await SMTPSendAuthorization.accessToken(accountId: accountId)
+        } catch SMTPSendPermissionError.notGranted {
+            // `invalid_grant` turned instant mail off too: its socket closes now.
+            updateInstantMail()
+            throw SMTPSendPermissionError.notGranted
+        }
         let transport = try await NWSMTPTransport.connect()
         if let messageId { smtpAttemptAt[messageId] = Date() }
         do {
