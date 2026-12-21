@@ -78,22 +78,27 @@ extension MailStore {
         }
     }
 
-    /// "Delete code mails after copying" (DEC-248): after `code` was copied
-    /// from thread `threadId`, moves that thread to Trash through `trash`,
-    /// undo included, when the setting is on and the thread, read again by
-    /// its id, still holds that code. Never deletes for good.
+    /// "Delete code mails after copying" (DEC-248, DEC-294): after `code`
+    /// was copied from thread `threadId`, moves the message of that thread
+    /// that carries it to Trash through `trashMessage`, undo included, when
+    /// the setting is on and a message, read again from the database, still
+    /// holds that code. Never deletes for good.
     func trashCodeMail(threadId: String, code: String) {
         codeTrashTasks.removeValue(forKey: threadId)?.cancel()
         let pool = db
         Task { [weak self] in
-            let thread = (try? await pool.read { try MailThread.fetchOne($0, key: threadId) }) ?? nil
-            guard let self, !self.isShuttingDown, let thread,
-                  self.accounts.contains(where: { $0.id == thread.accountId }),
-                  NotificationActions.trashesAfterCopy(
-                      code, threadText: thread.subject + "\n" + thread.snippet,
+            let messages = (try? await pool.read {
+                try Message.filter(Column("threadId") == threadId).fetchAll($0)
+            }) ?? []
+            guard let self, !self.isShuttingDown, let first = messages.first,
+                  self.accounts.contains(where: { $0.id == first.accountId }),
+                  let message = NotificationActions.messageToTrash(
+                      after: code, in: messages, accountId: first.accountId,
                       enabled: UserDefaults.standard.bool(forKey: NotificationActions.deleteAfterCopyKey))
             else { return }
-            self.trash(thread)
+            // The code mail only; the last live message takes the
+            // conversation with it, with that action's undo (DEC-081).
+            self.trashMessage(message)
         }
     }
 
