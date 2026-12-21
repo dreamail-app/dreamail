@@ -154,6 +154,9 @@ struct NotchQueue: Equatable {
     static let showFor: TimeInterval = 6
     /// "Sent" only confirms; it goes sooner.
     static let sentFor: TimeInterval = 2.5
+    /// A "Sending…" pill waits for its outcome; this is only a fallback in
+    /// case the send never reports back (the undo window is far shorter).
+    static let sendingFor: TimeInterval = 60
 
     private(set) var current: NotchPill?
     private(set) var waiting: [NotchPill] = []
@@ -209,6 +212,17 @@ struct NotchQueue: Equatable {
         guard on != held else { return }
         held = on
         if !on, let current { deadline = Self.deadline(for: current, now: now) }
+    }
+
+    /// What still holds the pill, checked against reality: a display counts
+    /// as hovered only while the pointer is in its panel's frame, and typing
+    /// only while a panel is the key window. A missed "mouse exited" or focus
+    /// change would otherwise hold the pill for good. The frame is widened by
+    /// a point: at the screen's top edge the pointer's y equals the frame's
+    /// maxY, which `contains` excludes.
+    static func realHold(hovered: Set<Int>, typing: Bool, pointer: CGPoint, panelFrames: [Int: CGRect],
+                         hasKeyPanel: Bool) -> (hovered: Set<Int>, typing: Bool) {
+        (hovered.filter { panelFrames[$0]?.insetBy(dx: -1, dy: -1).contains(pointer) == true }, typing && hasKeyPanel)
     }
 
     /// The current pill's time is up. Read-only, so a holder can ask
@@ -273,7 +287,7 @@ struct NotchQueue: Equatable {
     private static func deadline(for pill: NotchPill, now: Date) -> Date? {
         switch pill.kind {
         case .mail: now.addingTimeInterval(showFor)
-        case .sending: nil
+        case .sending: now.addingTimeInterval(sendingFor)
         case .sent: now.addingTimeInterval(sentFor)
         }
     }

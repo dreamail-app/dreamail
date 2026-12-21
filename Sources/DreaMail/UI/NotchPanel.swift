@@ -147,19 +147,23 @@ final class NotchCenter {
 
     /// Panels the pointer is over (a pill on each display): moving between
     /// two displays enters one before it leaves the other.
-    @ObservationIgnored private var hoverCount = 0
-    private var hovering: Bool { hoverCount > 0 }
+    @ObservationIgnored private var hovered: Set<Int> = []
+    private var hovering: Bool { !hovered.isEmpty }
     @ObservationIgnored private var typing = false
+    /// Focus can come a moment before the panel is key: skip one check.
+    @ObservationIgnored private var typingGrace = false
 
     /// The pointer is over the pill.
-    func setHover(_ on: Bool) {
-        hoverCount = max(0, hoverCount + (on ? 1 : -1))
+    func setHover(_ on: Bool, displayId: Int) {
+        // A set, not a count: a repeated enter cannot stack.
+        if on { hovered.insert(displayId) } else { hovered.remove(displayId) }
         queue.hold(hovering || typing || !replyText.isEmpty, now: Date())
     }
 
     /// The reply field has focus.
     func setTyping(_ on: Bool) {
         typing = on
+        typingGrace = on
         queue.hold(hovering || typing || !replyText.isEmpty, now: Date())
     }
 
@@ -298,15 +302,30 @@ final class NotchCenter {
                 // re-renders the pill every 250 ms even when nothing is due.
                 let now = Date()
                 if self.queue.isDue(now: now), self.queue.tick(now: now) { self.refresh() }
+                if self.queue.held { self.releaseStaleHold() }
             }
         }
+    }
+
+    /// Hover and focus follow events, and a missed "mouse exited" would hold
+    /// the pill for good: check them against where the pointer and the key
+    /// window really are.
+    private func releaseStaleHold() {
+        let frames = panels.filter { $0.value.isVisible }.mapValues(\.frame)
+        let real = NotchQueue.realHold(hovered: hovered, typing: typing, pointer: NSEvent.mouseLocation,
+                                       panelFrames: frames, hasKeyPanel: typingGrace || panels.values.contains(where: \.isKeyWindow))
+        typingGrace = false
+        guard real.hovered != hovered || real.typing != typing else { return }
+        hovered = real.hovered
+        typing = real.typing
+        queue.hold(hovering || typing || !replyText.isEmpty, now: Date())
     }
 
     private func hidePanels(_ ids: [Int]) {
         let visible = ids.compactMap { panels[$0] }.filter(\.isVisible)
         guard !visible.isEmpty else { return }
         // Ordered out, a panel gets no "mouse exited": do not stay held.
-        hoverCount = 0
+        hovered = []
         // Time for the pill to tuck back into the notch.
         hideTask = Task {
             try? await Task.sleep(for: .milliseconds(350))
@@ -385,12 +404,12 @@ final class NotchHostingView: NSHostingView<NotchPillView> {
 
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
-        MainActor.assumeIsolated { NotchCenter.shared.setHover(true) }
+        MainActor.assumeIsolated { NotchCenter.shared.setHover(true, displayId: rootView.displayId) }
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
-        MainActor.assumeIsolated { NotchCenter.shared.setHover(false) }
+        MainActor.assumeIsolated { NotchCenter.shared.setHover(false, displayId: rootView.displayId) }
     }
 }
 
