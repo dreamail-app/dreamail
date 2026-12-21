@@ -150,6 +150,8 @@ final class NotchCenter {
     @ObservationIgnored private var hovered: Set<Int> = []
     private var hovering: Bool { !hovered.isEmpty }
     @ObservationIgnored private var typing = false
+    /// Focus can come a moment before the panel is key: skip one check.
+    @ObservationIgnored private var typingGrace = false
 
     /// The pointer is over the pill.
     func setHover(_ on: Bool, displayId: Int) {
@@ -161,6 +163,7 @@ final class NotchCenter {
     /// The reply field has focus.
     func setTyping(_ on: Bool) {
         typing = on
+        typingGrace = on
         queue.hold(hovering || typing || !replyText.isEmpty, now: Date())
     }
 
@@ -310,7 +313,8 @@ final class NotchCenter {
     private func releaseStaleHold() {
         let frames = panels.filter { $0.value.isVisible }.mapValues(\.frame)
         let real = NotchQueue.realHold(hovered: hovered, typing: typing, pointer: NSEvent.mouseLocation,
-                                       panelFrames: frames, hasKeyPanel: panels.values.contains(where: \.isKeyWindow))
+                                       panelFrames: frames, hasKeyPanel: typingGrace || panels.values.contains(where: \.isKeyWindow))
+        typingGrace = false
         guard real.hovered != hovered || real.typing != typing else { return }
         hovered = real.hovered
         typing = real.typing

@@ -160,10 +160,18 @@ final class NotchNotificationsTests: XCTestCase {
         let send = NotchPill.sending(messageId: "<m@x>", undoId: UUID())
         q.push(send, now: t0.addingTimeInterval(1), front: true)
         XCTAssertEqual(q.current?.id, "send:<m@x>")
-        XCTAssertFalse(q.tick(now: t0.addingTimeInterval(100)), "stays for the undo window")
-        q.push(NotchPill(id: send.id, kind: .sent, title: "Sent"), now: t0.addingTimeInterval(100))
-        XCTAssertTrue(q.tick(now: t0.addingTimeInterval(100 + NotchQueue.sentFor)))
+        XCTAssertFalse(q.tick(now: t0.addingTimeInterval(50)), "stays for the undo window")
+        q.push(NotchPill(id: send.id, kind: .sent, title: "Sent"), now: t0.addingTimeInterval(50))
+        XCTAssertTrue(q.tick(now: t0.addingTimeInterval(50 + NotchQueue.sentFor)))
         XCTAssertEqual(q.current?.id, "p1", "the mail comes back after the send")
+    }
+
+    func testASendingPillLeavesAfterTheFallbackIfNoOutcomeComes() {
+        var q = NotchQueue()
+        q.push(NotchPill.sending(messageId: "<m@x>", undoId: UUID()), now: t0)
+        XCTAssertFalse(q.tick(now: t0.addingTimeInterval(NotchQueue.sendingFor - 1)))
+        XCTAssertTrue(q.tick(now: t0.addingTimeInterval(NotchQueue.sendingFor)))
+        XCTAssertNil(q.current)
     }
 
     func testAReplyDraftNeverMovesToTheNextPill() {
@@ -334,12 +342,13 @@ final class NotchNotificationsTests: XCTestCase {
         let frames = [1: CGRect(x: 0, y: 0, width: 100, height: 50), 2: CGRect(x: 500, y: 0, width: 100, height: 50)]
         let inside = CGPoint(x: 10, y: 10)
         let away = CGPoint(x: 300, y: 300)
-        var held = NotchQueue.realHold(hovered: [1], typing: false, pointer: inside, panelFrames: frames, hasKeyPanel: false)
-        XCTAssertEqual(held.hovered, [1], "pointer over the pill: still held")
-        held = NotchQueue.realHold(hovered: [1, 2], typing: false, pointer: away, panelFrames: frames, hasKeyPanel: false)
+        var held = NotchQueue.realHold(hovered: [1, 2], typing: false, pointer: away, panelFrames: frames, hasKeyPanel: false)
         XCTAssertTrue(held.hovered.isEmpty, "stale hover with the pointer elsewhere")
         held = NotchQueue.realHold(hovered: [1, 2], typing: false, pointer: inside, panelFrames: frames, hasKeyPanel: false)
         XCTAssertEqual(held.hovered, [1], "only the display under the pointer")
+        held = NotchQueue.realHold(hovered: [1], typing: false, pointer: CGPoint(x: 10, y: 50), panelFrames: frames,
+                                   hasKeyPanel: false)
+        XCTAssertEqual(held.hovered, [1], "pointer on the top edge (y == maxY) still counts")
         held = NotchQueue.realHold(hovered: [3], typing: false, pointer: inside, panelFrames: frames, hasKeyPanel: false)
         XCTAssertTrue(held.hovered.isEmpty, "a hidden panel has no frame")
         held = NotchQueue.realHold(hovered: [], typing: true, pointer: away, panelFrames: frames, hasKeyPanel: false)
