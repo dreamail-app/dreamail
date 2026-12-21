@@ -20,6 +20,17 @@ enum OfflinePolicy {
         !TransientNetworkError.isTransient(error)
     }
 
+    /// What the offline probe's answer (DEC-297) says about the network.
+    /// Any answer from Google, a refusal included, proves it is up; an auth
+    /// refusal also means the account must sign in again.
+    enum ProbeOutcome: Equatable { case online, needsReauth, offline }
+
+    static func probeOutcome(_ error: Error?) -> ProbeOutcome {
+        guard let error else { return .online }
+        if AccountLifecycle.isReauthRequired(error) { return .needsReauth }
+        return TransientNetworkError.isTransient(error) ? .offline : .online
+    }
+
     /// One-line status for the sync control while offline.
     static func offlineStatusLabel(queuedSends: Int, localDrafts: Int,
                                    pendingEdits: Int) -> String {

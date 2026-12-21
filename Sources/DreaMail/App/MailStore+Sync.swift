@@ -96,9 +96,15 @@ extension MailStore {
         guard isOffline, !isShuttingDown,
               let id = accounts.map(\.id).first(where: { !accountsNeedingReauth.contains($0) })
         else { return }
-        if (try? await client(for: id).profile()) != nil, !isShuttingDown {
-            isOffline = false
-        }
+        let marks = offlineMarks
+        var failure: Error?
+        do { _ = try await client(for: id).profile() } catch { failure = error }
+        guard !isShuttingDown else { return }
+        let outcome = OfflinePolicy.probeOutcome(failure)
+        // A dead token is sent again on every pass otherwise; the next probe
+        // moves on to another account.
+        if outcome == .needsReauth { requireReauthorization(for: id) }
+        if outcome != .offline, offlineMarks == marks { isOffline = false }
     }
 
     private var currentPollInterval: TimeInterval {

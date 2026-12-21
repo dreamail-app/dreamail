@@ -564,10 +564,14 @@ final class MailStore {
     var isOffline = false {
         // Back online: the older-mail footer may try Gmail again, once; Chat polls if due.
         didSet {
+            if isOffline { offlineMarks &+= 1 }
             if !isOffline, olderMail.phase == .offline { olderMail.phase = .idle }
             if oldValue, !isOffline, chatUIEnabled { ChatIntegration.shared.wakeSync() }
         }
     }
+    /// Bumped each time `isOffline` is set: the offline probe clears the
+    /// flag only if no request marked it again while the probe ran.
+    @ObservationIgnored var offlineMarks = 0
     /// Drafts saved while offline (the Outbox). Uploaded on reconnect.
     var localDrafts: [LocalDraft] = []
     /// Drafts of encrypted messages, on this Mac only (DEC-097): shown in

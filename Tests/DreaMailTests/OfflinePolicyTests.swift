@@ -76,4 +76,16 @@ final class OfflinePolicyTests: XCTestCase {
         XCTAssertTrue(OfflinePolicy.isWaitingForConnection(sendAt: now, now: now))
         XCTAssertFalse(OfflinePolicy.isWaitingForConnection(sendAt: now.addingTimeInterval(60), now: now))
     }
+
+    // MARK: - Offline probe (DEC-297)
+
+    func testProbeOutcome() {
+        XCTAssertEqual(OfflinePolicy.probeOutcome(nil), .online)
+        XCTAssertEqual(OfflinePolicy.probeOutcome(URLError(.notConnectedToInternet)), .offline)
+        XCTAssertEqual(OfflinePolicy.probeOutcome(URLError(.timedOut)), .offline)
+        XCTAssertEqual(OfflinePolicy.probeOutcome(OAuthError.invalidGrant), .needsReauth)
+        XCTAssertEqual(OfflinePolicy.probeOutcome(GmailError.noRefreshToken("a@example.com")), .needsReauth)
+        // Google answered: the network is up.
+        XCTAssertEqual(OfflinePolicy.probeOutcome(GmailError.http(403, "forbidden")), .online)
+    }
 }
