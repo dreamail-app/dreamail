@@ -82,10 +82,14 @@ final class OfflinePolicyTests: XCTestCase {
     func testProbeOutcome() {
         XCTAssertEqual(OfflinePolicy.probeOutcome(nil), .online)
         XCTAssertEqual(OfflinePolicy.probeOutcome(URLError(.notConnectedToInternet)), .offline)
-        XCTAssertEqual(OfflinePolicy.probeOutcome(URLError(.timedOut)), .offline)
+        // A captive portal: Google never answered.
+        XCTAssertEqual(OfflinePolicy.probeOutcome(URLError(.secureConnectionFailed)), .offline)
+        XCTAssertEqual(OfflinePolicy.probeOutcome(URLError(.cancelled)), .offline)
+        XCTAssertEqual(OfflinePolicy.probeOutcome(CancellationError()), .offline)
         XCTAssertEqual(OfflinePolicy.probeOutcome(OAuthError.invalidGrant), .needsReauth)
         XCTAssertEqual(OfflinePolicy.probeOutcome(GmailError.noRefreshToken("a@example.com")), .needsReauth)
         // Google answered: the network is up.
         XCTAssertEqual(OfflinePolicy.probeOutcome(GmailError.http(403, "forbidden")), .online)
+        XCTAssertEqual(OfflinePolicy.probeOutcome(GmailError.http(500, "server error")), .online)
     }
 }

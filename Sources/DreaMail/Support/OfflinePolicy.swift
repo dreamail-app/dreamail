@@ -21,14 +21,16 @@ enum OfflinePolicy {
     }
 
     /// What the offline probe's answer (DEC-297) says about the network.
-    /// Any answer from Google, a refusal included, proves it is up; an auth
-    /// refusal also means the account must sign in again.
+    /// Only an answer from Google, a refusal included, proves it is up; an
+    /// auth refusal also means the account must sign in again. Anything else
+    /// (a captive portal's TLS failure, a cancellation) keeps "Offline".
     enum ProbeOutcome: Equatable { case online, needsReauth, offline }
 
     static func probeOutcome(_ error: Error?) -> ProbeOutcome {
         guard let error else { return .online }
         if AccountLifecycle.isReauthRequired(error) { return .needsReauth }
-        return TransientNetworkError.isTransient(error) ? .offline : .online
+        if case GmailError.http = error { return .online }
+        return .offline
     }
 
     /// One-line status for the sync control while offline.
