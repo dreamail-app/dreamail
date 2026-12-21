@@ -1,0 +1,375 @@
+import XCTest
+
+/// A scripted IMAP server: answers each command line with what `respond`
+/// gives, holds a read until it has bytes, and ends it on `close`.
+private final class FakeIMAPServer: SMTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private let respond: (String) -> String?
+    private var lines: [String] = []
+    private var inbound = Data()
+    private var outbound: Data
+    private var waiter: CheckedContinuation<Data, Error>?
+    private var isClosed = false
+
+    init(greeting: String = "* OK Gimap ready\r\n", respond: @escaping (String) -> String?) {
+        self.respond = respond
+        outbound = Data(greeting.utf8)
+    }
+
+    /// The standard dialogue: sign-in accepted, Inbox examined, IDLE accepted.
+    static func idling(authOK: Bool = true) -> FakeIMAPServer {
+        FakeIMAPServer { line in
+            if line.hasPrefix("a1 AUTHENTICATE") {
+                return authOK ? "a1 OK Success\r\n" : "+ eyJzdGF0dXMiOiI0MDAifQ==\r\n"
+            }
+            if line.isEmpty { return "a1 NO [AUTHENTICATIONFAILED] Invalid credentials\r\n" }
+            if line == "a2 EXAMINE INBOX" { return "* 12 EXISTS\r\n* 0 RECENT\r\na2 OK [READ-ONLY] done\r\n" }
+            if line.hasSuffix(" IDLE") { return "+ idling\r\n" }
+            return nil
+        }
+    }
+
+    var commands: [String] { lock.withLock { lines } }
+    var closed: Bool { lock.withLock { isClosed } }
+
+    func push(_ text: String) {
+        lock.withLock { outbound.append(Data(text.utf8)) }
+        deliver()
+    }
+
+    func send(_ data: Data, timeout: Duration) async throws {
+        try lock.withLock {
+            guard !isClosed else { throw URLError(.networkConnectionLost) }
+            inbound.append(data)
+            while let end = inbound.range(of: Data("\r\n".utf8)) {
+                let line = String(decoding: inbound.subdata(in: inbound.startIndex..<end.lowerBound), as: UTF8.self)
+                inbound.removeSubrange(inbound.startIndex..<end.upperBound)
+                lines.append(line)
+                if let reply = respond(line) { outbound.append(Data(reply.utf8)) }
+            }
+        }
+        deliver()
+    }
+
+    func receive(maxLength: Int, timeout: Duration) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
+            lock.withLock { waiter = continuation }
+            deliver()
+        }
+    }
+
+    func close() {
+        lock.withLock { isClosed = true }
+        deliver()
+    }
+
+    private func deliver() {
+        let (waiter, data): (CheckedContinuation<Data, Error>?, Data?) = lock.withLock {
+            guard let waiter else { return (nil, nil) }
+            if !outbound.isEmpty {
+                let chunk = outbound
+                outbound = Data()
+                self.waiter = nil
+                return (waiter, chunk)
+            }
+            if isClosed {
+                self.waiter = nil
+                return (waiter, Data())
+            }
+            return (nil, nil)
+        }
+        if let waiter, let data { waiter.resume(returning: data) }
+    }
+}
+
+final class IMAPResponseReaderTests: XCTestCase {
+    private func feed(_ chunks: String...) throws -> [IMAPResponse] {
+        var reader = IMAPResponseReader()
+        return try chunks.flatMap { try reader.feed(Data($0.utf8)) }
+    }
+
+    func testResponsesIDLENeeds() throws {
+        XCTAssertEqual(try feed("* OK Gimap ready\r\n"), [.ok])
+        XCTAssertEqual(try feed("a1 OK Success\r\na2 NO nope\r\na3 BAD what\r\n"),
+                       [.tagged("a1", .ok), .tagged("a2", .no), .tagged("a3", .bad)])
+        XCTAssertEqual(try feed("+ idling\r\n"), [.continuation])
+        XCTAssertEqual(try feed("* 13 EXISTS\r\n* 4 EXPUNGE\r\n* 2 FETCH (FLAGS (\\Seen))\r\n"),
+                       [.mailboxChanged, .mailboxChanged, .mailboxChanged])
+        XCTAssertEqual(try feed("* BYE see you\r\n"), [.bye])
+        XCTAssertEqual(try feed("* 0 RECENT\r\n* FLAGS (\\Seen)\r\n\r\n"), [.other, .other, .other])
+        // Keywords are case-insensitive; a count must be digits.
+        XCTAssertEqual(try feed("* 3 exists\r\n* x EXISTS\r\n"), [.mailboxChanged, .other])
+    }
+
+    func testSplitReads() throws {
+        XCTAssertEqual(try feed("* 1", "3 EXI", "STS\r", "\n+ id", "ling\r\n"), [.mailboxChanged, .continuation])
+        XCTAssertEqual(try feed("a1 O", "K\r\n"), [.tagged("a1", .ok)])
+    }
+
+    func testOverlongLineFails() {
+        let long = String(repeating: "x", count: IMAPResponseReader.maxLineBytes + 1)
+        // Without its end yet: the buffer itself is bounded.
+        XCTAssertThrowsError(try feed("* OK " + long))
+        XCTAssertThrowsError(try feed("* OK " + long + "\r\n"))
+    }
+
+    func testLiteralIsSkippedNotAllocated() throws {
+        // The literal holds a CRLF and a fake tagged line: neither counts.
+        XCTAssertEqual(try feed("* 2 FETCH (BODY[] {14}\r\n", "a9 OK x\r\n", "abc", "de)\r\n* 3 EXISTS\r\n"),
+                       [.mailboxChanged, .mailboxChanged])
+        // A huge length is only a count: what follows is skipped as it comes.
+        var reader = IMAPResponseReader()
+        XCTAssertEqual(try reader.feed(Data("* 2 FETCH (X {999999999}\r\n".utf8)), [])
+        XCTAssertEqual(try reader.feed(Data(repeating: 0x41, count: 4096)), [])
+        XCTAssertThrowsError(try feed("* 2 FETCH (X {1234567890}\r\n"))
+    }
+}
+
+@MainActor
+final class IMAPIdleSessionTests: XCTestCase {
+    func testSignsInExaminesAndIdles() async throws {
+        let server = FakeIMAPServer.idling()
+        var idling = 0
+        var changes = 0
+        let run = Task {
+            try await IMAPIdle.run(over: server, user: "user@example.com", accessToken: "tok",
+                                   reidleAfter: .seconds(3600),
+                                   onIdling: { idling += 1 }, onChange: { changes += 1 })
+        }
+        try await waitUntil { idling == 1 }
+        // The EXISTS of EXAMINE is not a change.
+        XCTAssertEqual(changes, 0)
+        server.push("* 13 EXISTS\r\n* 3 EXPUNGE\r\n")
+        try await waitUntil { changes == 2 }
+        server.push("* 13 FETCH (FLAGS ())\r\n")
+        try await waitUntil { changes == 3 }
+        server.push("* BYE closing\r\n")
+        do { try await run.value; XCTFail("BYE must end the run") } catch {
+            XCTAssertEqual(error as? IMAPIdleError, .closed)
+        }
+        XCTAssertEqual(server.commands, [
+            "a1 AUTHENTICATE XOAUTH2 " + GmailSMTP.xoauth2(user: "user@example.com", accessToken: "tok"),
+            "a2 EXAMINE INBOX", "a3 IDLE"])
+    }
+
+    func testReissuesIDLEAfterDONE() async throws {
+        var idles = 0
+        let server = FakeIMAPServer { line in
+            if line.hasPrefix("a1 ") { return "a1 OK\r\n" }
+            if line.hasPrefix("a2 ") { return "a2 OK\r\n" }
+            if line == "a3 IDLE" { return "+ idling\r\n" }
+            if line == "DONE" { return "a3 OK IDLE terminated\r\n" }
+            if line == "a4 IDLE" { return "+ idling\r\n* BYE\r\n" }
+            return nil
+        }
+        var idling = 0
+        do {
+            try await IMAPIdle.run(over: server, user: "u@example.com", accessToken: "t",
+                                   reidleAfter: .seconds(25 * 60),
+                                   sleep: { duration in
+                                       XCTAssertEqual(duration, .seconds(25 * 60))
+                                       idles += 1
+                                       // The second IDLE waits for the BYE.
+                                       if idles > 1 { try await Task.sleep(for: .seconds(60)) }
+                                   },
+                                   onIdling: { idling += 1 }, onChange: {})
+            XCTFail("BYE must end the run")
+        } catch {
+            XCTAssertEqual(error as? IMAPIdleError, .closed)
+        }
+        XCTAssertEqual(Array(server.commands.dropFirst(2)), ["a3 IDLE", "DONE", "a4 IDLE"])
+        XCTAssertEqual(idling, 1, "one sync per connection, not per IDLE")
+    }
+
+    func testRefusedTokenAnswersTheChallengeAndFails() async {
+        let server = FakeIMAPServer.idling(authOK: false)
+        do {
+            try await IMAPIdle.run(over: server, user: "u@example.com", accessToken: "t",
+                                   onIdling: {}, onChange: {})
+            XCTFail("expected a failure")
+        } catch {
+            XCTAssertEqual(error as? IMAPIdleError, .authenticationFailed)
+        }
+        XCTAssertEqual(server.commands.last, "")
+    }
+
+    func testGreetingMustBeOK() async {
+        let server = FakeIMAPServer(greeting: "* BYE busy\r\n") { _ in nil }
+        do {
+            try await IMAPIdle.run(over: server, user: "u", accessToken: "t", onIdling: {}, onChange: {})
+            XCTFail("expected a failure")
+        } catch {
+            XCTAssertEqual(error as? IMAPIdleError, .closed)
+        }
+        XCTAssertEqual(server.commands, [], "no token goes to a server that said BYE")
+    }
+
+    func testBackoffDoublesToACap() {
+        XCTAssertEqual((1...10).map { IMAPIdle.backoff(failures: $0) },
+                       [2, 4, 8, 16, 32, 64, 128, 256, 300, 300].map { .seconds($0) })
+    }
+}
+
+@MainActor
+final class IMAPIdleCenterTests: XCTestCase {
+    private var servers: [FakeIMAPServer] = []
+    private var syncs: [String] = []
+    private var pauses: [Duration] = []
+    private var connectFailures = 0
+    private var tokenError: Error?
+
+    private func makeCenter(debounce: Duration = .milliseconds(50)) -> IMAPIdleCenter {
+        IMAPIdleCenter(environment: .init(
+            accessToken: { [unowned self] _ in
+                if let tokenError { throw tokenError }
+                return "token"
+            },
+            connect: { [unowned self] in
+                if connectFailures > 0 {
+                    connectFailures -= 1
+                    throw URLError(.notConnectedToInternet)
+                }
+                let server = FakeIMAPServer.idling()
+                servers.append(server)
+                return server
+            },
+            sync: { [unowned self] in syncs.append($0) },
+            pause: { [unowned self] in
+                pauses.append($0)
+                try await Task.sleep(for: .milliseconds(10))
+            },
+            reidleAfter: .seconds(3600), debounce: debounce))
+    }
+
+    func testOneSyncAfterConnectingThenOnePerBurst() async throws {
+        let center = makeCenter()
+        center.update(accounts: ["a@example.com"])
+        try await waitUntil { self.syncs == ["a@example.com"] }
+        // Three nudges in one read: one sync.
+        servers[0].push("* 13 EXISTS\r\n* 13 FETCH (FLAGS ())\r\n* 12 EXPUNGE\r\n")
+        try await waitUntil { self.syncs.count == 2 }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(syncs.count, 2)
+        XCTAssertEqual(center.running, ["a@example.com"])
+        _ = center.stopAll()
+    }
+
+    func testBacksOffThenSyncsOnceAfterReconnecting() async throws {
+        connectFailures = 3
+        let center = makeCenter()
+        center.update(accounts: ["a@example.com"])
+        try await waitUntil { self.syncs.count == 1 }
+        // The debounce waits are recorded too.
+        var backoffs: [Duration] { pauses.filter { $0 >= .seconds(1) } }
+        XCTAssertEqual(backoffs, [.seconds(2), .seconds(4), .seconds(8)])
+        // A dropped connection: reconnect, backoff reset, one more sync.
+        servers[0].close()
+        try await waitUntil { self.servers.count == 2 && self.syncs.count == 2 }
+        XCTAssertEqual(backoffs, [.seconds(2), .seconds(4), .seconds(8), .seconds(2)])
+        _ = center.stopAll()
+    }
+
+    func testStopsWhenTheAccountGoes() async throws {
+        let center = makeCenter()
+        center.update(accounts: ["a@example.com", "b@example.com"])
+        try await waitUntil { self.syncs.count == 2 }
+        center.update(accounts: ["b@example.com"])
+        XCTAssertEqual(center.running, ["b@example.com"])
+        // Its socket closes; the other stays.
+        try await waitUntil { self.servers.filter(\.closed).count == 1 }
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(servers.filter(\.closed).count, 1)
+        XCTAssertEqual(syncs.count, 2)
+        _ = center.stopAll()
+        try await waitUntil { self.servers.allSatisfy(\.closed) }
+        XCTAssertEqual(center.running, [])
+    }
+
+    func testRevokedGrantStopsWithoutLooping() async throws {
+        tokenError = SMTPSendPermissionError.notGranted
+        let center = makeCenter()
+        center.update(accounts: ["a@example.com"])
+        try await waitUntil { center.running.isEmpty }
+        XCTAssertTrue(servers.isEmpty)
+        XCTAssertTrue(pauses.isEmpty)
+    }
+
+    func testRefusedSignInRetriesOnceThenStops() async throws {
+        var connects = 0
+        let center = IMAPIdleCenter(environment: .init(
+            accessToken: { _ in "token" },
+            connect: { connects += 1; return FakeIMAPServer.idling(authOK: false) },
+            sync: { _ in XCTFail("no sync") },
+            pause: { _ in XCTFail("no backoff") }))
+        center.update(accounts: ["a@example.com"])
+        try await waitUntil { center.stopped["a@example.com"] == .refused }
+        XCTAssertEqual(connects, 2)
+        XCTAssertEqual(center.running, [])
+        // Still wanted: not started again until retried.
+        center.update(accounts: ["a@example.com"])
+        XCTAssertEqual(center.running, [])
+        center.retry("a@example.com")
+        center.update(accounts: ["a@example.com"])
+        XCTAssertEqual(center.running, ["a@example.com"])
+        _ = center.stopAll()
+    }
+}
+
+final class FullMailGrantTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private var granted = true
+    private var forgotten: [String] = []
+
+    override func setUp() {
+        defaults = UserDefaults(suiteName: "FullMailGrantTests-\(UUID())")
+        granted = true
+        forgotten = []
+    }
+
+    private func isGranted(_: String) -> Bool { granted }
+
+    func testATokenFromBeforeTheListServesBoth() {
+        XCTAssertTrue(FullMailGrant.isOn(.openPGPSending, accountId: "a@example.com", defaults: defaults, isGranted: isGranted))
+        XCTAssertTrue(FullMailGrant.isOn(.instantMail, accountId: "a@example.com", defaults: defaults, isGranted: isGranted))
+        granted = false
+        XCTAssertEqual(FullMailGrant.uses(accountId: "a@example.com", defaults: defaults, isGranted: isGranted), [])
+    }
+
+    func testTheTokenGoesOnlyWithTheLastUse() {
+        let id = "a@example.com"
+        FullMailGrant.release(.openPGPSending, accountId: id, defaults: defaults, isGranted: isGranted,
+                              forget: { self.forgotten.append($0) })
+        XCTAssertEqual(forgotten, [], "instant new mail still uses it")
+        XCTAssertFalse(FullMailGrant.isOn(.openPGPSending, accountId: id, defaults: defaults, isGranted: isGranted))
+        XCTAssertTrue(FullMailGrant.isOn(.instantMail, accountId: id, defaults: defaults, isGranted: isGranted))
+        FullMailGrant.release(.instantMail, accountId: id, defaults: defaults, isGranted: isGranted,
+                              forget: { self.forgotten.append($0) })
+        XCTAssertEqual(forgotten, [SMTPSendAuthorization.keychainKey(accountId: id)])
+    }
+
+    func testAddingKeepsTheOtherUseAndRevokedShows() {
+        let id = "a@example.com"
+        granted = false
+        FullMailGrant.add(.instantMail, accountId: id, defaults: defaults, isGranted: isGranted)
+        XCTAssertTrue(FullMailGrant.isRevoked(.instantMail, accountId: id, defaults: defaults, isGranted: isGranted))
+        XCTAssertFalse(FullMailGrant.isRevoked(.openPGPSending, accountId: id, defaults: defaults, isGranted: isGranted))
+        granted = true
+        FullMailGrant.add(.openPGPSending, accountId: id, defaults: defaults, isGranted: isGranted)
+        XCTAssertEqual(FullMailGrant.uses(accountId: id, defaults: defaults, isGranted: isGranted),
+                       [.instantMail, .openPGPSending])
+    }
+
+    func testAccountRemovalClearsTheList() {
+        XCTAssertTrue(AccountLifecycle.accountDefaultsKeys(accountId: "a@example.com", in: defaults)
+            .contains(FullMailGrant.defaultsKey(accountId: "a@example.com")))
+    }
+}
+
+@MainActor
+private func waitUntil(timeout: Duration = .seconds(5), _ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !condition() {
+        guard ContinuousClock.now < deadline else { return XCTFail("timed out") }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}

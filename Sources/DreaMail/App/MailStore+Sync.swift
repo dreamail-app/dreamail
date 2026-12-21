@@ -32,6 +32,7 @@ extension MailStore {
         observeConnectivity()
         armSyncTimer()
         startChatSync()
+        startInstantMail()
     }
 
     /// Reachability edges. Losing the path flips the sync control to
@@ -48,6 +49,7 @@ extension MailStore {
                 self.isOffline = true
                 return
             }
+            self.instantMail?.reconnectAll()
             guard self.syncTickTask == nil else { return }
             self.syncTickTask = Task { @MainActor [weak self] in
                 guard let self else { return }

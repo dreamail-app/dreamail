@@ -6,19 +6,26 @@ import Foundation
 extension MailStore {
     /// Whether `accountId` has Google's permission to send signed or encrypted mail.
     func hasOpenPGPSendPermission(accountId: String) -> Bool {
-        SMTPSendAuthorization.isGranted(accountId: accountId)
+        FullMailGrant.isOn(.openPGPSending, accountId: accountId)
     }
 
     /// The separate consent in the browser, for this account only, on an
     /// explicit user action (first signed or encrypted send, or Settings).
+    /// A grant already saved for instant new mail is reused: no browser.
     func allowOpenPGPSending(accountId: String) async throws {
-        try await SMTPSendAuthorization.request(accountId: accountId, steps: .openPGPSending)
+        if !SMTPSendAuthorization.isGranted(accountId: accountId) {
+            try await SMTPSendAuthorization.request(accountId: accountId, steps: .openPGPSending)
+        }
+        FullMailGrant.add(.openPGPSending, accountId: accountId)
+        updateInstantMail()
     }
 
-    /// Forgets the permission on this Mac. The grant itself stays in the
-    /// Google account until the user removes it there, as for Calendar.
+    /// Forgets the permission on this Mac, unless instant new mail still
+    /// uses it. The grant itself stays in the Google account until the user
+    /// removes it there, as for Calendar.
     func removeOpenPGPSendPermission(accountId: String) {
-        Keychain.delete(SMTPSendAuthorization.keychainKey(accountId: accountId))
+        FullMailGrant.release(.openPGPSending, accountId: accountId)
+        updateInstantMail()
     }
 
     /// Sends `raw` as it is from `accountId`'s mailbox over SMTP. A refused

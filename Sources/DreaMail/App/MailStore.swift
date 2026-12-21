@@ -77,7 +77,12 @@ final class MailStore {
     /// deliberately nil here (see `lastSyncByAccount`,
     /// `firstSyncPendingAccountIds`) — never write these values back to the
     /// database; re-fetch inside the write transaction instead.
-    var accounts: [Account] = [] { didSet { rebuildOwnDisplayNames() } }
+    var accounts: [Account] = [] {
+        didSet {
+            rebuildOwnDisplayNames()
+            if accounts.map(\.id) != oldValue.map(\.id) { updateInstantMail() }
+        }
+    }
     /// Orders account reloads, so an older snapshot never replaces a newer one.
     @ObservationIgnored var accountReloads = LatestOnly()
     /// Parsed invitations of calendar parts, read once per session (DEC-156).
@@ -539,7 +544,9 @@ final class MailStore {
     /// Account ids whose saved sign-in Google has rejected (expired/revoked
     /// refresh token); the Accounts settings pane offers a "Reauthorize"
     /// button for these.
-    var accountsNeedingReauth: Set<String> = []
+    var accountsNeedingReauth: Set<String> = [] {
+        didSet { if accountsNeedingReauth != oldValue { updateInstantMail() } }
+    }
     var accountSignInTask: Task<Void, Never>?
     var connectingAccount: Bool { accountSignInTask != nil }
     /// True once a Gmail call failed for want of a network, or the path
@@ -561,6 +568,9 @@ final class MailStore {
     /// Thread edits waiting to replay against Gmail (see `PendingThreadOp`).
     var pendingThreadOpCount = 0
     @ObservationIgnored var connectivity: ConnectivityMonitor?
+    /// Instant new mail's IMAP IDLE connections (DEC-295); nil until the
+    /// poll starts, so never in demo mode.
+    var instantMail: IMAPIdleCenter?
     /// One-at-a-time guards: the poll tick, the reconnect edge and the due
     /// sweep can all ask for a flush at once; a second pass over the same
     /// rows would double-send. Stored here (not in the `MailStore+…` files
@@ -3227,6 +3237,7 @@ struct ComposeRequest: Identifiable {
         // force: true to bypass that gate.
         AppDatabase.shared.beginShutdown()
         stopObservingActivityForPolling()
+        let instantMailSyncs = instantMail?.stopAll() ?? []
         connectivity?.stop()
         connectivity = nil
         syncTimer?.invalidate()
@@ -3261,7 +3272,7 @@ struct ComposeRequest: Identifiable {
             classificationTask,
             photoLoadTask,
         ].compactMap { $0 } + photoRefreshTasks.values.map(\.task)
-            + firstSyncTasks.values.map(\.task)
+            + firstSyncTasks.values.map(\.task) + instantMailSyncs
         // Chat's polling writes its cache (`ChatSync`).
         if let chatSync = ChatIntegration.shared.stopSync() { tasks.append(chatSync) }
         photoRefreshTasks = [:]

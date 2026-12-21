@@ -535,6 +535,9 @@ struct AccountsSettings: View {
                         }
                         AccountIdentitySettings(account: account)
                         SyncWindowPicker(accountId: account.id)
+                        if !store.demoMode {
+                            InstantMailSettings(accountId: account.id)
+                        }
                         mailNotificationsPicker(account)
                         notificationToggle(account)
                         MailNotificationStatusRow(accountId: account.id)
