@@ -123,10 +123,35 @@ enum GreetingAutocomplete {
         return preferredLanguages.first?.lowercased().hasPrefix("it") == true ? .italian : .english
     }
 
-    /// First whitespace-delimited token of a display name.
+    /// First whitespace-delimited token of a display name, without trailing
+    /// `,` `;` `:` ("Rossi," never reaches the greeting).
     static func firstName(of name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = name.trimmingCharacters(in: .whitespacesAndNewlines)
             .split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+        return token.trimmingCharacters(in: CharacterSet(charactersIn: ",;:"))
+    }
+
+    /// Suffixes and titles that follow a comma ("Mario Rossi, PhD"): dropped, not put first.
+    private static let nameSuffixes: Set<String> = [
+        "phd", "jr", "sr", "md", "mba", "dr", "prof", "dott", "dottssa", "ing", "avv", "arch",
+        "rag", "geom", "esq", "cpa", "ii", "iii", "iv",
+    ]
+
+    /// "Rossi, Mario" becomes "Mario Rossi" (Gmail greets "Hi Mario,"); a
+    /// suffix after the comma ("Mario Rossi, PhD", "Rossi, Dott.") is dropped.
+    /// Anything else (no comma, two or more, an `@`) stays as it is.
+    static func normalizedDisplayName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard parts.count == 2, !trimmed.contains("@") else { return trimmed }
+        let (left, right) = (parts[0], parts[1])
+        if right.isEmpty { return left }
+        if left.isEmpty { return right }
+        let isSuffix = right.split(whereSeparator: \.isWhitespace).allSatisfy {
+            nameSuffixes.contains($0.lowercased().replacingOccurrences(of: ".", with: ""))
+        }
+        return isSuffix ? left : "\(right) \(left)"
     }
 
     /// Role / shared-mailbox labels that must not become "Hi Backoffice,".
@@ -305,11 +330,11 @@ enum GreetingAutocomplete {
                                   headerName: String? = nil,
                                   guessFromAddress: Bool = true) -> String {
         let tokenName = explicitDisplayName(from: token)
-        for candidate in [headerName, contactName, tokenName] {
-            guard let candidate, isUsablePersonName(candidate) else { continue }
-            if isUsablePersonName(firstName(of: candidate)) {
-                return candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+        for raw in [headerName, contactName, tokenName] {
+            guard let raw else { continue }
+            let candidate = normalizedDisplayName(raw)
+            guard isUsablePersonName(candidate) else { continue }
+            if isUsablePersonName(firstName(of: candidate)) { return candidate }
         }
         return tokenName == nil && guessFromAddress ? nameFromLocalPart(person(from: token).email) : ""
     }

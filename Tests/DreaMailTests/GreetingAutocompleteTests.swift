@@ -13,6 +13,30 @@ final class GreetingAutocompleteTests: XCTestCase {
         XCTAssertEqual(GreetingAutocomplete.firstName(of: "Ann\tLee"), "Ann")
     }
 
+    // MARK: - "Last, First" display names
+
+    func testLastFirstDisplayNameGreetsFirstName() {
+        func names(_ header: String) -> (String, String) {
+            let args = (token: "m@example.com", contact: String?.none)
+            return (GreetingAutocomplete.recipientFirstName(token: args.token, contactName: args.contact, headerName: header),
+                    GreetingAutocomplete.recipientFullName(token: args.token, contactName: args.contact, headerName: header))
+        }
+        XCTAssertTrue(names("Rossi, Mario") == ("Mario", "Mario Rossi"))
+        XCTAssertTrue(names("Rossi, Mario Luigi") == ("Mario", "Mario Luigi Rossi"))
+        // Suffixes and titles are dropped, in both languages.
+        XCTAssertTrue(names("Mario Rossi, PhD") == ("Mario", "Mario Rossi"))
+        XCTAssertTrue(names("John Smith, Jr.") == ("John", "John Smith"))
+        XCTAssertTrue(names("Mario Rossi, Ph.D.") == ("Mario", "Mario Rossi"))
+        XCTAssertTrue(names("Rossi, Dott.") == ("Rossi", "Rossi"))
+        // Two commas stay as they are; no trailing comma in the first name.
+        XCTAssertTrue(names("Rossi, Mario, PhD") == ("Rossi", "Rossi, Mario, PhD"))
+        XCTAssertEqual(GreetingAutocomplete.firstName(of: "Rossi, Mario"), "Rossi")
+        XCTAssertEqual(GreetingAutocomplete.firstName(of: "Rossi;"), "Rossi")
+        // A lone comma gives no name at all.
+        XCTAssertEqual(GreetingAutocomplete.recipientFirstName(
+            token: "m@example.com", contactName: nil, headerName: ",", guessFromAddress: false), "")
+    }
+
     // MARK: - usable names / recipient resolution
 
     func testUsablePersonNameRejectsEmailShaped() {
