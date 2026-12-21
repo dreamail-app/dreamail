@@ -11,6 +11,14 @@ final class SnippetExpanderTests: XCTestCase {
         XCTAssertEqual(SnippetExpander.expand("({{last_name}})", ctx), "(Smith)")
     }
 
+    func testLastFirstSenderAgreesWithTheGreeting() {
+        let (name, email) = GreetingAutocomplete.person(
+            from: "\"Rossi, Mario\" <m@example.com>", nameByEmail: [:])
+        let c = SnippetExpander.Context(recipientName: name, recipientEmail: email, date: "")
+        XCTAssertEqual(SnippetExpander.expand("{first_name}|{name}|{last_name}", c),
+                       "Mario|Mario Rossi|Rossi")
+    }
+
     func testEmailAndDate() {
         XCTAssertEqual(SnippetExpander.expand("{{email}} on {{date}}", ctx),
                        "alice@example.com on Jul 5, 2026")

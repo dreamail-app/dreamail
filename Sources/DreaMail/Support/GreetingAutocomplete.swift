@@ -135,6 +135,7 @@ enum GreetingAutocomplete {
     private static let nameSuffixes: Set<String> = [
         "phd", "jr", "sr", "md", "mba", "dr", "prof", "dott", "dottssa", "ing", "avv", "arch",
         "rag", "geom", "esq", "cpa", "ii", "iii", "iv",
+        "inc", "llc", "ltd", "corp", "co", "gmbh", "ag", "srl", "spa", "sas", "snc",
     ]
 
     /// "Rossi, Mario" becomes "Mario Rossi" (Gmail greets "Hi Mario,"); a
@@ -142,16 +143,15 @@ enum GreetingAutocomplete {
     /// Anything else (no comma, two or more, an `@`) stays as it is.
     static func normalizedDisplayName(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = trimmed.split(separator: ",", omittingEmptySubsequences: false)
+        guard !trimmed.contains("@") else { return trimmed }
+        var parts = trimmed.split(separator: ",", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard parts.count == 2, !trimmed.contains("@") else { return trimmed }
-        let (left, right) = (parts[0], parts[1])
-        if right.isEmpty { return left }
-        if left.isEmpty { return right }
-        let isSuffix = right.split(whereSeparator: \.isWhitespace).allSatisfy {
+        // Trailing parts that are only suffixes (or empty) go first, then the one-comma rule.
+        while parts.count > 1, parts.last!.split(whereSeparator: \.isWhitespace).allSatisfy({
             nameSuffixes.contains($0.lowercased().replacingOccurrences(of: ".", with: ""))
-        }
-        return isSuffix ? left : "\(right) \(left)"
+        }) { parts.removeLast() }
+        guard parts.count == 2 else { return parts.count == 1 ? parts[0] : trimmed }
+        return parts[0].isEmpty ? parts[1] : "\(parts[1]) \(parts[0])"
     }
 
     /// Role / shared-mailbox labels that must not become "Hi Backoffice,".
@@ -224,7 +224,7 @@ enum GreetingAutocomplete {
             let name = String(token[..<lt])
                 .trimmingCharacters(in: CharacterSet(charactersIn: " \""))
             let email = String(token[token.index(after: lt)..<gt])
-            return (name, email)
+            return (normalizedDisplayName(name), email)
         }
         let email = token.trimmingCharacters(in: .whitespaces)
         // Keep empty local parts (`@host`) — default split drops empties and
@@ -257,7 +257,7 @@ enum GreetingAutocomplete {
         }
         let key = base.email.lowercased()
         if let mapped = nameByEmail[key], isUsablePersonName(mapped) {
-            return (mapped.trimmingCharacters(in: .whitespacesAndNewlines), base.email)
+            return (normalizedDisplayName(mapped), base.email)
         }
         return base
     }
