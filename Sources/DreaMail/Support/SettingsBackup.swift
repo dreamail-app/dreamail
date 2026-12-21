@@ -45,6 +45,7 @@ enum SettingsBackup {
         p[SavedFileReveal.settingKey] = .bool
         // Not the download folder's bookmark: it opens a folder on this Mac only.
         p[DownloadFolder.askKey] = .bool
+        p[MailCheckFrequency.storageKey] = short
         // Appearance and reading
         p["fontScale"] = .double(0.5...3)
         p[AppTheme.storageKey] = short

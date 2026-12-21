@@ -55,11 +55,36 @@ extension MailStore {
                 guard let self else { return }
                 defer { self.syncTickTask = nil }
                 guard !self.isShuttingDown else { return }
-                await self.syncAll(interactive: false)
+                await self.autoSync()
             }
         }
         monitor.start()
         connectivity = monitor
+    }
+
+    /// The automatic sync of the poll tick, the activation catch-up and the
+    /// reconnect edge. Mail is fetched only when "Check for new mail" allows
+    /// it; otherwise only the offline queues replay, so queued sends and
+    /// edits still leave without a manual check.
+    private func autoSync() async {
+        if PollCadence.shouldAutoSync(
+            MailCheckFrequency.current, lastAttempt: lastSyncAttemptedAt, now: Date(),
+            appActive: NSApp?.isActive ?? true,
+            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled) {
+            await syncAll(interactive: false)
+        } else {
+            await replayOfflineQueues()
+        }
+    }
+
+    /// syncAll's offline flushes alone, under the same F-02 gate. Each is a
+    /// local read when its queue is empty.
+    private func replayOfflineQueues() async {
+        guard !isShuttingDown, cacheAcceptsWrites(silent: true) else { return }
+        await flushPendingThreadOps()
+        await flushLocalDrafts()
+        await retryServerDraftDeletions()
+        await fireDueScheduledSends()
     }
 
     private var currentPollInterval: TimeInterval {
@@ -85,7 +110,7 @@ extension MailStore {
                         guard let self else { return }
                         defer { self.syncTickTask = nil }
                         guard !self.isShuttingDown else { return }
-                        await self.syncAll(interactive: false)
+                        await self.autoSync()
                     }
                 }
                 // Due sweeps are independent of syncAll and do not wait for
@@ -160,7 +185,7 @@ extension MailStore {
                    Date().timeIntervalSince(last) < PollCadence.active {
                     return
                 }
-                await self.syncAll(interactive: false)
+                await self.autoSync()
             }
         })
         for name in [NSApplication.didResignActiveNotification,
