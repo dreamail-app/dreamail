@@ -51,17 +51,14 @@ final class PollCadenceTests: XCTestCase {
 
     private let now = Date(timeIntervalSince1970: 1_000_000)
     private func ago(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
-    private func allows(_ mode: MailCheckFrequency, lastAttempt: Date?,
-                        appActive: Bool = true, lowPower: Bool = false) -> Bool {
-        PollCadence.shouldAutoSync(mode, lastAttempt: lastAttempt, now: now,
-                                   appActive: appActive, lowPowerMode: lowPower)
+    private func allows(_ mode: MailCheckFrequency, lastAttempt: Date?) -> Bool {
+        PollCadence.shouldAutoSync(mode, lastAttempt: lastAttempt, now: now)
     }
 
     /// Automatically leaves today's rules to the callers: every tick syncs.
     func testAutomaticallyKeepsTodaysCadence() {
         for last in [nil, ago(0), ago(10), ago(3_600)] {
             XCTAssertTrue(allows(.automatic, lastAttempt: last))
-            XCTAssertTrue(allows(.automatic, lastAttempt: last, appActive: false, lowPower: true))
         }
     }
 
@@ -71,35 +68,18 @@ final class PollCadenceTests: XCTestCase {
             XCTAssertTrue(allows(mode, lastAttempt: nil), "\(mode)")
             XCTAssertFalse(allows(mode, lastAttempt: ago(60)), "\(mode)")
             XCTAssertFalse(allows(mode, lastAttempt: ago(interval - PollCadence.dueSlack - 1)), "\(mode)")
-            XCTAssertTrue(allows(mode, lastAttempt: ago(interval)), "\(mode)")
+            // The due tick syncs although the last pass ended a few seconds
+            // after the previous tick.
+            XCTAssertTrue(allows(mode, lastAttempt: ago(interval - 5)), "\(mode)")
             XCTAssertTrue(allows(mode, lastAttempt: ago(interval + 60)), "\(mode)")
         }
     }
 
-    /// The tick due at N minutes still syncs although the last pass ended a
-    /// few seconds after the previous tick.
-    func testTheDueTickIsNotPushedOneTickLater() {
-        XCTAssertTrue(allows(.every5, lastAttempt: ago(300 - 5)))
-    }
-
-    /// Never faster than today: each choice's floor is at least today's
-    /// interval, Low Power included.
-    func testNeverFasterThanToday() {
-        for mode in [MailCheckFrequency.every5, .every15, .every30] {
-            for (active, low) in [(true, false), (false, false), (true, true), (false, true)] {
-                let today = PollCadence.interval(appActive: active, lowPowerMode: low)
-                XCTAssertFalse(allows(mode, lastAttempt: ago(today - PollCadence.dueSlack - 1),
-                                      appActive: active, lowPower: low), "\(mode) \(active) \(low)")
-            }
-        }
-        // Low Power's 300 s is the floor of the shortest choice.
-        XCTAssertFalse(allows(.every5, lastAttempt: ago(200), lowPower: true))
-    }
-
-    func testManuallyNeverAutoSyncs() {
-        for last in [nil, ago(0), ago(86_400)] {
+    /// Every mode checks once per session, at the first chance after launch.
+    func testManuallyNeverAutoSyncsAfterTheFirstCheck() {
+        XCTAssertTrue(allows(.manual, lastAttempt: nil))
+        for last in [ago(0), ago(86_400)] {
             XCTAssertFalse(allows(.manual, lastAttempt: last))
-            XCTAssertFalse(allows(.manual, lastAttempt: last, appActive: false, lowPower: true))
         }
     }
 

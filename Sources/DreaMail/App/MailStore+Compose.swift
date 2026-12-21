@@ -1588,7 +1588,11 @@ extension MailStore {
     /// unless a build with OpenPGP recorded one, and such a draft must go
     /// whatever build runs now.
     func retryServerDraftDeletions() async {
-        guard !demoMode, !isShuttingDown, cacheAcceptsWrites(silent: true) else { return }
+        // One pass at a time: two would send DELETE for the same draft.
+        guard !demoMode, !isShuttingDown, !draftDeletionRetryInFlight,
+              cacheAcceptsWrites(silent: true) else { return }
+        draftDeletionRetryInFlight = true
+        defer { draftDeletionRetryInFlight = false }
         let rows = (try? await db.read { try PGPLocalDrafts.pendingDeletions($0) }) ?? []
         for row in rows {
             guard !isShuttingDown else { break }

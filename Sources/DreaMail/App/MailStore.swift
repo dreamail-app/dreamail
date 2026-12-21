@@ -587,6 +587,7 @@ final class MailStore {
     @ObservationIgnored var pendingOpsFlushInFlight = false
     @ObservationIgnored var localDraftFlushInFlight = false
     @ObservationIgnored var scheduledSendFlushInFlight = false
+    @ObservationIgnored var draftDeletionRetryInFlight = false
     /// Outbox drafts whose refusal by Gmail was already reported in this
     /// launch, with the edit time it was reported for: each flush retries
     /// them, but the banner comes back only once the draft changes.
@@ -5118,6 +5119,9 @@ struct ComposeRequest: Identifiable {
     @ObservationIgnored var activityObservers: [NSObjectProtocol] = []
     /// When a sync last began. Rate-limits the become-frontmost catch-up.
     @ObservationIgnored var lastSyncAttemptedAt: Date?
+    /// When an automatic pass that did not fetch mail (queue replay only,
+    /// DEC-297) last ran. Rate-limits the catch-up with the one above.
+    @ObservationIgnored var lastQueueReplayAt: Date?
     /// Trash view rows shown from their trashed messages only: their stored
     /// row is a live conversation (`TrashedMessages.projectTrashView`).
     /// Observed: the reading pane remounts when the open thread enters or

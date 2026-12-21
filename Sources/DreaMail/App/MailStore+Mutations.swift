@@ -279,9 +279,9 @@ extension MailStore {
     /// belongs to one account (reauthorization, quota) skips that account
     /// only; rows of a removed account are deleted (see `ThreadOpReplay`).
     func flushPendingThreadOps() async {
-        // Only syncAll and replayOfflineQueues call this, both gated on the
-        // cache being writable (F-02): a replayed op could not leave a
-        // read-only queue.
+        // Reached only from syncAll and replayOfflineQueues (directly or
+        // through flushEditsQueuedBySync), both gated on the cache being
+        // writable (F-02): a replayed op could not leave a read-only queue.
         guard !demoMode, !isShuttingDown, !pendingOpsFlushInFlight else { return }
         pendingOpsFlushInFlight = true
         defer { pendingOpsFlushInFlight = false }

@@ -41,20 +41,18 @@ enum PollCadence {
 
     /// Whether an automatic mail sync (poll tick, coming to the front,
     /// connectivity regained) may run under the user's "Check for new mail"
-    /// choice. The setting only slows checks down (DEC-297): the floor is
-    /// never below today's cadence. Automatically defers to today's rules.
+    /// choice (DEC-297). Every mode syncs once per session, the first check
+    /// after launch. Never faster than today: the callers only ask on the
+    /// events where Automatically syncs, and Automatically defers to them.
     static func shouldAutoSync(
-        _ frequency: MailCheckFrequency, lastAttempt: Date?, now: Date,
-        appActive: Bool, lowPowerMode: Bool
+        _ frequency: MailCheckFrequency, lastAttempt: Date?, now: Date
     ) -> Bool {
+        guard let lastAttempt else { return true }
         switch frequency {
         case .manual: return false
         case .automatic: return true
         case .every5, .every15, .every30:
-            guard let lastAttempt else { return true }
-            let floor = max(frequency.minutes * 60,
-                            interval(appActive: appActive, lowPowerMode: lowPowerMode))
-            return now.timeIntervalSince(lastAttempt) + dueSlack >= floor
+            return now.timeIntervalSince(lastAttempt) + dueSlack >= frequency.minutes * 60
         }
     }
 }
