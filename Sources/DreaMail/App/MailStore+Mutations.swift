@@ -192,6 +192,9 @@ extension MailStore {
         let pool = db
         do {
             try await pool.write { db in
+                // Removed meanwhile (DEC-019): a late edit must not outlive
+                // it and replay if the address is added again.
+                guard try Account.fetchOne(db, key: accountId) != nil else { return }
                 try PendingThreadOp.enqueue(db, accountId: accountId,
                                             gmailThreadId: gmailThreadId, change: change)
             }
@@ -248,6 +251,25 @@ extension MailStore {
         scheduleThreadMutationReconciliation()
     }
 
+    /// Sign-in of an account that was signed out: its queued trash and spam
+    /// edits older than a day (`ThreadOpReplay.staleDiscards`) are dropped
+    /// and the conversations put back to Gmail's state, before any replay.
+    /// Every other queued edit stays and replays, a snooze's wake above all.
+    func dropStaleDiscards(accountId: String) async {
+        let pool = db
+        let rows = (try? await pool.read { db in
+            try PendingThreadOp.filter(Column("accountId") == accountId).fetchAll(db)
+        }) ?? []
+        for row in ThreadOpReplay.staleDiscards(rows) {
+            let deleted = (try? await pool.write { db in try PendingThreadOp.deleteOne(db, key: row.id) }) ?? false
+            if deleted {
+                await rederiveThreadFromMessages(accountId: accountId, gmailThreadId: row.gmailThreadId,
+                                                 refused: row.change)
+            }
+        }
+        await reloadPendingThreadOpCount()
+    }
+
     /// Replay queued thread edits, oldest first. Runs ahead of every sync so
     /// Gmail's history reflects the user's offline work before it is read
     /// back. Stops at the first connectivity failure (still offline); drops
@@ -282,7 +304,10 @@ extension MailStore {
                 }
                 continue
             }
-            guard !pass.skips(row.accountId) else { continue }
+            // Waiting for sign-in: each try would only ask Google's token
+            // endpoint again with the dead token. Sign-in clears the flag.
+            guard !pass.skips(row.accountId), !accountsNeedingReauth.contains(row.accountId)
+            else { continue }
             guard let change = row.change, !change.isEmpty else {
                 await rederiveThreadFromMessages(
                     accountId: row.accountId, gmailThreadId: row.gmailThreadId)

@@ -13,6 +13,31 @@ final class ThreadOpReplayTests: XCTestCase {
             createdAt: now.addingTimeInterval(-age), now: now)
     }
 
+    // MARK: - Sign-in after a long sign-out
+
+    private func row(_ change: RemoteThreadChange, age: TimeInterval) -> PendingThreadOp {
+        PendingThreadOp(id: nil, accountId: "a@x.com", gmailThreadId: "t", changeJSON: PendingThreadOp.encode(change),
+                        createdAt: now.addingTimeInterval(-age), updatedAt: now)
+    }
+
+    /// Old trash and spam edits go; a wake, an archive and anything recent stay.
+    func testStaleDiscardsAreOldTrashAndSpamEditsOnly() {
+        let day = ThreadEditRetryPolicy.maxQueuedAge
+        let wake = RemoteThreadChange.sequence([.modify(add: ["INBOX"]),
+                                                .modifyMessages(ids: ["m"], add: ["UNREAD"])])
+        let dropped: [RemoteThreadChange] = [
+            .trash,
+            .modify(add: ["SPAM"], remove: ["INBOX"]),  // the blocked sender's wake
+            .modifyMessages(ids: ["m"], add: ["TRASH"]),
+            .sequence([.modify(remove: ["TRASH"]), .modifyMessages(ids: ["m"], add: ["TRASH"])]),
+        ]
+        let kept: [RemoteThreadChange] = [wake, .modify(remove: ["INBOX"]), .modify(add: ["STARRED"]),
+                                          .modify(add: ["INBOX"], remove: ["SPAM"])]
+        let rows = dropped.map { row($0, age: day + 60) } + kept.map { row($0, age: day + 60) }
+            + dropped.map { row($0, age: day - 60) }
+        XCTAssertEqual(ThreadOpReplay.staleDiscards(rows, now: now).compactMap(\.change), dropped)
+    }
+
     // MARK: - Disposition
 
     func testConnectivityFailureStopsThePass() {

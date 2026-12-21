@@ -79,6 +79,9 @@ extension MailStore {
                         }
                         return true
                     }) else { return }
+                // Before the flag goes: a flagged account's queue does not
+                // replay, so no poll sends these first.
+                await dropStaleDiscards(accountId: info.email)
                 accountsNeedingReauth.remove(info.email)
                 reloadAccounts()
                 // Sign-in already returned the photo URL; fetch it in the

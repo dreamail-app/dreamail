@@ -37,6 +37,30 @@ enum ThreadOpReplay {
         return .dropRow(revert: true, report: !SendThreading.isNotFound(error))
     }
 
+    /// Queued edits to drop at sign-in after a long sign-out: older than
+    /// `ThreadEditRetryPolicy.maxQueuedAge` (from the row's first edit) and
+    /// throwing mail away (`discards`). Sent now, a trash or a spam move
+    /// would reach replies that came since or undo a restore made elsewhere,
+    /// and Gmail purges Trash and Spam after 30 days. Any other row stays,
+    /// a snooze's wake above all: dropped, the snooze would be lost.
+    static func staleDiscards(_ rows: [PendingThreadOp], now: Date = Date()) -> [PendingThreadOp] {
+        rows.filter { row in
+            guard ThreadEditRetryPolicy.isExpired(createdAt: row.createdAt, now: now),
+                  let change = row.change else { return false }
+            return discards(change)
+        }
+    }
+
+    /// A trash, or TRASH or SPAM added, anywhere in the change.
+    static func discards(_ change: RemoteThreadChange) -> Bool {
+        switch change {
+        case .trash: return true
+        case .modify(let add, _), .modifyMessages(_, let add, _):
+            return add.contains("TRASH") || add.contains("SPAM")
+        case .sequence(let steps): return steps.contains(where: discards)
+        }
+    }
+
     /// Per-pass state: which accounts are out for the rest of the pass.
     struct Pass {
         private var skipped: Set<String> = []
