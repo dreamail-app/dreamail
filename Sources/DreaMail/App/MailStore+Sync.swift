@@ -531,9 +531,10 @@ extension MailStore {
         }.map {
             NotificationContent.MailItem(accountId: $0.accountId, threadId: $0.id,
                                          sender: $0.fromDisplay, subject: $0.subject,
-                                         // A woken snooze's code is old: not copied (DEC-292).
-                                         code: SnoozeWake.isWokenOnly($0) ? nil
-                                             : VerificationCode.find(in: $0.subject + "\n" + $0.snippet))
+                                         // Only a code that just arrived: not a woken
+                                         // snooze's or restored mail's (DEC-292).
+                                         code: MenuBarContent.isFreshForCode($0)
+                                             ? VerificationCode.find(in: $0.subject + "\n" + $0.snippet) : nil)
         }
         // Only mail that gets an alert (each account's "Mail notifications").
         if alertsShow { autoCopyCode(&items) }

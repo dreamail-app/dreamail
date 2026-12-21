@@ -334,6 +334,22 @@ final class SnoozeWakeTests: XCTestCase {
         XCTAssertEqual(recent, ["t2"])
     }
 
+    /// The notification copies only a code that just arrived: not a woken
+    /// snooze's, nor old mail restored from the Trash elsewhere.
+    func testOnlyAFreshCodeIsAutoCopied() throws {
+        let q = try makeDB()
+        try snoozedThread(q)
+        _ = try wakeThread(q)
+        var row = try row(q)
+        XCTAssertFalse(MenuBarContent.isFreshForCode(row, now: wake))
+        row.lastInboundDate = wake.addingTimeInterval(-60)
+        XCTAssertTrue(MenuBarContent.isFreshForCode(row, now: wake))
+        row.lastInboundDate = wake.addingTimeInterval(-MenuBarContent.codeWindow - 60)
+        XCTAssertFalse(MenuBarContent.isFreshForCode(row, now: wake))
+        row.lastInboundDate = nil
+        XCTAssertFalse(MenuBarContent.isFreshForCode(row, now: wake))
+    }
+
     /// A woken snooze's old sign-in code is not offered as a new one.
     func testWokenCodeIsNotOffered() throws {
         let q = try makeDB()

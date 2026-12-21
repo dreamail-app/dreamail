@@ -112,6 +112,13 @@ enum MenuBarContent {
         text.count > limit ? String(text.prefix(limit)) + "…" : text
     }
 
+    /// Mail from others that arrived within `codeWindow`: only its code is
+    /// fresh. Not a woken snooze's, nor old mail restored or put back.
+    static func isFreshForCode(_ t: MailThread, now: Date = Date()) -> Bool {
+        guard let inbound = t.lastInboundDate else { return false }
+        return now.timeIntervalSince(inbound) <= codeWindow
+    }
+
     /// The newest code of mail that arrived within `codeWindow`.
     static func code(in recent: [MailThread], detailAccounts: Set<String>,
                      now: Date = Date()) -> Code? {
