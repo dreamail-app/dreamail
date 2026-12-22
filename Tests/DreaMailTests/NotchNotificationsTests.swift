@@ -356,4 +356,17 @@ final class NotchNotificationsTests: XCTestCase {
         held = NotchQueue.realHold(hovered: [], typing: true, pointer: away, panelFrames: frames, hasKeyPanel: true)
         XCTAssertTrue(held.typing, "typing in the key panel")
     }
+
+    /// Hiding the panels (display asleep or gone) clears the hover: only a
+    /// draft may still hold the pill then.
+    func testWithoutPointerOrFocusOnlyADraftHolds() {
+        var q = NotchQueue()
+        var mail = pill(1)
+        mail.canReply = true
+        q.push(mail, now: t0)
+        q.hold(true, now: t0)
+        XCTAssertFalse(q.shouldHold(hovering: false, typing: false))
+        q.setReply("Draft")
+        XCTAssertTrue(q.shouldHold(hovering: false, typing: false))
+    }
 }

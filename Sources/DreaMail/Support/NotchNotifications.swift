@@ -214,6 +214,11 @@ struct NotchQueue: Equatable {
         if !on, let current { deadline = Self.deadline(for: current, now: now) }
     }
 
+    /// Whether the current pill must stay: pointer, typing or a draft.
+    func shouldHold(hovering: Bool, typing: Bool) -> Bool {
+        hovering || typing || !replyDraft.isEmpty
+    }
+
     /// What still holds the pill, checked against reality: a display counts
     /// as hovered only while the pointer is in its panel's frame, and typing
     /// only while a panel is the key window. A missed "mouse exited" or focus
