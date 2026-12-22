@@ -15,7 +15,7 @@ final class NotchCenter {
         get { queue.replyDraft }
         set {
             queue.setReply(newValue)
-            queue.hold(hovering || typing || !newValue.isEmpty, now: Date())
+            updateHold()
         }
     }
     @ObservationIgnored weak var store: MailStore?
@@ -157,14 +157,20 @@ final class NotchCenter {
     func setHover(_ on: Bool, displayId: Int) {
         // A set, not a count: a repeated enter cannot stack.
         if on { hovered.insert(displayId) } else { hovered.remove(displayId) }
-        queue.hold(hovering || typing || !replyText.isEmpty, now: Date())
+        updateHold()
+    }
+
+    private func updateHold() {
+        let hold = queue.shouldHold(hovering: hovering, typing: typing)
+        // Asked first: a mutating call re-renders the pill even when idle.
+        if hold != queue.held { queue.hold(hold, now: Date()) }
     }
 
     /// The reply field has focus.
     func setTyping(_ on: Bool) {
         typing = on
         typingGrace = on
-        queue.hold(hovering || typing || !replyText.isEmpty, now: Date())
+        updateHold()
     }
 
     // MARK: Undo send (owner's addition to DEC-218)
@@ -315,10 +321,11 @@ final class NotchCenter {
         let real = NotchQueue.realHold(hovered: hovered, typing: typing, pointer: NSEvent.mouseLocation,
                                        panelFrames: frames, hasKeyPanel: typingGrace || panels.values.contains(where: \.isKeyWindow))
         typingGrace = false
-        guard real.hovered != hovered || real.typing != typing else { return }
         hovered = real.hovered
         typing = real.typing
-        queue.hold(hovering || typing || !replyText.isEmpty, now: Date())
+        // Even when the flags did not change: `hidePanels` clears `hovered`
+        // (a display gone, asleep) and the queue can still be held.
+        updateHold()
     }
 
     private func hidePanels(_ ids: [Int]) {
