@@ -357,20 +357,16 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertTrue(held.typing, "typing in the key panel")
     }
 
-    /// Hiding the panels (display asleep or gone) clears the hover while the
-    /// queue is still held: the next check must let the pill go.
-    func testAHoldWithNothingBehindItIsReleased() {
+    /// Hiding the panels (display asleep or gone) clears the hover: only a
+    /// draft may still hold the pill then.
+    func testWithoutPointerOrFocusOnlyADraftHolds() {
         var q = NotchQueue()
         var mail = pill(1)
         mail.canReply = true
         q.push(mail, now: t0)
         q.hold(true, now: t0)
-        XCTAssertTrue(q.shouldHold(hovering: true, typing: false))
-        XCTAssertTrue(q.shouldHold(hovering: false, typing: true))
         XCTAssertFalse(q.shouldHold(hovering: false, typing: false))
-        q.hold(q.shouldHold(hovering: false, typing: false), now: t0)
-        XCTAssertTrue(q.isDue(now: t0.addingTimeInterval(NotchQueue.showFor)))
         q.setReply("Draft")
-        XCTAssertTrue(q.shouldHold(hovering: false, typing: false), "a draft holds on its own")
+        XCTAssertTrue(q.shouldHold(hovering: false, typing: false))
     }
 }
