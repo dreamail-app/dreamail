@@ -361,7 +361,9 @@ final class NotchNotificationsTests: XCTestCase {
     /// queue is still held: the next check must let the pill go.
     func testAHoldWithNothingBehindItIsReleased() {
         var q = NotchQueue()
-        q.push(pill(1), now: t0)
+        var mail = pill(1)
+        mail.canReply = true
+        q.push(mail, now: t0)
         q.hold(true, now: t0)
         XCTAssertTrue(q.shouldHold(hovering: true, typing: false))
         XCTAssertTrue(q.shouldHold(hovering: false, typing: true))
