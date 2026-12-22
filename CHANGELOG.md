@@ -7,6 +7,23 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-22
+
+- **Check for new mail less often.** Settings ▸ General ▸ "Check for new
+  mail", as in Apple Mail: Automatically (as before), about every 5, 15 or
+  30 minutes, or Manually (one check at launch, then only when you check).
+  The choice can only make checks less frequent.
+  Instant new mail, your own syncs, reminders, snoozes, scheduled sends and
+  changes made offline keep working in every mode.
+
+- **The notch pill no longer stays on screen for good.** A missed "pointer left"
+  or focus event could hold a new-mail pill (showing "+2" and an empty reply
+  field) for minutes. The pill now checks the real pointer and focus, and
+  leaves about 6 seconds after you let go, unless a reply draft is in the
+  field. A "Sending…" pill that never hears back also leaves after a minute.
+  The same goes for a pill whose display slept or was unplugged while the
+  pointer was on it.
+
 ## [0.14.0] - 2026-12-21
 
 - **Instant new mail.** With Settings ▸ Accounts ▸ "Instant new mail" on, new
