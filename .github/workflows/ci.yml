@@ -21,7 +21,7 @@ permissions:
 # branch name can hold a colon, so it cannot cancel a run of ours.
 # Push runs on main share one group, `push:main`: a newer push cancels the
 # run of the one before (after a train, one run judges all its merges). That
-# is safe because such a run compares with the last commit whose push run
+# is safe because such a run compares with the last commit whose run on main
 # passed, not with the commit before the push (see the `changes` job), so
 # the commits of a cancelled run are still judged. Manual runs on main and
 # runs on tags (a release) get a group of their own (`run:` and the run id)
@@ -110,7 +110,8 @@ jobs:
   # whose tree a full pull request run already tested (DEC-258,
   # .github/scripts/tree-proof.py; never when .github/ changed). A pull
   # request into main compares its merge commit with main; a push to main compares with the
-  # last commit whose push run on main passed, so the commits of a push run
+  # last commit whose run on main passed (a push run or a manual one, which
+  # is always full: DEC-298), so the commits of a push run
   # cancelled by a newer one (see `concurrency`) are judged too; no such
   # commit, or a failed lookup, builds. Any other run builds, a pull
   # request into another branch included: its skipped check would stay on
@@ -120,7 +121,7 @@ jobs:
     name: Changed files
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    # Read the workflow's past runs (the last green push run on main).
+    # Read the workflow's past runs (the last green run on main).
     permissions:
       contents: read
       actions: read
@@ -134,16 +135,19 @@ jobs:
           # Full history: a push can carry several commits.
           fetch-depth: 0
 
-      # Prints nothing unless the API returns a full commit id.
-      - name: Find the last commit whose push run on main passed
+      # Newest first, as the API lists them. A manual run counts (DEC-298);
+      # a fork's pull request from its own `main` has that branch name too,
+      # so the event decides. No match in the last 100 green runs, or no full
+      # commit id: prints nothing, and everything builds.
+      - name: Find the last commit whose run on main passed
         id: green
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          sha=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
-            --jq '.workflow_runs[0].head_sha // ""') || sha=""
+          sha=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")][0].head_sha // ""') || sha=""
           if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "sha=$sha" >> "$GITHUB_OUTPUT"
           fi
@@ -171,7 +175,7 @@ jobs:
           path: ${{ runner.temp }}/ci-tree
           retention-days: 7
 
-      # The last green push run counts as a base also when it was itself
+      # A green push run counts as a base also when it was itself
       # skipped by proof: its tree passed the full CI on the proving run.
       - name: Look for a pull request run that proved this tree
         id: proof

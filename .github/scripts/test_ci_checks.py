@@ -957,15 +957,29 @@ class CIWorkflowShapeTests(unittest.TestCase):
                       "github.event.pull_request.number) ||", group[1])
         self.assertTrue(group[1].endswith("|| github.head_ref || github.ref_name }}"), group[1])
 
-    def test_a_cancellable_main_run_compares_with_the_last_green_push_run(self):
+    def test_a_cancellable_main_run_compares_with_the_last_green_main_run(self):
         # Push runs on main cancel each other, so each compares with the last
-        # commit whose push run passed, never with the commit before the push.
+        # commit whose run passed, never with the commit before the push.
         body = self.job("changes")
         self.assertNotIn("github.event.before", body)
         self.assertIn("      actions: read\n", body)
-        self.assertIn("event=push&status=success", body)
+        self.assertIn("runs?branch=main&status=success&", body)
         self.assertIn("^[0-9a-f]{40}$", body)
         self.assertIn("github.event_name == 'push' && steps.green.outputs.sha || ''", body)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
+    def test_the_base_is_the_newest_green_push_or_manual_run(self):
+        # DEC-298: a manual run counts; a fork's pull request from its `main` does not.
+        jq = re.search(r"--jq '(\[\.workflow_runs.+?)'\)", self.job("changes"))
+        self.assertIsNotNone(jq, "the lookup of the last green run changed")
+        for events, expected in ((["pull_request", "workflow_dispatch", "push"], "1"),
+                                 (["push", "workflow_dispatch"], "0"),
+                                 (["pull_request", "release"], ""), ([], "")):
+            with self.subTest(events=events):
+                runs = [{"event": e, "head_sha": str(i)} for i, e in enumerate(events)]
+                out = subprocess.run(["jq", "-r", jq[1]], input=json.dumps({"workflow_runs": runs}),
+                                     capture_output=True, text=True, check=True).stdout
+                self.assertEqual(out.strip(), expected)
 
     def test_a_push_skipped_by_proof_names_the_proving_run(self):
         # DEC-258: the proof decides only on a push to main; its job's name

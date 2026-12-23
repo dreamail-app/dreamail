@@ -26,7 +26,7 @@ the run that uploaded it is a proof:
     change on main.
 
 It prints nothing, so the macOS jobs run, when BASE (the last commit whose
-push run passed) is unusable, when anything under .github/ changed since
+run on main passed) is unusable, when anything under .github/ changed since
 BASE (a workflow change proves itself on main), or when any lookup fails.
 
 Standard library and the gh CLI only.
