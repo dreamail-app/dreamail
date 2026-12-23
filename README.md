@@ -203,6 +203,10 @@ key: Claude, ChatGPT, Gemini, Grok, OpenRouter, or a custom endpoint.
   conversations they come from.
 - **Triage:** sorting suggestions for your inbox.
 
+| Help me write | Suggestions as you type |
+|---|---|
+| ![DreaMail composer with a draft from Help me write](docs/screenshots/help-me-write.png) | ![DreaMail composer with a grey text suggestion](docs/screenshots/suggestions.png) |
+
 AI is off until you turn it on in **Settings → AI**. With Ollama or Apple's
 on-device model nothing leaves your Mac. With a hosted provider, only the text needed for the task
 goes to it, with your key, stored in the Keychain. Automatic sorting only
