@@ -112,6 +112,22 @@ enum AskAITools {
         }
     }
 
+    // MARK: - Hidden values (DEC-300)
+
+    /// Whether a hidden value may be put back in the argument `key`, whose
+    /// restored text is `text`. Only arguments the confirm card shows in
+    /// full, or that stay a lookup in the user's own mail: a mail could tell
+    /// the model to hide a code in a recipient or past the cut of a subject.
+    /// Any other argument, a new tool's included, gets the neutral text.
+    static func restoresHiddenValue(key: String, text: String) -> Bool {
+        switch key {
+        case "body", "title", "location", "description",
+             "query", "thread_id", "reply_to_thread_id", "draft_id": return true
+        case "subject", "summary": return text.count <= quoteLimit
+        default: return false
+        }
+    }
+
     // MARK: - Confirm card
 
     /// What the confirm card shows. `summary` is the one-line action;

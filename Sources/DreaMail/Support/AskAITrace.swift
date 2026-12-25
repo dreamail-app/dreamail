@@ -28,18 +28,21 @@ enum AskAITrace {
         var id: String { title }
     }
 
-    static func traces(calls: [LLMToolCall], results: [LLMToolResult]) -> [Tool] {
+    /// `redact` takes sensitive values out of all a trace holds (DEC-300).
+    static func traces(calls: [LLMToolCall], results: [LLMToolResult],
+                       redact: (String) -> String = SensitiveMask().redacted) -> [Tool] {
         let byID = Dictionary(results.map { ($0.callID, $0) }, uniquingKeysWith: { first, _ in first })
         return calls.map { call in
-            let running = running(call)
+            let running = running(call, redact: redact)
             guard let result = byID[call.id] else { return running }
-            return finished(from: running, result: result)
+            return finished(from: running, result: result, redact: redact)
         }
     }
 
-    static func running(_ call: LLMToolCall) -> Tool {
+    static func running(_ call: LLMToolCall,
+                        redact: (String) -> String = SensitiveMask().redacted) -> Tool {
         Tool(id: call.id, name: call.name, status: .running,
-             argumentsJSON: call.argumentsJSON, resultPreview: nil,
+             argumentsJSON: redact(call.argumentsJSON), resultPreview: nil,
              threads: [], queuedMessageID: nil)
     }
 
@@ -107,13 +110,17 @@ enum AskAITrace {
         }
     }
 
-    static func finished(from running: Tool, result: LLMToolResult) -> Tool {
+    static func finished(from running: Tool, result: LLMToolResult,
+                         redact: (String) -> String = SensitiveMask().redacted) -> Tool {
         var next = running
         next.status = result.isError ? .failed : .done
-        next.resultPreview = preview(result.content)
+        // The preview shows 160 characters: no need to scan a whole thread.
+        next.resultPreview = preview(redact(String(result.content.prefix(4_000))))
         next.threads = threads(name: running.name,
                                argumentsJSON: running.argumentsJSON,
-                               result: result.content)
+                               result: result.content).map {
+            ThreadRef(id: $0.id, subject: redact($0.subject))
+        }
         if running.name == AskAITools.sendDraftToolName, !result.isError,
            let receipt = try? JSONSerialization.jsonObject(with: Data(result.content.utf8)) as? [String: Any],
            receipt["status"] as? String == "queued" {

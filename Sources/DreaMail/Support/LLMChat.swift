@@ -506,6 +506,24 @@ enum LLMRemotePolicy {
         return !LLMEndpoint.isLoopback(url)
     }
 
+    /// `sendsMailOffDevice` for one model: an Ollama cloud model leaves this
+    /// Mac although its daemon is on loopback.
+    static func sendsMailOffDevice(_ config: LLMProviderConfig, model: String) -> Bool {
+        sendsMailOffDevice(config) || (config.kind == .ollama && isOllamaCloudModel(model))
+    }
+
+    /// Sensitive values are replaced before this request (DEC-300). Only
+    /// Apple's model and a local Ollama model on loopback see them: another
+    /// server on loopback can be a proxy to a hosted one, and an Ollama on
+    /// the LAN is another computer.
+    static func hidesSensitiveValues(_ config: LLMProviderConfig, model: String) -> Bool {
+        switch config.kind {
+        case .appleOnDevice: return false
+        case .ollama: return sendsMailOffDevice(config, model: model)
+        case .anthropic, .openAICompatible: return true
+        }
+    }
+
     /// Silent auto-sort must not upload inbox snippets to a cloud host.
     /// Loopback is local. RFC1918 / link-local Ollama stays on the LAN.
     static func blocksSilentAutoSort(_ config: LLMProviderConfig) -> Bool {

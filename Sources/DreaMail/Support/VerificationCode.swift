@@ -42,19 +42,24 @@ enum VerificationCode {
     /// The code in `text` (subject and preview), or nil.
     static func find(in text: String) -> String? {
         let text = String(text.prefix(2_000)) // a preview; bounds the scan
+        return ranges(in: text).first.map { (text as NSString).substring(with: $0) }
+    }
+
+    /// Every code in `text`, in order (UTF-16 ranges). Both lists are sorted,
+    /// so a long text is scanned once.
+    static func ranges(in text: String) -> [NSRange] {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
         let keywords = keyword.matches(in: text, range: whole).map(\.range)
-        guard !keywords.isEmpty else { return nil }
-        for match in candidate.matches(in: text, range: whole) {
-            let range = match.range
+        guard !keywords.isEmpty else { return [] }
+        var first = 0 // the first keyword that can still be near
+        return candidate.matches(in: text, range: whole).map(\.range).filter { range in
+            while first < keywords.count, NSMaxRange(keywords[first]) + reach < range.location { first += 1 }
+            let close = keywords[first...].prefix { $0.location <= NSMaxRange(range) + reach }
+            guard close.contains(where: { near($0, range) }) else { return false }
             let token = ns.substring(with: range)
-            guard isCodeShaped(token), standsAlone(range, in: ns),
-                  keywords.contains(where: { near($0, range) }),
-                  !isLabelled(token, range, in: ns) else { continue }
-            return token
+            return isCodeShaped(token) && standsAlone(range, in: ns) && !isLabelled(token, range, in: ns)
         }
-        return nil
     }
 
     private static func isCodeShaped(_ token: String) -> Bool {
