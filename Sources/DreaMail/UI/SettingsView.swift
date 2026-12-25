@@ -2397,8 +2397,8 @@ struct AISettings: View {
     @State private var ollamaLoadID: UUID?
     @State private var providerToRemove: LLMProviderConfig?
     @State private var appleAvailability = AppleOnDevice.availability()
-    /// The stored Triage choice, kept here so the auto-sort caption follows it.
-    @State private var triageAssignment = LLMProviderStore.assignment(for: .triage)
+    /// Counts picks in the Triage menu, so the auto-sort caption redraws.
+    @State private var triagePicks = 0
 
     private var confirmingProviderRemoval: Binding<Bool> {
         Binding(
@@ -2556,7 +2556,7 @@ struct AISettings: View {
                     ForEach(tasks, id: \.self) { task in
                         TaskModelPicker(task: task, providers: pickerProviders(for: task),
                                         ollamaModels: Ollama.enabledModels(installed: ollamaModels),
-                                        onPick: { if task == .triage { triageAssignment = $0 } })
+                                        onPick: { if task == .triage { triagePicks += 1 } })
                     }
                 } header: {
                     Text("Model per task")
@@ -2594,7 +2594,7 @@ struct AISettings: View {
                 Section {
                     Toggle("Auto-sort new mail", isOn: $autoClassify)
                     // Ollama off, and Triage has no model on this Mac or the LAN.
-                    // The state is read first, so a new Triage choice redraws this.
+                    // `triageSendsOffDevice` first: it makes a new Triage pick redraw this.
                     if autoClassify, !ollamaOn,
                        triageSendsOffDevice || LLMTaskRunner.resolve(.triage) == nil {
                         // Apple's model only where the Triage picker lists it (DEC-221).
@@ -2664,7 +2664,6 @@ struct AISettings: View {
                 MCPSettingsSection()
             }
             .formStyle(.grouped)
-            .onChange(of: providers) { triageAssignment = LLMProviderStore.assignment(for: .triage) }
             .sheet(item: $providerEditor) { editor in
                 ProviderEditSheet(provider: editor.provider, onSave: { _ in
                     providers = LLMProviderStore.load()
@@ -2737,8 +2736,10 @@ struct AISettings: View {
     }
 
     private var triageSendsOffDevice: Bool {
-        let config = providers.first { $0.id == triageAssignment.providerID }
-        return AITriage.shouldSkipSilentAutoSort(config: config, model: triageAssignment.model)
+        _ = triagePicks // the stored choice below is not observable
+        let assignment = LLMProviderStore.assignment(for: .triage)
+        let config = providers.first { $0.id == assignment.providerID }
+        return AITriage.shouldSkipSilentAutoSort(config: config, model: assignment.model)
     }
 
     /// "Use Ollama": off sends nothing more to the Ollama URL, and the
@@ -2864,11 +2865,11 @@ private struct TaskModelPicker: View {
     let task: LLMTask
     let providers: [LLMProviderConfig]
     let ollamaModels: [String]
-    let onPick: (LLMTaskAssignment) -> Void
+    let onPick: () -> Void
     @State private var assignment: LLMTaskAssignment
 
     init(task: LLMTask, providers: [LLMProviderConfig], ollamaModels: [String],
-         onPick: @escaping (LLMTaskAssignment) -> Void) {
+         onPick: @escaping () -> Void) {
         self.task = task
         self.providers = providers
         self.ollamaModels = ollamaModels
@@ -2942,7 +2943,7 @@ private struct TaskModelPicker: View {
             set: { entry in
                 assignment = LLMTaskAssignment(providerID: entry.providerID, model: entry.model)
                 LLMProviderStore.setAssignment(assignment, for: task)
-                onPick(assignment)
+                onPick()
             })) {
             ForEach(entries, id: \.self) { entry in
                 Text(entry.label).tag(entry)
