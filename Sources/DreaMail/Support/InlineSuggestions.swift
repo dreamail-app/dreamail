@@ -201,7 +201,8 @@ enum InlineSuggestions {
             .drop(while: { $0 == "\n" })
             .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
         // The editor types straight apostrophes: a curly one could never be typed along.
-        let first = dropUnseen(String(lines.first ?? "")).replacingOccurrences(of: "’", with: "'")
+        let first = dropUnseen(String(lines.first ?? ""))
+            .replacingOccurrences(of: "[‘’]", with: "'", options: .regularExpression)
         // The limit only bounds the work; the cut at a word follows.
         var text = ChatText.line(first, limit: maxSuggestionLength * 4)
         guard !text.isEmpty, !isCommentary(text, prefix: prefix) else { return "" }
@@ -216,16 +217,13 @@ enum InlineSuggestions {
         return (first.first?.isWhitespace == true ? " " : "") + text
     }
 
-    /// Drops what `ChatText.line` keeps but nobody would see in a ghost
-    /// (soft hyphen, fillers, deprecated format marks, variation selectors
-    /// for ideographs): Tab must never insert unseen text. The emoji joiner
-    /// and U+FE0F stay.
+    /// Drops what nobody would see in a ghost (format characters, variation
+    /// selectors, fillers): Tab must never insert unseen text. The emoji
+    /// joiner and U+FE0F stay.
     private static func dropUnseen(_ text: String) -> String {
         String(String.UnicodeScalarView(text.unicodeScalars.filter {
-            switch $0.value {
-            case 0x00AD, 0x034F, 0x180E, 0x2800, 0x206A...0x206F, 0xFFF9...0xFFFB, 0xE0100...0xE01EF: false
-            default: true
-            }
+            $0 == "\u{200D}" || $0 == "\u{FE0F}"
+                || ($0 != "\u{2800}" && !AskAITools.isRevealedFormatCharacter($0.value))
         }))
     }
 

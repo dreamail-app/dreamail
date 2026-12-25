@@ -186,13 +186,15 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertEqual(InlineSuggestions.cleaned(" see\u{202E}you\u{200B} soon\u{0007}"), " seeyou soon")
         XCTAssertEqual(InlineSuggestions.cleaned(" \u{200B}\u{202E}"), "")
         XCTAssertEqual(InlineSuggestions.cleaned(" with 👩\u{200D}💻"), " with 👩\u{200D}💻")
-        XCTAssertEqual(InlineSuggestions.cleaned(" so\u{034F}on\u{00AD}\u{2800}\u{180E}\u{206A}\u{FFF9}\u{E0100}"),
+        XCTAssertEqual(InlineSuggestions.cleaned(" so\u{034F}on\u{00AD}\u{2800}\u{180E}\u{206A}\u{FFF9}\u{E0100}\u{FE01}"),
                        " soon")
-        XCTAssertEqual(InlineSuggestions.cleaned(" ok ❤\u{FE0F}"), " ok ❤\u{FE0F}")
+        let emoji = " ok ❤\u{FE0F} 👩\u{200D}💻 1\u{FE0F}\u{20E3}"
+        XCTAssertEqual(Array(InlineSuggestions.cleaned(emoji).unicodeScalars), Array(emoji.unicodeScalars))
     }
 
     func testCleanedTypesApostrophesAsTheEditorDoes() {
         XCTAssertEqual(InlineSuggestions.cleaned(" l’allegato"), " l'allegato")
+        XCTAssertEqual(InlineSuggestions.cleaned(" è ‘urgente’"), " è 'urgente'")
     }
 
     // MARK: - Gates
