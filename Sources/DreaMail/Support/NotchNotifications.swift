@@ -190,9 +190,9 @@ struct NotchQueue: Equatable {
     /// case the send never reports back (the undo window is far shorter).
     static let sendingFor: TimeInterval = 60
 
-    /// Applies to the mail pills shown from now on. Until closed, the ones
-    /// behind wait their turn ("+N"), oldest first.
-    var mailDuration = NotchPillDuration.normal
+    /// Set by `apply`. Until closed, the pills behind wait their turn ("+N"),
+    /// oldest first.
+    private(set) var mailDuration = NotchPillDuration.normal
     private(set) var current: NotchPill?
     private(set) var waiting: [NotchPill] = []
     /// When the current pill tucks back; nil while it waits for an update
@@ -207,6 +207,9 @@ struct NotchQueue: Equatable {
     private(set) var shownAt: Date?
 
     var isEmpty: Bool { current == nil }
+
+    /// The current pill is a mail that only the user closes.
+    var holdsMailUntilClosed: Bool { current?.kind == .mail && deadline == nil }
 
     /// Whether a click on pill `id`'s buttons may act now: only the pill on
     /// screen, and only `armDelay` (the double-click interval) after the pill
@@ -239,6 +242,26 @@ struct NotchQueue: Equatable {
         guard front else { return waiting.append(pill) }
         waiting.insert(shown, at: 0)
         show(pill, now: now)
+    }
+
+    /// The settings, also on a pill already up (DEC-301): a new time starts
+    /// now, and without the notch style the mail pills go (#665: none stays
+    /// for good). True when the queue changed.
+    @discardableResult
+    mutating func apply(_ duration: NotchPillDuration, style: NotificationStyle, now: Date) -> Bool {
+        if style != .notch, current?.kind == .mail || waiting.contains(where: { $0.kind == .mail }) {
+            remove(now: now) { $0.kind == .mail }
+            return true
+        }
+        guard duration != mailDuration else { return false }
+        mailDuration = duration
+        if current?.kind == .mail { restart(now: now) }
+        return true
+    }
+
+    /// The current pill's full time again: it was off screen.
+    mutating func restart(now: Date) {
+        if let current { deadline = deadline(for: current, now: now) }
     }
 
     /// Pointer over the pill or a reply being typed. Letting go restarts the

@@ -205,6 +205,7 @@ final class NotchNotificationsTests: XCTestCase {
         defaults.set("future", forKey: NotchPillDuration.storageKey)
         XCTAssertEqual(NotchPillDuration.current(defaults), .normal, "unknown value")
         XCTAssertEqual(NotchPillDuration.allCases.map(\.seconds), [4, 6, 12, nil])
+        XCTAssertNotNil(SettingsBackup.preferences[NotchPillDuration.storageKey], "travels with the export")
     }
 
     /// Each timed value, also after a hold; a send keeps its own times.
@@ -212,7 +213,7 @@ final class NotchNotificationsTests: XCTestCase {
         for duration in [NotchPillDuration.short, .normal, .long] {
             let time = duration.seconds!
             var q = NotchQueue()
-            q.mailDuration = duration
+            q.apply(duration, style: .notch, now: t0)
             q.push(pill(1), now: t0)
             q.push(pill(2), now: t0)
             XCTAssertFalse(q.tick(now: t0.addingTimeInterval(time - 0.1)), "\(duration)")
@@ -227,7 +228,7 @@ final class NotchNotificationsTests: XCTestCase {
 
     func testUntilClosedStaysAndTheNextWaits() {
         var q = NotchQueue()
-        q.mailDuration = .untilClosed
+        q.apply(.untilClosed, style: .notch, now: t0)
         q.push(pill(1), now: t0)
         q.push(pill(2), now: t0)
         let later = t0.addingTimeInterval(86_400)
@@ -249,6 +250,31 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertFalse(q.tick(now: later.addingTimeInterval(86_400)))
         q.dismiss(now: later)
         XCTAssertTrue(q.isEmpty)
+    }
+
+    func testASettingChangeReachesThePillAlreadyUp() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push(pill(1), now: t0)
+        XCTAssertTrue(q.holdsMailUntilClosed)
+        XCTAssertFalse(q.apply(.untilClosed, style: .notch, now: t0), "nothing changed")
+        XCTAssertTrue(q.apply(.normal, style: .notch, now: t0.addingTimeInterval(60)))
+        XCTAssertFalse(q.holdsMailUntilClosed)
+        XCTAssertFalse(q.tick(now: t0.addingTimeInterval(65.9)))
+        XCTAssertTrue(q.tick(now: t0.addingTimeInterval(66)), "6 s from the change")
+        XCTAssertTrue(q.isEmpty)
+    }
+
+    func testWithoutTheNotchStyleTheMailPillsGo() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push(pill(1), now: t0)
+        q.push(pill(2), now: t0)
+        q.push(NotchPill.sending(messageId: "<m@x>", undoId: UUID()), now: t0, front: true)
+        XCTAssertTrue(q.apply(.untilClosed, style: .system, now: t0))
+        XCTAssertEqual(q.current?.id, "send:<m@x>", "the send keeps its Undo")
+        XCTAssertEqual(q.moreCount, 0)
+        XCTAssertFalse(q.apply(.untilClosed, style: .system, now: t0), "no mail pill left")
     }
 
     // MARK: Privacy text

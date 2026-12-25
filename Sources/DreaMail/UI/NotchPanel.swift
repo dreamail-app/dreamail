@@ -25,11 +25,41 @@ final class NotchCenter {
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var hideTask: Task<Void, Never>?
     @ObservationIgnored private var shownId: String?
+    /// Off screen because the user is presenting.
+    @ObservationIgnored private var quiet = false
 
     private init() {
         Notifier.onWithdraw = { [weak self] match in
             self?.remove { match($0.id) }
         }
+        // Both live as long as the app. A settings import posts the first too.
+        _ = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.settingsChanged() }
+        }
+        _ = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensChanged() }
+        }
+    }
+
+    /// Posted for every default, so it redraws only for what a pill depends on.
+    private func settingsChanged() {
+        guard !queue.isEmpty else { return }
+        var next = queue
+        let changed = next.apply(.current(), style: .current(), now: Date())
+        if changed { queue = next }
+        // "Show on" too.
+        if changed || (!quiet && Set(Self.targets().map(\.id)) != Set(insets.keys)) { refresh() }
+    }
+
+    private func screensChanged() {
+        guard !queue.isEmpty else { return }
+        // Back on a display: not expired while nobody could see it.
+        if shownId == nil { queue.restart(now: Date()) }
+        refresh()
     }
 
     // MARK: Screen
@@ -125,7 +155,7 @@ final class NotchCenter {
 
     func show(_ pills: [NotchPill]) {
         let now = Date()
-        queue.mailDuration = .current()
+        queue.apply(.current(), style: .current(), now: now)
         for pill in pills { queue.push(pill, now: now) }
         refresh()
     }
@@ -261,12 +291,20 @@ final class NotchCenter {
     // MARK: Panel
 
     private func refresh() {
-        let targets = Self.targets()
+        // A mail with no time limit must not wait in front of an audience
+        // (DEC-236). Hidden, not removed: the user has not closed it.
+        quiet = queue.holdsMailUntilClosed && Self.presenting()
+        let targets = quiet ? [] : Self.targets()
         guard queue.current != nil, !targets.isEmpty else {
-            ticker?.cancel()
-            ticker = nil
             shownId = nil
             hidePanels(Array(panels.keys))
+            if quiet {
+                // It looks for the end of the presentation.
+                startTicker()
+            } else {
+                ticker?.cancel()
+                ticker = nil
+            }
             return
         }
         hideTask?.cancel()
@@ -302,6 +340,7 @@ final class NotchCenter {
     private func startTicker() {
         guard ticker == nil else { return }
         ticker = Task { [weak self] in
+            var ticks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let self else { return }
@@ -310,6 +349,11 @@ final class NotchCenter {
                 let now = Date()
                 if self.queue.isDue(now: now), self.queue.tick(now: now) { self.refresh() }
                 if self.queue.held { self.releaseStaleHold() }
+                // Every 3 s: `presenting` lists all windows.
+                ticks += 1
+                if ticks % 12 == 0, self.queue.holdsMailUntilClosed, Self.presenting() != self.quiet {
+                    self.refresh()
+                }
             }
         }
     }
