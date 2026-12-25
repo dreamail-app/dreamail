@@ -167,7 +167,7 @@ final class SensitiveMaskTests: XCTestCase {
 
     /// The second pass reads JSON source, where "\n" is an escape.
     func testAnEscapeInAToolResultIsNoPassword() {
-        let json = #"[{"id":"t1","subject":"password:","text":"\n\n12\nHello"}]"#
+        let json = #"[{"id":"t1","text":"Password:\nok"}]"#
         XCTAssertEqual(toolSent(json), json)
     }
 
