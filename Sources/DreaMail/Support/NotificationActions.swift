@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GRDB
 import UserNotifications
 
 /// The actions on a new-mail notification (DEC-217): Reply, Archive,
@@ -13,8 +14,8 @@ import UserNotifications
 /// choice, Copy code are offered for generic notifications too; the
 /// notification text itself stays "New mail".
 ///
-/// Nothing about the mail goes in the notification's `userInfo`: an action
-/// finds its conversation again from the identifier, whose account and
+/// Of the mail, the notification's `userInfo` holds only the salted hash of
+/// the message shown, for Reply: an action finds its conversation again from the identifier, whose account and
 /// thread are salted hashes (`target`), and Copy code reads the code again
 /// from the stored mail.
 enum NotificationActions {
@@ -68,7 +69,8 @@ enum NotificationActions {
     enum Action: Equatable {
         /// A click on the notification: open the conversation.
         case open
-        case reply(String)
+        /// `message`: the hashed id of the message the alert showed.
+        case reply(String, message: String? = nil)
         case archive, trash, markRead, copyCode
     }
 
@@ -94,10 +96,10 @@ enum NotificationActions {
     }
 
     /// The response's action; nil for a dismissal or an unknown action.
-    static func action(identifier: String, text: String?) -> Action? {
+    static func action(identifier: String, text: String?, message: String? = nil) -> Action? {
         if identifier == UNNotificationDefaultActionIdentifier { return .open }
         switch ActionID(rawValue: identifier) {
-        case .reply: return .reply(text ?? "")
+        case .reply: return .reply(text ?? "", message: message)
         case .archive: return .archive
         case .trash: return .trash
         case .markRead: return .markRead
@@ -157,6 +159,31 @@ enum NotificationActions {
         board.setString(code, forType: .string)
         board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+    }
+
+    /// The message each conversation's alert shows (`newestFromOthers`).
+    static func shownMessageIds(_ db: Database, threads: [MailThread]) throws -> [String: String] {
+        var ids: [String: String] = [:]
+        for thread in threads {
+            let messages = try Message.filter(Column("threadId") == thread.id).fetchAll(db)
+            ids[thread.id] = newestFromOthers(messages, accountId: thread.accountId)?.id
+        }
+        return ids
+    }
+
+    static func newestFromOthers(_ messages: [Message], accountId: String) -> Message? {
+        messages.sorted { $0.date > $1.date }.first { m in
+            !SyncEngine.isOwnOutbound(m, accountEmail: accountId.lowercased())
+                && !SyncEngine.labelIdsContain(m.labelIds, "TRASH")
+                && !SyncEngine.labelIdsContain(m.labelIds, "DRAFT")
+        }
+    }
+
+    /// The message an alert's Reply answers: the one it showed, never a later
+    /// one. Nil when unknown or gone: nothing may then be sent unseen.
+    static func shownMessage(_ key: String?, in messages: [Message],
+                             salt: String = NotificationContent.identifierSalt) -> Message? {
+        messages.first { NotificationContent.hashed($0.id, salt: salt) == key }
     }
 
     /// The account and conversation a per-thread notification is about,

@@ -25,9 +25,6 @@ final class NotchCenter {
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var hideTask: Task<Void, Never>?
     @ObservationIgnored private var shownId: String?
-    /// Off screen because the user is presenting.
-    @ObservationIgnored private var quiet = false
-
     private init() {
         Notifier.onWithdraw = { [weak self] match in
             self?.remove { match($0.id) }
@@ -52,7 +49,7 @@ final class NotchCenter {
         let changed = next.apply(.current(), style: .current(), now: Date())
         if changed { queue = next }
         // "Show on" too.
-        if changed || (!quiet && Set(Self.targets().map(\.id)) != Set(insets.keys)) { refresh() }
+        if changed || (!queue.quiet && Set(Self.targets().map(\.id)) != Set(insets.keys)) { refresh() }
     }
 
     private func screensChanged() {
@@ -127,7 +124,11 @@ final class NotchCenter {
         return await Notifier.alertsShowContent()
     }
 
-    /// Read once per new mail or Chat sound, no polling. Only owner PID, layer and bounds:
+    /// The last slideshow app seen (`NotchQuiet.slideshow`).
+    private static var slideshowPid: pid_t?
+
+    /// Read per new mail or Chat sound, and every few seconds while a pill
+    /// waits to be closed. Only owner PID, layer and bounds:
     /// window names need Screen Recording and are not read.
     static func presenting() -> Bool {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
@@ -144,10 +145,14 @@ final class NotchCenter {
             return NotchQuiet.Window(pid: pid, layer: layer, bounds: bounds)
         }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let frontmost = front == ProcessInfo.processInfo.processIdentifier ? nil : front
+        let bounds = displays.map { CGDisplayBounds($0) }
+        let last = slideshowPid
+        slideshowPid = NotchQuiet.slideshow(displays: bounds, windows: windows,
+                                            frontmostPid: frontmost, last: last)
         return NotchQuiet.presenting(
             mirrored: displays.contains { CGDisplayIsInMirrorSet($0) != 0 },
-            displays: displays.map { CGDisplayBounds($0) }, windows: windows,
-            frontmostPid: front == ProcessInfo.processInfo.processIdentifier ? nil : front,
+            displays: bounds, windows: windows, frontmostPid: frontmost, last: last,
             shieldLayer: Int(CGShieldingWindowLevel()))
     }
 
@@ -291,14 +296,17 @@ final class NotchCenter {
     // MARK: Panel
 
     private func refresh() {
-        // A mail with no time limit must not wait in front of an audience
-        // (DEC-236). Hidden, not removed: the user has not closed it.
-        quiet = queue.holdsMailUntilClosed && Self.presenting()
-        let targets = quiet ? [] : Self.targets()
+        let now = Date()
+        if queue.hasStaleCode(now: now) { queue.expireCodes(now: now) }
+        // No mail comes up in front of an audience (DEC-236). Asked first: a
+        // mutating call re-renders the pill even when nothing changes.
+        let presenting = queue.hidesWhilePresenting && Self.presenting()
+        if presenting != queue.quiet { queue.setPresenting(presenting, now: now) }
+        let targets = queue.quiet ? [] : Self.targets()
         guard queue.current != nil, !targets.isEmpty else {
             shownId = nil
             hidePanels(Array(panels.keys))
-            if quiet {
+            if queue.quiet {
                 // It looks for the end of the presentation.
                 startTicker()
             } else {
@@ -318,8 +326,8 @@ final class NotchCenter {
         // A display no longer chosen or attached.
         hidePanels(panels.keys.filter { id in !targets.contains { $0.id == id } })
         let shown = panels[targets[0].id]
-        if let pill = queue.current, pill.id != shownId {
-            shownId = pill.id
+        if let pill = queue.current, pill.identity != shownId {
+            shownId = pill.identity
             typing = false
             // Still under the pointer: the next pill is held too.
             queue.hold(hovering, now: Date())
@@ -351,9 +359,11 @@ final class NotchCenter {
                 if self.queue.held { self.releaseStaleHold() }
                 // Every 3 s: `presenting` lists all windows.
                 ticks += 1
-                if ticks % 12 == 0, self.queue.holdsMailUntilClosed, Self.presenting() != self.quiet {
+                if ticks % 12 == 0, self.queue.quiet || self.queue.holdsMailUntilClosed,
+                   (self.queue.hidesWhilePresenting && Self.presenting()) != self.queue.quiet {
                     self.refresh()
                 }
+                if self.queue.hasStaleCode(now: now) { self.refresh() }
             }
         }
     }
@@ -477,7 +487,8 @@ struct NotchPillView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let pill = center.queue.current {
+            // Nothing while hidden: the panel takes a moment to order out.
+            if let pill = center.queue.current, !center.queue.quiet {
                 content(pill)
                     .transition(.scale(scale: 0.2, anchor: .top).combined(with: .opacity))
             }
@@ -512,7 +523,7 @@ struct NotchPillView: View {
         .foregroundStyle(.white)
         .onChange(of: replyFocused) { center.setTyping($1) }
         // A new pill is a new view: focus and the field do not carry over.
-        .id(pill.id)
+        .id(pill.identity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(pill.kind == .mail ? "New mail notification" : pill.title)
         .accessibilityIdentifier("notch.pill")
@@ -688,7 +699,7 @@ struct NotchPillView: View {
     private func sendReply(_ pill: NotchPill) {
         let text = center.replyText
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        center.perform(.reply(text), pillId: pill.id)
+        center.perform(.reply(text, message: pill.messageKey), pillId: pill.id)
         replyFocused = false
     }
 }

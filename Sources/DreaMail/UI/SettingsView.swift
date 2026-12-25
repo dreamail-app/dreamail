@@ -1421,6 +1421,11 @@ struct GeneralSettings: View {
                             }
                         }
                         .accessibilityIdentifier("settings.notchPillDuration")
+                        if notchPillDurationRaw == NotchPillDuration.untilClosed.rawValue {
+                            Text("The pill is not hidden while you share or record your screen.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.notchPillDuration.sharing")
+                        }
                     }
                     if notificationStyleRaw == NotificationStyle.notch.rawValue,
                        NotchCenter.targets().isEmpty {

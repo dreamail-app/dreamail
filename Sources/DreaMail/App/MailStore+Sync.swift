@@ -550,19 +550,22 @@ extension MailStore {
             isBlocked: { self.isBlocked($0) },
             ownAddresses: { self.ownAddresses(accountId: $0) })
         guard !fresh.isEmpty else { return }
-        let (newThreads, detailAccounts) = (try? await pool.read { db in
-            (try MailThread.filter(fresh.contains(Column("id")))
-                .order(Column("lastDate").desc).fetchAll(db),
-             NotificationContent.detailAccounts(db))
-        }) ?? ([], [])
+        let (newThreads, detailAccounts, shown) = (try? await pool.read { db -> ([MailThread], Set<String>, [String: String]) in
+            let threads = try MailThread.filter(fresh.contains(Column("id")))
+                .order(Column("lastDate").desc).fetchAll(db)
+            return (threads, NotificationContent.detailAccounts(db),
+                    try NotificationActions.shownMessageIds(db, threads: threads))
+        }) ?? ([], [], [:])
         // Decided before the settings are read again below: nothing may
         // wait between that read and the post.
         let toNotch = await NotchCenter.takesNewMail()
         // A code is copied only where the alert saying so can show, with
         // previews on (DEC-285).
         var alertsShow = toNotch
-        if !alertsShow, NotificationActions.autoCopyOn() {
+        if !alertsShow {
             alertsShow = await Notifier.alertsShowContent()
+            // Previews off or alerts gone: no pill keeps showing mail.
+            if !alertsShow { NotchCenter.shared.remove { $0.kind == .mail && !$0.isSample } }
         }
         // The settings again, with no wait before posting: a switch to
         // "Off", or sender and subject turned off, during the read above has
@@ -584,7 +587,8 @@ extension MailStore {
                                          // Only a code that just arrived: not a woken
                                          // snooze's or restored mail's (DEC-292).
                                          code: MenuBarContent.isFreshForCode($0)
-                                             ? VerificationCode.find(in: $0.subject + "\n" + $0.snippet) : nil)
+                                             ? VerificationCode.find(in: $0.subject + "\n" + $0.snippet) : nil,
+                                         messageId: shown[$0.id])
         }
         // Only mail that gets an alert (each account's "Mail notifications").
         if alertsShow { autoCopyCode(&items) }
@@ -603,6 +607,8 @@ extension MailStore {
             }
             return
         }
+        // An older pill of the same conversation would be out of date.
+        for item in items { NotchCenter.shared.closeThread(item.threadId) }
         for request in NotificationContent.newMail(
             items, detailAccounts: detailsNow) {
             let named = Set(items.map(\.accountId).filter {
