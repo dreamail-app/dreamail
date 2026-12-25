@@ -41,40 +41,48 @@ enum MCPSearch {
     /// The local pass of an MCP search, and the accounts Gmail is asked for:
     /// on the first page, the searched ones with no local match, so a hit in
     /// one account never hides older mail in another. `named` limits both to
-    /// one account (any case, spaces around it ignored).
+    /// one account (any case, spaces around it ignored), returned as `account`.
     static func plan(_ db: Database, query: String, limit: Int, offset: Int,
-                     named: String?) throws -> (local: [MailThread], askGmail: [String]) {
+                     named: String?) throws
+        -> (local: [MailThread], askGmail: [String], account: String?) {
         var accounts = try Account.fetchAll(db).map(\.id)
         var account: String?
         if let named = named?.trimmingCharacters(in: .whitespacesAndNewlines), !named.isEmpty {
-            account = accounts.first { $0.caseInsensitiveCompare(named) == .orderedSame }
+            account = accounts.first { $0 == named }
+                ?? accounts.first { $0.caseInsensitiveCompare(named) == .orderedSame }
             guard let account else { throw MCPToolError("Unknown account: \(named)") }
             accounts = [account]
         }
         let rows = try local(db, query: query, limit: limit, offset: offset, account: account)
-        guard offset == 0 else { return (rows, []) }
+        guard offset == 0 else { return (rows, [], account) }
         let askGmail = try accounts.filter {
             try local(db, query: query, limit: 1, offset: 0, account: $0).isEmpty
         }
-        return (rows, askGmail)
+        return (rows, askGmail, account)
     }
 
-    /// Asks Gmail for `accounts` at once, so a slow one costs only its own
-    /// time, and adds the hits to the `local` rows, newest first. Each account
-    /// may fill `limit`, so none pushes the others out before the cut. One
-    /// account alone keeps Gmail's rank.
-    static func addingServerHits(
-        to local: [MailThread], accounts: [String], limit: Int,
-        hits: @escaping @Sendable (_ account: String) async throws -> [MailThread]
+    /// The first page once Gmail was asked for `accounts`, all at once, so a
+    /// slow one costs only its own time. `local` runs after the downloads: its
+    /// rows all stay, because the next page skips `limit` rows of the local
+    /// index and would never show one cut here. Hits the index cannot match
+    /// (body text) take the room left. Newest first.
+    static func firstPage(
+        asking accounts: [String], limit: Int,
+        hits: @escaping @Sendable (_ account: String) async throws -> [MailThread],
+        local: () async throws -> [MailThread]
     ) async throws -> [MailThread] {
-        var threads = try await withThrowingTaskGroup(of: [MailThread].self) { group in
+        let found = try await withThrowingTaskGroup(of: [MailThread].self) { group in
             for account in accounts { group.addTask { try await hits(account) } }
-            return try await group.reduce(into: local) { $0 += $1 }
+            return try await group.reduce(into: [MailThread]()) { $0 += $1 }
         }
-        if !local.isEmpty || accounts.count > 1 {
-            // The id breaks ties: the replies arrive in any order.
-            threads.sort { ($0.lastDate, $1.id) > ($1.lastDate, $0.id) }
-        }
-        return Array(threads.prefix(limit))
+        let rows = try await local()
+        let shown = Set(rows.map(\.id))
+        let extra = found.filter { !shown.contains($0.id) }.sorted(by: newestFirst)
+        return (rows + extra.prefix(max(limit - rows.count, 0))).sorted(by: newestFirst)
+    }
+
+    /// The id breaks ties: the replies arrive in any order.
+    private static func newestFirst(_ a: MailThread, _ b: MailThread) -> Bool {
+        (a.lastDate, b.id) > (b.lastDate, a.id)
     }
 }

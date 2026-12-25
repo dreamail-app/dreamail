@@ -45,7 +45,7 @@ enum MCPTools {
         ]
         var description = "Search threads by subject/from (local FTS5 with LIKE fallback). When the local cache has no matches (e.g. mail older than the sync window), falls back to Gmail server search — same as the app's \"Search all of Gmail\" — downloads hits, then returns them. Gmail operators (from:/to:/subject:/before:/after:/is:…) work on the server pass."
         if allAccounts {
-            description += " Covers every linked account, whatever the app window shows; pass account to search only one. The server pass runs on the first page (offset 0), for each account with no local match: an account with some local matches is not searched for its older mail."
+            description += " Covers every linked account, whatever the app window shows; pass account to search only one. The server pass runs on the first page (offset 0), for each account with no local match: an account with some local matches is not searched for its older mail. Server matches on body text alone are left out when local matches fill the page: pass account to reach them."
             properties["account"] = stringSchema(
                 description: "Optional account email (see list_accounts); default all accounts")
         }

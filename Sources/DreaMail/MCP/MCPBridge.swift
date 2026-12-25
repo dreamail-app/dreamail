@@ -148,12 +148,16 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
             threads = plan.local
             if !plan.askGmail.isEmpty, let store {
                 let linked = await store.accounts.map(\.id)
-                threads = try await MCPSearch.addingServerHits(
-                    to: threads, accounts: plan.askGmail.filter(linked.contains), limit: limit
+                threads = try await MCPSearch.firstPage(
+                    asking: plan.askGmail.filter(linked.contains), limit: limit
                 ) { account in
                     try await self.threadsByIds(
                         await store.pullServerSearchMatches(query: q, limit: limit, accountId: account),
                         limit: limit)
+                } local: {
+                    try await AppDatabase.shared.dbPool.read { db in
+                        try MCPSearch.local(db, query: q, limit: limit, offset: 0, account: plan.account)
+                    }
                 }
             }
         } else {
