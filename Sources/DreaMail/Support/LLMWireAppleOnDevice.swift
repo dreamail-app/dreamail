@@ -49,14 +49,24 @@ enum AppleOnDevice {
                              system: () -> SystemLanguageModel.Availability = {
                                  SystemLanguageModel.default.availability
                              }) -> Availability {
-        if UITestIdentity.allowsStateReset(environment: environment, bundleIdentifier: bundleIdentifier),
-           let pinned = environment["DREAMAIL_UI_TEST_APPLE_AI"].flatMap(Availability.init(rawValue:)) {
-            return pinned
-        }
-        return Availability(system())
+        pinned(environment, bundleIdentifier) ?? Availability(system())
     }
 
-    static var contextSize: Int { SystemLanguageModel.default.contextSize }
+    private static func pinned(_ environment: [String: String], _ bundleIdentifier: String?) -> Availability? {
+        guard UITestIdentity.allowsStateReset(environment: environment, bundleIdentifier: bundleIdentifier)
+        else { return nil }
+        return environment["DREAMAIL_UI_TEST_APPLE_AI"].flatMap(Availability.init(rawValue:))
+    }
+
+    static var contextSize: Int { contextSize() }
+
+    /// Pinned to available, the window is pinned too (macOS 27's size): a CI
+    /// runner has no model, so no usable window, and the menus skip Apple.
+    static func contextSize(environment: [String: String] = ProcessInfo.processInfo.environment,
+                            bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+                            system: () -> Int = { SystemLanguageModel.default.contextSize }) -> Int {
+        pinned(environment, bundleIdentifier) == .available ? 4_096 : system()
+    }
 
     /// Context tokens a task needs on this model. Ask AI and Handle with AI
     /// run an agent loop with tools and long tool results; DreaMail's tool

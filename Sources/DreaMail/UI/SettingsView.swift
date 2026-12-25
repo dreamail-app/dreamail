@@ -2397,6 +2397,8 @@ struct AISettings: View {
     @State private var ollamaLoadID: UUID?
     @State private var providerToRemove: LLMProviderConfig?
     @State private var appleAvailability = AppleOnDevice.availability()
+    /// Counts picks in the Triage menu, so the auto-sort caption redraws.
+    @State private var triagePicks = 0
 
     private var confirmingProviderRemoval: Binding<Bool> {
         Binding(
@@ -2446,7 +2448,7 @@ struct AISettings: View {
                     Text("Local AI drafting (Ollama)")
                 } footer: {
                     Text(!ollamaOn
-                         ? "Off: DreaMail sends nothing to Ollama. Auto-sort and on-Mac summaries need a local model."
+                         ? "Off: DreaMail sends nothing to Ollama. Automatic summaries on this Mac need it."
                          : endpointIsRemote
                          ? "This URL is not on this Mac. Message content goes there only if you enable the toggle above, over HTTPS."
                          : "Runs on this Mac via Ollama. Install it from ollama.com, then run: ollama pull \(model).")
@@ -2553,7 +2555,8 @@ struct AISettings: View {
                     }
                     ForEach(tasks, id: \.self) { task in
                         TaskModelPicker(task: task, providers: pickerProviders(for: task),
-                                        ollamaModels: Ollama.enabledModels(installed: ollamaModels))
+                                        ollamaModels: Ollama.enabledModels(installed: ollamaModels),
+                                        onPick: { if task == .triage { triagePicks += 1 } })
                     }
                 } header: {
                     Text("Model per task")
@@ -2591,9 +2594,14 @@ struct AISettings: View {
                 Section {
                     Toggle("Auto-sort new mail", isOn: $autoClassify)
                     // Ollama off, and Triage has no model on this Mac or the LAN.
+                    // `triageSendsOffDevice` first: it makes a new Triage pick redraw this.
                     if autoClassify, !ollamaOn,
-                       LLMTaskRunner.resolve(.triage) == nil || triageSendsOffDevice {
-                        Text("Auto-sort needs a local model. Turn on “Use Ollama (local models)” above.")
+                       triageSendsOffDevice || LLMTaskRunner.resolve(.triage) == nil {
+                        // Apple's model only where the Triage picker lists it (DEC-221).
+                        Text(pickerProviders(for: .triage).contains { $0.kind == .appleOnDevice }
+                             ? "Auto-sort needs a local model. Under “Model per task”, set Triage to Apple (on this Mac), or turn on “Use Ollama (local models)”."
+                             : "Auto-sort needs a local model. Turn on “Use Ollama (local models)” above.")
+                            .accessibilityIdentifier("settings.autoSortNeedsLocalModel")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else if autoClassify, triageSendsOffDevice {
@@ -2728,6 +2736,7 @@ struct AISettings: View {
     }
 
     private var triageSendsOffDevice: Bool {
+        _ = triagePicks // the stored choice below is not observable
         let assignment = LLMProviderStore.assignment(for: .triage)
         let config = providers.first { $0.id == assignment.providerID }
         return AITriage.shouldSkipSilentAutoSort(config: config, model: assignment.model)
@@ -2856,12 +2865,15 @@ private struct TaskModelPicker: View {
     let task: LLMTask
     let providers: [LLMProviderConfig]
     let ollamaModels: [String]
+    let onPick: () -> Void
     @State private var assignment: LLMTaskAssignment
 
-    init(task: LLMTask, providers: [LLMProviderConfig], ollamaModels: [String]) {
+    init(task: LLMTask, providers: [LLMProviderConfig], ollamaModels: [String],
+         onPick: @escaping () -> Void) {
         self.task = task
         self.providers = providers
         self.ollamaModels = ollamaModels
+        self.onPick = onPick
         _assignment = State(initialValue: LLMProviderStore.assignment(for: task))
     }
 
@@ -2931,11 +2943,13 @@ private struct TaskModelPicker: View {
             set: { entry in
                 assignment = LLMTaskAssignment(providerID: entry.providerID, model: entry.model)
                 LLMProviderStore.setAssignment(assignment, for: task)
+                onPick()
             })) {
             ForEach(entries, id: \.self) { entry in
                 Text(entry.label).tag(entry)
             }
         }
+        .accessibilityIdentifier("settings.taskModel.\(task.rawValue)")
         // The provider list changes under us (add/edit/remove rewrites
         // assignments), so re-read the stored choice instead of trusting
         // the value this row started with.
