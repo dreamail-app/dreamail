@@ -124,9 +124,42 @@ enum Ollama {
         guard let (data, _) = try? await send(request),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         else { return false } // unreachable Ollama: assume no, so the chat still runs
+        origins.record(model: model, remote: ModelOrigins.isRemote(object))
         let supported = (object["capabilities"] as? [String] ?? []).contains("thinking")
         await Capabilities.shared.record(model: model, thinking: supported)
         return supported
+    }
+
+    /// Whether each model runs in Ollama's cloud (`remote_host`), as the
+    /// model list and /api/show last said. Nil until one of them did.
+    static let origins = ModelOrigins()
+
+    final class ModelOrigins: @unchecked Sendable {
+        private let lock = NSLock()
+        private var remote: [String: Bool] = [:]
+
+        /// Per server, and "llama3.2" is "llama3.2:latest".
+        private static func key(_ model: String) -> String {
+            let name = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return LLMEndpoint.trimmedBase(baseURL) + " " + (name.contains(":") ? name : name + ":latest")
+        }
+
+        static func isRemote(_ object: [String: Any]) -> Bool {
+            (object["remote_host"] as? String)?.isEmpty == false || (object["remote_model"] as? String)?.isEmpty == false
+        }
+
+        func isRemote(_ model: String) -> Bool? { lock.withLock { remote[Self.key(model)] } }
+
+        func record(model: String, remote isRemote: Bool) {
+            lock.withLock { remote[Self.key(model)] = isRemote }
+        }
+
+        /// A decoded /api/tags answer.
+        func record(listing: Any?) {
+            for model in (listing as? [String: Any])?["models"] as? [[String: Any]] ?? [] {
+                if let name = model["name"] as? String { record(model: name, remote: Self.isRemote(model)) }
+            }
+        }
     }
 
     /// Per-model `thinking` capability, learned once per session.
@@ -194,7 +227,9 @@ enum Ollama {
         var request = URLRequest(url: url)
         request.timeoutInterval = 5
         let (data, _) = try await send(request)
-        return LLMEndpoint.modelNames(fromJSONObject: try? JSONSerialization.jsonObject(with: data))
+        let listing = try? JSONSerialization.jsonObject(with: data)
+        origins.record(listing: listing)
+        return LLMEndpoint.modelNames(fromJSONObject: listing)
     }
 
     /// Installed models minus the ones the user disabled.

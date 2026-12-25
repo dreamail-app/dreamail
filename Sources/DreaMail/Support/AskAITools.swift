@@ -116,14 +116,13 @@ enum AskAITools {
 
     /// Whether a hidden value may be put back in the argument `key`, whose
     /// restored text is `text`. Only arguments the confirm card shows in
-    /// full, or that stay a lookup in the user's own mail: a mail could tell
-    /// the model to hide a code in a recipient or past the cut of a subject.
-    /// Any other argument, a new tool's included, gets the neutral text.
+    /// full, and a search in the user's own mail: a mail could tell the model
+    /// to hide a code in a recipient or past the cut of a subject. Any other
+    /// argument, an id or a new tool's included, gets the neutral text.
     static func restoresHiddenValue(key: String, text: String) -> Bool {
         switch key {
-        case "body", "title", "location", "description",
-             "query", "thread_id", "reply_to_thread_id", "draft_id": return true
-        case "subject", "summary": return text.count <= quoteLimit
+        case "body", "title", "location", "description", "query": return true
+        case "subject", "summary": return !quotedCut(text).isCut
         default: return false
         }
     }
@@ -595,6 +594,13 @@ enum AskAITools {
     /// reverse the rest of the line). The card reveals its text again; the
     /// markers hold no format character, so that changes nothing.
     private static func quoted(_ value: String) -> String {
+        let (cut, isCut) = quotedCut(value)
+        return "“\(revealedInvisibleCharacters(cut))\(isCut ? "…" : "")”"
+    }
+
+    /// The part of `value` that `quoted` shows, and whether that leaves
+    /// some of it out.
+    private static func quotedCut(_ value: String) -> (text: String, isCut: Bool) {
         let flat = cappedCombiningMarks(String(String.UnicodeScalarView(value.unicodeScalars.map {
             CharacterSet.newlines.contains($0) || $0.properties.generalCategory == .control ? " " : $0
         })))
@@ -602,7 +608,6 @@ enum AskAITools {
         // can make one character of any length.
         let cut = String(String.UnicodeScalarView(
             String(flat.prefix(quoteLimit)).unicodeScalars.prefix(quoteLimit * 2)))
-        let more = cut.unicodeScalars.count < flat.unicodeScalars.count ? "…" : ""
-        return "“\(revealedInvisibleCharacters(cut))\(more)”"
+        return (cut, cut.unicodeScalars.count < flat.unicodeScalars.count)
     }
 }

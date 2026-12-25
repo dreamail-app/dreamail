@@ -88,6 +88,7 @@ struct AskAIPanelView: View {
             hostedNoticeDismissed = false
             refreshProviderConfig()
         }
+        .onChange(of: controller.modelID) { hostedNoticeDismissed = false }
         .onDisappear {
             declinePendingConfirmation()
         }
@@ -729,8 +730,8 @@ struct AskAIPanelView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if controller.showsHostedNotice, !hostedNoticeDismissed {
-                hostedNotice
+            if let notice = controller.hostedNotice, !hostedNoticeDismissed {
+                hostedNotice(notice)
             }
             attachmentRow
             HStack(alignment: .bottom, spacing: 8) {
@@ -785,11 +786,11 @@ struct AskAIPanelView: View {
         .padding(12)
     }
 
-    private var hostedNotice: some View {
+    private func hostedNotice(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "lock.slash")
                 .foregroundStyle(.secondary)
-            Text("This chat sends mail and attachment text to \(providerConfig?.label ?? "the provider").")
+            Text(text)
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)

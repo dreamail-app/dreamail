@@ -441,7 +441,10 @@ enum LLMEndpoint {
 enum LLMRemotePolicy {
     /// Ollama's local daemon can proxy cloud inference. Official cloud tags
     /// must not be treated as on-device just because the URL is loopback.
+    /// The names Ollama gives them, or what it says of the model: a copy can
+    /// have any name.
     static func isOllamaCloudModel(_ model: String) -> Bool {
+        if Ollama.origins.isRemote(model) == true { return true }
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return name.hasSuffix(":cloud") || name.hasSuffix("-cloud")
             || name.hasSuffix("-cloud:latest")
@@ -512,14 +515,32 @@ enum LLMRemotePolicy {
         sendsMailOffDevice(config) || (config.kind == .ollama && isOllamaCloudModel(model))
     }
 
+    /// Ask AI's notice about where the chat goes, nil for a local model. A
+    /// server on loopback that is not Ollama (LM Studio, a proxy) can answer
+    /// itself or pass the text on: the notice says no more than that.
+    static func hostedNotice(_ config: LLMProviderConfig, model: String) -> String? {
+        if sendsMailOffDevice(config, model: model) {
+            return "This chat sends mail and attachment text to \(config.label)."
+        }
+        guard config.kind == .openAICompatible || config.kind == .anthropic else { return nil }
+        return "\(config.label) runs on this Mac, but it may forward your mail to a hosted model."
+    }
+
+    /// Where the "OK" of that notice is stored: per provider, and per model
+    /// for Ollama's cloud models, whose provider also has local ones.
+    static func hostedNoticeKey(_ config: LLMProviderConfig, model: String) -> String {
+        let key = "askAI.hostedAck.\(config.id.uuidString)"
+        return config.kind == .ollama && !sendsMailOffDevice(config) ? "\(key).\(model)" : key
+    }
+
     /// Sensitive values are replaced before this request (DEC-300). Only
-    /// Apple's model and a local Ollama model on loopback see them: another
-    /// server on loopback can be a proxy to a hosted one, and an Ollama on
-    /// the LAN is another computer.
+    /// Apple's model and an Ollama model on loopback that Ollama reports as
+    /// local see them: another server on loopback can be a proxy to a hosted
+    /// one, and an Ollama on the LAN is another computer.
     static func hidesSensitiveValues(_ config: LLMProviderConfig, model: String) -> Bool {
         switch config.kind {
         case .appleOnDevice: return false
-        case .ollama: return sendsMailOffDevice(config, model: model)
+        case .ollama: return sendsMailOffDevice(config, model: model) || Ollama.origins.isRemote(model) != false
         case .anthropic, .openAICompatible: return true
         }
     }

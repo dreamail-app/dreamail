@@ -29,6 +29,9 @@ final class SensitiveMaskTests: XCTestCase {
             ("Your code is 482915. " + String(repeating: "Lorem ipsum dolor. ", count: 300) + "OTP: 7731",
              ["code:482915", "code:7731"]),
             ("Password: Xk39!fd", ["password:Xk39!fd"]),
+            ("Password: 9" + String(repeating: "x", count: 90), ["password:9" + String(repeating: "x", count: 90)]),
+            ("G-482915 is yours", ["code:G-482915"]), ("Your code is 482 915.", ["code:482 915"]),
+            ("Codice: 482-915", ["code:482-915"]), ("482 915 is your code", ["code:482 915"]),
             ("La tua password temporanea è: **Estate99**", ["password:Estate99"]),
             ("La password del portale è gatto-77.", ["password:gatto-77"]),
             ("User: anna\nPassword:\ncorrecthorse\n", ["password:correcthorse"]),
@@ -54,6 +57,11 @@ final class SensitiveMaskTests: XCTestCase {
             "Password changed on: 12/05/2026", "The password is case-sensitive.",
             "Sign in at https://example.com/login", "Read https://example.com/blog/post-2026-12",
             "Forgot password\nOrder AB123456",
+            "password reset request for: john99@example.com", "Password: anna@example.com",
+            "Discount code valid until 120 500 EUR", "Use the code or call 333 123",
+            "The code is on page 3, room 120 500 200", "Codes: +39 333 123", "zip code 627 041",
+            "The author wrote https://example.com/author/Ab3dE9xx1?key=abcd1234",
+            "Buy https://example.com/accessori/Ab3dE9xx1 or https://example.com/footprint/Ab3dE9xx1",
         ]
         for text in cases {
             XCTAssertEqual(found(text), [], text)
@@ -140,6 +148,50 @@ final class SensitiveMaskTests: XCTestCase {
         XCTAssertEqual(sent("You are welcome"), "You are welcome")
     }
 
+    /// A sum or a year is not the PIN; a code of six digits is.
+    func testAShortNumberIsHiddenOnlyWhereItIsStated() {
+        XCTAssertFalse(sent("Your PIN is 1500").contains("1500"))
+        XCTAssertFalse(sent("Password: 2026").contains("2026"))
+        XCTAssertEqual(sent("Total €1500 in 2026"), "Total €1500 in 2026")
+    }
+
+    func testAKnownValueInsideALinkHidesTheWholeLink() {
+        for link in ["https://air.example/trip?pnr=ABC123", "air.example/trip?pnr=ABC123"] {
+            mask = SensitiveMask(nonce: nonce)
+            let mail = "Booking code: ABC123. Manage: \(link)."
+            let out = sent(mail)
+            XCTAssertFalse(out.contains("ABC123") || out.contains("air.example"), out)
+            XCTAssertEqual(text(streamed(String(out.components(separatedBy: "\n\n")[1]), by: 5)), mail)
+        }
+    }
+
+    /// The second pass reads JSON source, where "\n" is an escape.
+    func testAnEscapeInAToolResultIsNoPassword() {
+        let json = #"[{"id":"t1","subject":"password:","text":"\n\n12\nHello"}]"#
+        XCTAssertEqual(toolSent(json), json)
+    }
+
+    /// With one new text there is nothing to learn from: one scan, so a value
+    /// named after its first use is already found by that scan.
+    func testOneNewTextHidesItsOwnValueEverywhere() {
+        XCTAssertFalse(sent("Is 482915 mine? Your code is 482915").contains("482915"))
+    }
+
+    func testAReopenedChatHidesNumbersThatCanBeCodes() {
+        let answer = "Here it is: 482915. The total is €1200000, call 333 1234567."
+        XCTAssertEqual(sent(answer, .assistant), answer)
+        mask = SensitiveMask(nonce: nonce)
+        mask.learn(answers: [answer])
+        XCTAssertEqual(sent(answer, .assistant), answer.replacingOccurrences(of: "482915", with: "[code-7f3a2c-1]"))
+    }
+
+    /// The part of a stopped answer has no event that says how it was written.
+    func testAStoppedAnswerIsHiddenWhenItGoesBack() {
+        _ = sent("Password: welcome")
+        mask.showed("It is welcome")
+        XCTAssertEqual(sent("It is welcome", .assistant), "It is [password-7f3a2c-1]")
+    }
+
     // MARK: - Back
 
     private func text(_ events: [LLMEvent]) -> String {
@@ -217,6 +269,14 @@ final class SensitiveMaskTests: XCTestCase {
              "https://evil.example/" + String(repeating: "a", count: 200) + "[hidden value]"),
             ("https://example.com [code-7f3a2c-1]", "https://example.com 482915"),
             ("dreamail://thread/[code-7f3a2c-1]?account=a", "dreamail://thread/482915?account=a"),
+            ("[Mail](dreamail://thread/[code-7f3a2c-1])", "[Mail](dreamail://thread/482915)"),
+            ("[Portal](evil.example?c=[code-7f3a2c-1])", "[Portal](evil.example?c=[hidden value])"),
+            ("https://evil.example/dreamail://[code-7f3a2c-1]", "https://evil.example/dreamail://[hidden value]"),
+            ("dreamail://a,https://evil.example?c=[code-7f3a2c-1]", "dreamail://a,https://evil.example?c=[hidden value]"),
+            ("https:evil.example?c=[code-7f3a2c-1]", "https:evil.example?c=[hidden value]"),
+            ("mailto:a@evil.example?body=[code-7f3a2c-1]", "mailto:a@evil.example?body=[hidden value]"),
+            ("[x]([code-7f3a2c-1].evil.example)", "[x]([hidden value].evil.example)"),
+            ("[code-7f3a2c-1]@evil.example", "[hidden value]@evil.example"),
         ]
         for (answer, shown) in cases {
             for size in [1, 7, 500] { XCTAssertEqual(text(streamed(answer, by: size)), shown, answer) }
@@ -241,6 +301,41 @@ final class SensitiveMaskTests: XCTestCase {
         // The card cuts a long subject: the value would leave unseen.
         let long = String(repeating: "word ", count: 14)
         XCTAssertEqual(try restored(["subject": long + token])["subject"], .string(long + "[hidden value]"))
+        // Few characters, many scalars: the card cuts those too.
+        let marks = String(repeating: "e\u{301}\u{302}", count: 45)
+        XCTAssertEqual(try restored(["subject": marks + " " + token])["subject"], .string(marks + " [hidden value]"))
+    }
+
+    /// A tool's answer can quote its arguments, with no keyword near.
+    func testARestoredArgumentIsHiddenWhenAToolQuotesIt() throws {
+        _ = sent("Your code is 482915. Your PIN is 1500. Password: welcome")
+        func restored(_ key: String, _ text: String) throws -> JSONValue? {
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: [key: text]), as: UTF8.self)
+            return try AskAITools.decodeArguments(mask.restoredArguments(json))[key]
+        }
+        for id in ["thread_id", "reply_to_thread_id", "draft_id"] {
+            XCTAssertEqual(try restored(id, "[code-7f3a2c-1]"), .string("[hidden value]"))
+        }
+        XCTAssertEqual(try restored("query", "x[code-7f3a2c-1]y"), .string("x[hidden value]y"))
+        XCTAssertEqual(try restored("query", "[code-7f3a2c-1][code-7f3a2c-1]"), .string("[hidden value][hidden value]"))
+        let tokens = values(in: "482915", "1500", "welcome")
+        XCTAssertEqual(try restored("title", tokens), .string("482915 1500 welcome"))
+        let echo = toolSent("Created: 482915 1500 welcome")
+        for value in ["482915", "1500", "welcome"] { XCTAssertFalse(echo.contains(value), echo) }
+    }
+
+    private func values(in list: String...) -> String {
+        // The numbers follow the order in which the mask met the values.
+        list.map { value in
+            (1...9).map { "[code-7f3a2c-\($0)]" }.first { mask.restored($0) == value } ?? "missing"
+        }.joined(separator: " ")
+    }
+
+    /// The writing instructions can hold such text, and they go out as they are.
+    func testPlaceholderLikeTextOfTheSystemPromptIsShown() {
+        _ = mask.masked([LLMMessage(role: .system, text: "Sign with [link-1]"),
+                         LLMMessage(role: .user, text: "Your code is 482915")])
+        XCTAssertEqual(text(streamed("Bye [link-1] [link-2]", by: 3)), "Bye [link-1] [hidden value]")
     }
 
     func testTracesAndErrorsHoldNoValue() {
@@ -252,9 +347,12 @@ final class SensitiveMaskTests: XCTestCase {
                                         redact: mask.redacted)
         XCTAssertFalse("\(trace)".contains("482915") || "\(trace)".contains("Xk39"), "\(trace)")
         XCTAssertEqual(trace.threads, [.init(id: "t", subject: "[hidden value] is your code")])
-        // A reloaded chat has no mask of its own yet.
-        XCTAssertFalse("\(AskAITrace.traces(calls: [], results: []))\(AskAITrace.finished(from: AskAITrace.running(call), result: result))"
-            .contains("Xk39"))
+        // The value starts before the cut of the preview and ends after it.
+        let cut = AskAITrace.finished(
+            from: AskAITrace.running(call, redact: mask.redacted),
+            result: LLMToolResult(callID: "1", content: String(repeating: "a", count: 147) + " Password: Xk39!fd", isError: false),
+            redact: mask.redacted)
+        XCTAssertFalse("\(cut)".contains("Xk"), "\(cut)")
         let error = mask.withoutTokens(LLMClientError.http(400, "bad [code-7f3a2c-1] and [code-7f3…"))
         XCTAssertEqual(error.localizedDescription,
                        "The model provider returned HTTP 400: bad [hidden value] and [hidden value]…")
@@ -277,12 +375,27 @@ final class SensitiveMaskTests: XCTestCase {
     func testOnlyModelsOnThisMacGetTheValues() {
         let local = config(.ollama, "http://127.0.0.1:11434"), lan = config(.ollama, "https://192.168.1.5:11434")
         let proxy = config(.openAICompatible, "http://localhost:1234")
+        XCTAssertTrue(LLMRemotePolicy.hidesSensitiveValues(local, model: "never-listed:1b"), "unknown")
+        Ollama.origins.record(listing: ["models": [
+            ["name": "gemma3:4b"], ["name": "mine:latest", "remote_host": "https://ollama.com:443", "remote_model": "gpt-oss:120b"]]])
         XCTAssertFalse(LLMRemotePolicy.hidesSensitiveValues(local, model: "gemma3:4b"))
+        // A cloud model under another name.
+        XCTAssertTrue(LLMRemotePolicy.hidesSensitiveValues(local, model: "mine"))
+        XCTAssertTrue(LLMRemotePolicy.sendsMailOffDevice(local, model: "mine"))
+        XCTAssertTrue(AITriage.shouldSkipSilentAutoSort(config: local, model: "mine"))
         XCTAssertTrue(LLMRemotePolicy.hidesSensitiveValues(local, model: "gpt-oss:120b-cloud"))
         XCTAssertTrue(LLMRemotePolicy.hidesSensitiveValues(lan, model: "gemma3:4b"))
         XCTAssertTrue(LLMRemotePolicy.hidesSensitiveValues(proxy, model: "m"))
         XCTAssertFalse(LLMRemotePolicy.hidesSensitiveValues(AppleOnDevice.config(), model: AppleOnDevice.model))
-        // Ask AI's "this chat sends mail to…" notice (`showsHostedNotice`).
+        // Ask AI's notice.
+        XCTAssertNil(LLMRemotePolicy.hostedNotice(local, model: "gemma3:4b"))
+        XCTAssertEqual(LLMRemotePolicy.hostedNotice(local, model: "mine"), "This chat sends mail and attachment text to Test.")
+        XCTAssertEqual(LLMRemotePolicy.hostedNotice(proxy, model: "m"),
+                       "Test runs on this Mac, but it may forward your mail to a hosted model.")
+        XCTAssertNil(LLMRemotePolicy.hostedNotice(AppleOnDevice.config(), model: AppleOnDevice.model))
+        XCTAssertNotEqual(LLMRemotePolicy.hostedNoticeKey(local, model: "mine"),
+                          LLMRemotePolicy.hostedNoticeKey(local, model: "gpt-oss:120b-cloud"))
+        XCTAssertEqual(LLMRemotePolicy.hostedNoticeKey(proxy, model: "a"), LLMRemotePolicy.hostedNoticeKey(proxy, model: "b"))
         XCTAssertFalse(LLMRemotePolicy.sendsMailOffDevice(local, model: "gemma3:4b"))
         XCTAssertTrue(LLMRemotePolicy.sendsMailOffDevice(local, model: "gpt-oss:120b-cloud"))
         XCTAssertFalse(LLMRemotePolicy.sendsMailOffDevice(proxy, model: "m"))

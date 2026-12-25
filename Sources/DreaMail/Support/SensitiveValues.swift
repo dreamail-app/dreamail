@@ -19,7 +19,7 @@ enum SensitiveValues {
     static func find(in text: String) -> [Match] {
         let ns = text as NSString
         return links(text, ns) + cards(text, ns) + passwords(text, ns)
-            + VerificationCode.ranges(in: text).map { Match(range: $0, kind: .code) }
+            + VerificationCode.ranges(in: text).map { Match(range: $0, kind: .code) } + splitCodes(text, ns)
     }
 
     static func regex(_ pattern: String) -> NSRegularExpression {
@@ -34,22 +34,56 @@ enum SensitiveValues {
         re.matches(in: text, range: NSRange(location: 0, length: ns.length))
     }
 
+    // MARK: - Codes in groups
+
+    /// "G-482915", and "482 915" or "482-915" next to a word for a code.
+    /// Only hidden from models: "Copy code" (DEC-217) does not take them.
+    private static let prefixedCode = regex(#"(?<![\w-])G-[0-9]{6}(?!\w)"#)
+    private static let codeWord = #"\b(?<!zip )(?<!postal )(?:codes?|otp|passcode|pin|codice|codici)\b"#
+    private static let groups = #"[0-9]{3}[ \u00A0-][0-9]{3}"#
+    private static let groupedCode = regex(
+        codeWord + #"([^\n0-9]{0,40}?)(?<![0-9+])("# + groups + #")(?![ \u00A0-]?[0-9])"#)
+    private static let groupedCodeFirst = regex(
+        #"(?<![0-9+])(?<![0-9][ \u00A0-])()("# + groups + #")(?=\s(?:is|è)\b[^\n0-9]{0,40}?"# + codeWord + ")")
+    private static let notACode = regex(#"\b(?:call|phone|tel|telefono|chiama|order|ordine|ticket|cap)\b|(?:[€$£]|\b(?:eur|usd|gbp|chf))\s*$"#)
+
+    private static func splitCodes(_ text: String, _ ns: NSString) -> [Match] {
+        matches(prefixedCode, text, ns).map { Match(range: $0.range, kind: .code) }
+            + (matches(groupedCode, text, ns) + matches(groupedCodeFirst, text, ns)).compactMap { match in
+                let end = NSMaxRange(match.range(at: 2))
+                let after = ns.substring(with: NSRange(location: end, length: min(12, ns.length - end)))
+                guard !hit(notACode, ns.substring(with: match.range(at: 1))),
+                      !hit(VerificationCode.currencyAfter, after) else { return nil }
+                return Match(range: match.range(at: 2), kind: .code)
+            }
+    }
+
     // MARK: - Links
 
     private static let url = regex(#"(?:https?://|\bwww\.)[^\s<>"“”«»]+"#)
-    private static let signInURL = regex(#"reset|passw|pwd|sign[-_]?in|log[-_]?[io]n|magic|verif|oauth|/auth|otp|accedi|accesso|recuper|reimposta"#)
+    private static let signInURL = regex(#"(?<![a-z])(?:reset|forgot|password|passwd|pwd|sign[-_]?in|log[-_]?[io]n|magic|verify|verification|verifica|oauth|auth|otp|accedi|accesso|recupera|recupero|reimposta)+(?:link|token|email)?(?![a-z])"#)
     private static let tokenParameter = regex(#"[?&#;](?:[\w-]*(?:token|code|key|otp|ticket|sig|hash|secret|auth|pwd|password)|t|k|c)=[^&#]{4,}"#)
-    private static let signInWords = regex(#"passwords?\b|sign(?:ing)?[- ]?in\b|log(?:ging)?[- ]?in\b|magic link|\bacced(?:i|ere)\b|\baccesso\b"#)
+    private static let signInWords = regex(#"\bpasswords?\b|\bsign(?:ing)?[- ]?in\b|\blog(?:ging)?[- ]?in\b|\bmagic link\b|\bacced(?:i|ere)\b|\baccesso\b"#)
     private static let run = regex("[A-Z0-9_]{8,}")
+
+    /// Every web address, without the punctuation of the sentence around it.
+    static func addresses(in text: String) -> [NSRange] {
+        let ns = text as NSString
+        return matches(url, text, ns).map { trimmedEnd($0.range, ns) }
+    }
+
+    static func trimmedEnd(_ range: NSRange, _ ns: NSString) -> NSRange {
+        var range = range
+        while range.length > 0, ".,;:!?)]}'*".utf16.contains(ns.character(at: NSMaxRange(range) - 1)) {
+            range.length -= 1
+        }
+        return range
+    }
 
     /// A link that carries a token, and says in its address or just around it
     /// that it signs in or resets a password. A plain login page has no token.
     private static func links(_ text: String, _ ns: NSString) -> [Match] {
-        matches(url, text, ns).compactMap { match in
-            var range = match.range
-            while range.length > 0, ".,;:!?)]}'*".utf16.contains(ns.character(at: NSMaxRange(range) - 1)) {
-                range.length -= 1
-            }
+        addresses(in: text).compactMap { range in
             let link = ns.substring(with: range)
             let runs = matches(run, link, link as NSString).map { (link as NSString).substring(with: $0.range) }
                 .filter { $0.contains(where: \.isNumber) }
@@ -130,7 +164,7 @@ enum SensitiveValues {
     // MARK: - Passwords
 
     private static let word = #"(?<![\p{L}\p{N}])(?:passwords?|passwd|pwd|psw|passphrase|passcode|parola d['’]ordine|chiave di accesso)(?![\p{L}\p{N}])"#
-    private static let value = #"[*_`'“«(<\[]*([^\s"“”«»]{4,64})"#
+    private static let value = #"[*_`'“«(<\[]*([^\s"“”«»]{4,})"#
     /// "Password: x", "password temporanea = x", "password for the portal: x".
     private static let labelled = regex(word + #"([^\n:=.,;!?"]{0,40}?)[:=]\s{0,6}["]?"# + value)
     /// "Your password is x", "la password del portale è x".
@@ -139,6 +173,8 @@ enum SensitiveValues {
     private static let adjacent = regex(word + #"[ \t]{1,3}["]?"# + value)
     private static let plainGap = regex(#"^[\s*_()]*(?:is|è|temporary|temporanea|provvisoria|iniziale)?[\s*_()]*$"#)
     private static let dateOrTime = regex(#"^[0-9]{1,4}[-/.:][0-9]{1,2}(?:[-/.:][0-9]{1,4})?$"#)
+
+    static let email = regex(#"^[^\s@]+@[\p{L}\p{N}.-]+\.\p{L}{2,}$"#)
 
     private static func passwords(_ text: String, _ ns: NSString) -> [Match] {
         /// The value without the punctuation of the sentence around it.
@@ -153,7 +189,7 @@ enum SensitiveValues {
             let range = trimmed(range)
             let value = ns.substring(with: range)
             guard range.length >= 4, value.contains(where: { $0.isLetter || $0.isNumber }),
-                  !value.lowercased().hasPrefix("http"), accepts(value) else { return nil }
+                  !value.lowercased().hasPrefix("http"), !hit(email, value), accepts(value) else { return nil }
             return Match(range: range, kind: .password)
         }
         return matches(labelled, text, ns).compactMap { match in

@@ -373,6 +373,7 @@ final class AskAIController {
         // request drops it (DEC-271).
         lastRequest = nil
         mask = SensitiveMask()
+        mask.learn(answers: history.filter { $0.role == .assistant }.map(\.text))
         chatThreadID = nil
         injectedThreadRevisions = [:]
         injectedThreadContexts = [:]
@@ -569,6 +570,7 @@ final class AskAIController {
                 // tool_use without results makes the whole turn unusable.
                 flushBufferedBubble()
                 markInterrupted(bubbleID)
+                mask.showed(streamedText)
                 await recordAskAIUsage(turnUsage, config: config, model: wireModel)
                 let kept = AskAIContext.keptOnStop(thinking: thinkingBlocks, order: blockOrder)
                 await persistTurn(assistantText: streamedText, calls: [],
@@ -591,6 +593,7 @@ final class AskAIController {
             if let stopNotice { appendStopNotice(bubbleID, stopNotice) }
             if Task.isCancelled {
                 markInterrupted(bubbleID)
+                mask.showed(streamedText)
                 let kept = AskAIContext.keptOnStop(thinking: thinkingBlocks, order: blockOrder)
                 await persistTurn(assistantText: streamedText, calls: [],
                                   results: nil, usage: usage,
@@ -1046,20 +1049,17 @@ final class AskAIController {
     }
 
     /// Hosted models send mail text off this Mac. The panel shows a one-time
-    /// notice per provider until the user dismisses it.
-    var showsHostedNotice: Bool {
+    /// notice until the user dismisses it.
+    var hostedNotice: String? {
         guard let config = currentProviderConfig(),
-              LLMRemotePolicy.sendsMailOffDevice(config, model: modelID) else { return false }
-        return !UserDefaults.standard.bool(forKey: Self.hostedAckKey(config.id))
+              !UserDefaults.standard.bool(forKey: LLMRemotePolicy.hostedNoticeKey(config, model: modelID))
+        else { return nil }
+        return LLMRemotePolicy.hostedNotice(config, model: modelID)
     }
 
     func acknowledgeHostedNotice() {
         guard let config = currentProviderConfig() else { return }
-        UserDefaults.standard.set(true, forKey: Self.hostedAckKey(config.id))
-    }
-
-    private static func hostedAckKey(_ id: UUID) -> String {
-        "askAI.hostedAck.\(id.uuidString)"
+        UserDefaults.standard.set(true, forKey: LLMRemotePolicy.hostedNoticeKey(config, model: modelID))
     }
 
     private func systemMessage(calendarNote: String) -> LLMMessage {

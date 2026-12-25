@@ -30,7 +30,7 @@ enum AskAITrace {
 
     /// `redact` takes sensitive values out of all a trace holds (DEC-300).
     static func traces(calls: [LLMToolCall], results: [LLMToolResult],
-                       redact: (String) -> String = SensitiveMask().redacted) -> [Tool] {
+                       redact: (String) -> String) -> [Tool] {
         let byID = Dictionary(results.map { ($0.callID, $0) }, uniquingKeysWith: { first, _ in first })
         return calls.map { call in
             let running = running(call, redact: redact)
@@ -40,7 +40,7 @@ enum AskAITrace {
     }
 
     static func running(_ call: LLMToolCall,
-                        redact: (String) -> String = SensitiveMask().redacted) -> Tool {
+                        redact: (String) -> String) -> Tool {
         Tool(id: call.id, name: call.name, status: .running,
              argumentsJSON: redact(call.argumentsJSON), resultPreview: nil,
              threads: [], queuedMessageID: nil)
@@ -111,11 +111,10 @@ enum AskAITrace {
     }
 
     static func finished(from running: Tool, result: LLMToolResult,
-                         redact: (String) -> String = SensitiveMask().redacted) -> Tool {
+                         redact: (String) -> String) -> Tool {
         var next = running
         next.status = result.isError ? .failed : .done
-        // The preview shows 160 characters: no need to scan a whole thread.
-        next.resultPreview = preview(redact(String(result.content.prefix(4_000))))
+        next.resultPreview = preview(redact(result.content))
         next.threads = threads(name: running.name,
                                argumentsJSON: running.argumentsJSON,
                                result: result.content).map {
