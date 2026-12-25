@@ -371,7 +371,7 @@ final class SettingsWindowUITests: XCTestCase {
         let report = element("diagnostics.report", in: settings)
         XCTAssertTrue(report.appears(timeout: 5))
         func text() -> String { (report.value as? String ?? "") + report.label }
-        // A loaded CI runner showed "Building the report…" for over 10 s.
+        // On CI the report can be slow, or its text read stale.
         let listed = waitUntil(timeout: 30) { text().contains("acct-") }
         if !listed {
             // Tells an old text on screen from one only accessibility reads.

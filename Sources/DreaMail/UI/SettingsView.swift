@@ -398,7 +398,7 @@ struct DiagnosticsSettings: View {
                         .font(.system(size: 11, design: .monospaced))
                         .textSelection(.enabled)
                         .accessibilityIdentifier("diagnostics.report")
-                        // A new element per report: accessibility once kept reading
+                        // A new element per report: the UI test once kept reading
                         // "Building…" with the report ready (CI run 51826306284).
                         .id(report)
                         .frame(maxWidth: .infinity, alignment: .leading)
