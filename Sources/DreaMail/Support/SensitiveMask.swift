@@ -157,8 +157,8 @@ final class SensitiveMask: @unchecked Sendable {
     private static let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"“”«»<>()[]{}"))
 
     /// The address `range` is part of, nil when it is not inside one.
-    /// `walked` is the last word read here: its other values add nothing, and
-    /// reading it again for each would be quadratic.
+    /// `walked` is the last word read here: for its other values only what
+    /// follows is read, as reading it all for each would be quadratic.
     private func wholeAddress(around range: NSRange, _ ns: NSString, _ addresses: [NSRange],
                               _ walked: inout NSRange) -> SensitiveValues.Match? {
         // Sorted: the first address that ends after the start of `range`.
@@ -170,19 +170,23 @@ final class SensitiveMask: @unchecked Sendable {
         if low < addresses.count, addresses[low].location < NSMaxRange(range) {
             return .init(range: addresses[low], kind: .link)
         }
-        guard range.location >= NSMaxRange(walked) else { return nil }
         func isEdge(_ index: Int) -> Bool {
             Unicode.Scalar(ns.character(at: index)).map(Self.edges.contains) ?? false
         }
         // An address without "https://". Bounded: a longer one is no address.
-        var start = range.location, end = NSMaxRange(range)
-        while start > 0, range.location - start < 2_000, !isEdge(start - 1) { start -= 1 }
-        while end < ns.length, end - NSMaxRange(range) < 2_000, !isEdge(end) { end += 1 }
-        walked = NSRange(location: start, length: end - start)
-        let before = ns.substring(with: NSRange(location: start, length: range.location - start))
-        let after = ns.substring(with: NSRange(location: NSMaxRange(range), length: end - NSMaxRange(range)))
-        guard Self.isWebAddress(before + " " + after) || Self.continuesAddress(after) else { return nil }
-        let whole = SensitiveValues.trimmedEnd(NSRange(location: start, length: end - start), ns)
+        let isFirst = range.location >= NSMaxRange(walked)
+        if isFirst {
+            var start = range.location, end = NSMaxRange(range)
+            while start > 0, range.location - start < 2_000, !isEdge(start - 1) { start -= 1 }
+            while end < ns.length, end - NSMaxRange(range) < 2_000, !isEdge(end) { end += 1 }
+            walked = NSRange(location: start, length: end - start)
+        }
+        let rest = max(0, NSMaxRange(walked) - NSMaxRange(range))
+        let after = ns.substring(with: NSRange(location: NSMaxRange(range), length: isFirst ? rest : min(rest, 256)))
+        let before = isFirst
+            ? ns.substring(with: NSRange(location: walked.location, length: range.location - walked.location)) : ""
+        guard (isFirst && Self.isWebAddress(before + " " + after)) || Self.continuesAddress(after) else { return nil }
+        let whole = SensitiveValues.trimmedEnd(walked, ns)
         return .init(range: NSUnionRange(whole, range), kind: .link)
     }
 
@@ -261,7 +265,7 @@ final class SensitiveMask: @unchecked Sendable {
     /// hidden everywhere, short numbers and plain words too, and inside a
     /// word: the model can glue one to letters.
     func showed(_ text: String) {
-        lock.withLock { anywhere.formUnion(values.filter(text.contains)) }
+        lock.withLock { anywhere.formUnion(values.filter { text.range(of: $0, options: .literal) != nil }) }
     }
 
     private static let bareCode = SensitiveValues.regex(
@@ -335,7 +339,9 @@ final class SensitiveMask: @unchecked Sendable {
 
     /// Puts the values back. `lead` and `next` are the text of the same word
     /// around `text`. Inside a web address a value is never put back: a mail
-    /// could have the model build a link that carries it to a site.
+    /// could have the model build a link that carries it to a site. A hidden
+    /// link comes back as the whole target of a Markdown link: it carries
+    /// nothing that was not in it.
     func restored(_ text: String, lead: String = "", next: String = "", allowed: Bool = true) -> String {
         lock.withLock {
             let ns = text as NSString
@@ -346,8 +352,12 @@ final class SensitiveMask: @unchecked Sendable {
                 let end = NSMaxRange(match.range)
                 let after = ns.substring(with: NSRange(location: end, length: min(256, ns.length - end)))
                     + (ns.length - end < 256 ? next : "")
-                let allowed = allowed && !Self.isWebAddress(word) && !Self.continuesAddress(withoutTokens(after))
-                let shown = (allowed ? value(of: ns.substring(with: match.range)) : nil) ?? Self.fallback
+                let real = value(of: ns.substring(with: match.range))
+                let isTarget = word == "](" && after.hasPrefix(")")
+                    && real.flatMap { tokens[$0] }?.hasPrefix("[link-") == true
+                let allowed = allowed && (isTarget
+                    || (!Self.isWebAddress(word) && !Self.continuesAddress(withoutTokens(after))))
+                let shown = (allowed ? real : nil) ?? Self.fallback
                 out += before + shown
                 word = Self.lastWord(shown, after: word)
                 last = NSMaxRange(match.range)
@@ -391,10 +401,11 @@ final class SensitiveMask: @unchecked Sendable {
     }
 
     /// The short form of an address, with what still says where a link's
-    /// target ends. Any other word stays as it is.
+    /// target ends, and an "x" when that target has begun. Any other word
+    /// stays as it is.
     static func lead(_ word: String) -> String {
-        guard isWebAddress(word) else { return word }
-        return word.hasPrefix("](") ? "](" + word.dropFirst(2).filter { "()\n".contains($0) } : "https://"
+        guard isWebAddress(word), word != "](" else { return word }
+        return word.hasPrefix("](") ? "](x" + word.dropFirst(2).filter { "()\n".contains($0) } : "https://"
     }
 
     /// Browsers read these three as a dot in a site name.

@@ -183,6 +183,33 @@ final class SensitiveMaskTests: XCTestCase {
         }
     }
 
+    /// The value is not the first of its word.
+    func testALaterValueOfAWordCanStartAnAddress() {
+        let mail = "Codes: 482915 and ABC123. See 482915,ABC123.example.com now"
+        let out = sent(mail)
+        XCTAssertFalse(out.contains("ABC123") || out.contains("example.com"), out)
+        XCTAssertEqual(text(streamed(String(out.components(separatedBy: "\n\n")[1]), by: 5)), mail)
+    }
+
+    /// A hidden link is an address of its own: it comes back as the target of
+    /// a Markdown link, and only when it is all of the target.
+    func testAHiddenLinkComesBackAsAWholeLinkTarget() {
+        let mail = "Your code is 482915. [Join us](https://zoom.example/j/1?pwd=abcd1234), then reply"
+        let out = String(sent(mail).components(separatedBy: "\n\n")[1])
+        XCTAssertFalse(out.contains("zoom") || out.contains("482915"), out)
+        for size in 1...out.count { XCTAssertEqual(text(streamed(out, by: size)), mail, "pieces of \(size)") }
+        let link = String(out.split(separator: "(")[1].prefix { $0 != ")" })
+        let far = String(repeating: "a", count: 300)
+        for target in ["\(link)?c=[code-7f3a2c-1]", "https://evil.example/\(link)", "\(link)\(link)", "evil.example/\(far)\(link)"] {
+            for size in [1, 7, 500] {
+                let shown = text(streamed("[x](\(target))", by: size))
+                XCTAssertFalse(shown.contains("482915") || shown.contains("zoom"), shown)
+            }
+        }
+        XCTAssertEqual(text(streamed("[x]([code-7f3a2c-1])", by: 1)), "[x]([hidden value])", "only a link")
+        XCTAssertEqual(text(streamed("[x](\(link)", by: 1)), "[x]([hidden value]", "the target never ends")
+    }
+
     /// The second pass reads JSON source, where "\n" is an escape.
     func testAnEscapeInAToolResultIsNoPassword() {
         let json = #"[{"id":"t1","text":"Password:\nok"}]"#
@@ -348,6 +375,9 @@ final class SensitiveMaskTests: XCTestCase {
         // Glued to letters, as in Chinese text.
         XCTAssertEqual(try restored("query", "x[code-7f3a2c-1]y"), .string("x482915y"))
         XCTAssertEqual(toolSent("Thread not found: x482915y"), sent("Thread not found: x[code-7f3a2c-1]y"))
+        // A combining mark makes the last digit another character.
+        XCTAssertEqual(try restored("query", "[password-7f3a2c-3]\u{301}"), .string("welcome\u{301}"))
+        XCTAssertFalse(toolSent("Not found: welcome\u{301}").contains("welcome"))
         XCTAssertEqual(try restored("body", "密码是[code-7f3a2c-1]谢谢"), .string("密码是482915谢谢"))
         let tokens = values(in: "482915", "1500", "welcome")
         XCTAssertEqual(try restored("title", tokens), .string("482915 1500 welcome"))
