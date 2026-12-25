@@ -1639,6 +1639,9 @@ final class MailStore {
                 Notifier.removeNotifications(forAccount: $0, kinds: [.mail])
             }
         }
+        // A pill does not say whether its mail is important, and one may
+        // wait until closed (DEC-301).
+        if mode == .important { NotchCenter.shared.removeMail { $0.accountId == id } }
         reloadAccounts()
     }
 

@@ -171,6 +171,13 @@ final class NotchCenter {
         refresh()
     }
 
+    /// `NotchQueue.removeMail`.
+    func removeMail(where match: (NotchPill) -> Bool) {
+        guard !queue.isEmpty else { return }
+        queue.removeMail(now: Date(), where: match)
+        refresh()
+    }
+
     /// Mail read, archived or deleted anywhere closes its pill.
     func closeThread(_ threadId: String) {
         remove { $0.kind == .mail && $0.threadId == threadId }
@@ -330,7 +337,7 @@ final class NotchCenter {
             shownId = pill.identity
             typing = false
             // Still under the pointer: the next pill is held too.
-            queue.hold(hovering, now: Date())
+            queue.holdOnShow(hovering: hovering, now: Date())
             // The next pill must not inherit the keyboard: hand it back.
             for panel in panels.values where panel.isKeyWindow {
                 panel.orderOut(nil)

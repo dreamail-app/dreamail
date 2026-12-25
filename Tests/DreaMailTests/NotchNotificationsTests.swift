@@ -329,6 +329,63 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertEqual(q.current?.messageId, "a:alice", "without a draft it replaces in place")
     }
 
+    private func replyPill(_ n: Int) -> NotchPill {
+        var p = pill(n)
+        p.canReply = true
+        return p
+    }
+
+    func testWithdrawingMailNeverTakesAReplyBeingWritten() {
+        var q = NotchQueue()
+        q.push(replyPill(1), now: t0)
+        q.push(pill(2), now: t0)
+        q.setReply("Half a reply")
+        q.removeMail(now: t0) { _ in true }
+        XCTAssertEqual(q.current?.id, "p1")
+        XCTAssertEqual(q.replyDraft, "Half a reply")
+        XCTAssertEqual(q.moreCount, 0, "the others go")
+        // Also behind a send.
+        q.push(NotchPill.sending(messageId: "<m@x>", undoId: UUID()), now: t0, front: true)
+        q.removeMail(now: t0) { _ in true }
+        XCTAssertEqual(q.moreCount, 1)
+        q.dismiss(now: t0)
+        q.setReply("")
+        q.removeMail(now: t0) { _ in true }
+        XCTAssertTrue(q.isEmpty, "nothing being written")
+    }
+
+    func testADraftStillHoldsAPillShownAgain() {
+        var q = NotchQueue()
+        q.push(replyPill(1), now: t0)
+        q.setReply("Half a reply")
+        q.hold(true, now: t0)
+        q.holdOnShow(hovering: false, now: t0.addingTimeInterval(1))
+        XCTAssertFalse(q.tick(now: t0.addingTimeInterval(60)))
+        XCTAssertEqual(q.replyDraft, "Half a reply")
+    }
+
+    func testADraftComesBackAfterAPillInFront() {
+        var sample = pill(9)
+        sample.isSample = true
+        for front in [sample, NotchPill.sending(messageId: "<m@x>", undoId: UUID())] {
+            var q = NotchQueue()
+            q.push(replyPill(1), now: t0)
+            q.setReply("Half a reply")
+            q.push(front, now: t0, front: true)
+            XCTAssertEqual(q.replyDraft, "", "not on \(front.id)")
+            // A later message of the conversation waits after the drafted one.
+            var later = replyPill(1)
+            later.messageId = "a:later"
+            q.push(later, now: t0)
+            q.dismiss(now: t0)
+            XCTAssertNil(q.current?.messageId, "\(front.id)")
+            XCTAssertEqual(q.replyDraft, "Half a reply", "\(front.id)")
+            q.dismiss(now: t0)
+            XCTAssertEqual(q.current?.messageId, "a:later")
+            XCTAssertEqual(q.replyDraft, "")
+        }
+    }
+
     func testACodeLeavesThePillAfterItsWindow() {
         var q = NotchQueue()
         q.apply(.untilClosed, style: .notch, now: t0)

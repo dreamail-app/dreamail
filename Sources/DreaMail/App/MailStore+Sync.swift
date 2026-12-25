@@ -565,7 +565,7 @@ extension MailStore {
         if !alertsShow {
             alertsShow = await Notifier.alertsShowContent()
             // Previews off or alerts gone: no pill keeps showing mail.
-            if !alertsShow { NotchCenter.shared.remove { $0.kind == .mail && !$0.isSample } }
+            if !alertsShow { NotchCenter.shared.removeMail { _ in true } }
         }
         // The settings again, with no wait before posting: a switch to
         // "Off", or sender and subject turned off, during the read above has
@@ -608,7 +608,7 @@ extension MailStore {
             return
         }
         // An older pill of the same conversation would be out of date.
-        for item in items { NotchCenter.shared.closeThread(item.threadId) }
+        NotchCenter.shared.removeMail { pill in items.contains { $0.threadId == pill.threadId } }
         for request in NotificationContent.newMail(
             items, detailAccounts: detailsNow) {
             let named = Set(items.map(\.accountId).filter {

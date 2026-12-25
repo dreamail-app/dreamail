@@ -226,6 +226,8 @@ struct NotchQueue: Equatable {
     /// The reply being typed in the current pill. Goes with the pill: text
     /// written for one conversation never moves to the next one.
     private(set) var replyDraft = ""
+    /// Drafts of pills another one went in front of, by `identity`.
+    private var drafts: [String: String] = [:]
     /// When the pill before the current one left the screen (`distantPast`
     /// when none did); an update in place keeps it.
     private(set) var shownAt: Date?
@@ -264,17 +266,22 @@ struct NotchQueue: Equatable {
                 current = pill
                 deadline = deadline(for: pill, now: now)
             } else {
-                waiting.removeAll { $0.id == pill.id }
+                waiting.removeAll { $0.id == pill.id && drafts[$0.identity] == nil }
                 waiting.insert(pill, at: 0)
             }
             return
         }
-        if let i = waiting.firstIndex(where: { $0.id == pill.id }) {
+        // A waiting pill with a draft is replaced only by its own message.
+        if let i = waiting.firstIndex(where: {
+            $0.id == pill.id && ($0.identity == pill.identity || drafts[$0.identity] == nil)
+        }) {
             guard pill.isSample else { return waiting[i] = pill }
             waiting.remove(at: i)
         }
         guard let shown = current else { return show(pill, now: now) }
         guard front || pill.isSample else { return waiting.append(pill) }
+        // Comes back with its pill.
+        if !replyDraft.isEmpty { drafts[shown.identity] = replyDraft }
         waiting.insert(shown, at: 0)
         show(pill, now: now)
     }
@@ -330,6 +337,12 @@ struct NotchQueue: Equatable {
         if !on, let current { deadline = deadline(for: current, now: now) }
     }
 
+    /// A pill just came up: the pointer may still be there, or it may bring
+    /// its draft back. No field has the focus yet.
+    mutating func holdOnShow(hovering: Bool, now: Date) {
+        hold(shouldHold(hovering: hovering, typing: false), now: now)
+    }
+
     /// Whether the current pill must stay: pointer, typing or a draft.
     func shouldHold(hovering: Bool, typing: Bool) -> Bool {
         hovering || typing || !replyDraft.isEmpty
@@ -370,8 +383,17 @@ struct NotchQueue: Equatable {
     /// Drops every pill that matches: a withdrawal (DEC-019), or mail read
     /// or deleted elsewhere.
     mutating func remove(now: Date, where match: (NotchPill) -> Bool) {
+        for pill in waiting where match(pill) { drafts[pill.identity] = nil }
         waiting.removeAll(where: match)
         if let current, match(current) { advance(now: now) }
+    }
+
+    /// Takes mail pills off because newer alerts or the settings call for it,
+    /// but never one with a reply being written.
+    mutating func removeMail(now: Date, where match: (NotchPill) -> Bool) {
+        var writing = Set(drafts.keys)
+        if !replyDraft.isEmpty, let current { writing.insert(current.identity) }
+        remove(now: now) { $0.kind == .mail && !$0.isSample && !writing.contains($0.identity) && match($0) }
     }
 
     private mutating func advance(now: Date) {
@@ -396,7 +418,7 @@ struct NotchQueue: Equatable {
 
     private mutating func show(_ pill: NotchPill, now: Date) {
         if current?.id != pill.id || current?.messageId != pill.messageId {
-            replyDraft = ""
+            replyDraft = drafts.removeValue(forKey: pill.identity) ?? ""
             // Armed from when the previous pill left: now when it is
             // replaced, else when the notch emptied (never: at once).
             if current != nil { shownAt = now } else if shownAt == nil { shownAt = .distantPast }
@@ -480,7 +502,11 @@ enum NotchQuiet {
 
     /// The app whose window above the normal level covers a whole display:
     /// the frontmost one, or `last`, so a slideshow stays one when another
-    /// app takes the focus. Other apps' overlays do not count.
+    /// app takes the focus.
+    /// shortcut: any such window counts as a slideshow, so an app with a
+    /// permanent full-screen overlay that was frontmost once keeps the notch
+    /// quiet until the overlay goes; telling them apart needs window names
+    /// (Screen Recording).
     static func slideshow(displays: [CGRect], windows: [Window],
                           frontmostPid: pid_t?, last: pid_t?) -> pid_t? {
         windows.first { window in
