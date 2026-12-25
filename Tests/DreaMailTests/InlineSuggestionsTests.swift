@@ -186,6 +186,13 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertEqual(InlineSuggestions.cleaned(" see\u{202E}you\u{200B} soon\u{0007}"), " seeyou soon")
         XCTAssertEqual(InlineSuggestions.cleaned(" \u{200B}\u{202E}"), "")
         XCTAssertEqual(InlineSuggestions.cleaned(" with 👩\u{200D}💻"), " with 👩\u{200D}💻")
+        XCTAssertEqual(InlineSuggestions.cleaned(" so\u{034F}on\u{00AD}\u{2800}\u{180E}\u{206A}\u{FFF9}\u{E0100}"),
+                       " soon")
+        XCTAssertEqual(InlineSuggestions.cleaned(" ok ❤\u{FE0F}"), " ok ❤\u{FE0F}")
+    }
+
+    func testCleanedTypesApostrophesAsTheEditorDoes() {
+        XCTAssertEqual(InlineSuggestions.cleaned(" l’allegato"), " l'allegato")
     }
 
     // MARK: - Gates
@@ -374,12 +381,55 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertEqual(controller.pause, .milliseconds(10), "typing it is not ignoring it")
     }
 
-    func testTypingAlongStopsOnADataLine() async {
-        let (controller, _) = await shown(": 10 euro", after: "importo")
-        type("importo: ", into: controller)
-        XCTAssertEqual(controller.suggestion, "10 euro")
-        type("importo: 1", into: controller)
+    /// "Il 1" alone reads as a data line, but the ghost was accepted there.
+    func testTypingADateAlongKeepsTheRest() async {
+        let (controller, fake) = await shown(" 12 gennaio va bene", after: "Ci sentiamo.\nIl")
+        var text = "Ci sentiamo.\nIl"
+        for letter in " 12 gennaio" {
+            text.append(letter)
+            type(text, into: controller)
+        }
+        XCTAssertEqual(controller.suggestion, " va bene")
+        XCTAssertEqual(fake.prompts.count, 1)
+        XCTAssertNil(InlineSuggestions.requestPrefix(text: "Ci sentiamo.\nIl 1", caretUTF16: 17),
+                     "no new request there")
+    }
+
+    /// Why typing along needs no sign-off check: no word end inside a
+    /// sign-off's last line gets a ghost that could be typed up to it.
+    func testNoGhostStartsInsideASignOff() {
+        for (above, last) in [("Va bene.\n", "- Mario Rossi"), ("Va bene.\nGrazie,\n", "Mario D'Angelo"),
+                              ("Va bene.\nBest,\n", "The Acme team"),
+                              ("Va bene.\nGrazie, resto a disposizione.\n", "Mario Rossi")] {
+            XCTAssertTrue(InlineSuggestions.endsWithSignOff(above + last))
+            for count in 1...last.count {
+                let text = above + last.prefix(count)
+                XCTAssertNil(InlineSuggestions.requestPrefix(text: text, caretUTF16: (text as NSString).length), text)
+            }
+        }
+    }
+
+    /// A slow typist gets a new ghost before five characters: each one
+    /// typed past counts; one that comes back after a click does not.
+    func testANewSuggestionCountsTheIgnoredOneBefore() async {
+        let (controller, _) = await shown(" soon", after: "Talk to you")
+        var text = "Talk to you"
+        for (word, pause) in [(" all", 110), (" to", 210)] {
+            for letter in word {
+                text.append(letter)
+                type(text, into: controller)
+            }
+            await waitUntil { controller.suggestion == " soon" }
+            XCTAssertEqual(controller.pause, .milliseconds(pause))
+        }
+        controller.inputChanged(text: text, caretUTF16: 2) { $0 }
         XCTAssertEqual(controller.suggestion, "")
+        type(text, into: controller)
+        await waitUntil { controller.suggestion == " soon" }
+        controller.cancel()
+        type(text, into: controller)
+        await waitUntil { controller.suggestion == " soon" }
+        XCTAssertEqual(controller.pause, .milliseconds(210))
     }
 
     func testIgnoredSuggestionsLengthenThePause() async {

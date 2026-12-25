@@ -57,27 +57,19 @@ enum InlineSuggestions {
             guard next == 0x0A || next == 0x0D else { return nil }
         }
         let head = ns.substring(to: caretUTF16)
-        guard let last = head.last, last.isLetter || last.isNumber,
-              isProse(text: text, caretUTF16: caretUTF16) else { return nil }
-        return String(head.suffix(prefixLimit))
-    }
-
-    /// Where a suggestion may show, whether or not the caret ends a word:
-    /// also asked while the user types the suggestion itself.
-    static func isProse(text: String, caretUTF16: Int) -> Bool {
-        let ns = text as NSString
-        let head = ns.substring(to: caretUTF16)
+        guard let last = head.last, last.isLetter || last.isNumber else { return nil }
         // Not inside quoted text, and not on a word or two of nothing.
         let lineStart = ns.lineRange(for: NSRange(location: caretUTF16, length: 0)).location
         let line = ns.substring(with: NSRange(location: lineStart, length: caretUTF16 - lineStart))
-        guard !line.trimmingCharacters(in: .whitespaces).hasPrefix(">") else { return false }
-        guard head.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 else { return false }
+        guard !line.trimmingCharacters(in: .whitespaces).hasPrefix(">") else { return nil }
+        guard head.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 else { return nil }
         // A signed-off mail has nothing to continue (as in Gmail).
-        guard ComposeSignature.lastDelimiter(in: head) == nil, !endsWithSignOff(head) else { return false }
-        guard !endsInData(head) else { return false }
+        guard ComposeSignature.lastDelimiter(in: head) == nil, !endsWithSignOff(head) else { return nil }
+        guard !endsInData(head) else { return nil }
         // Mid-draft the model sees only the text above and starts a new
         // paragraph: stay quiet, as Gmail does.
-        return !hasMailBelow(ns.substring(from: caretUTF16))
+        guard !hasMailBelow(ns.substring(from: caretUTF16)) else { return nil }
+        return String(head.suffix(prefixLimit))
     }
 
     /// What is left of `suggestion` once `typed` is typed, nil when `typed`
@@ -208,7 +200,8 @@ enum InlineSuggestions {
         let lines = raw.replacingOccurrences(of: "\r", with: "")
             .drop(while: { $0 == "\n" })
             .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-        let first = String(lines.first ?? "")
+        // The editor types straight apostrophes: a curly one could never be typed along.
+        let first = dropUnseen(String(lines.first ?? "")).replacingOccurrences(of: "’", with: "'")
         // The limit only bounds the work; the cut at a word follows.
         var text = ChatText.line(first, limit: maxSuggestionLength * 4)
         guard !text.isEmpty, !isCommentary(text, prefix: prefix) else { return "" }
@@ -221,6 +214,19 @@ enum InlineSuggestions {
             text = cut.lastIndex(of: " ").map { String(cut[..<$0]) } ?? String(cut)
         }
         return (first.first?.isWhitespace == true ? " " : "") + text
+    }
+
+    /// Drops what `ChatText.line` keeps but nobody would see in a ghost
+    /// (soft hyphen, fillers, deprecated format marks, variation selectors
+    /// for ideographs): Tab must never insert unseen text. The emoji joiner
+    /// and U+FE0F stay.
+    private static func dropUnseen(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter {
+            switch $0.value {
+            case 0x00AD, 0x034F, 0x180E, 0x2800, 0x206A...0x206F, 0xFFF9...0xFFFB, 0xE0100...0xE01EF: false
+            default: true
+            }
+        }))
     }
 
     /// Text about the task rather than more of the email: it names the
@@ -309,7 +315,8 @@ final class InlineSuggestionController {
     private var cancelled = false
     private var ignored = 0
     /// Characters typed since the last shown suggestion was hidden; nil once
-    /// it is counted, accepted or replaced, so each one counts once.
+    /// it is counted, accepted or replaced, so each one counts once. A new
+    /// one counts the old one if anything was typed past it.
     private var typedPast: Int?
     private var lastWritten = Date.distantPast
     // shortcut: keyed by the prefix only, so a changed subject or recipient
@@ -322,7 +329,10 @@ final class InlineSuggestionController {
     private(set) var suggestion = "" {
         didSet {
             guard oldValue != suggestion else { return }
-            if oldValue.isEmpty { typedPast = nil }
+            if oldValue.isEmpty {
+                if let past = typedPast, past > 0 { countIgnored() }
+                typedPast = nil
+            }
             onSuggestion?(suggestion)
         }
     }
@@ -349,11 +359,12 @@ final class InlineSuggestionController {
         let date = now()
         if date.timeIntervalSince(lastWritten) >= Self.idleReset { ignored = 0 }
         if input.text != lastInput?.text { lastWritten = date }
-        let typed = lastInput.flatMap { input.insertion(since: $0) } ?? ""
+        // Compares the whole body: only when something is there to follow.
+        let follows = !suggestion.isEmpty || typedPast != nil
+        let typed = follows ? lastInput.flatMap { input.insertion(since: $0) } ?? "" : ""
         if let rest = InlineSuggestions.rest(of: suggestion, after: typed) {
-            let keeps = !rest.isEmpty && InlineSuggestions.isProse(text: text, caretUTF16: caretUTF16)
-            suggestion = keeps ? rest : ""
-            if keeps {
+            suggestion = rest
+            if !rest.isEmpty {
                 lastInput = input
                 return
             }
