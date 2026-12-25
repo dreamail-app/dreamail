@@ -175,7 +175,9 @@ final class MCPServerSearchFallbackTests: XCTestCase {
             XCTAssertEqual(try plan("invoice"), [["a@example.com:1"], ["b@example.com"]])
             XCTAssertEqual(try plan("nothing"), [[], ["a@example.com", "b@example.com"]])
             XCTAssertEqual(try plan("nothing", offset: 10), [[], []], "later pages stay local")
-            XCTAssertEqual(try plan("invoice", named: "a@example.com"), [["a@example.com:1"], []])
+            XCTAssertEqual(try plan("invoice", named: "a@example.com"), [["a@example.com:1"], ["a@example.com"]],
+                           "a named account is asked while its rows leave room")
+            XCTAssertEqual(try plan("invoice", offset: 10, named: "a@example.com"), [[], []])
             XCTAssertEqual(try plan("invoice", named: " B@Example.COM\n"), [[], ["b@example.com"]])
             XCTAssertEqual(try plan("invoice", named: " "), try plan("invoice"), "blank names no account")
             XCTAssertThrowsError(try plan("invoice", named: "c@example.com")) {
@@ -276,6 +278,36 @@ final class MCPServerSearchFallbackTests: XCTestCase {
         let roomy = try await page(limit: 6, offset: 0)
         XCTAssertEqual(roomy.first, "b@example.com:1", "with room left the hit is there, newest first")
         XCTAssertEqual(roomy.count, 6)
+    }
+
+    /// A search of every account indexed B's one header match and left its body
+    /// hits out; naming B still asks Gmail for them, until B's rows fill the page.
+    func testNamingAnAccountReachesHitsAnEarlierSearchLeftOut() async throws {
+        let q = try makeSearchDB((1...3).map { ("a@example.com:\($0)", "2026-03-0\($0) 12:00:00") }
+                                 + (1...5).map { ("b@example.com:\($0)", "2026-01-0\($0) 12:00:00") })
+        let onGmail = try await q.write { db in
+            try db.execute(sql: """
+                UPDATE message SET subject = 'Hello'
+                WHERE accountId = 'b@example.com' AND id <> 'b@example.com:1m'
+                """)
+            return try MailThread.filter(Column("accountId") == "b@example.com").fetchAll(db)
+        }
+        func plan(limit: Int, named: String?) async throws -> (local: [MailThread], askGmail: [String]) {
+            let plan = try await q.read {
+                try MCPSearch.plan($0, query: "invoice", limit: limit, offset: 0, named: named)
+            }
+            return (plan.local, plan.askGmail)
+        }
+        let everywhere = try await plan(limit: 3, named: nil)
+        XCTAssertEqual(everywhere.askGmail, [], "both accounts have a local match")
+        let full = try await plan(limit: 1, named: "b@example.com")
+        XCTAssertEqual(full.askGmail, [], "no room left")
+        let named = try await plan(limit: 5, named: "b@example.com")
+        XCTAssertEqual(named.askGmail, ["b@example.com"])
+        let found = try await MCPSearch.firstPage(asking: named.askGmail, limit: 5) { _ in
+            onGmail
+        } local: { named.local }
+        XCTAssertEqual(found.map(\.id), (1...5).reversed().map { "b@example.com:\($0)" })
     }
 
     /// A downloaded hit the index matches comes back from both passes.

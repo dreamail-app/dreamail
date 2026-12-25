@@ -40,21 +40,23 @@ enum MCPSearch {
 
     /// The local pass of an MCP search, and the accounts Gmail is asked for:
     /// on the first page, the searched ones with no local match, so a hit in
-    /// one account never hides older mail in another. `named` limits both to
-    /// one account (any case, spaces around it ignored), returned as `account`.
+    /// one account never hides older mail in another. A named account is asked
+    /// whenever its rows leave room: an earlier search may have indexed some of
+    /// its hits, and must not hide the rest. `named` limits both to one account
+    /// (any case, spaces around it ignored), returned as `account`.
     static func plan(_ db: Database, query: String, limit: Int, offset: Int,
                      named: String?) throws
         -> (local: [MailThread], askGmail: [String], account: String?) {
-        var accounts = try Account.fetchAll(db).map(\.id)
+        let accounts = try Account.fetchAll(db).map(\.id)
         var account: String?
         if let named = named?.trimmingCharacters(in: .whitespacesAndNewlines), !named.isEmpty {
             account = accounts.first { $0 == named }
                 ?? accounts.first { $0.caseInsensitiveCompare(named) == .orderedSame }
-            guard let account else { throw MCPToolError("Unknown account: \(named)") }
-            accounts = [account]
+            guard account != nil else { throw MCPToolError("Unknown account: \(named)") }
         }
         let rows = try local(db, query: query, limit: limit, offset: offset, account: account)
         guard offset == 0 else { return (rows, [], account) }
+        if let account { return (rows, rows.count < limit ? [account] : [], account) }
         let askGmail = try accounts.filter {
             try local(db, query: query, limit: 1, offset: 0, account: $0).isEmpty
         }
