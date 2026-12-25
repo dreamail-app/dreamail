@@ -137,7 +137,8 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
 
         // Local index only covers the sync window. Same as the UI's
         // "Search all of Gmail" button: pull matching older mail from the
-        // server when the first page is empty, then surface those hits.
+        // server when `MCPSearch.plan` (for Ask AI, an empty first page) calls
+        // for it, then surface those hits.
         // If Gmail listed nothing (or download failed), keep the local
         // result — agents see [] rather than a confusing error for "no mail".
         var threads: [MailThread]
