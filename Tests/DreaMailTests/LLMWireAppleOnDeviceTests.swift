@@ -28,6 +28,15 @@ final class LLMWireAppleOnDeviceTests: XCTestCase {
                                                   system: { .available }), .available)
         XCTAssertEqual(AppleOnDevice.availability(environment: [:], bundleIdentifier: nil,
                                                   system: { .unavailable(.modelNotReady) }), .notReady)
+
+        // A runner without the model: only the pinned "available" gets a window.
+        let available = ["DREAMAIL_UI_TEST": "1", "DREAMAIL_UI_TEST_APPLE_AI": "available"]
+        XCTAssertEqual(AppleOnDevice.contextSize(environment: available,
+                                                 bundleIdentifier: UITestIdentity.bundleID, system: { 0 }), 4_096)
+        XCTAssertEqual(AppleOnDevice.contextSize(environment: available,
+                                                 bundleIdentifier: "io.github.bateman.DreaMail", system: { 0 }), 0)
+        XCTAssertEqual(AppleOnDevice.contextSize(environment: pinned,
+                                                 bundleIdentifier: UITestIdentity.bundleID, system: { 0 }), 0)
     }
 
     // MARK: Tasks by context window
