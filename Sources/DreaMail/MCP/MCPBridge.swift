@@ -135,33 +135,35 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
             throw MCPToolError("query must not be empty")
         }
 
-        let named = searchesAllAccounts && account?.isEmpty == false ? account : nil
-
-        var threads = try await AppDatabase.shared.dbPool.read { db in
-            if let named, try Account.fetchOne(db, key: named) == nil {
-                throw MCPToolError("Unknown account: \(named)")
-            }
-            return try MCPSearch.local(db, query: q, limit: limit, offset: offset, account: named)
-        }
-
         // Local index only covers the sync window. Same as the UI's
         // "Search all of Gmail" button: pull matching older mail from the
         // server when the first page is empty, then surface those hits.
-        if MCPTools.shouldPullServerSearch(localCount: threads.count, offset: offset),
-           let store {
-            if searchesAllAccounts {
-                let accounts = await store.accounts.map(\.id).filter { named == nil || $0 == named }
-                threads = try await MCPSearch.server(accounts: accounts, limit: limit) { account in
-                    try await threadsByIds(
+        // If Gmail listed nothing (or download failed), keep the local
+        // result — agents see [] rather than a confusing error for "no mail".
+        var threads: [MailThread]
+        if searchesAllAccounts {
+            let plan = try await AppDatabase.shared.dbPool.read { db in
+                try MCPSearch.plan(db, query: q, limit: limit, offset: offset, named: account)
+            }
+            threads = plan.local
+            if !plan.askGmail.isEmpty, let store {
+                let linked = await store.accounts.map(\.id)
+                threads = try await MCPSearch.addingServerHits(
+                    to: threads, accounts: plan.askGmail.filter(linked.contains), limit: limit
+                ) { account in
+                    try await self.threadsByIds(
                         await store.pullServerSearchMatches(query: q, limit: limit, accountId: account),
                         limit: limit)
                 }
-            } else {
+            }
+        } else {
+            threads = try await AppDatabase.shared.dbPool.read { db in
+                try MCPSearch.local(db, query: q, limit: limit, offset: offset, account: nil)
+            }
+            if MCPTools.shouldPullServerSearch(localCount: threads.count, offset: offset), let store {
                 threads = try await threadsByIds(
                     await store.pullServerSearchMatches(query: q, limit: limit), limit: limit)
             }
-            // If Gmail listed nothing (or download failed), keep the empty local
-            // result — agents see [] rather than a confusing error for "no mail".
         }
 
         let summaries = try await loadSummaries(for: threads.map(\.id))

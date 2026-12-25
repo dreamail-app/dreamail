@@ -89,9 +89,10 @@ enum MCPHTTP {
 
     /// The response that turns `request` away, or nil when it may run.
     ///
-    /// Only browsers send `Origin`, and they send it on every POST, so any
-    /// value is a web page (or a DNS rebinding attack): 403, loopback pages
-    /// and "null" included (MCP 2026-07-28, Streamable HTTP, Security).
+    /// Browsers send `Origin` on every POST, so a web page (or a DNS rebinding
+    /// attack) always carries it: any value gets 403, loopback and "null"
+    /// included (MCP 2026-07-28, Streamable HTTP, Security). Native clients
+    /// normally leave it out; one that sends it is refused too.
     static func refusal(of request: MCPHTTPRequest, token: String) -> Data? {
         guard request.headers["origin"] == nil else {
             return response(status: 403, reason: "Forbidden")

@@ -165,28 +165,85 @@ final class MCPServerSearchFallbackTests: XCTestCase {
         }
     }
 
-    func testServerSearchMergesAccountsNewestFirstWithinTheLimit() async throws {
+    func testPlanAsksGmailOnlyForAccountsWithNoLocalMatch() throws {
+        let q = try makeSearchDB([("a@example.com:1", "2026-01-01 12:00:00")])
+        try q.read { db in
+            func plan(_ query: String, offset: Int = 0, named: String? = nil) throws -> [[String]] {
+                let plan = try MCPSearch.plan(db, query: query, limit: 10, offset: offset, named: named)
+                return [plan.local.map(\.id), plan.askGmail.sorted()]
+            }
+            XCTAssertEqual(try plan("invoice"), [["a@example.com:1"], ["b@example.com"]])
+            XCTAssertEqual(try plan("nothing"), [[], ["a@example.com", "b@example.com"]])
+            XCTAssertEqual(try plan("nothing", offset: 10), [[], []], "later pages stay local")
+            XCTAssertEqual(try plan("invoice", named: "a@example.com"), [["a@example.com:1"], []])
+            XCTAssertEqual(try plan("invoice", named: " B@Example.COM\n"), [[], ["b@example.com"]])
+            XCTAssertEqual(try plan("invoice", named: " "), try plan("invoice"), "blank names no account")
+            XCTAssertThrowsError(try plan("invoice", named: "c@example.com")) {
+                XCTAssertEqual($0.localizedDescription, "Unknown account: c@example.com")
+            }
+        }
+    }
+
+    /// Account A has a local hit, B has the mail only on Gmail: both answer.
+    func testLocalHitInOneAccountDoesNotHideGmailHitsInAnother() async throws {
+        let q = try makeSearchDB([("a@example.com:1", "2026-01-01 12:00:00")])
+        let plan = try await q.read {
+            try MCPSearch.plan($0, query: "invoice", limit: 10, offset: 0, named: nil)
+        }
+        let onGmail = try await makeSearchDB([("b@example.com:1", "2025-01-01 12:00:00")])
+            .read { try MailThread.fetchAll($0) }
+        let found = try await MCPSearch.addingServerHits(
+            to: plan.local, accounts: plan.askGmail, limit: 10
+        ) { account in onGmail.filter { $0.accountId == account } }
+        XCTAssertEqual(found.map(\.id), ["a@example.com:1", "b@example.com:1"])
+    }
+
+    func testServerHitsMergeNewestFirstWithinTheLimit() async throws {
         let threads = try await makeSearchDB([
             ("a@example.com:1", "2026-01-03 12:00:00"), ("a@example.com:2", "2026-01-01 12:00:00"),
             ("b@example.com:1", "2026-01-02 12:00:00"),
-        ]).read { try MailThread.order(Column("id")).fetchAll($0) }
-        let merged = await MCPSearch.server(accounts: ["a@example.com", "b@example.com"], limit: 2) { account in
-            threads.filter { $0.accountId == account }
-        }
+        ]).read { try MailThread.fetchAll($0) }
+        let merged = try await MCPSearch.addingServerHits(
+            to: [], accounts: ["a@example.com", "b@example.com"], limit: 2
+        ) { account in threads.filter { $0.accountId == account } }
         XCTAssertEqual(merged.map(\.id), ["a@example.com:1", "b@example.com:1"],
                        "an account that fills the limit does not hide the other")
     }
 
-    func testServerSearchAnswersWhenOneAccountIsOffline() async throws {
+    /// The first account answers only once the second was asked, which hangs
+    /// if they run in turn; equal dates still come out in one order.
+    func testServerAccountsAreAskedAtOnceAndMergeInAFixedOrder() async throws {
+        let threads = try await makeSearchDB([
+            ("a@example.com:1", "2026-01-01 12:00:00"), ("b@example.com:1", "2026-01-01 12:00:00"),
+        ]).read { try MailThread.fetchAll($0) }
+        let secondAsked = expectation(description: "second account asked while the first waits")
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let search = Task {
+            try await MCPSearch.addingServerHits(
+                to: [], accounts: ["a@example.com", "b@example.com"], limit: 5
+            ) { account in
+                if account == "a@example.com" {
+                    for await _ in gate { break }
+                } else {
+                    secondAsked.fulfill()
+                }
+                return threads.filter { $0.accountId == account }
+            }
+        }
+        await fulfillment(of: [secondAsked], timeout: 5)
+        open.yield()
+        open.finish()
+        let found = try await search.value
+        XCTAssertEqual(found.map(\.id), ["a@example.com:1", "b@example.com:1"])
+    }
+
+    /// `pullServerSearchMatches` turns a failed account into no hits.
+    func testAccountWithNoServerHitsDoesNotBlockTheOthers() async throws {
         let threads = try await makeSearchDB([("b@example.com:1", "2026-01-02 12:00:00")])
             .read { try MailThread.fetchAll($0) }
-        var asked: [String] = []
-        // A failed account comes back from the store as no hits.
-        let found = await MCPSearch.server(accounts: ["a@example.com", "b@example.com"], limit: 5) { account in
-            asked.append(account)
-            return account == "a@example.com" ? [] : threads
-        }
-        XCTAssertEqual(asked, ["a@example.com", "b@example.com"])
+        let found = try await MCPSearch.addingServerHits(
+            to: [], accounts: ["a@example.com", "b@example.com"], limit: 5
+        ) { account in threads.filter { $0.accountId == account } }
         XCTAssertEqual(found.map(\.id), ["b@example.com:1"])
     }
 
@@ -194,7 +251,8 @@ final class MCPServerSearchFallbackTests: XCTestCase {
         let ranked = try await makeSearchDB([
             ("a@example.com:1", "2026-01-01 12:00:00"), ("a@example.com:2", "2026-01-03 12:00:00"),
         ]).read { try MailThread.order(Column("id")).fetchAll($0) }
-        let found = await MCPSearch.server(accounts: ["a@example.com"], limit: 5) { _ in ranked }
+        let found = try await MCPSearch.addingServerHits(
+            to: [], accounts: ["a@example.com"], limit: 5) { _ in ranked }
         XCTAssertEqual(found.map(\.id), ["a@example.com:1", "a@example.com:2"])
     }
 
