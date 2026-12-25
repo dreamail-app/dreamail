@@ -2611,7 +2611,7 @@ struct ComposeRequest: Identifiable {
         stopMCPServer()
         do {
             let token = try ensureMCPToken()
-            let bridge = MCPBridge(store: self)
+            let bridge = MCPBridge(store: self, searchesAllAccounts: true)
             let server = MCPServer(tools: bridge)
             let port = try server.start(token: token, preferredPort: UInt16(mcpPreferredPort))
             mcpListener = (server, port)
@@ -4294,15 +4294,17 @@ struct ComposeRequest: Identifiable {
     /// local thread ids in Gmail rank order (deduped across accounts).
     ///
     /// No-ops in demo mode. Per-account errors set `lastError` and continue so
-    /// one bad token doesn't hide hits from other accounts. Used by MCP
+    /// one bad token doesn't hide hits from other accounts. Used by
     /// `search_threads` when the local FTS window has nothing for a query.
+    /// Searches `accountId`; nil follows the account shown in the window.
     @discardableResult
-    func pullServerSearchMatches(query: String, limit: Int = 50) async -> [String] {
+    func pullServerSearchMatches(query: String, limit: Int = 50,
+                                 accountId: String? = nil) async -> [String] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         // Read-only plaintext cache (F-02): fetched matches could not be stored.
         guard !isShuttingDown, !q.isEmpty, !demoMode,
               storageState.allowsWrites else { return [] }
-        let targets = activeAccountId.map { [$0] } ?? accounts.map(\.id)
+        let targets = (accountId ?? activeAccountId).map { [$0] } ?? accounts.map(\.id)
         guard !targets.isEmpty else { return [] }
 
         var ordered: [String] = []

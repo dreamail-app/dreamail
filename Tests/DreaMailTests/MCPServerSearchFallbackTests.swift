@@ -119,4 +119,91 @@ final class MCPServerSearchFallbackTests: XCTestCase {
         }
         XCTAssertEqual(found, ["Second", "First", "Third"])
     }
+
+    // MARK: - Every account (DEC-302)
+
+    /// Two accounts, one "Invoice" thread each per date given.
+    private func makeSearchDB(_ seeds: [(id: String, date: String)]) throws -> DatabaseQueue {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        try q.write { db in
+            for account in ["a@example.com", "b@example.com"] {
+                try db.execute(sql: "INSERT INTO account (id, displayName, senderName) VALUES (?, '', '')",
+                               arguments: [account])
+            }
+            for (id, date) in seeds {
+                let account = String(id.split(separator: ":")[0])
+                try db.execute(sql: """
+                    INSERT INTO thread (id, accountId, gmailThreadId, subject, snippet,
+                        fromDisplay, lastDate, isUnread, isStarred, inInbox, inTrash,
+                        labelIds, participants, messageCount, hasAttachment)
+                    VALUES (?, ?, ?, '#Invoice', '', 'Jane', ?, 0, 0, 1, 0, 'INBOX', 'Jane', 1, 0)
+                    """, arguments: [id, account, id, date])
+                try db.execute(sql: """
+                    INSERT INTO message (id, accountId, gmailId, threadId, date, subject, fromHeader,
+                        toHeader, ccHeader, snippet, bodyText, messageIdHeader, referencesHeader,
+                        labelIds, isUnread)
+                    VALUES (?, ?, ?, ?, ?, '#Invoice', 'Jane', '', '', '', '', '', '', 'INBOX', 0)
+                    """, arguments: [id + "m", account, id, id, date])
+            }
+        }
+        return q
+    }
+
+    func testLocalSearchCoversEveryAccountUnlessOneIsNamed() throws {
+        let q = try makeSearchDB([("a@example.com:1", "2026-01-01 12:00:00"),
+                                  ("b@example.com:1", "2026-02-01 12:00:00")])
+        try q.read { db in
+            // "invoice" goes through FTS5, "#" (no token) through LIKE.
+            for query in ["invoice", "#"] {
+                func ids(_ account: String?) throws -> [String] {
+                    try MCPSearch.local(db, query: query, limit: 10, offset: 0, account: account).map(\.id)
+                }
+                XCTAssertEqual(try ids(nil), ["b@example.com:1", "a@example.com:1"], query)
+                XCTAssertEqual(try ids("a@example.com"), ["a@example.com:1"], query)
+            }
+        }
+    }
+
+    func testServerSearchMergesAccountsNewestFirstWithinTheLimit() async throws {
+        let threads = try await makeSearchDB([
+            ("a@example.com:1", "2026-01-03 12:00:00"), ("a@example.com:2", "2026-01-01 12:00:00"),
+            ("b@example.com:1", "2026-01-02 12:00:00"),
+        ]).read { try MailThread.order(Column("id")).fetchAll($0) }
+        let merged = await MCPSearch.server(accounts: ["a@example.com", "b@example.com"], limit: 2) { account in
+            threads.filter { $0.accountId == account }
+        }
+        XCTAssertEqual(merged.map(\.id), ["a@example.com:1", "b@example.com:1"],
+                       "an account that fills the limit does not hide the other")
+    }
+
+    func testServerSearchAnswersWhenOneAccountIsOffline() async throws {
+        let threads = try await makeSearchDB([("b@example.com:1", "2026-01-02 12:00:00")])
+            .read { try MailThread.fetchAll($0) }
+        var asked: [String] = []
+        // A failed account comes back from the store as no hits.
+        let found = await MCPSearch.server(accounts: ["a@example.com", "b@example.com"], limit: 5) { account in
+            asked.append(account)
+            return account == "a@example.com" ? [] : threads
+        }
+        XCTAssertEqual(asked, ["a@example.com", "b@example.com"])
+        XCTAssertEqual(found.map(\.id), ["b@example.com:1"])
+    }
+
+    func testServerSearchOfOneAccountKeepsGmailRank() async throws {
+        let ranked = try await makeSearchDB([
+            ("a@example.com:1", "2026-01-01 12:00:00"), ("a@example.com:2", "2026-01-03 12:00:00"),
+        ]).read { try MailThread.order(Column("id")).fetchAll($0) }
+        let found = await MCPSearch.server(accounts: ["a@example.com"], limit: 5) { _ in ranked }
+        XCTAssertEqual(found.map(\.id), ["a@example.com:1", "a@example.com:2"])
+    }
+
+    func testSearchToolSaysItCoversEveryAccount() throws {
+        let tool = try XCTUnwrap(MCPTools.catalog.first { $0.name == "search_threads" })
+        XCTAssertTrue(tool.description.contains("every linked account"))
+        guard case .object(let properties)? = tool.inputSchema["properties"] else {
+            return XCTFail("no properties")
+        }
+        XCTAssertNotNil(properties["account"])
+    }
 }

@@ -5,7 +5,7 @@ import Foundation
 protocol MCPToolProvider: Sendable {
     func listAccounts() async throws -> String
     func listThreads(mailbox: String, unreadOnly: Bool?, limit: Int, offset: Int, account: String?) async throws -> String
-    func searchThreads(query: String, limit: Int, offset: Int) async throws -> String
+    func searchThreads(query: String, limit: Int, offset: Int, account: String?) async throws -> String
     func getThread(threadId: String) async throws -> String
     func listDrafts(account: String?) async throws -> String
     func createDraft(
@@ -34,6 +34,26 @@ enum MCPTools {
 
     static let defaultLimit = 25
 
+    /// `search_threads` for MCP clients (`allAccounts`), or for Ask AI, whose
+    /// Gmail pass follows the account shown in the window.
+    static func searchThreadsTool(allAccounts: Bool) -> ToolDefinition {
+        var properties: [String: [String: AnyCodableJSON]] = [
+            "query": stringSchema(
+                description: "Search query (free text and/or Gmail operators)"),
+            "limit": integerSchema(description: "Max threads (1–100, default 25)"),
+            "offset": integerSchema(description: "Skip this many matches (default 0)"),
+        ]
+        var description = "Search threads by subject/from (local FTS5 with LIKE fallback). When the local cache has no matches (e.g. mail older than the sync window), falls back to Gmail server search — same as the app's \"Search all of Gmail\" — downloads hits, then returns them. Gmail operators (from:/to:/subject:/before:/after:/is:…) work on the server pass."
+        if allAccounts {
+            description += " Both passes cover every linked account, whatever the app window shows; pass account to search only one."
+            properties["account"] = stringSchema(
+                description: "Optional account email (see list_accounts); default all accounts")
+        }
+        return ToolDefinition(
+            name: "search_threads", description: description,
+            inputSchema: objectSchema(properties: properties, required: ["query"]))
+    }
+
     /// Ordered tool definitions for `tools/list`.
     static let catalog: [ToolDefinition] = [
         ToolDefinition(
@@ -57,19 +77,7 @@ enum MCPTools {
                 required: ["mailbox"]
             )
         ),
-        ToolDefinition(
-            name: "search_threads",
-            description: "Search threads by subject/from (local FTS5 with LIKE fallback). When the local cache has no matches (e.g. mail older than the sync window), falls back to Gmail server search — same as the app's \"Search all of Gmail\" — downloads hits, then returns them. Gmail operators (from:/to:/subject:/before:/after:/is:…) work on the server pass.",
-            inputSchema: objectSchema(
-                properties: [
-                    "query": stringSchema(
-                        description: "Search query (free text and/or Gmail operators)"),
-                    "limit": integerSchema(description: "Max threads (1–100, default 25)"),
-                    "offset": integerSchema(description: "Skip this many matches (default 0)"),
-                ],
-                required: ["query"]
-            )
-        ),
+        searchThreadsTool(allAccounts: true),
         ToolDefinition(
             name: "get_thread",
             description: "Fetch a full thread as Markdown (hydrated bodies).",

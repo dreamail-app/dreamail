@@ -80,7 +80,9 @@ enum AskAITools {
         let encoder = JSONEncoder()
         // Stable key order: the specs go into a prompt that gets cached.
         encoder.outputFormatting = [.sortedKeys]
-        var definitions = MCPTools.catalog + [sendDraftTool, AskAIAttachmentText.tool]
+        var definitions = MCPTools.catalog.map {
+            $0.name == "search_threads" ? MCPTools.searchThreadsTool(allAccounts: false) : $0
+        } + [sendDraftTool, AskAIAttachmentText.tool]
         if calendar?.canCheck == true { definitions.append(AskAICalendar.availabilityTool) }
         if calendar?.canCreate == true { definitions.append(AskAICalendar.createTool) }
         return definitions.map { definition in
