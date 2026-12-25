@@ -372,8 +372,14 @@ final class SettingsWindowUITests: XCTestCase {
         XCTAssertTrue(report.appears(timeout: 5))
         func text() -> String { (report.value as? String ?? "") + report.label }
         // A loaded CI runner showed "Building the report…" for over 10 s.
-        XCTAssertTrue(waitUntil(timeout: 30) { text().contains("acct-") },
-                      "the report lists the accounts by tag: \(text())")
+        let listed = waitUntil(timeout: 30) { text().contains("acct-") }
+        if !listed {
+            // Tells an old text on screen from one only accessibility reads.
+            let shot = XCTAttachment(screenshot: settings.screenshot())
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        XCTAssertTrue(listed, "the report lists the accounts by tag: \(text())")
         XCTAssertTrue(text().contains("DreaMail diagnostics report"))
         XCTAssertFalse(text().contains("@"), "an address in the report: \(text())")
         for id in ["diagnostics.copy", "diagnostics.save", "diagnostics.send"] {
