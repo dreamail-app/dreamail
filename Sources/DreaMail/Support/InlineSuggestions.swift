@@ -57,19 +57,34 @@ enum InlineSuggestions {
             guard next == 0x0A || next == 0x0D else { return nil }
         }
         let head = ns.substring(to: caretUTF16)
-        guard let last = head.last, last.isLetter || last.isNumber else { return nil }
+        guard let last = head.last, last.isLetter || last.isNumber,
+              isProse(text: text, caretUTF16: caretUTF16) else { return nil }
+        return String(head.suffix(prefixLimit))
+    }
+
+    /// Where a suggestion may show, whether or not the caret ends a word:
+    /// also asked while the user types the suggestion itself.
+    static func isProse(text: String, caretUTF16: Int) -> Bool {
+        let ns = text as NSString
+        let head = ns.substring(to: caretUTF16)
         // Not inside quoted text, and not on a word or two of nothing.
         let lineStart = ns.lineRange(for: NSRange(location: caretUTF16, length: 0)).location
         let line = ns.substring(with: NSRange(location: lineStart, length: caretUTF16 - lineStart))
-        guard !line.trimmingCharacters(in: .whitespaces).hasPrefix(">") else { return nil }
-        guard head.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 else { return nil }
+        guard !line.trimmingCharacters(in: .whitespaces).hasPrefix(">") else { return false }
+        guard head.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 else { return false }
         // A signed-off mail has nothing to continue (as in Gmail).
-        guard ComposeSignature.lastDelimiter(in: head) == nil, !endsWithSignOff(head) else { return nil }
-        guard !endsInData(head) else { return nil }
+        guard ComposeSignature.lastDelimiter(in: head) == nil, !endsWithSignOff(head) else { return false }
+        guard !endsInData(head) else { return false }
         // Mid-draft the model sees only the text above and starts a new
         // paragraph: stay quiet, as Gmail does.
-        guard !hasMailBelow(ns.substring(from: caretUTF16)) else { return nil }
-        return String(head.suffix(prefixLimit))
+        return !hasMailBelow(ns.substring(from: caretUTF16))
+    }
+
+    /// What is left of `suggestion` once `typed` is typed, nil when `typed`
+    /// is not its start. Compared by whole characters: "e" does not start "é".
+    static func rest(of suggestion: String, after typed: String) -> String? {
+        guard !typed.isEmpty, suggestion.hasPrefix(typed) else { return nil }
+        return String(suggestion.dropFirst(typed.count))
     }
 
     /// True when the text after the caret holds more of the mail: more
@@ -262,10 +277,27 @@ final class InlineSuggestionController {
     /// After a failure (a 429 the client gave up on, a missing key, no
     /// Ollama), stop asking for this long.
     static let backoff: TimeInterval = 60
+    /// Each ignored suggestion lengthens the pause by one step, up to
+    /// 400 + 6 × 100 = 1,000 ms (DEC-299).
+    static let ignoredStep: Duration = .milliseconds(100)
+    static let maxIgnored = 6
+    /// Characters typed past a hidden suggestion that make it an ignored one.
+    static let ignoredAfter = 5
+    /// This long without writing brings back the short pause.
+    static let idleReset: TimeInterval = 600
 
     private struct Input: Equatable {
         var text: String
         var caret: Int
+
+        /// The text added at `old`'s caret, nil when anything else changed.
+        func insertion(since old: Input) -> String? {
+            let ns = text as NSString
+            guard caret > old.caret, caret <= ns.length else { return nil }
+            let added = NSRange(location: old.caret, length: caret - old.caret)
+            guard ns.replacingCharacters(in: added, with: "") == old.text else { return nil }
+            return ns.substring(with: added)
+        }
     }
 
     private let fetch: Fetch
@@ -273,6 +305,13 @@ final class InlineSuggestionController {
     private let now: () -> Date
     private var task: Task<Void, Never>?
     private var lastInput: Input?
+    /// The same input may ask again after `cancel`.
+    private var cancelled = false
+    private var ignored = 0
+    /// Characters typed since the last shown suggestion was hidden; nil once
+    /// it is counted, accepted or replaced, so each one counts once.
+    private var typedPast: Int?
+    private var lastWritten = Date.distantPast
     // shortcut: keyed by the prefix only, so a changed subject or recipient
     // can reuse an answer for up to `cacheLifetime`; key on the context too
     // if that shows.
@@ -281,8 +320,14 @@ final class InlineSuggestionController {
 
     var onSuggestion: ((String) -> Void)?
     private(set) var suggestion = "" {
-        didSet { if oldValue != suggestion { onSuggestion?(suggestion) } }
+        didSet {
+            guard oldValue != suggestion else { return }
+            if oldValue.isEmpty { typedPast = nil }
+            onSuggestion?(suggestion)
+        }
     }
+    /// The wait before a request: longer after ignored suggestions.
+    var pause: Duration { debounce + Self.ignoredStep * ignored }
 
     init(debounce: Duration = InlineSuggestions.debounce,
          now: @escaping () -> Date = Date.init,
@@ -292,24 +337,42 @@ final class InlineSuggestionController {
         self.fetch = fetch
     }
 
-    /// Every edit and caret move lands here. The previous request is
-    /// cancelled and the ghost hidden; a new one is scheduled when the caret
-    /// ends a word. `prompt` is asked after the pause, and nil means "not
-    /// now" (setting off, encryption, greeting ghost showing, no focus).
+    /// Every edit and caret move lands here. Typing the start of the ghost
+    /// keeps the rest of it. Otherwise the previous request is cancelled and
+    /// the ghost hidden; a new one is scheduled when the caret ends a word.
+    /// `prompt` is asked after the pause, and nil means "not now" (setting
+    /// off, encryption, greeting ghost showing, no focus).
     func inputChanged(text: String, caretUTF16: Int,
                       prompt: @escaping @MainActor (String) async -> String?) {
         let input = Input(text: text, caret: caretUTF16)
-        guard input != lastInput else { return }
+        guard cancelled || input != lastInput else { return }
+        let date = now()
+        if date.timeIntervalSince(lastWritten) >= Self.idleReset { ignored = 0 }
+        if input.text != lastInput?.text { lastWritten = date }
+        let typed = lastInput.flatMap { input.insertion(since: $0) } ?? ""
+        if let rest = InlineSuggestions.rest(of: suggestion, after: typed) {
+            let keeps = !rest.isEmpty && InlineSuggestions.isProse(text: text, caretUTF16: caretUTF16)
+            suggestion = keeps ? rest : ""
+            if keeps {
+                lastInput = input
+                return
+            }
+        }
         stop()
         lastInput = input
+        cancelled = false
+        if let past = typedPast {
+            typedPast = past + typed.count
+            if past + typed.count >= Self.ignoredAfter { countIgnored() }
+        }
         guard let prefix = InlineSuggestions.requestPrefix(text: text, caretUTF16: caretUTF16)
         else { return }
         let previous = task
-        let debounce = debounce
+        let pause = pause
         task = Task { [weak self] in
             // Single flight: the cancelled request ends before a new one starts.
             await previous?.value
-            do { try await Task.sleep(for: debounce) } catch { return }
+            do { try await Task.sleep(for: pause) } catch { return }
             guard let self, !Task.isCancelled else { return }
             if let hit = self.cached(prefix) {
                 self.suggestion = hit
@@ -334,20 +397,39 @@ final class InlineSuggestionController {
     /// Encrypt on): no earlier answer may come back.
     func cancel(clearingCache: Bool = false) {
         stop()
-        lastInput = nil
-        if clearingCache { cache = [:] }
+        cancelled = true
+        if clearingCache {
+            cache = [:]
+            lastInput = nil
+            typedPast = nil
+        }
+    }
+
+    /// Esc on a shown suggestion: ignored at once.
+    func dismiss() {
+        guard !suggestion.isEmpty else { return }
+        cancel()
+        countIgnored()
     }
 
     /// Tab or → : the text to insert, or nil when there is none.
     func accept() -> String? {
         guard !suggestion.isEmpty else { return nil }
         let text = suggestion
+        suggestion = ""
         cancel()
+        ignored = 0
         return text
+    }
+
+    private func countIgnored() {
+        typedPast = nil
+        ignored = min(ignored + 1, Self.maxIgnored)
     }
 
     private func stop() {
         task?.cancel()
+        if !suggestion.isEmpty { typedPast = 0 }
         suggestion = ""
     }
 
