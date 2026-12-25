@@ -45,7 +45,8 @@ extension MailStore {
         // snippet; skip unless the assigned provider stays on this Mac or
         // on the LAN (RFC1918 / link-local Ollama).
         // No model at all (Ollama off, no API key): nothing to sort with.
-        guard let resolved = LLMTaskRunner.resolve(.triage) else { return }
+        guard let resolved = LLMTaskRunner.resolve(.triage),
+              await Ollama.knowsOrigin(resolved.config, model: resolved.model) else { return }
         if AITriage.shouldSkipSilentAutoSort(config: resolved.config, model: resolved.model) {
             return
         }

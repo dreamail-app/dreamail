@@ -109,7 +109,7 @@ enum Ollama {
     /// True when the model advertises the `thinking` capability. A thinking
     /// *level* sent to a model without it fails the request outright, so this
     /// gates that case. Cached: /api/show costs a round-trip per turn otherwise.
-    static func supportsThinking(model: String) async -> Bool {
+    static func supportsThinking(model: String, transport: LLMTransport = .live) async -> Bool {
         if let known = await Capabilities.shared.thinking(model) { return known }
         let base = LLMEndpoint.trimmedBase(baseURL)
         guard let url = URL(string: "\(base)/api/show"),
@@ -121,8 +121,10 @@ enum Ollama {
         request.timeoutInterval = 5
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
-        guard let (data, _) = try? await send(request),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard let (data, response) = try? await send(request, transport: transport),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["error"] == nil
         else { return false } // unreachable Ollama: assume no, so the chat still runs
         origins.record(model: model, remote: ModelOrigins.isRemote(object))
         let supported = (object["capabilities"] as? [String] ?? []).contains("thinking")
@@ -134,9 +136,37 @@ enum Ollama {
     /// model list and /api/show last said. Nil until one of them did.
     static let origins = ModelOrigins()
 
+    /// Whether it is known where `model` runs, after asking Ollama if it was
+    /// not. A run the user did not start waits for a yes; any other request
+    /// hides sensitive values without one (DEC-300).
+    static func knowsOrigin(_ config: LLMProviderConfig, model: String,
+                            transport: LLMTransport = .live) async -> Bool {
+        guard config.kind == .ollama, !LLMRemotePolicy.sendsMailOffDevice(config, model: model),
+              origins.isRemote(model) == nil else { return true }
+        await origins.readOnce {
+            guard isEnabled() else { return }
+            _ = try? await fetchInstalledModels(timeout: 2, transport: transport)
+        }
+        return origins.isRemote(model) != nil
+    }
+
     final class ModelOrigins: @unchecked Sendable {
         private let lock = NSLock()
         private var remote: [String: Bool] = [:]
+        private var reads: [String: (start: Date, task: Task<Void, Never>)] = [:]
+
+        /// Runs `read` once for all who ask at the same time, and not again
+        /// for a minute: Ollama can start, or get a model, after DreaMail.
+        func readOnce(now: Date = Date(), _ read: @escaping @Sendable () async -> Void) async {
+            let base = LLMEndpoint.trimmedBase(Ollama.baseURL)
+            let task = lock.withLock {
+                if let last = reads[base], now.timeIntervalSince(last.start) < 60 { return last.task }
+                let task = Task { await read() }
+                reads[base] = (now, task)
+                return task
+            }
+            await task.value
+        }
 
         /// Per server, and "llama3.2" is "llama3.2:latest".
         private static func key(_ model: String) -> String {
@@ -220,13 +250,14 @@ enum Ollama {
 
     /// /api/tags with the address rules only: the first check calls it
     /// before the switch exists.
-    private static func fetchInstalledModels() async throws -> [String] {
+    private static func fetchInstalledModels(timeout: TimeInterval = 5,
+                                             transport: LLMTransport = .live) async throws -> [String] {
         let base = LLMEndpoint.trimmedBase(baseURL)
         guard let url = URL(string: "\(base)/api/tags") else { return [] }
         try validateAddress(url)
         var request = URLRequest(url: url)
-        request.timeoutInterval = 5
-        let (data, _) = try await send(request)
+        request.timeoutInterval = timeout
+        let (data, _) = try await send(request, transport: transport)
         let listing = try? JSONSerialization.jsonObject(with: data)
         origins.record(listing: listing)
         return LLMEndpoint.modelNames(fromJSONObject: listing)

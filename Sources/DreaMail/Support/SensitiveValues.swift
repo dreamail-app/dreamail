@@ -39,29 +39,26 @@ enum SensitiveValues {
     /// "G-482915", and "482 915" or "482-915" next to a word for a code.
     /// Only hidden from models: "Copy code" (DEC-217) does not take them.
     private static let prefixedCode = regex(#"(?<![\w-])G-[0-9]{6}(?!\w)"#)
-    private static let codeWord = #"\b(?<!zip )(?<!postal )(?:codes?|otp|passcode|pin|codice|codici)\b"#
-    private static let groups = #"[0-9]{3}[ \u00A0-][0-9]{3}"#
+    private static let codeWord = #"\b(?<!zip )(?<!postal )(?:code|otp|passcode|pin|codice)\b"#
+    private static let groups = #"([0-9]{3}[ \u00A0-][0-9]{3})"#
     private static let groupedCode = regex(
-        codeWord + #"([^\n0-9]{0,40}?)(?<![0-9+])("# + groups + #")(?![ \u00A0-]?[0-9])"#)
+        codeWord + #"[^\n0-9]{0,40}?(?<![0-9+])"# + groups + #"(?![ \u00A0-]?[0-9])"#)
     private static let groupedCodeFirst = regex(
-        #"(?<![0-9+])(?<![0-9][ \u00A0-])()("# + groups + #")(?=\s(?:is|è)\b[^\n0-9]{0,40}?"# + codeWord + ")")
-    private static let notACode = regex(#"\b(?:call|phone|tel|telefono|chiama|order|ordine|ticket|cap)\b|(?:[€$£]|\b(?:eur|usd|gbp|chf))\s*$"#)
+        #"(?<![0-9+])(?<![0-9][ \u00A0-])"# + groups + #"(?=\s(?:is|è)\b[^\n0-9]{0,40}?"# + codeWord + ")")
 
     private static func splitCodes(_ text: String, _ ns: NSString) -> [Match] {
         matches(prefixedCode, text, ns).map { Match(range: $0.range, kind: .code) }
-            + (matches(groupedCode, text, ns) + matches(groupedCodeFirst, text, ns)).compactMap { match in
-                let end = NSMaxRange(match.range(at: 2))
-                let after = ns.substring(with: NSRange(location: end, length: min(12, ns.length - end)))
-                guard !hit(notACode, ns.substring(with: match.range(at: 1))),
-                      !hit(VerificationCode.currencyAfter, after) else { return nil }
-                return Match(range: match.range(at: 2), kind: .code)
-            }
+            + (matches(groupedCode, text, ns) + matches(groupedCodeFirst, text, ns)).map { $0.range(at: 1) }
+            .filter { !VerificationCode.isLabelled(ns.substring(with: $0), $0, in: ns) }
+            .map { Match(range: $0, kind: .code) }
     }
 
     // MARK: - Links
 
     private static let url = regex(#"(?:https?://|\bwww\.)[^\s<>"“”«»]+"#)
-    private static let signInURL = regex(#"(?<![a-z])(?:reset|forgot|password|passwd|pwd|sign[-_]?in|log[-_]?[io]n|magic|verify|verification|verifica|oauth|auth|otp|accedi|accesso|recupera|recupero|reimposta)+(?:link|token|email)?(?![a-z])"#)
+    /// "auth" but not "author" or "authority"; "otp" and "accesso" not inside
+    /// "footprint" and "accessori".
+    private static let signInURL = regex(#"reset|forgot|passw|pwd|sign[-_]?in|log[-_]?[io]n|magic|verif|auth(?!or(?!i[sz]))|(?<![a-z])otp(?![a-z])|accedi|accesso(?![a-z])|recuper|reimposta"#)
     private static let tokenParameter = regex(#"[?&#;](?:[\w-]*(?:token|code|key|otp|ticket|sig|hash|secret|auth|pwd|password)|t|k|c)=[^&#]{4,}"#)
     private static let signInWords = regex(#"\bpasswords?\b|\bsign(?:ing)?[- ]?in\b|\blog(?:ging)?[- ]?in\b|\bmagic link\b|\bacced(?:i|ere)\b|\baccesso\b"#)
     private static let run = regex("[A-Z0-9_]{8,}")

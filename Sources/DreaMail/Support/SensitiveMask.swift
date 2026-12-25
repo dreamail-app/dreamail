@@ -15,15 +15,13 @@ final class SensitiveMask: @unchecked Sendable {
     private enum Slot: Hashable { case user(String), assistant(String), arguments(String), tool(String) }
 
     private let lock = NSLock()
-    private let nonce: String
+    let nonce: String
     private var values: [String] = []
     private var tokens: [String: String] = [:]
     /// Values also replaced where nothing around them gives them away: as
-    /// a whole word, or (with symbols in them) anywhere.
+    /// a whole word, or (once the app showed them) even inside one.
     private var spread: Set<String> = []
     private var anywhere: Set<String> = []
-    /// Placeholder-like text of the system prompt, which goes out as it is.
-    private var literals: Set<String> = []
     /// What was sent for each text. A text already sent never changes, even
     /// when a later message shows that it held a value: Claude's thinking
     /// and the prompt cache are bound to it (DEC-271).
@@ -55,11 +53,6 @@ final class SensitiveMask: @unchecked Sendable {
             // in the earlier ones of the same request too.
             let new = messages.flatMap(Self.slots).filter { sent[$0] == nil }
             if new.count > 1 { new.forEach { _ = hidden($0) } }
-            for message in messages where message.role == .system {
-                let text = message.text as NSString
-                literals.formUnion(tokenLike.matches(in: message.text, range: NSRange(location: 0, length: text.length))
-                    .map { text.substring(with: $0.range) })
-            }
             return messages.map { message in
                 var copy = message
                 switch message.role {
@@ -149,7 +142,8 @@ final class SensitiveMask: @unchecked Sendable {
         // Inside an address no value comes back (`restored`), so there the
         // whole address is the value.
         let addresses = SensitiveValues.addresses(in: text)
-        all = Self.merged(all + all.compactMap { wholeAddress(around: $0.range, ns, addresses) }, avoiding: own)
+        var walked = NSRange(location: 0, length: 0)
+        all = Self.merged(all + all.compactMap { wholeAddress(around: $0.range, ns, addresses, &walked) }, avoiding: own)
         var out = "", last = 0
         for match in all {
             let value = ns.substring(with: match.range)
@@ -163,7 +157,10 @@ final class SensitiveMask: @unchecked Sendable {
     private static let edges = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"“”«»<>()[]{}"))
 
     /// The address `range` is part of, nil when it is not inside one.
-    private func wholeAddress(around range: NSRange, _ ns: NSString, _ addresses: [NSRange]) -> SensitiveValues.Match? {
+    /// `walked` is the last word read here: its other values add nothing, and
+    /// reading it again for each would be quadratic.
+    private func wholeAddress(around range: NSRange, _ ns: NSString, _ addresses: [NSRange],
+                              _ walked: inout NSRange) -> SensitiveValues.Match? {
         // Sorted: the first address that ends after the start of `range`.
         var low = 0, high = addresses.count
         while low < high {
@@ -173,6 +170,7 @@ final class SensitiveMask: @unchecked Sendable {
         if low < addresses.count, addresses[low].location < NSMaxRange(range) {
             return .init(range: addresses[low], kind: .link)
         }
+        guard range.location >= NSMaxRange(walked) else { return nil }
         func isEdge(_ index: Int) -> Bool {
             Unicode.Scalar(ns.character(at: index)).map(Self.edges.contains) ?? false
         }
@@ -180,9 +178,10 @@ final class SensitiveMask: @unchecked Sendable {
         var start = range.location, end = NSMaxRange(range)
         while start > 0, range.location - start < 2_000, !isEdge(start - 1) { start -= 1 }
         while end < ns.length, end - NSMaxRange(range) < 2_000, !isEdge(end) { end += 1 }
+        walked = NSRange(location: start, length: end - start)
         let before = ns.substring(with: NSRange(location: start, length: range.location - start))
         let after = ns.substring(with: NSRange(location: NSMaxRange(range), length: end - NSMaxRange(range)))
-        guard Self.isWebAddress(before) || Self.continuesAddress(after) else { return nil }
+        guard Self.isWebAddress(before + " " + after) || Self.continuesAddress(after) else { return nil }
         let whole = SensitiveValues.trimmedEnd(NSRange(location: start, length: end - start), ns)
         return .init(range: NSUnionRange(whole, range), kind: .link)
     }
@@ -259,25 +258,24 @@ final class SensitiveMask: @unchecked Sendable {
     /// The app put values back in `text`, and it can return to the model with
     /// nothing around them that gives them away: a tool's answer that quotes
     /// its arguments, or the part of a stopped answer. From here on they are
-    /// hidden everywhere, short numbers and plain words too.
+    /// hidden everywhere, short numbers and plain words too, and inside a
+    /// word: the model can glue one to letters.
     func showed(_ text: String) {
-        lock.withLock {
-            for value in values where text.contains(value) {
-                if value.allSatisfy({ $0.isLetter || $0.isNumber }) { spread.insert(value) } else { anywhere.insert(value) }
-            }
-        }
+        lock.withLock { anywhere.formUnion(values.filter(text.contains)) }
     }
 
     private static let bareCode = SensitiveValues.regex(
-        #"(?<![\p{L}\p{N}#€$£+/.,_-])(?<![0-9] )[0-9]{6,8}(?![\p{L}\p{N}€$£/_-]|[.,][0-9]| [0-9])"#)
+        #"(?<![\p{L}\p{N}#€$£+/.,_-])(?<![0-9] )(?!(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:[0-2][0-9]|3[01])(?![0-9]))[0-9]{6,8}(?![\p{L}\p{N}€$£/_-]|[.,][0-9]| [0-9])"#)
 
     /// Answers of a reopened chat. The mail that named a code is not stored,
     /// so a number that could be one is hidden with no word near it.
     func learn(answers: [String]) {
         lock.withLock {
             for text in answers {
-                for match in Self.bareCode.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-                    _ = token(for: (text as NSString).substring(with: match.range), kind: .code)
+                let ns = text as NSString
+                for match in Self.bareCode.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                    let number = ns.substring(with: match.range)
+                    if !VerificationCode.isLabelled(number, match.range, in: ns) { _ = token(for: number, kind: .code) }
                 }
             }
         }
@@ -337,29 +335,19 @@ final class SensitiveMask: @unchecked Sendable {
 
     /// Puts the values back. `lead` and `next` are the text of the same word
     /// around `text`. Inside a web address a value is never put back: a mail
-    /// could have the model build a link that carries it to a site. In a tool
-    /// `argument` it must also stand alone, so its echo is recognised.
-    func restored(_ text: String, lead: String = "", next: String = "", allowed: Bool = true,
-                  argument: Bool = false) -> String {
+    /// could have the model build a link that carries it to a site.
+    func restored(_ text: String, lead: String = "", next: String = "", allowed: Bool = true) -> String {
         lock.withLock {
             let ns = text as NSString
             var out = "", last = 0, word = lead
-            let matches = tokenLike.matches(in: text, range: NSRange(location: 0, length: ns.length))
-            for (index, match) in matches.enumerated() {
+            for match in tokenLike.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
                 let before = ns.substring(with: NSRange(location: last, length: match.range.location - last))
-                word = Self.lastWord(before, after: word)
+                word = Self.lead(Self.lastWord(before, after: word))
                 let end = NSMaxRange(match.range)
                 let after = ns.substring(with: NSRange(location: end, length: min(256, ns.length - end)))
                     + (ns.length - end < 256 ? next : "")
-                let token = ns.substring(with: match.range)
-                var allowed = allowed && !Self.isWebAddress(word) && !Self.continuesAddress(withoutTokens(after))
-                if argument {
-                    let touches = (index > 0 && NSMaxRange(matches[index - 1].range) == match.range.location)
-                        || (index + 1 < matches.count && matches[index + 1].range.location == end)
-                    let isWord = { (c: Character?) in c.map { $0.isLetter || $0.isNumber } ?? false }
-                    allowed = allowed && !touches && !isWord(before.last) && !isWord(after.first)
-                }
-                let shown = (allowed ? value(of: token) : nil) ?? (literals.contains(token) ? token : Self.fallback)
+                let allowed = allowed && !Self.isWebAddress(word) && !Self.continuesAddress(withoutTokens(after))
+                let shown = (allowed ? value(of: ns.substring(with: match.range)) : nil) ?? Self.fallback
                 out += before + shown
                 word = Self.lastWord(shown, after: word)
                 last = NSMaxRange(match.range)
@@ -375,32 +363,52 @@ final class SensitiveMask: @unchecked Sendable {
             .first { $0.lowerBound < index && index < $0.upperBound }?.lowerBound ?? index
     }
 
-    /// The word `text` ends in, with `lead` when `text` has no space.
+    /// The word `text` ends in, with `lead` when `text` has no space. In the
+    /// target of a Markdown link, which can hold spaces, all of the target.
     static func lastWord(_ text: String, after lead: String) -> String {
-        guard let space = text.lastIndex(where: \.isWhitespace) else { return lead + text }
+        let all = lead + text
+        if let open = all.range(of: "](", options: .backwards) {
+            var depth = 0
+            let target = all[open.upperBound...]
+            let closed = target.contains("\n\n") || target.contains {
+                depth += $0 == "(" ? 1 : $0 == ")" ? -1 : 0
+                return depth < 0
+            }
+            if !closed { return String(all[open.lowerBound...]) }
+        }
+        guard let space = text.lastIndex(where: \.isWhitespace) else { return all }
         return String(text[text.index(after: space)...])
     }
 
     /// Whether text added to `word` would be part of a web or mail address,
-    /// as `ComposeLinks.normalizeURL` makes them. A link to a thread stays in
-    /// the app.
+    /// as `ComposeLinks.normalizeURL` makes them, or of a link's target. A
+    /// query needs no dot: "16909060?c=" is an address too.
     static func isWebAddress(_ word: String) -> Bool {
-        let word = word.lowercased()
-        let start = word.lastIndex { "(<".contains($0) }.map { word.index(after: $0) } ?? word.startIndex
-        let target = word[start...], inApp = target.hasPrefix("dreamail://")
-        // A second address can follow the one in the app.
-        let marked = inApp ? word[..<start] + " " + target.dropFirst("dreamail://".count) : word
-        let bare = inApp ? word[..<start] : word[...]
-        return ["://", "www.", "http:", "https:", "mailto:"].contains { marked.contains($0) }
-            || (bare.contains(".") && bare.contains { "/?#&=".contains($0) })
+        let word = dotted(word.lowercased())
+        return ["](", "://", "www.", "http:", "https:", "mailto:"].contains { word.contains($0) }
+            || (word.contains(".") && word.contains { "/?#&=".contains($0) })
+            || (word.contains("?") && word.contains("="))
     }
 
-    private static let addressRest = SensitiveValues.regex(#"^[\w-]*(?:\.\p{L}{2,}|\.[\p{L}\p{N}-]+\.|@)"#)
+    /// The short form of an address, with what still says where a link's
+    /// target ends. Any other word stays as it is.
+    static func lead(_ word: String) -> String {
+        guard isWebAddress(word) else { return word }
+        return word.hasPrefix("](") ? "](" + word.dropFirst(2).filter { "()\n".contains($0) } : "https://"
+    }
+
+    /// Browsers read these three as a dot in a site name.
+    private static func dotted(_ text: String) -> String {
+        text.replacingOccurrences(of: "[。．｡](?=[A-Za-z0-9])", with: ".", options: .regularExpression)
+    }
+
+    private static let addressRest = SensitiveValues.regex(#"^(?:[\w-]*(?:\.\p{L}{2,}|\.[\p{L}\p{N}-]+\.)|[\w.+-]*@)"#)
 
     /// Whether `after` makes the word before it the start of an address
     /// (".example.com", "@example.com").
     static func continuesAddress(_ after: String) -> Bool {
-        addressRest.firstMatch(in: after, range: NSRange(after.startIndex..., in: after)) != nil
+        let after = dotted(after)
+        return addressRest.firstMatch(in: after, range: NSRange(after.startIndex..., in: after)) != nil
     }
 
     private func withoutTokens(_ text: String) -> String {
@@ -411,7 +419,7 @@ final class SensitiveMask: @unchecked Sendable {
     func restoredArguments(_ json: String) -> String {
         guard !isEmpty else { return json }
         return Self.mapStrings(json) { key, text in
-            let full = restored(text, argument: true)
+            let full = restored(text)
             guard full != text else { return text }
             guard AskAITools.restoresHiddenValue(key: key, text: full) else { return restored(text, allowed: false) }
             showed(full)
@@ -455,13 +463,13 @@ final class MaskRestorer: @unchecked Sendable {
     private struct Channel {
         var held = ""
         var lead = ""
-        /// Longest text held: more than a placeholder and the site name that
-        /// could follow it.
-        static let window = 256
 
         mutating func push(_ piece: String, _ mask: SensitiveMask) -> String {
             held += piece
-            let tail = held.index(held.endIndex, offsetBy: -Self.window, limitedBy: held.startIndex) ?? held.startIndex
+            // Longest text held: a placeholder, and once there is one also
+            // the site name that could follow it.
+            let window = held.range(of: mask.nonce, options: .caseInsensitive) == nil ? 64 : 256
+            let tail = held.index(held.endIndex, offsetBy: -window, limitedBy: held.startIndex) ?? held.startIndex
             // After the last space, or the one before an open bracket: a
             // whole word shows whether a placeholder in it is in an address.
             let open = held.lastIndex(of: "[").flatMap { held[$0...].contains("]") ? nil : $0 } ?? held.endIndex
@@ -481,8 +489,8 @@ final class MaskRestorer: @unchecked Sendable {
             held = String(held[cut...])
             guard !ready.isEmpty else { return "" }
             let shown = mask.restored(ready, lead: lead, next: String(held.prefix(256)))
-            let word = SensitiveMask.lastWord(shown, after: lead)
-            lead = SensitiveMask.isWebAddress(word) ? "https://" : String(word.suffix(24))
+            let word = SensitiveMask.lead(SensitiveMask.lastWord(shown, after: lead))
+            lead = SensitiveMask.isWebAddress(word) ? word : String(word.suffix(24))
             return shown
         }
     }

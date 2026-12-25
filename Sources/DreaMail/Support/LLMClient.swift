@@ -180,9 +180,10 @@ actor LLMClient {
                 task: LLMTask, maxOutputTokens: Int? = nil,
                 toolChoiceNone: Bool = false,
                 mask: SensitiveMask = SensitiveMask()) -> AsyncThrowingStream<LLMEvent, Error> {
-        let mask = LLMRemotePolicy.hidesSensitiveValues(config, model: model) ? mask : nil
-        return AsyncThrowingStream { continuation in
+        AsyncThrowingStream { continuation in
             let streamTask = Task {
+                if self.enabled { _ = await Ollama.knowsOrigin(config, model: model, transport: self.transport) }
+                let mask = LLMRemotePolicy.hidesSensitiveValues(config, model: model) ? mask : nil
                 do {
                     let sent = mask?.masked(messages) ?? messages
                     let restorer = mask.map(MaskRestorer.init)

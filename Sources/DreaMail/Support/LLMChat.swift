@@ -527,10 +527,11 @@ enum LLMRemotePolicy {
     }
 
     /// Where the "OK" of that notice is stored: per provider, and per model
-    /// for Ollama's cloud models, whose provider also has local ones.
+    /// for Ollama's cloud models, whose provider also has local ones. On this
+    /// Mac the notice only says "may": that "OK" is not one for a host.
     static func hostedNoticeKey(_ config: LLMProviderConfig, model: String) -> String {
         let key = "askAI.hostedAck.\(config.id.uuidString)"
-        return config.kind == .ollama && !sendsMailOffDevice(config) ? "\(key).\(model)" : key
+        return sendsMailOffDevice(config) ? key : "\(key).\(config.kind == .ollama ? model : "local")"
     }
 
     /// Sensitive values are replaced before this request (DEC-300). Only

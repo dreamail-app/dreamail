@@ -31,7 +31,7 @@ enum VerificationCode {
         pattern: #",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DC|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY) $"#)
     /// An amount: a currency or a unit right after the number ("1500 EUR",
     /// "1500 punti").
-    static let currencyAfter = try! NSRegularExpression(
+    private static let currencyAfter = try! NSRegularExpression(
         pattern: #"^\s*(?:[€$£]|(?:eur|euro|usd|gbp|chf|punti|points|pts|miglia|miles)\b)"#, options: [.caseInsensitive])
 
     /// Characters that may stand right before a code, besides whitespace.
@@ -72,7 +72,7 @@ enum VerificationCode {
         return token.count >= 6 && digits > 0
     }
 
-    private static func isLabelled(_ token: String, _ range: NSRange, in ns: NSString) -> Bool {
+    static func isLabelled(_ token: String, _ range: NSRange, in ns: NSString) -> Bool {
         let start = max(0, range.location - 30)
         let before = ns.substring(with: NSRange(location: start, length: range.location - start))
         let afterIndex = range.location + range.length

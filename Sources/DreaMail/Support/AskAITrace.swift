@@ -114,7 +114,7 @@ enum AskAITrace {
                          redact: (String) -> String) -> Tool {
         var next = running
         next.status = result.isError ? .failed : .done
-        next.resultPreview = preview(redact(result.content))
+        next.resultPreview = preview(redact(head(result.content)))
         next.threads = threads(name: running.name,
                                argumentsJSON: running.argumentsJSON,
                                result: result.content).map {
@@ -227,6 +227,16 @@ enum AskAITrace {
     }
 
     // MARK: - Internals
+
+    /// Enough for the preview: this runs on the main actor. JSON cut here is
+    /// no longer JSON, so its escapes are read now: the "n" of a line break
+    /// would hide the start of a code.
+    private static func head(_ content: String) -> String {
+        guard content.count > 4_000 else { return content }
+        return String(content.prefix(4_000)).replacing(#/\\(u[0-9a-fA-F]{4}|.)/#) {
+            "nrtbfu".contains($0.1.first ?? " ") ? " " : String($0.1)
+        }
+    }
 
     private static func preview(_ content: String) -> String? {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
