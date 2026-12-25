@@ -75,6 +75,7 @@ enum SettingsBackup {
         p["badgeScope"] = short
         p[NotificationStyle.storageKey] = short
         p[NotchDisplays.storageKey] = short
+        p[NotchPillDuration.storageKey] = short
         p[MenuBarContent.storageKey] = .bool
         p[NotificationActions.autoCopyKey] = .bool
         p[NotificationActions.deleteAfterCopyKey] = .bool

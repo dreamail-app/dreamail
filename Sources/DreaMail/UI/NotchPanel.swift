@@ -125,6 +125,7 @@ final class NotchCenter {
 
     func show(_ pills: [NotchPill]) {
         let now = Date()
+        queue.mailDuration = .current()
         for pill in pills { queue.push(pill, now: now) }
         refresh()
     }

@@ -195,6 +195,62 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertEqual(q.replyDraft, "", "no reply on a pill without Reply")
     }
 
+    // MARK: Keep on screen (DEC-301)
+
+    func testPillDurationDefaultsToNormal() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "NotchTests.\(UUID().uuidString)"))
+        XCTAssertEqual(NotchPillDuration.current(defaults), .normal, "nothing stored")
+        defaults.set("untilClosed", forKey: NotchPillDuration.storageKey)
+        XCTAssertEqual(NotchPillDuration.current(defaults), .untilClosed)
+        defaults.set("future", forKey: NotchPillDuration.storageKey)
+        XCTAssertEqual(NotchPillDuration.current(defaults), .normal, "unknown value")
+        XCTAssertEqual(NotchPillDuration.allCases.map(\.seconds), [4, 6, 12, nil])
+    }
+
+    /// Each timed value, also after a hold; a send keeps its own times.
+    func testMailStaysForTheChosenTime() {
+        for duration in [NotchPillDuration.short, .normal, .long] {
+            let time = duration.seconds!
+            var q = NotchQueue()
+            q.mailDuration = duration
+            q.push(pill(1), now: t0)
+            q.push(pill(2), now: t0)
+            XCTAssertFalse(q.tick(now: t0.addingTimeInterval(time - 0.1)), "\(duration)")
+            XCTAssertTrue(q.tick(now: t0.addingTimeInterval(time)), "\(duration)")
+            q.hold(true, now: t0.addingTimeInterval(time))
+            q.hold(false, now: t0.addingTimeInterval(100))
+            XCTAssertFalse(q.tick(now: t0.addingTimeInterval(100 + time - 0.1)), "\(duration)")
+            XCTAssertTrue(q.tick(now: t0.addingTimeInterval(100 + time)), "\(duration)")
+            XCTAssertTrue(q.isEmpty)
+        }
+    }
+
+    func testUntilClosedStaysAndTheNextWaits() {
+        var q = NotchQueue()
+        q.mailDuration = .untilClosed
+        q.push(pill(1), now: t0)
+        q.push(pill(2), now: t0)
+        let later = t0.addingTimeInterval(86_400)
+        XCTAssertFalse(q.tick(now: later))
+        q.hold(true, now: later)
+        q.hold(false, now: later)
+        XCTAssertFalse(q.tick(now: later.addingTimeInterval(86_400)), "letting go starts no timer")
+        XCTAssertEqual(q.moreCount, 1)
+
+        // A send goes in front with its own time, then the mail is back.
+        let send = NotchPill.sending(messageId: "<m@x>", undoId: UUID())
+        q.push(send, now: later, front: true)
+        q.push(NotchPill(id: send.id, kind: .sent, title: "Sent"), now: later)
+        XCTAssertTrue(q.tick(now: later.addingTimeInterval(NotchQueue.sentFor)))
+        XCTAssertEqual(q.current?.id, "p1")
+
+        q.dismiss(now: later)
+        XCTAssertEqual(q.current?.id, "p2", "closing brings the next")
+        XCTAssertFalse(q.tick(now: later.addingTimeInterval(86_400)))
+        q.dismiss(now: later)
+        XCTAssertTrue(q.isEmpty)
+    }
+
     // MARK: Privacy text
 
     private let item = NotificationContent.MailItem(

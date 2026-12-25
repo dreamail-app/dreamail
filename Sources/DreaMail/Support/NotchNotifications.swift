@@ -62,6 +62,39 @@ enum NotchDisplays: String, CaseIterable, Identifiable {
     }
 }
 
+/// "Keep on screen" under the notch style (DEC-301): how long a new mail's
+/// pill stays. Other pills keep their own times.
+enum NotchPillDuration: String, CaseIterable, Identifiable {
+    case short, normal, long, untilClosed
+
+    static let storageKey = "notchPillDuration"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .short: "4 seconds"
+        case .normal: "6 seconds"
+        case .long: "12 seconds"
+        case .untilClosed: "Until I close it"
+        }
+    }
+
+    /// Nil: no time limit.
+    var seconds: TimeInterval? {
+        switch self {
+        case .short: 4
+        case .normal: 6
+        case .long: 12
+        case .untilClosed: nil
+        }
+    }
+
+    static func current(_ defaults: UserDefaults = .standard) -> NotchPillDuration {
+        NotchPillDuration(rawValue: defaults.string(forKey: storageKey) ?? "") ?? .normal
+    }
+}
+
 /// One pill in the notch: a new mail, or a message waiting out Undo send.
 /// In memory only, never stored.
 struct NotchPill: Equatable, Identifiable {
@@ -148,20 +181,22 @@ struct NotchPill: Equatable, Identifiable {
 }
 
 /// The pills waiting for the notch, one shown at a time (no stacked
-/// windows): about 6 seconds each, held while the pointer is over it or a
-/// reply is being typed, then the next one. Pure, so timing is tested.
+/// windows): each mail for `mailDuration`, held while the pointer is over it
+/// or a reply is being typed, then the next one. Pure, so timing is tested.
 struct NotchQueue: Equatable {
-    static let showFor: TimeInterval = 6
     /// "Sent" only confirms; it goes sooner.
     static let sentFor: TimeInterval = 2.5
     /// A "Sending…" pill waits for its outcome; this is only a fallback in
     /// case the send never reports back (the undo window is far shorter).
     static let sendingFor: TimeInterval = 60
 
+    /// Applies to the mail pills shown from now on. Until closed, the ones
+    /// behind wait their turn ("+N"), oldest first.
+    var mailDuration = NotchPillDuration.normal
     private(set) var current: NotchPill?
     private(set) var waiting: [NotchPill] = []
     /// When the current pill tucks back; nil while it waits for an update
-    /// (a send in its undo window).
+    /// (a send in its undo window) or to be closed.
     private(set) var deadline: Date?
     private(set) var held = false
     /// The reply being typed in the current pill. Goes with the pill: text
@@ -193,7 +228,7 @@ struct NotchQueue: Equatable {
     mutating func push(_ pill: NotchPill, now: Date, front: Bool = false) {
         if current?.id == pill.id {
             current = pill
-            deadline = Self.deadline(for: pill, now: now)
+            deadline = deadline(for: pill, now: now)
             return
         }
         if let i = waiting.firstIndex(where: { $0.id == pill.id }) {
@@ -211,7 +246,7 @@ struct NotchQueue: Equatable {
     mutating func hold(_ on: Bool, now: Date) {
         guard on != held else { return }
         held = on
-        if !on, let current { deadline = Self.deadline(for: current, now: now) }
+        if !on, let current { deadline = deadline(for: current, now: now) }
     }
 
     /// Whether the current pill must stay: pointer, typing or a draft.
@@ -286,14 +321,14 @@ struct NotchQueue: Equatable {
             if current != nil { shownAt = now } else if shownAt == nil { shownAt = .distantPast }
         }
         current = pill
-        deadline = Self.deadline(for: pill, now: now)
+        deadline = deadline(for: pill, now: now)
     }
 
-    private static func deadline(for pill: NotchPill, now: Date) -> Date? {
+    private func deadline(for pill: NotchPill, now: Date) -> Date? {
         switch pill.kind {
-        case .mail: now.addingTimeInterval(showFor)
-        case .sending: now.addingTimeInterval(sendingFor)
-        case .sent: now.addingTimeInterval(sentFor)
+        case .mail: mailDuration.seconds.map { now.addingTimeInterval($0) }
+        case .sending: now.addingTimeInterval(Self.sendingFor)
+        case .sent: now.addingTimeInterval(Self.sentFor)
         }
     }
 }
