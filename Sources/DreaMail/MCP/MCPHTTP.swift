@@ -87,6 +87,30 @@ enum MCPHTTP {
         return data
     }
 
+    /// The response that turns `request` away, or nil when it may run.
+    ///
+    /// Only browsers send `Origin`, and they send it on every POST, so any
+    /// value is a web page (or a DNS rebinding attack): 403, loopback pages
+    /// and "null" included (MCP 2026-07-28, Streamable HTTP, Security).
+    static func refusal(of request: MCPHTTPRequest, token: String) -> Data? {
+        guard request.headers["origin"] == nil else {
+            return response(status: 403, reason: "Forbidden")
+        }
+        // Path / method gates before auth so probes don't need the token shape.
+        guard request.path == "/mcp" else {
+            return response(status: 404, reason: "Not Found")
+        }
+        guard request.method.uppercased() == "POST" else {
+            // GET /mcp and any other method → 405.
+            return response(status: 405, reason: "Method Not Allowed")
+        }
+        guard let presented = bearerToken(from: request.headers),
+              MCPServerSecurity.constantTimeEqual(presented, token), !token.isEmpty else {
+            return response(status: 401, reason: "Unauthorized")
+        }
+        return nil
+    }
+
     /// Extract the Bearer token from an `Authorization` header value map.
     static func bearerToken(from headers: [String: String]) -> String? {
         guard let value = headers["authorization"] else { return nil }
