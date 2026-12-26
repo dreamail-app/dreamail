@@ -4,44 +4,51 @@ import Foundation
 /// and what it tells the user. `MailStore.flushLocalDrafts` supplies the
 /// upload; the rules are unit-tested here.
 ///
-/// The rule (DEC-130): a draft Gmail refuses never blocks the others and
-/// never leaves the Outbox on its own. Only a lost connection or an account
-/// that must sign in again stops the run, since every later upload would
-/// fail the same way.
+/// The rule (DEC-130, DEC-309): a draft Gmail refuses never blocks the others
+/// and never leaves the Outbox on its own. An account that must sign in again
+/// holds back its own drafts only. Only a lost connection stops the run,
+/// since every later upload would fail the same way.
 enum OutboxUpload {
-    enum Stop: Equatable {
-        case offline
-        case reauthorization
-    }
-
     struct Report<Row> {
         var uploaded: [Row] = []
         /// Drafts Gmail refused, with the error; they stay in the Outbox.
         var rejected: [(row: Row, error: Error)] = []
-        var stoppedBy: Stop?
+        /// Accounts with drafts held back until the user signs in again.
+        var needingSignIn: Set<String> = []
+        var wentOffline = false
     }
 
     /// Uploads `rows` in order. `upload` returns false for a row it skipped
-    /// without trying (it stays queued, nothing to report). Main actor: the
-    /// upload reads and writes the store.
+    /// without trying (it stays queued, nothing to report). `account` is the
+    /// one a row uploads through; rows of an account that `isSignedOut` are
+    /// not tried, as each try would hit Google's token endpoint with a dead
+    /// token. Main actor: the upload reads and writes the store.
     @MainActor
     static func run<Row>(_ rows: [Row],
+                         account: (Row) -> String,
+                         isSignedOut: (String) -> Bool = { _ in false },
                          isCancelled: () -> Bool = { false },
                          needsReauthorization: (Error) -> Bool,
                          upload: (Row) async throws -> Bool) async -> Report<Row> {
         var report = Report<Row>()
         for row in rows {
             guard !isCancelled() else { break }
+            let owner = account(row)
+            if report.needingSignIn.contains(owner) { continue }
+            if isSignedOut(owner) {
+                report.needingSignIn.insert(owner)
+                continue
+            }
             do {
                 if try await upload(row) { report.uploaded.append(row) }
             } catch {
                 if OfflinePolicy.shouldDefer(error) {
-                    report.stoppedBy = .offline
+                    report.wentOffline = true
                     break
                 }
                 if needsReauthorization(error) {
-                    report.stoppedBy = .reauthorization
-                    break
+                    report.needingSignIn.insert(owner)
+                    continue
                 }
                 report.rejected.append((row, error))
             }

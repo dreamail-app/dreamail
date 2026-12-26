@@ -46,7 +46,7 @@ struct OutboxListView: View {
                 Spacer()
                 if !store.isOffline && !store.localDrafts.isEmpty {
                     Button("Upload now") {
-                        Task { await store.flushLocalDrafts() }
+                        Task { await store.flushLocalDrafts(interactive: true) }
                     }
                     .buttonStyle(.borderless)
                     .font(.system(size: 11))

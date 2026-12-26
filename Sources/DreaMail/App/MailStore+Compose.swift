@@ -304,6 +304,16 @@ extension MailStore {
             draftAccountId: p.replacingDraft?.accountId)
     }
 
+    /// The same for an Outbox draft: `saveDraft` uploads a reply through its
+    /// conversation's account, whatever From says.
+    private func apiAccountId(for local: LocalDraft) -> String {
+        SendIdentityResolver.apiAccountId(
+            requested: local.accountId,
+            replyAccountId: local.forward ? nil
+                : local.replyToMessageId.flatMap { messageBody(id: $0) }?.accountId,
+            draftAccountId: local.replacingDraftId.flatMap { messageBody(id: $0) }?.accountId)
+    }
+
     /// Park a send that found no network: a scheduled row due *now*, which
     /// the reconnect flush and the poll backstop both pick up.
     private static let smtpRetryNotice = "Not sent yet — DreaMail checks Sent and tries again"
@@ -1413,8 +1423,9 @@ extension MailStore {
     /// Upload Outbox drafts as real Gmail drafts, oldest first, skipping the
     /// one open in compose (its editor owns it). Stops at the first
     /// connectivity failure. One Drafts-mailbox sync afterwards so the
-    /// uploaded rows appear where the user expects them.
-    func flushLocalDrafts() async {
+    /// uploaded rows appear where the user expects them. `interactive`: the
+    /// user asked, so an account that still needs sign-in says so again.
+    func flushLocalDrafts(interactive: Bool = false) async {
         // Read-only cache (F-02): an uploaded draft could not leave the
         // Outbox, so the next flush would upload it again. Also reached from
         // the Outbox list's button, hence the notice.
@@ -1429,15 +1440,17 @@ extension MailStore {
             if !localDrafts.isEmpty { reloadLocalDrafts() }
             return
         }
-        // One refused draft never holds up the others (DEC-130): only a lost
-        // connection or a sign-in to renew stops the run.
-        var lastTried: LocalDraft?
+        // One refused draft never holds up the others (DEC-130), nor does an
+        // account to sign in to again (DEC-309): only a lost connection does.
         let report = await OutboxUpload.run(
-            rows.filter { $0.id.map { composingLocalDraftIds[$0] == nil } ?? true },
+            rows.filter { $0.id.map { composingLocalDraftIds[$0] == nil } ?? true }
+                .map { (local: $0, account: apiAccountId(for: $0)) },
+            account: { $0.account },
+            isSignedOut: { accountsNeedingReauth.contains($0) },
             isCancelled: { isShuttingDown },
             needsReauthorization: AccountLifecycle.isReauthRequired
-        ) { local in
-            lastTried = local
+        ) { row in
+            let local = row.local
             let replyTo = local.replyToMessageId.flatMap { messageBody(id: $0) }
             let draft = local.replacingDraftId.flatMap { messageBody(id: $0) }
             guard try await saveDraft(
@@ -1452,24 +1465,25 @@ extension MailStore {
             deleteLocalDraft(local, silent: true)
             return true
         }
-        switch report.stoppedBy {
-        case .offline: isOffline = true
-        case .reauthorization: if let lastTried { requireReauthorization(for: lastTried.accountId) }
-        case nil: break
+        if report.wentOffline { isOffline = true }
+        for account in report.needingSignIn.sorted() {
+            requireReauthorization(for: account, interactive: interactive)
         }
         // Reported once per draft and edit: the next flush retries it quietly.
         let fresh = report.rejected.filter { entry in
-            guard let id = entry.row.id else { return true }
-            return reportedOutboxRejections[id] != entry.row.updatedAt
+            guard let id = entry.row.local.id else { return true }
+            return reportedOutboxRejections[id] != entry.row.local.updatedAt
         }
-        for entry in fresh { if let id = entry.row.id { reportedOutboxRejections[id] = entry.row.updatedAt } }
+        for entry in fresh {
+            if let id = entry.row.local.id { reportedOutboxRejections[id] = entry.row.local.updatedAt }
+        }
         if fresh.count == 1 {
-            lastError = OutboxUpload.rejectionMessage(subject: fresh[0].row.subject,
+            lastError = OutboxUpload.rejectionMessage(subject: fresh[0].row.local.subject,
                                                       reason: fresh[0].error.localizedDescription)
         } else if fresh.count > 1 {
             lastError = OutboxUpload.rejectionMessage(count: fresh.count)
         }
-        for account in Set(report.uploaded.map(\.accountId)) {
+        for account in Set(report.uploaded.map { $0.account }) {
             await syncDraftMailbox(account)
         }
         // Entries that are not addresses travel in the draft
