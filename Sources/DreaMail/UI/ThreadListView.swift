@@ -193,7 +193,9 @@ struct ThreadListView: View {
         var priorityMaxCount: Int
         var collapsedLabels: Set<String>
         // groups() reads these — without them the cached sections go stale
-        // (aiCategory grouping, Labels view after rename/reorder).
+        // (aiCategory grouping, Labels view after rename/reorder). The AI
+        // categories only while grouping by them: the rows' pills come from
+        // `ThreadListSections`, with no layout pass.
         var aiCategories: [String: String]
         var labelsByAccount: [String: [LabelRow]]
         var suppressedDraftThreadIds: Set<String>
@@ -218,7 +220,7 @@ struct ThreadListView: View {
             priorityWindowDays: priorityWindowDays,
             priorityMaxCount: priorityMaxCount,
             collapsedLabels: collapsedLabels,
-            aiCategories: store.aiCategories,
+            aiCategories: groupBy == .aiCategory ? store.aiCategories : [:],
             labelsByAccount: store.labelsByAccount,
             suppressedDraftThreadIds: store.suppressedDraftThreadIds,
             effectiveCategoryHide: store.effectiveCategoryHide,
