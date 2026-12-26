@@ -63,6 +63,14 @@ enum ThreadListQuery {
                    now: now)
     }
 
+    /// All Mail: everything out of trash. The `+` keeps SQLite off the
+    /// indexes that merely contain `inTrash` (it picked the Starred one, and
+    /// then sorted the whole mailbox for one page): nearly every row matches,
+    /// so walking the date order and stopping after a page is always cheaper.
+    static func allMail() -> QueryInterfaceRequest<MailThread> {
+        MailThread.filter(sql: "+inTrash = 0")
+    }
+
     /// Gmail's Important view: the IMPORTANT system label, out of trash and
     /// spam. Matched as a whole `labelIds` token (as `PriorityCandidates`),
     /// so a user label whose id merely contains the word cannot match.

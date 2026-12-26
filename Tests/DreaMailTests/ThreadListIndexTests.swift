@@ -95,6 +95,16 @@ final class ThreadListIndexTests: XCTestCase {
         }
     }
 
+    /// All Mail has no selective filter: the page must come from the date
+    /// order, for every account and for one.
+    func testAllMailWalksDateIndex() throws {
+        try makeDB().read { db in
+            assertIndexedOrder(try plan(db, page(ThreadListQuery.allMail())), index: "thread_on_lastDate")
+            let one = ThreadListQuery.allMail().filter(Column("accountId") == "a@example.com")
+            assertIndexedOrder(try plan(db, page(one)), index: "thread_on_accountId_lastDate")
+        }
+    }
+
     func testPromotionsAndSocialWalkSortIndexes() throws {
         try makeDB().read { db in
             assertIndexedOrder(try plan(db, page(ThreadListQuery.promotions())),

@@ -4478,7 +4478,7 @@ struct ComposeRequest: Identifiable {
         case .sent:
             q = q.filter(Column("inSent") == true && Column("inTrash") == false)
         case .allMail:
-            q = q.filter(Column("inTrash") == false)
+            q = ThreadListQuery.allMail()
         case .trash:
             // Also conversations with only some messages trashed (Gmail
             // lists them in both places); their rows come from the trashed
