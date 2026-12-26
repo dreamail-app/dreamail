@@ -228,6 +228,7 @@ struct DreaMailApp: App {
                 #if DEBUG
                 .background {
                     if FrameIntervalRecorder.isOn { FrameIntervalRecorder().frame(width: 1, height: 1) }
+                    if SwitchBench.isOn { Color.clear.task { await SwitchBench.run(store) } }
                 }
                 #endif
                 .onChange(of: appThemeRaw) {

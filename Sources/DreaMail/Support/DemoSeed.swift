@@ -31,7 +31,10 @@ enum DemoSeed {
     /// (`DREAMAIL_UI_TEST=1` with `DREAMAIL_DEMO_SECOND_ACCOUNT=1`).
     static let secondAccount = "zoe@example.com"
 
-    static func owns(_ id: String) -> Bool { id == account || id == secondAccount }
+    /// A third account, only for `SwitchBench`'s large data set.
+    static let benchAccount = "kim@example.com"
+
+    static func owns(_ id: String) -> Bool { [account, secondAccount, benchAccount].contains(id) }
 
     /// What the demo account's Gmail returns for its signature: imported at
     /// launch by the same code as a real account's (no network).
@@ -235,6 +238,9 @@ enum DemoSeed {
                     let row = ThreadAICategory(threadId: threadId, category: category)
                     try row.insert(database)
                 }
+                #if DEBUG
+                try SwitchBench.seed(database)
+                #endif
             }
             return true
         } catch {
@@ -260,10 +266,10 @@ enum DemoSeed {
                              arguments: ["\(account):%"])
         try database.execute(sql: "DELETE FROM scheduledSend WHERE accountId = ?",
                              arguments: [account])
-        try database.execute(sql: "DELETE FROM savedView WHERE accountId IN (?, ?)",
-                             arguments: [account, secondAccount])
-        try database.execute(sql: "DELETE FROM account WHERE id IN (?, ?)",
-                             arguments: [account, secondAccount])
+        try database.execute(sql: "DELETE FROM savedView WHERE accountId IN (?, ?, ?)",
+                             arguments: [account, secondAccount, benchAccount])
+        try database.execute(sql: "DELETE FROM account WHERE id IN (?, ?, ?)",
+                             arguments: [account, secondAccount, benchAccount])
     }
 
     // MARK: - Fixture data

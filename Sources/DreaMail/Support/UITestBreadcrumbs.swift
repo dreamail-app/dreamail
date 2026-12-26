@@ -14,6 +14,8 @@ enum UITestBreadcrumbs {
 
     private static let enabled =
         ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
+        // A stack trace per record is tens of ms: not in a benchmark.
+        && ProcessInfo.processInfo.environment["DREAMAIL_BENCH_SWITCH"] != "1"
     /// Whole-launch log, republished on every record so the reader always
     /// sees the full sequence for the current app process.
     private static var buffer =

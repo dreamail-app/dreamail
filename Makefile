@@ -119,7 +119,7 @@ INSTALL_SIGN_FLAGS = CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEA
 	DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements
 endif
 
-.PHONY: bench-build bench-startup bench-memory bench-smooth bench-smooth-compare test ui-test ui-test-ci build run demo install gen icon hooks prune release dmg clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog tap-bump
+.PHONY: bench-build bench-startup bench-memory bench-smooth bench-smooth-compare bench-switch test ui-test ui-test-ci build run demo install gen icon hooks prune release dmg clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog tap-bump
 
 # Refuse to ship an embedded relauncher that inherited the app's sandbox.
 # Stripping com.apple.quarantine from the installed update is its entire job,
@@ -526,6 +526,11 @@ bench-memory: bench-build
 # Local only, never a CI job.
 bench-smooth: gen
 	python3 scripts/bench-smooth.py run
+
+# Mailbox and account switches, 100 rows, 3 accounts of 20,000 threads.
+# Local only, with the display awake.
+bench-switch: gen
+	python3 scripts/bench-switch.py --threads 20000
 
 bench-smooth-compare: gen
 	@if [ -z "$(REF)" ]; then echo "usage: make bench-smooth-compare REF=<branch|sha>"; exit 2; fi
