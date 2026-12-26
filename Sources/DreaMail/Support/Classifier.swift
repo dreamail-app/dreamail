@@ -8,6 +8,13 @@ enum Classifier {
     /// reliable and the sidebar stays legible.
     static let categories = ["Reply needed", "FYI", "Newsletter", "Receipt", "Other"]
 
+    /// Mail sent to a list is a Newsletter when the model only found it
+    /// informational: the two overlap, and it chose differently for alike
+    /// mail (DEC-305). A receipt or a question on a list stays.
+    static func settle(_ category: String, isListMail: Bool) -> String {
+        isListMail && ["FYI", "Other"].contains(category) ? "Newsletter" : category
+    }
+
     /// Maps a raw (possibly chatty) model response down to exactly one of
     /// `categories`, defaulting to "Other" when nothing matches.
     static func normalize(_ raw: String, categories: [String] = categories) -> String {

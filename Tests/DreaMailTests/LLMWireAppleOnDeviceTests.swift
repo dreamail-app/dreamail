@@ -105,6 +105,17 @@ final class LLMWireAppleOnDeviceTests: XCTestCase {
         }
     }
 
+    func testErrorsAboutTheTextAreToldApart() {
+        let wire = { AppleOnDeviceWire.wireError($0) as? AppleOnDeviceWire.WireError }
+        let guardrail = LanguageModelError.guardrailViolation(.init(debugDescription: ""))
+        XCTAssertEqual(wire(guardrail), .declined(guardrail.localizedDescription), "keeps the system's words")
+        XCTAssertEqual(wire(LanguageModelError.contextSizeExceeded(
+            .init(contextSize: 1, tokenCount: 2, debugDescription: ""))), .tooLong)
+        XCTAssertNil(wire(LanguageModelError.rateLimited(.init(resetDate: nil, debugDescription: ""))),
+                     "a busy model is not about the text")
+        XCTAssertNil(wire(URLError(.timedOut)))
+    }
+
     func testStreamStateTurnsSnapshotsIntoDeltas() {
         var state = AppleOnDeviceWire.StreamState()
         XCTAssertEqual(state.consume(.init(text: "Ciao", usage: nil)), [.token("Ciao")])
