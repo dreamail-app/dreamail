@@ -571,6 +571,45 @@ final class LabelMenuEditsTests: XCTestCase {
         XCTAssertTrue(changes.updated.isEmpty)
     }
 
+    /// A view of every account stands for its label's name on each of them:
+    /// it goes with the last label of that name, whatever its id.
+    func testNamedSavedViewOfEveryAccountGoesWithTheLastLabelOfThatName() {
+        let ours = row("L1", "Work"), theirs = row("L9", "work", account: b)
+        let sameId = row("L1", "Receipts", account: b)
+        var saved = view(1, account: nil, labelId: nil)
+        saved.setLabel(ours)
+        func removed(_ gone: LabelRow, left: [LabelRow]) -> [Int64?] {
+            LabelRemoval.views([saved], removing: [gone], allLabels: left + [gone]).removed.map(\.id)
+        }
+        XCTAssertEqual(removed(ours, left: [theirs, sameId]), [], "the other account still has Work")
+        XCTAssertEqual(removed(theirs, left: [sameId]), [1])
+        XCTAssertEqual(removed(ours, left: [sameId]), [1], "the same id under another name does not keep it")
+        XCTAssertEqual(removed(sameId, left: [ours]), [])
+
+        // One that only excludes it keeps the rest and forgets the label.
+        var chips = FilterChips()
+        (chips.labelId, chips.labelName, chips.labelExclude) = ("L1", "Work", true)
+        saved.chipsJSON = try? JSONEncoder().encode(chips)
+        let changes = LabelRemoval.views([saved], removing: [theirs], allLabels: [sameId, theirs])
+        XCTAssertEqual(changes.updated.map(\.id), [1])
+        XCTAssertNil(changes.updated.first?.labelId)
+    }
+
+    /// The view editor picks labels by name, since ids repeat.
+    func testViewEditorLabelNames() throws {
+        let work = row("L1", "Work"), receipts = row("L1", "Receipts", account: b)
+        var everywhere = view(1, account: nil, labelId: nil)
+        XCTAssertNil(everywhere.labelName(in: [work, receipts]))
+        everywhere.setLabel(work)
+        XCTAssertEqual(everywhere.labelId, "L1")
+        XCTAssertEqual(everywhere.labelName(in: [receipts, work]), "Work")
+        XCTAssertEqual(everywhere.labelName(in: [row("L1", "Job")]), "Job", "renamed on Gmail")
+        XCTAssertEqual(view(2, account: b, labelId: "L1").labelName(in: [work, receipts]), "Receipts")
+        XCTAssertEqual(view(3, account: nil, labelId: "SENT").labelName(in: [work]), "Sent")
+        XCTAssertEqual(LabelRow.byName([receipts, work, row("L9", "work", account: b)]).map(\.name),
+                       ["Receipts", "Work"])
+    }
+
     /// "Not label Newsletters" still works without the label: the view stays
     /// and only loses that filter.
     func testASavedViewThatOnlyExcludesTheLabelStays() throws {

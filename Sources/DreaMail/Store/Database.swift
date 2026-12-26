@@ -729,7 +729,7 @@ struct LabelRow: Codable, Identifiable, Hashable, FetchableRecord, PersistableRe
     static let unsorted = 1_000_000
     var id: String          // "<account>:<labelId>"
     var accountId: String
-    var gmailLabelId: String
+    var gmailLabelId: String   // unique only within the account
     var name: String
     var type: String
     /// Unused since the label color sheet became Gmail-only: kept, not read

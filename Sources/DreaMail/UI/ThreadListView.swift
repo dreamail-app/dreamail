@@ -1980,15 +1980,15 @@ struct FilterBar: View {
             }
 
             if field == .label {
-                Picker("", selection: bound.chips.labelId) {
+                Picker("", selection: bound.chips.labelName) {
                     Text("Any").tag(String?.none)
-                    ForEach(allLabels, id: \.gmailLabelId) { label in
-                        Text(label.name).tag(String?.some(label.gmailLabelId))
+                    ForEach(allLabels) { label in
+                        Text(label.name).tag(String?.some(label.name))
                     }
                 }
                 .labelsHidden()
-                .onChange(of: store.chips.labelId) {
-                    store.chips.labelName = allLabels.first { $0.gmailLabelId == store.chips.labelId }?.name
+                .onChange(of: store.chips.labelName) {
+                    store.chips.labelId = allLabels.first { $0.name == store.chips.labelName }?.gmailLabelId
                     store.chips.labelExclude = fieldExclude
                 }
             } else {
@@ -2163,13 +2163,11 @@ struct FilterBar: View {
 
     private var allLabels: [LabelRow] {
         // Scoped to the account the sidebar is on; every account's labels
-        // only in the unified (all-accounts) view.
+        // only in the unified (all-accounts) view, where the filter stands
+        // for the name on each account: one row per name.
         let labels = store.activeAccountId.map { store.userLabels(forAccount: $0) }
             ?? store.labelsByAccount.values.flatMap { $0 }
-        var seen = Set<String>()
-        // Dedupe by the account-scoped row id: raw Gmail label ids (Label_1, Label_9…)
-        // collide across accounts and would silently drop labels.
-        return labels.filter { seen.insert($0.id).inserted }.sorted { $0.name < $1.name }
+        return LabelRow.byName(labels)
     }
 
     /// A persistent toggle chip: highlighted while its filter is on.
@@ -2244,7 +2242,7 @@ struct FilterBar: View {
     /// One selectable label row: a colored dot, the name, and a check when it's
     /// the active filter.
     private func labelFilterRow(_ label: LabelRow) -> some View {
-        let selected = store.chips.labelId == label.gmailLabelId
+        let selected = store.chips.labelName == label.name
         let colors = store.labelColors(label.name, account: label.accountId)
         return Button {
             store.chips.labelId = label.gmailLabelId

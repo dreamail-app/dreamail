@@ -5,6 +5,8 @@ struct ViewEditor: View {
     @Environment(MailStore.self) var store
     @Environment(\.dismiss) private var dismiss
     @State var view: SavedView
+    /// The picked label, by name: Gmail's ids repeat across accounts.
+    @State private var labelName: String?
 
     private let categories: [(String?, String)] = [
         (nil, "Any"),
@@ -26,16 +28,15 @@ struct ViewEditor: View {
                     ForEach(store.accounts) { Text($0.id).tag(String?.some($0.id)) }
                 }
 
-                Picker("Label", selection: $view.labelId) {
+                Picker("Label", selection: $labelName) {
                     Text("Any").tag(String?.none)
                     // A view saved from Sent holds the SENT system label,
                     // which is not a user label; keep a row for the selection.
-                    if let id = view.labelId,
-                       !allLabels.contains(where: { $0.gmailLabelId == id }) {
-                        Text(SavedViewBase.unlistedLabelTitle(id)).tag(String?.some(id))
+                    if let labelName, pickedLabel == nil {
+                        Text(labelName).tag(String?.some(labelName))
                     }
-                    ForEach(allLabels, id: \.gmailLabelId) { label in
-                        Text(label.name).tag(String?.some(label.gmailLabelId))
+                    ForEach(allLabels) { label in
+                        Text(label.name).tag(String?.some(label.name))
                     }
                 }
 
@@ -66,6 +67,8 @@ struct ViewEditor: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Save View") {
+                    if let pickedLabel { view.setLabel(pickedLabel) }
+                    if labelName == nil { view.labelId = nil }
                     store.saveView(view)
                     dismiss()
                 }
@@ -76,19 +79,28 @@ struct ViewEditor: View {
             .padding()
         }
         .frame(width: 420, height: 480)
-        // No "All accounts" choice while the unified inbox is off.
         .onAppear {
+            labelName = view.labelName(in: store.labelsByAccount.values.flatMap { $0 })
+            // No "All accounts" choice while the unified inbox is off.
             if !store.unifiedInboxEnabled, view.accountId == nil {
                 view.accountId = UnifiedInbox.accountForNewView(
                     requested: nil, enabled: false, active: store.activeAccountId,
                     railOrder: store.accounts.map(\.id))
             }
         }
+        .onChange(of: view.accountId) {
+            // The new account has no such label. Every account has Sent.
+            if pickedLabel == nil, labelName != SavedViewBase.unlistedLabelTitle("SENT") { labelName = nil }
+        }
     }
 
+    /// The labels of the view's account, or of every account.
     private var allLabels: [LabelRow] {
-        let labels = store.labelsByAccount.values.flatMap { $0 }
-        var seen = Set<String>()
-        return labels.filter { seen.insert($0.gmailLabelId).inserted }.sorted { $0.name < $1.name }
+        LabelRow.byName(view.accountId.map { store.userLabels(forAccount: $0) }
+            ?? store.labelsByAccount.values.flatMap { $0 })
+    }
+
+    private var pickedLabel: LabelRow? {
+        labelName.flatMap { name in allLabels.first { $0.name == name } }
     }
 }

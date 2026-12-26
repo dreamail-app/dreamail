@@ -131,8 +131,8 @@ enum SearchThreadQuery {
             let bare = value.trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
             return (messageExists("message.messageIdHeader IN (?, ?)"), [bare, "<\(bare)>"])
         case .label(let name):
-            // A label name resolves to Gmail label ids (it can exist on
-            // several accounts), compared in Gmail's search spelling so
+            // A label name resolves to the labels with that name (it can exist
+            // on several accounts, each with its own id), compared in Gmail's search spelling so
             // `label:projects-alpha-beta` finds "Projects/Alpha Beta". Gmail
             // matches the full name only: a sublabel's leaf name alone
             // ("alpha-beta") finds nothing. Unknown names fall back to the
@@ -140,11 +140,11 @@ enum SearchThreadQuery {
             // System ids from `in:inbox`, `is:starred`, `category:` are taken
             // as they are: no user label can stand in for them.
             let wanted = LabelChipSearch.token(name)
-            var ids = LabelChipSearch.systemLabelIds.contains(name) ? [] : context.labels
+            let rows = LabelChipSearch.systemLabelIds.contains(name) ? [] : context.labels
                 .filter { LabelChipSearch.token($0.name) == wanted }
-                .map(\.gmailLabelId)
-            if ids.isEmpty { ids = [name.uppercased()] }
-            return labelCondition(ids, starKeepIds: context.starKeepIds) ?? ("0", [])
+            return rows.isEmpty
+                ? labelCondition(name.uppercased(), starKeepIds: context.starKeepIds)
+                : labelCondition(anyOf: rows)
         case .unread(let unread):
             return ("isUnread = ? OR id IN (\(placeholders(context.keepIds.count)))",
                     StatementArguments([unread]) + StatementArguments(context.keepIds))
@@ -244,49 +244,50 @@ enum SearchThreadQuery {
             .limit(limit).fetchAll(db)
     }
 
-    /// Threads that have any of `labelIds`, as SQL. Same rules as
-    /// `MailStore.filterThreads(_:matchingLabelIds:starKeepIds:)`, which is
-    /// App-bound and not in the hostless target: user labels (`Label_*`) use
-    /// the `thread_label` junction; system / category labels use the denorm
-    /// flags, else `labelIds LIKE`.
-    static func labelCondition(_ ids: [String],
-                               starKeepIds: [String] = []) -> (String, StatementArguments)? {
-        guard !ids.isEmpty else { return nil }
-        let user = ids.filter { $0.hasPrefix("Label_") }
-        let system = ids.filter { !$0.hasPrefix("Label_") }
-        var parts: [String] = []
-        var args: [any DatabaseValueConvertible] = []
-        if !user.isEmpty {
-            let ors = user.map { _ in
-                "EXISTS (SELECT 1 FROM thread_label WHERE threadId = thread.id AND labelId = ?)"
-            }.joined(separator: " OR ")
-            parts.append("(\(ors))")
-            args.append(contentsOf: user)
+    /// Threads with the label `id`, as SQL: user labels (`Label_*`) use the
+    /// `thread_label` junction; system / category labels use the denorm flags,
+    /// else `labelIds LIKE`.
+    ///
+    /// Gmail's user label ids are unique only within an account. A filter
+    /// that spans accounts (the Labels chip, such a saved view) stores the
+    /// label's `name` too and stands for the label of that name on each account in
+    /// `labels`, as Gmail's `label:` search. No label of that name (renamed
+    /// on Gmail, or a view from before names were stored): the id alone.
+    static func labelCondition(_ id: String, name: String? = nil, labels: [LabelRow] = [],
+                               starKeepIds: [String] = []) -> (String, StatementArguments) {
+        switch id {
+        case _ where id.hasPrefix("Label_"):
+            let named = name.map { name in labels.filter { $0.isNamed(name) } } ?? []
+            guard named.isEmpty else { return labelCondition(anyOf: named) }
+            return ("EXISTS (SELECT 1 FROM thread_label WHERE threadId = thread.id AND labelId = ?)", [id])
+        case "STARRED":
+            guard !starKeepIds.isEmpty else { return ("isStarred = 1", []) }
+            return ("isStarred = 1 OR id IN (\(placeholders(starKeepIds.count)))",
+                    StatementArguments(starKeepIds))
+        case "INBOX": return ("inInbox = 1", [])
+        // A label filter, not the Trash view: no projected rows here,
+        // so only conversations entirely in the trash.
+        case "TRASH": return ("inTrash = 1", [])
+        case "SENT": return ("inSent = 1", [])
+        case "DRAFT": return ("inDrafts = 1", [])
+        case "SPAM": return ("inSpam = 1", [])
+        case "CATEGORY_PROMOTIONS": return ("inPromotions = 1", [])
+        case "CATEGORY_SOCIAL": return ("inSocial = 1", [])
+        default: return ("labelIds LIKE ?", ["%\(id)%"])
         }
-        for s in system {
-            switch s {
-            case "STARRED":
-                if starKeepIds.isEmpty {
-                    parts.append("isStarred = 1")
-                } else {
-                    parts.append("(isStarred = 1 OR id IN (\(placeholders(starKeepIds.count))))")
-                    args.append(contentsOf: starKeepIds)
-                }
-            case "INBOX": parts.append("inInbox = 1")
-            // A label filter, not the Trash view: no projected rows here,
-            // so only conversations entirely in the trash.
-            case "TRASH": parts.append("inTrash = 1")
-            case "SENT": parts.append("inSent = 1")
-            case "DRAFT": parts.append("inDrafts = 1")
-            case "SPAM": parts.append("inSpam = 1")
-            case "CATEGORY_PROMOTIONS": parts.append("inPromotions = 1")
-            case "CATEGORY_SOCIAL": parts.append("inSocial = 1")
-            default:
-                parts.append("labelIds LIKE ?")
-                args.append("%\(s)%")
-            }
-        }
-        return ("(\(parts.joined(separator: " OR ")))", StatementArguments(args))
+    }
+
+    /// Threads with any of the user labels `rows`, each on its own account.
+    private static func labelCondition(anyOf rows: [LabelRow]) -> (String, StatementArguments) {
+        // The account is checked inside EXISTS so that it never draws the
+        // planner away from the list's sort index.
+        (rows.map { _ in
+            """
+            EXISTS (SELECT 1 FROM thread_label
+                    WHERE threadId = thread.id AND labelId = ? AND thread.accountId = ?)
+            """
+        }.joined(separator: " OR "),
+         StatementArguments(rows.flatMap { [$0.gmailLabelId, $0.accountId] }))
     }
 }
 
