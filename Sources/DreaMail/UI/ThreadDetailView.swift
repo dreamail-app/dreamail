@@ -173,6 +173,12 @@ struct ThreadDetailView: View {
     @State private var scrollDisarmGate = InlineScrollDisarmGate()
     @State private var refreshTask: Task<Void, Never>?
     @State private var detailLoadGeneration = 0
+    /// False once this pane is gone: a result arriving later is dropped and
+    /// starts no download. Not `openedThreadId`: the pane also stays while
+    /// the next conversation prepares (`ReadingPaneHold`), and may be
+    /// opened again before it leaves.
+    @State private var presence = Presence()
+    private final class Presence { var onScreen = true }
     /// Content revision this pane's messages were built from, so a change to
     /// some *other* conversation never triggers a reload here.
     @State private var seenContentRevision: ThreadContentRevision?
@@ -480,8 +486,7 @@ struct ThreadDetailView: View {
                         readyInterval.end(extraMeta: "cancelled")
                         return
                     }
-                    if loadGeneration == detailLoadGeneration,
-                       splitMode || store.openedThreadId == thread.id {
+                    if loadGeneration == detailLoadGeneration {
                         applyDetailPayload(load.payload, proxy: proxy)
                         readyInterval.end(
                             extraMeta: "\(load.cacheHit ? "cache_hit" : "cache_miss")"
@@ -549,6 +554,7 @@ struct ThreadDetailView: View {
                 scrollDisarmGate.setWheelArmed(armed && inlineComposeActive)
             }
             .onAppear {
+                presence.onScreen = true
                 // `init` seeds `messages` without running its `didSet`.
                 toolbarModel.publish(threadId: thread.id, messages: messages)
                 toolbarModel.install(
@@ -561,6 +567,7 @@ struct ThreadDetailView: View {
                     threadId: thread.id)
             }
             .onDisappear {
+                presence.onScreen = false
                 toolbarModel.uninstall(threadId: thread.id)
                 cancelSummary()
                 disarmAutoPin()
@@ -720,7 +727,9 @@ struct ThreadDetailView: View {
         MarkReadOnOpen.Arm(
             threadId: thread.id,
             lastDate: thread.lastDate,
-            active: appearsActive,
+            // Not while the next conversation prepares: opened again, this
+            // one must arm again.
+            active: appearsActive && (splitMode || store.openedThreadId == thread.id),
             delay: MarkReadOnOpen.delay(
                 setting: MarkReadDelay.resolved(storedRaw: markReadDelayRaw),
                 inReadingPane: !focusMode && !compactMode))
@@ -843,7 +852,7 @@ struct ThreadDetailView: View {
         let threadId = thread.id
         deletedLoadTask = Task {
             let load = await store.deletedMessagesForReadingPane(threadId: threadId)
-            guard !Task.isCancelled, splitMode || store.openedThreadId == threadId else { return }
+            guard !Task.isCancelled else { return }
             withAnimation(PMMotion.interactive) {
                 deletedLoad = load
                 if reveal { showsDeleted = true }
@@ -1017,8 +1026,7 @@ struct ThreadDetailView: View {
             // suppression-only refresh hits the warm entry.
             let load = await store.threadDetailPayload(threadId: thread.id)
             guard !Task.isCancelled,
-                  loadGeneration == detailLoadGeneration,
-                  splitMode || store.openedThreadId == thread.id else { return }
+                  loadGeneration == detailLoadGeneration else { return }
             // Superseded initial .task leaves messages empty; when merge is
             // the first population, apply the same anchor/seed as open.
             let wasEmpty = messages.isEmpty
@@ -1188,7 +1196,7 @@ struct ThreadDetailView: View {
     @MainActor
     private func fetchBody(id: String) async {
         guard let loaded = await store.messageBodyForReadingPane(id: id),
-              splitMode || store.openedThreadId == thread.id,
+              presence.onScreen,
               let currentIdx = messages.firstIndex(where: { $0.id == id })
         else { return }
         messages[currentIdx] = loaded.message
@@ -1231,7 +1239,7 @@ struct ThreadDetailView: View {
                     fontScale: scale)
             }.value
             await MainActor.run {
-                guard splitMode || store.openedThreadId == thread.id else { return }
+                guard presence.onScreen else { return }
                 if let idx = messages.firstIndex(where: { $0.id == id }) {
                     var merged = result.message
                     // Keep any session CID-inlined HTML if we already resolved it.
@@ -1287,7 +1295,7 @@ struct ThreadDetailView: View {
                     fontScale: scale)
             }.value
             await MainActor.run {
-                guard splitMode || store.openedThreadId == thread.id else { return }
+                guard presence.onScreen else { return }
                 // Same turn: a card must never see the inlined HTML without
                 // its prep (it would fall back to the DB prep's `cid:` head).
                 cidInlinedHTMLById[id] = result.html

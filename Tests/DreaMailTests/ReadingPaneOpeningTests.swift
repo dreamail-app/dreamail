@@ -1,7 +1,7 @@
 import XCTest
 
 /// The reading pane keeps the conversation on screen until the newest body of
-/// the one just opened has its height (`PreparedDetailPane`).
+/// the one just opened has its height (`ReadingPaneHold`).
 @MainActor
 final class ReadingPaneOpeningTests: XCTestCase {
     private func payload(id: String, html: String?) -> ThreadDetailPayload {
@@ -29,6 +29,68 @@ final class ReadingPaneOpeningTests: XCTestCase {
         let key = HTMLBodyLoadKey(contentID: html.messages[0].id + ":full",
                                   allowRemoteImages: false, fontScale: 1)
         XCTAssertTrue(HTMLWebViewPool.hasPrerendered(for: key))
+    }
+
+    func testAChangeDuringThePaintParksNothing() async {
+        HTMLBodyHeightCacheStore.store(100, contentID: "other-\(UUID())", fontScale: 1, width: 640)
+        defer { HTMLWebViewPool.discardAllPrerenders() }
+        let html = payload(id: "changed-\(UUID())", html: "<p>Old</p>")
+        let paint = Task {
+            await HTMLBodyNeighborPrerender.paintOpening(html, threadId: "t", fontScale: 1) { _ in true }
+        }
+        await Task.yield()
+        HTMLBodyNeighborPrerender.discard(threadIds: ["t"])
+        await paint.value
+        let key = HTMLBodyLoadKey(contentID: html.messages[0].id + ":full",
+                                  allowRemoteImages: false, fontScale: 1)
+        XCTAssertFalse(HTMLWebViewPool.hasPrerendered(for: key))
+    }
+
+    func testHoldsOnlyAListedConversationWhileTheNextIsNotReady() {
+        func holds(_ opened: String?, _ shown: String?, listed: Set<String> = ["a", "b"],
+                   ready: Bool = false) -> Bool {
+            ReadingPaneHold.holds(opened: opened, shown: shown,
+                                  isListed: listed.contains, isReady: { _ in ready })
+        }
+        XCTAssertTrue(holds("b", "a"))
+        XCTAssertFalse(holds("b", "a", ready: true))
+        XCTAssertFalse(holds("b", nil), "first open")
+        XCTAssertFalse(holds("a", "a"))
+        XCTAssertFalse(holds(nil, "a"), "closed")
+        XCTAssertFalse(holds("b", "a", listed: ["b"]), "the shown one was archived")
+        XCTAssertFalse(holds("b", "a", listed: ["a"]))
+    }
+
+    /// A burst: the first conversation gives way within one limit, to the
+    /// last one opened, whatever the preparations do.
+    func testABurstHoldsNoLongerThanOneOpenAndEndsOnTheLast() async throws {
+        let hold = ReadingPaneHold()
+        func open(_ id: String?, from previous: String?, ready: Bool = false,
+                  prepare: @escaping @MainActor (String) async -> Void) {
+            hold.opened(id, previous: previous, isListed: { _ in true }, isReady: { _ in ready }, prepare: prepare)
+        }
+        let never: @MainActor (String) async -> Void = { _ in try? await Task.sleep(for: .seconds(60)) }
+        let start = ContinuousClock.now
+        open("b", from: "a", prepare: never)
+        XCTAssertEqual(hold.heldId, "a")
+        try await Task.sleep(for: .milliseconds(200))
+        open("c", from: "b", prepare: never)
+        XCTAssertEqual(hold.heldId, "a", "b was never on screen")
+        while hold.heldId != nil, .now - start < .seconds(5) { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNil(hold.heldId)
+        XCTAssertLessThan(.now - start, .milliseconds(200) + ReadingPaneHold.limit, "the limit started again")
+
+        // Prepared in time; a stale preparation releases nothing.
+        open("d", from: "c", prepare: { _ in })
+        open("e", from: "d", prepare: never)
+        await Task.yield()
+        XCTAssertEqual(hold.heldId, "c")
+        // Back to the one on screen, or closed: at once.
+        open("c", from: "e", prepare: never)
+        XCTAssertNil(hold.heldId)
+        open("d", from: "c", prepare: never)
+        open(nil, from: "d", prepare: never)
+        XCTAssertNil(hold.heldId)
     }
 
     func testPlainTextAndOversizedBodiesNeverHoldThePane() {

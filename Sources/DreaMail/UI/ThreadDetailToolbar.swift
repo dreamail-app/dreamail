@@ -17,13 +17,18 @@ final class ThreadToolbarModel {
 
     private(set) var threadId: String?
     private(set) var messages: [Message] = []
-    /// Read only from button actions, never while rendering.
-    @ObservationIgnored private(set) var actions: Actions?
+    @ObservationIgnored private var actions: Actions?
     @ObservationIgnored private var actionsThreadId: String?
 
     func publish(threadId: String, messages: [Message]) {
         if self.threadId != threadId { self.threadId = threadId }
         if self.messages != messages { self.messages = messages }
+    }
+
+    /// Read only from button actions, never while rendering. Nil while the
+    /// pane still shows another conversation than the toolbar's.
+    func actions(for threadId: String) -> Actions? {
+        actionsThreadId == threadId ? actions : nil
     }
 
     func install(_ actions: Actions, threadId: String) {
@@ -304,12 +309,12 @@ private struct MoreMenuContent: View {
             }
             Divider()
             Button {
-                model.actions?.copyMarkdown()
+                model.actions(for: thread.id)?.copyMarkdown()
             } label: {
                 Label("Copy as Markdown", systemImage: "doc.on.clipboard")
             }
             Button {
-                model.actions?.saveMarkdown()
+                model.actions(for: thread.id)?.saveMarkdown()
             } label: {
                 Label("Save as Markdown…", systemImage: "square.and.arrow.down")
             }
@@ -387,13 +392,13 @@ private struct MoreMenuContent: View {
             // Block is the local equivalent (From → Spam on sight).
             // The row menu's pick: the newest sender who is not this
             // account or an alias, even when the user replied last.
-            RowBlockMenuItem(store: store, thread: thread) { model.actions?.confirmBlock($0, thread) }
+            RowBlockMenuItem(store: store, thread: thread) { model.actions(for: thread.id)?.confirmBlock($0, thread) }
                 // As the row menu (`ThreadRowMenu.isDisabled`): not from the Trash.
                 .disabled(thread.inTrash || store.isPartlyTrashedRow(thread))
             if !thread.inSpam,
                let msg = ListUnsubscribe.preferredMessage(in: messages) {
                 Button {
-                    model.actions?.unsubscribe(msg)
+                    model.actions(for: thread.id)?.unsubscribe(msg)
                 } label: {
                     Label("Unsubscribe",
                           systemImage: "envelope.badge.minus")

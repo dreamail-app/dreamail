@@ -206,6 +206,14 @@ final class MailStore {
     /// Conversation whose content is mounted in the reading pane. This can
     /// intentionally lag list focus while keyboard browsing coalesces repeats.
     private(set) var openedThreadId: String?
+    private let readingPaneHold = ReadingPaneHold()
+    /// The conversation the reading pane draws: the opened one, or for a
+    /// moment the one before it (`ReadingPaneHold`). Actions go to
+    /// `openedThreadId`.
+    var paneThreadId: String? {
+        if let held = readingPaneHold.heldId, threads.contains(where: { $0.id == held }) { return held }
+        return openedThreadId
+    }
     /// Conversations the user marked unread (or marked a message of unread)
     /// since the selection last changed: auto mark-read must not undo that
     /// (`MarkReadOnOpen`). Emptied on a new selection or when the
@@ -4884,8 +4892,9 @@ struct ComposeRequest: Identifiable {
 
     /// Load the conversation and paint its newest body out of sight.
     func prepareReadingPane(threadId: String) async {
+        let revision = contentRevision(of: threadId)
         let payload = await threadDetailPayload(threadId: threadId).payload
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, contentRevision(of: threadId) == revision else { return }
         await HTMLBodyNeighborPrerender.paintOpening(
             payload, threadId: threadId, fontScale: Self.readingPaneFontScale()) {
                 opensWithRemoteImages($0, threadId: threadId)
@@ -5695,7 +5704,13 @@ struct ComposeRequest: Identifiable {
             "openDetail(\(id ?? "nil")) opened=\(openedThreadId ?? "nil")")
         guard openedThreadId != id else { return }
         PerfMetrics.measure(.navDetailOpen, meta: id == nil ? "close" : "open") {
+            let previous = openedThreadId
             openedThreadId = id
+            readingPaneHold.opened(
+                id, previous: previous,
+                isListed: { id in threads.contains { $0.id == id } },
+                isReady: { readingPaneIsReady(threadId: $0) },
+                prepare: { [weak self] in await self?.prepareReadingPane(threadId: $0) })
             // Leaving the conversation; a new selection clears it too (in
             // `selectedThreadId`), not a lagging open, which would drop a
             // "Mark as unread" made on the selection before it opened.

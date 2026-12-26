@@ -24,7 +24,7 @@ enum HTMLBodyNeighborPrerender {
     private static var task: Task<Void, Never>?
     /// Thread of each view this type parked (see `discard(threadIds:)`).
     private static var ownership = PrerenderOwnership()
-    /// Neighbours the current task is painting.
+    /// Conversations being painted: the neighbours, or the one just opened.
     private static var scheduledThreadIds: Set<String> = []
 
     /// A content change made these threads' painted views stale (nil: all
@@ -117,14 +117,16 @@ enum HTMLBodyNeighborPrerender {
 
     /// Paint the newest body of the conversation just opened, before the pane
     /// shows it. Replaces the neighbour work: its settle step would discard
-    /// this view.
+    /// this view. Paints again over a parked view: that one was measured at
+    /// another width, or its height is gone.
     static func paintOpening(_ payload: ThreadDetailPayload, threadId: String, fontScale: Double,
                              opensWithRemoteImages: (Message) -> Bool) async {
         cancel()
+        scheduledThreadIds = [threadId]
         guard let message = ForwardComposer.newestSentMessage(in: payload.messages),
               let (candidate, key) = opening(message, in: payload, fontScale: fontScale,
-                                             opensWithRemoteImages: opensWithRemoteImages(message)),
-              !HTMLWebViewPool.hasPrerendered(for: key) else { return }
+                                             opensWithRemoteImages: opensWithRemoteImages(message))
+        else { return }
         ownership.record(poolKey: key.poolKey, threadId: threadId)
         await paintAndPark(candidate: candidate, key: key, generation: generation)
     }
