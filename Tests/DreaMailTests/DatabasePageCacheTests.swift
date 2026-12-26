@@ -59,7 +59,7 @@ final class DatabasePageCacheTests: XCTestCase {
         pool.releaseMemory()
         _ = try pool.read { try Int.fetchOne($0, sql: "SELECT SUM(LENGTH(body)) FROM filler NOT INDEXED") }
         try sync()
-        XCTAssertLessThanOrEqual(try pool.writeWithoutTransaction { WriterCacheTrim.usedKiB($0) },
+        XCTAssertLessThanOrEqual(pool.writeWithoutTransaction { WriterCacheTrim.usedKiB($0) },
                                  AppDatabase.pageCacheKiB)
         // A few hundred pages, well inside a reader's cache: read twice, kept the second time.
         let misses = try pool.read { db -> Int32 in
