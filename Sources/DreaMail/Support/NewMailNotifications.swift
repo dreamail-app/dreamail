@@ -157,9 +157,16 @@ struct NewMailNotifications {
     /// own conversations alone, as Gmail's block is per account.
     static func hasBlockedSender(fromEmail: String, allFromEmails: String, own: Set<String>,
                                  isBlocked: (String) -> Bool) -> Bool {
-        func matches(_ e: String) -> Bool { !own.contains(ThreadRowMenu.normalized(e)) && isBlocked(e) }
-        if matches(fromEmail) { return true }
-        return allFromEmails.split(separator: " ").contains { matches(String($0)) }
+        !blockedSenders(fromEmail: fromEmail, allFromEmails: allFromEmails, own: own,
+                        isBlocked: isBlocked).isEmpty
+    }
+
+    /// The addresses behind `hasBlockedSender`, normalized; one can repeat.
+    static func blockedSenders(fromEmail: String, allFromEmails: String, own: Set<String>,
+                               isBlocked: (String) -> Bool) -> [String] {
+        ([fromEmail] + allFromEmails.split(separator: " ").map(String.init))
+            .filter { !own.contains(ThreadRowMenu.normalized($0)) && isBlocked($0) }
+            .map(ThreadRowMenu.normalized)
     }
 
     // MARK: - Read

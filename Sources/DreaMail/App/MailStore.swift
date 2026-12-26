@@ -859,6 +859,22 @@ final class MailStore {
         }
     }
 
+    /// The notice after "Not spam" on a blocked sender's mail. `summary`:
+    /// the action's own confirmation, when it is a notice too.
+    func showUnblockOffer(_ offer: UnblockOffer, after summary: String? = nil) {
+        showNotice([summary, offer.text].compactMap { $0 }.joined(separator: " "),
+                   action: NoticeAction(title: "Unblock", heldFromBlocklist: offer.threadIds) { [weak self] in
+                       self?.unblockSenders(offer.senders)
+                   })
+    }
+
+    /// "Not spam" was undone: its mail is in Spam again, the offer goes.
+    func withdrawUnblockOffer(for ids: [String]) {
+        guard let held = noticeAction?.heldFromBlocklist, !held.isDisjoint(with: ids) else { return }
+        notice = nil
+        noticeAction = nil
+    }
+
     // MARK: - On-device AI triage
 
     var aiCategories: [String: String] = [:]   // threadId → category
@@ -1533,16 +1549,23 @@ final class MailStore {
         showNotice("Blocked \(e) — their mail goes to Spam")
     }
 
-    func unblockSender(_ email: String) {
+    func unblockOffer(for threads: [MailThread]) -> UnblockOffer? {
+        guard storageState.allowsWrites, !blockedEmails.isEmpty else { return nil }
+        return UnblockOffer(threads, own: { ownAddresses(accountId: $0) }, isBlocked: { isBlocked($0) })
+    }
+
+    func unblockSender(_ email: String) { unblockSenders([email]) }
+
+    func unblockSenders(_ emails: [String]) {
         guard !demoMode else {
             showNotice("Blocking is disabled in the demo inbox")
             return
         }
         guard cacheAcceptsWrites() else { return }
-        let e = email.trimmingCharacters(in: .whitespaces).lowercased()
-        try? db.write { _ = try BlockedSender.deleteOne($0, key: e) }
+        let normalized = emails.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        try? db.write { _ = try BlockedSender.deleteAll($0, keys: normalized) }
         loadBlocked()
-        showNotice("Unblocked \(e)")
+        showNotice(normalized.count == 1 ? "Unblocked \(normalized[0])" : "Unblocked \(normalized.count) senders")
     }
 
     /// Moves every inbox thread from a blocked sender to Spam. Quiet (no
@@ -1584,8 +1607,10 @@ final class MailStore {
             }) ?? []
         }
         // The SQL matches any blocked address; a thread's own account and
-        // aliases never count against it (`hasBlockedSender`).
-        for thread in hits where NewMailNotifications.hasBlockedSender(
+        // aliases never count against it (`hasBlockedSender`). Mail just
+        // marked "Not spam" waits while its notice offers "Unblock".
+        for thread in hits where noticeAction?.heldFromBlocklist.contains(thread.id) != true
+            && NewMailNotifications.hasBlockedSender(
             fromEmail: thread.fromEmail, allFromEmails: thread.allFromEmails,
             own: ownAddresses(accountId: thread.accountId), isBlocked: { isBlocked($0) }) {
             mutateThread(thread, remote: .modify(add: ["SPAM"], remove: ["INBOX"])) { t in

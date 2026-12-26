@@ -223,7 +223,18 @@ extension MailStore {
                 outcome.notTried = total - outcome.applied - outcome.failed
             }
             let text = AllConversations.summary(action, outcome, stopped: stopped)
-            if !stopped, outcome.failed + outcome.notTried > 0 { lastError = text } else { showNotice(text) }
+            let offer = action == .notSpam && outcome.applied > 0
+                ? await unblockOffer(ids: live.map(\.id) + listed.flatMap {
+                    SyncEngine.localThreadIds(accountId: $0.account, gmailThreadIds: $0.ids)
+                }) : nil
+            if !stopped, outcome.failed + outcome.notTried > 0 {
+                lastError = text
+                if let offer { showUnblockOffer(offer) }
+            } else if let offer {
+                showUnblockOffer(offer, after: text)
+            } else {
+                showNotice(text)
+            }
             // Not in this task: after Cancel, its requests would fail as
             // cancelled and read as a sync failure.
             Task {
@@ -232,6 +243,19 @@ extension MailStore {
                 }
             }
         }
+    }
+
+    /// The offer over the conversations stored on this Mac: the senders of
+    /// the others are not known here.
+    private func unblockOffer(ids: [String]) async -> UnblockOffer? {
+        guard !blockedEmails.isEmpty else { return nil }
+        let pool = db
+        let rows = (try? await pool.read { db in
+            try stride(from: 0, to: ids.count, by: 500).flatMap {
+                try MailThread.fetchAll(db, keys: ids[$0..<min($0 + 500, ids.count)])
+            }
+        }) ?? []
+        return unblockOffer(for: rows)
     }
 
     /// The banner's Cancel while a run goes: what was sent stays.

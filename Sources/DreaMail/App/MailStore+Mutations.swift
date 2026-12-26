@@ -1011,8 +1011,10 @@ extension MailStore {
                                  remote: ThreadUndo.remote(.notSpam)) {
             ThreadUndo.apply(.notSpam, &$0)
         }
+        if let offer = unblockOffer(for: [thread]) { showUnblockOffer(offer) }
         offerUndo("Marked as not spam") { [weak self] in
             guard let self else { return }
+            self.withdrawUnblockOffer(for: [thread.id])
             self.pinReadStateKeep([thread.id])
             self.mutateThread(
                 acted, remote: ThreadUndo.undoRemote(.notSpam, wasInInbox: wasInInbox)
@@ -1045,8 +1047,10 @@ extension MailStore {
         let undoLabel = markAsSpam
             ? (n == 1 ? "Marked as spam" : "Marked \(n) as spam")
             : (n == 1 ? "Marked as not spam" : "Marked \(n) as not spam")
+        if !markAsSpam, let offer = unblockOffer(for: targets) { showUnblockOffer(offer) }
         offerUndo(undoLabel) { [weak self] in
             guard let self else { return }
+            self.withdrawUnblockOffer(for: ids)
             self.pinReadStateKeep(ids)
             self.undoThreads(action, acted: acted, originals: targets)
             self.restoreSelectionFocus(focus)
