@@ -161,7 +161,7 @@ final class NotchCenter {
     func show(_ pills: [NotchPill]) {
         let now = Date()
         queue.apply(.current(), style: .current(), now: now)
-        for pill in pills { queue.push(pill, now: now) }
+        queue.push(pills, now: now)
         refresh()
     }
 

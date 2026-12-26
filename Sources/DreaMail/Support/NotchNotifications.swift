@@ -252,10 +252,19 @@ struct NotchQueue: Equatable {
     /// Pills after the current one, for the "+N" count.
     var moreCount: Int { waiting.count }
 
+    /// New mail, newest first as it is posted: the codes go in from the
+    /// oldest, so the newest one ends up on screen.
+    mutating func push(_ pills: [NotchPill], now: Date) {
+        for pill in pills.reversed() where pill.code != nil { push(pill, now: now) }
+        for pill in pills where pill.code == nil { push(pill, now: now) }
+    }
+
     /// A pill with an id already queued replaces it in place, but a later
     /// message never takes the place of one with a reply being written: it
     /// waits next. `front`: shown now, the current one goes back to the head
-    /// of the line (a send; the test sample is always shown now).
+    /// of the line (a send; the test sample is always shown now). A mail with
+    /// a sign-in code too (DEC-304), but behind a send's Undo or a reply
+    /// being written it waits next.
     mutating func push(_ pill: NotchPill, now: Date, front: Bool = false) {
         var pill = pill
         if pill.code != nil, pill.codeUntil == nil {
@@ -275,11 +284,14 @@ struct NotchQueue: Equatable {
         if let i = waiting.firstIndex(where: {
             $0.id == pill.id && ($0.identity == pill.identity || drafts[$0.identity] == nil)
         }) {
-            guard pill.isSample else { return waiting[i] = pill }
+            guard pill.isSample || pill.code != nil else { return waiting[i] = pill }
             waiting.remove(at: i)
         }
         guard let shown = current else { return show(pill, now: now) }
-        guard front || pill.isSample else { return waiting.append(pill) }
+        guard front || pill.isSample || pill.code != nil else { return waiting.append(pill) }
+        if pill.code != nil, shown.kind != .mail || !replyDraft.isEmpty {
+            return waiting.insert(pill, at: 0)
+        }
         // Comes back with its pill.
         if !replyDraft.isEmpty { drafts[shown.identity] = replyDraft }
         waiting.insert(shown, at: 0)
@@ -381,10 +393,11 @@ struct NotchQueue: Equatable {
     }
 
     /// The user closes the pill (X or Esc). With "Until I close it" the mail
-    /// waiting behind goes too (DEC-303). The test sample closes only itself.
+    /// waiting behind goes too (DEC-303), except a reply half written that a
+    /// send and a code went in front of. The test sample closes only itself.
     mutating func close(now: Date) {
         if holdsMailUntilClosed, current?.isSample == false {
-            waiting.removeAll { $0.kind == .mail }
+            waiting.removeAll { $0.kind == .mail && drafts[$0.identity] == nil }
         }
         dismiss(now: now)
     }
