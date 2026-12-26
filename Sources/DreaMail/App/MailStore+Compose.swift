@@ -1396,6 +1396,7 @@ extension MailStore {
                       body: String, replyTo message: Message? = nil, forward: Bool = false,
                       forwardAll: Bool = false,
                       attachments: [MIMEBuilder.Attachment] = [],
+                      missingAttachments: [MissingAttachment] = [],
                       replacing draft: Message? = nil,
                       local: LocalDraft? = nil,
                       silent: Bool = false,
@@ -1424,8 +1425,9 @@ extension MailStore {
         row.forward = forward; row.forwardAll = forwardAll
         row.replacingDraftId = draft?.id
         row.signatureStyle = signatureStyle?.storageValue
+        row.missingAttachments = missingAttachments.isEmpty ? nil : missingAttachments
         row.updatedAt = now
-        if !isOffline {
+        if DraftSavePolicy.uploads(isOffline: isOffline, missing: missingAttachments) {
             do {
                 guard let saved = try await saveDraft(
                     from: accountId, fromEmail: fromEmail, to: to, cc: cc, bcc: bcc,
@@ -1483,7 +1485,7 @@ extension MailStore {
             // `saveDraft` bannered "Draft not saved"; the text is in the Outbox now.
             lastError = DraftSavePolicy.keptAfterRejectionMessage(rejection)
         } else if !silent {
-            showNotice(OfflinePolicy.localDraftNotice)
+            showNotice(missingAttachments.isEmpty ? OfflinePolicy.localDraftNotice : MissingAttachment.keptNotice)
         }
         return .keptLocally(stored)
     }
@@ -1516,6 +1518,11 @@ extension MailStore {
         localDrafts = (try? db.read {
             try LocalDraft.order(Column("updatedAt").desc).fetchAll($0)
         }) ?? []
+    }
+
+    /// The Outbox drafts an upload can take: not those with missing files.
+    var uploadableLocalDrafts: [LocalDraft] {
+        localDrafts.filter { DraftSavePolicy.uploads(isOffline: false, missing: $0.missingAttachments) }
     }
 
     /// Reopen an Outbox draft in compose. The row stays until the editor
@@ -1571,7 +1578,10 @@ extension MailStore {
         // connection or a sign-in to renew stops the run.
         var lastTried: LocalDraft?
         let report = await OutboxUpload.run(
-            rows.filter { $0.id.map { composingLocalDraftIds[$0] == nil } ?? true },
+            rows.filter {
+                ($0.id.map { composingLocalDraftIds[$0] == nil } ?? true)
+                    && DraftSavePolicy.uploads(isOffline: false, missing: $0.missingAttachments)
+            },
             isCancelled: { isShuttingDown },
             needsReauthorization: AccountLifecycle.isReauthRequired
         ) { local in
@@ -1661,7 +1671,7 @@ extension MailStore {
         // makes a new draft instead of updating the one being deleted. The
         // record retries a delete that fails.
         if let deletion = saved.deletion { Task { await self.retireServerDraft(deletion) } }
-        if !silent { showNotice(EncryptedDraft.savedNotice) }
+        if !silent { showNotice(saved.draft.keepsGmailDraft ? MissingAttachment.gmailDraftKept : EncryptedDraft.savedNotice) }
         return saved.draft
     }
 
@@ -1677,12 +1687,41 @@ extension MailStore {
                                   to: row.toHeader, cc: row.ccHeader, bcc: row.bccHeader,
                                   subject: row.subject, body: row.body,
                                   replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
-                                  attachments: row.attachments, replacingDraft: nil,
+                                  attachments: row.attachments,
+                                  // Not retired yet: it has the missing files (DEC-310).
+                                  replacingDraft: gmailDraftKept(for: row),
                                   signatureStyle: row.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)))
         var request = ComposeRequest(replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
                                      restore: restore)
         request.encryptedDraft = row
         openCompose(request)
+    }
+
+    /// The Gmail draft an encrypted draft still needs for its missing files.
+    private func gmailDraftKept(for row: EncryptedDraft) -> Message? {
+        row.missingAttachments?.lazy
+            .compactMap { self.messageBody(id: $0.messageId) }
+            .first { ForwardComposer.isLiveDraft($0.labelIds) }
+    }
+
+    /// Discard in Drafts: the Gmail draft it still has goes too, as with
+    /// Discard in compose; recorded with the deletion, so it is tried again
+    /// until Gmail no longer has it.
+    func discardEncryptedDraft(_ row: EncryptedDraft) {
+        guard row.keepsGmailDraft, let id = row.id, let gmailDraft = gmailDraftKept(for: row) else {
+            return deleteEncryptedDraft(row)
+        }
+        do {
+            let deletion = try db.write { db in
+                try PGPLocalDrafts.discard(db, id: id, retiring: gmailDraft)
+            }
+            composingEncryptedDrafts[id] = nil
+            reloadEncryptedDrafts()
+            showNotice(EncryptedDraft.discardedNotice)
+            Task { await retireServerDraft(deletion) }
+        } catch {
+            lastError = "Draft not discarded: \(error.localizedDescription)"
+        }
     }
 
     /// Delete an encrypted draft (Discard, or its message was sent or

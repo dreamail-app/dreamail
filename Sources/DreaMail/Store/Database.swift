@@ -630,6 +630,9 @@ struct LocalDraft: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     var updatedAt: Date
     /// `ComposeSignatureStyle.storageValue` (v68); nil for older rows.
     var signatureStyle: String? = nil
+    /// Files of the draft not in `attachmentsJSON` (v110, DEC-310): the row
+    /// is not uploaded while there are any.
+    var missingAttachments: [MissingAttachment]? = nil
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 
     var effectiveFromEmail: String {
@@ -3382,6 +3385,12 @@ final class AppDatabase: @unchecked Sendable {
         // rows go, so a link already seen is asked again once.
         m.registerMigration("v107") { db in
             try db.execute(sql: "DELETE FROM googleChatLinkPreview WHERE title IS NULL")
+        }
+        // v110: the files a draft on this Mac could not load (DEC-310).
+        m.registerMigration("v110") { db in
+            for table in ["localDraft", "encryptedDraft"] {
+                try db.alter(table: table) { t in t.add(column: "missingAttachments", .text) }
+            }
         }
         // v108: when a snooze woke the conversation (DEC-292). Rows woken
         // before keep nil and their old place.
