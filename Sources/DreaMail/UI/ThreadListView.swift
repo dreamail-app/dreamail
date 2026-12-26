@@ -986,10 +986,12 @@ private struct ThreadListSections: View, Equatable {
                 .padding(.top, Self.sectionGap * fontScale - Self.systemHeaderTopInset)
             }
         }
+        // Section footers, not rows: a row would take the thread rows' minimum
+        // height (`ThreadSelectionList`), three lines in a narrow list.
         if store.olderMailOffline {
             // DEC-124: no network for older mail. No automatic retry; the
             // footer comes back once a sync succeeds.
-            Section {
+            Section {} footer: {
                 Text("Offline")
                     .font(.system(size: 12 * fontScale))
                     .foregroundStyle(.secondary)
@@ -998,7 +1000,7 @@ private struct ThreadListSections: View, Equatable {
                     .accessibilityIdentifier("threadListOlderFooter.offline")
             }
         } else if store.hasMoreThreads || store.isLoadingMore {
-            Section {
+            Section {} footer: {
                 Button {
                     store.loadMoreThreads()
                 } label: {
