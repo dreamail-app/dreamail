@@ -4861,6 +4861,37 @@ struct ComposeRequest: Identifiable {
             suppressing: suppressedDraftMessageIds)
     }
 
+    /// The reading pane's image decision for a message about to open: the
+    /// card's, minus the opt-ins (they reset per conversation).
+    func opensWithRemoteImages(_ message: Message, threadId: String) -> Bool {
+        RemoteImagePolicy.autoLoads(
+            message: message,
+            threadInSpam: thread(withId: threadId)?.inSpam ?? false,
+            policy: RemoteImagePolicy.stored(),
+            vipEmails: vipEmails)
+    }
+
+    /// True when the reading pane can show the conversation in its final
+    /// place at once. The Trash reader has no cached payload: never held back.
+    func readingPaneIsReady(threadId: String) -> Bool {
+        if opensTrashReader(threadId: threadId) { return true }
+        guard let payload = warmThreadDetail(threadId: threadId) else { return false }
+        return HTMLBodyNeighborPrerender.knowsOpeningHeight(
+            payload, fontScale: Self.readingPaneFontScale()) {
+                opensWithRemoteImages($0, threadId: threadId)
+            }
+    }
+
+    /// Load the conversation and paint its newest body out of sight.
+    func prepareReadingPane(threadId: String) async {
+        let payload = await threadDetailPayload(threadId: threadId).payload
+        guard !Task.isCancelled else { return }
+        await HTMLBodyNeighborPrerender.paintOpening(
+            payload, threadId: threadId, fontScale: Self.readingPaneFontScale()) {
+                opensWithRemoteImages($0, threadId: threadId)
+            }
+    }
+
     /// Keep a resolved `cid:` body with the cached payload of its thread, so
     /// the next open of this conversation paints the images at once and
     /// makes no attachment request. `revision` is the one captured when the

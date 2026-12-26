@@ -90,48 +90,88 @@ enum HTMLBodyNeighborPrerender {
                 guard gen == generation, !Task.isCancelled else { return }
                 guard let message = ForwardComposer.newestSentMessage(
                     in: payload.messages) else { continue }
-                // A body whose `cid:` images were already resolved opens
-                // with the inlined HTML (content id suffixed ":cid"), so
-                // paint that one or the open could never claim this view.
-                let inlined = payload.cidInlineByMessageId[message.id]
-                // Remote images: always painted under the blocked CSP, with
-                // the cached images inlined when the open would show them
-                // (`RemoteImageRendering.prerender`). An open that loads
-                // images live shows this paint first, then loads them.
-                let plan = RemoteImageRendering.prerender(
-                    opensWithRemoteImages: opensWithRemoteImages(threadId, message),
-                    remoteBody: payload.remoteInlineByMessageId[message.id])
-                let selected: HTMLBodyPrerenderSelection.Candidate?
-                if case .remote(let body) = plan {
-                    // Gated on the pre-inline sizes in its prep, as the card.
-                    selected = HTMLBodyPrerenderSelection.candidate(
-                        messageId: message.id, remoteBody: body)
-                } else if let html = inlined?.html ?? message.bodyHTML, !html.isEmpty,
-                          let prep = inlined?.prep ?? payload.bodyPrepByMessageId[message.id] {
-                    // The repository's prep, as the card: no quote scan on
-                    // the main actor.
-                    selected = HTMLBodyPrerenderSelection.candidate(html: html, prep: prep) {
-                        RemoteImageRendering.contentID(messageId: message.id, authored: $0,
-                                                       cidInlined: inlined != nil, remoteBody: nil)
-                    }
-                } else {
-                    selected = HTMLBodyPrerenderSelection.candidate(
-                        messageId: message.id,
-                        bodyHTML: inlined?.html ?? message.bodyHTML,
-                        cidInlined: inlined != nil)
-                }
-                guard let candidate = selected else { continue }
-
-                let key = HTMLBodyLoadKey(
-                    contentID: candidate.contentID,
-                    allowRemoteImages: HTMLBodyPrerenderPolicy.allowRemoteImages,
-                    fontScale: fontScale)
+                guard let (candidate, key) = opening(
+                    message, in: payload, fontScale: fontScale,
+                    opensWithRemoteImages: opensWithRemoteImages(threadId, message)) else { continue }
                 if HTMLWebViewPool.hasPrerendered(for: key) { continue }
 
                 ownership.record(poolKey: key.poolKey, threadId: threadId)
                 await paintAndPark(candidate: candidate, key: key, generation: gen)
             }
         }
+    }
+
+    /// The conversation just opened: true when its newest body can take its
+    /// final height in the first frame (a height known at the pane's width,
+    /// or no HTML body that loads by itself).
+    static func knowsOpeningHeight(_ payload: ThreadDetailPayload, fontScale: Double,
+                                   opensWithRemoteImages: (Message) -> Bool) -> Bool {
+        guard let width = HTMLBodyHeightCacheStore.lastLayoutWidth,
+              let message = ForwardComposer.newestSentMessage(in: payload.messages),
+              let (candidate, _) = opening(message, in: payload, fontScale: fontScale,
+                                           opensWithRemoteImages: opensWithRemoteImages(message))
+        else { return true }
+        return HTMLBodyHeightCacheStore.height(
+            contentID: candidate.contentID, fontScale: fontScale, width: width) != nil
+    }
+
+    /// Paint the newest body of the conversation just opened, before the pane
+    /// shows it. Replaces the neighbour work: its settle step would discard
+    /// this view.
+    static func paintOpening(_ payload: ThreadDetailPayload, threadId: String, fontScale: Double,
+                             opensWithRemoteImages: (Message) -> Bool) async {
+        cancel()
+        guard let message = ForwardComposer.newestSentMessage(in: payload.messages),
+              let (candidate, key) = opening(message, in: payload, fontScale: fontScale,
+                                             opensWithRemoteImages: opensWithRemoteImages(message)),
+              !HTMLWebViewPool.hasPrerendered(for: key) else { return }
+        ownership.record(poolKey: key.poolKey, threadId: threadId)
+        await paintAndPark(candidate: candidate, key: key, generation: generation)
+    }
+
+    /// The document and key an open of this message would claim, nil when
+    /// nothing is painted ahead (no HTML, or an oversized body).
+    private static func opening(
+        _ message: Message, in payload: ThreadDetailPayload, fontScale: Double,
+        opensWithRemoteImages: Bool
+    ) -> (HTMLBodyPrerenderSelection.Candidate, HTMLBodyLoadKey)? {
+        // A body whose `cid:` images were already resolved opens
+        // with the inlined HTML (content id suffixed ":cid"), so
+        // paint that one or the open could never claim this view.
+        let inlined = payload.cidInlineByMessageId[message.id]
+        // Remote images: always painted under the blocked CSP, with
+        // the cached images inlined when the open would show them
+        // (`RemoteImageRendering.prerender`). An open that loads
+        // images live shows this paint first, then loads them.
+        let plan = RemoteImageRendering.prerender(
+            opensWithRemoteImages: opensWithRemoteImages,
+            remoteBody: payload.remoteInlineByMessageId[message.id])
+        let selected: HTMLBodyPrerenderSelection.Candidate?
+        if case .remote(let body) = plan {
+            // Gated on the pre-inline sizes in its prep, as the card.
+            selected = HTMLBodyPrerenderSelection.candidate(
+                messageId: message.id, remoteBody: body)
+        } else if let html = inlined?.html ?? message.bodyHTML, !html.isEmpty,
+                  let prep = inlined?.prep ?? payload.bodyPrepByMessageId[message.id] {
+            // The repository's prep, as the card: no quote scan on
+            // the main actor.
+            selected = HTMLBodyPrerenderSelection.candidate(html: html, prep: prep) {
+                RemoteImageRendering.contentID(messageId: message.id, authored: $0,
+                                               cidInlined: inlined != nil, remoteBody: nil)
+            }
+        } else {
+            selected = HTMLBodyPrerenderSelection.candidate(
+                messageId: message.id,
+                bodyHTML: inlined?.html ?? message.bodyHTML,
+                cidInlined: inlined != nil)
+        }
+        guard let candidate = selected else { return nil }
+
+        let key = HTMLBodyLoadKey(
+            contentID: candidate.contentID,
+            allowRemoteImages: HTMLBodyPrerenderPolicy.allowRemoteImages,
+            fontScale: fontScale)
+        return (candidate, key)
     }
 
     private static func paintAndPark(

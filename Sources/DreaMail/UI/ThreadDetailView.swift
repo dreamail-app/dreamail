@@ -1555,10 +1555,7 @@ struct ThreadDetailView: View {
         // Pre-render paints the blocked variant only (no remote request for
         // mail the user has not opened); a neighbour whose open loads images
         // shows that paint first and loads them on open. The decision only
-        // picks the body from the cache: the card's, minus the opt-ins
-        // (they reset per conversation).
-        let policy = RemoteImagePolicy.stored()
-        let vipEmails = store.vipEmails
+        // picks the body from the cache.
         HTMLBodyNeighborPrerender.schedule(
             openedThreadId: thread.id,
             displayOrder: order,
@@ -1567,11 +1564,7 @@ struct ThreadDetailView: View {
                 await store.threadDetailPayload(threadId: threadId).payload
             },
             opensWithRemoteImages: { [store] threadId, message in
-                RemoteImagePolicy.autoLoads(
-                    message: message,
-                    threadInSpam: store.thread(withId: threadId)?.inSpam ?? false,
-                    policy: policy,
-                    vipEmails: vipEmails)
+                store.opensWithRemoteImages(message, threadId: threadId)
             })
     }
 

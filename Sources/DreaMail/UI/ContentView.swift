@@ -1275,35 +1275,37 @@ struct ContentView: View {
         // Equatable host: ContentView re-renders for many reasons (compose,
         // toasts, layout) but must not rebuild ThreadDetailView until
         // openedThreadId actually changes.
-        DetailPaneHost(
-            openedThreadId: store.openedThreadId,
-            thread: store.openedThreadId.flatMap { id in
-                store.threads.first(where: { $0.id == id })
-            },
-            compact: compact,
-            focusMode: store.threadFocusMode,
-            paneHidden: effectivePaneHidden,
-            inlineReserve: inlineComposeReserveHeight,
-            // Read here because DetailPaneHost is deliberately store-free.
-            // Non-mutating, so evaluating it in `body` has no side effects.
-            trashReader: OpenFromSearch.showsTrashReader(
-                openedId: store.openedThreadId, projected: store.trashViewProjectedIds),
-            initialPayload: store.openedThreadId.flatMap {
-                store.warmThreadDetail(threadId: $0)
-            },
-            onBack: {
-                if store.threadFocusMode {
-                    store.threadFocusMode = false
-                } else {
-                    store.clearSelection()
+        PreparedDetailPane(openedId: store.openedThreadId) { openedId in
+            DetailPaneHost(
+                openedThreadId: openedId,
+                thread: openedId.flatMap { id in
+                    store.threads.first(where: { $0.id == id })
+                },
+                compact: compact,
+                focusMode: store.threadFocusMode,
+                paneHidden: effectivePaneHidden,
+                inlineReserve: inlineComposeReserveHeight,
+                // Read here because DetailPaneHost is deliberately store-free.
+                // Non-mutating, so evaluating it in `body` has no side effects.
+                trashReader: OpenFromSearch.showsTrashReader(
+                    openedId: openedId, projected: store.trashViewProjectedIds),
+                initialPayload: openedId.flatMap {
+                    store.warmThreadDetail(threadId: $0)
+                },
+                onBack: {
+                    if store.threadFocusMode {
+                        store.threadFocusMode = false
+                    } else {
+                        store.clearSelection()
+                    }
+                },
+                onReply: { msg in
+                    store.openCompose(.init(replyTo: msg),
+                                      readingPaneHidden: effectivePaneHidden)
                 }
-            },
-            onReply: { msg in
-                store.openCompose(.init(replyTo: msg),
-                                  readingPaneHidden: effectivePaneHidden)
-            }
-        )
-        .equatable()
+            )
+            .equatable()
+        }
     }
 }
 
@@ -1377,6 +1379,40 @@ private struct MenuFactsObserver: View {
             .accessibilityHidden(true)
             .onChange(of: store.currentMenuFacts, initial: true) { _, new in
                 if store.menuFacts != new { store.menuFacts = new }
+            }
+    }
+}
+
+/// Keeps the conversation on screen until the newest body of the one just
+/// opened has a height, then changes once. Without it the new conversation
+/// was drawn around a reserved height and moved (up to 363 pt) when WebKit
+/// reported the real one. Idea from MishMail (74671db, MIT), adapted.
+/// shortcut: the first body of a session still opens in two steps (the pane's
+/// width is not known yet), measure the pane itself if that shows.
+private struct PreparedDetailPane<Pane: View>: View {
+    @Environment(MailStore.self) private var store
+    let openedId: String?
+    @ViewBuilder let pane: (String?) -> Pane
+    @State private var shownId: String?
+    /// A slow body opens in steps rather than leave a click without effect.
+    private static var limit: Duration { .milliseconds(300) }
+
+    /// A conversation that left the list (archived, deleted) is never held.
+    private var waits: Bool {
+        guard let openedId, let shownId, shownId != openedId,
+              store.threads.contains(where: { $0.id == shownId }) else { return false }
+        return !store.readingPaneIsReady(threadId: openedId)
+    }
+
+    var body: some View {
+        pane(waits ? shownId : openedId)
+            .task(id: openedId) {
+                if waits, let openedId { await store.prepareReadingPane(threadId: openedId) }
+                if !Task.isCancelled { shownId = openedId }
+            }
+            .task(id: openedId) {
+                try? await Task.sleep(for: Self.limit)
+                if !Task.isCancelled { shownId = openedId }
             }
     }
 }
