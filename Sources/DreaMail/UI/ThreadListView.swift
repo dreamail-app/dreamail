@@ -934,7 +934,7 @@ private struct ThreadListSections: View, Equatable {
                 if !isCollapsed(title) {
                 ForEach(threads) { thread in
                     // The tag and id stay here, where `List(selection:)` finds them.
-                    ThreadListRow(model: ThreadRowModel(
+                    ThreadListRow(store: store, model: ThreadRowModel(
                         thread: thread,
                         isFocused: false,
                         isChecked: store.checkedThreadIds.contains(thread.id),
@@ -943,7 +943,6 @@ private struct ThreadListSections: View, Equatable {
                             ?? ThreadRowDisplay(thread: thread, labels: [])))
                         .tag(thread.id)
                         .id(thread.id)
-                        .accessibilityIdentifier("threadRow.\(thread.id)")
                 }
                 }
             } header: {
@@ -1054,7 +1053,8 @@ private struct ThreadListSections: View, Equatable {
 /// follow them on their own). The closures capture the store and the model's
 /// thread, so a skipped row keeps closures equal to the new ones.
 private struct ThreadListRow: View, Equatable {
-    @Environment(MailStore.self) private var store
+    /// One store for the app's life, so not in `==`.
+    let store: MailStore
     let model: ThreadRowModel
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.model == rhs.model }
@@ -1081,6 +1081,7 @@ private struct ThreadListRow: View, Equatable {
             onTrash: { store.trash(thread) },
             onToggleRead: { store.setRead(thread, read: thread.isUnread) }
         )
+        .accessibilityIdentifier("threadRow.\(thread.id)")
         // Read-row wash, checked wash and the focused row's highlight
         // are drawn here (`AccentSelectionBackground`).
         .listRowBackground(
