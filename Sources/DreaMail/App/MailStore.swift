@@ -3776,6 +3776,7 @@ struct ComposeRequest: Identifiable {
             }
             return UserDefaults.standard.integer(forKey: "priorityMaxCount")
         }()
+        let vipAlwaysPins = UserDefaults.standard.object(forKey: "vipAlwaysPins") as? Bool ?? true
         let priorityHiddenCategories = chips.category.hide
         let liveOpened = currentLiveOpenedFromTrashId()
         let pool = db
@@ -3844,9 +3845,10 @@ struct ComposeRequest: Identifiable {
                        base, mode: priorityMode,
                        hiddenCategories: priorityHiddenCategories,
                        categoryRowsOff: categoryOff,
-                       newerThan: PrioritySplit.cutoff(days: priorityWindowDays),
-                       maxCount: priorityMaxCount) {
-                    let candidates = try candReq.fetchAll(db)
+                       newerThan: PrioritySplit.cutoff(days: priorityWindowDays)) {
+                    let candidates = try PriorityCandidates.fetch(
+                        db, candReq, maxCount: priorityMaxCount,
+                        exemptVIPs: vipAlwaysPins ? activeVIP : [])
                     listPage = PriorityCandidates.merge(
                         page: page, candidates: candidates)
                 }
