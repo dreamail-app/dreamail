@@ -455,10 +455,11 @@ extension MailStore {
         let hide = inboxBadgeHideCategories
         if let activeAccountId, old.accountId != activeAccountId { return }
         countsRefreshGeneration += 1
+        let partlySpam = old.inSpam && !listShowsSpam
         let before = SidebarCounts.memberships(of: old, now: now, hideCategories: hide,
-                                               categoryRowsOff: categoryRowsOff)
+                                               categoryRowsOff: categoryRowsOff, partlySpam: partlySpam)
         let after = SidebarCounts.memberships(of: updated, now: now, hideCategories: hide,
-                                              categoryRowsOff: categoryRowsOff)
+                                              categoryRowsOff: categoryRowsOff, partlySpam: partlySpam)
         for key in before.subtracting(after) {
             unreadCounts[key] = max(0, (unreadCounts[key] ?? 0) - 1)
         }
@@ -812,6 +813,10 @@ extension MailStore {
                 && destinations.openedId == nil ? "empty" : "neighbor")
     }
 
+    /// Whether the list can hold conversations that are only spam. In any
+    /// other list a spam row has live messages too (`outsideSpamSQL`).
+    private var listShowsSpam: Bool { selectedView == .spam || isSearchActive }
+
     /// Best-effort visibility check for the common leave-list mutations.
     /// Async reload is the source of truth for edge-case chip combinations.
     private func threadLeavesCurrentList(_ t: MailThread) -> Bool {
@@ -831,11 +836,13 @@ extension MailStore {
             if case .trash = selectedView { return false }
             return true
         }
+        // A row already listed with its spam flag stays (`listShowsSpam`).
+        let becameSpam = t.inSpam && !t.inInbox && liveThread(t.id)?.inSpam != true
         switch selectedView {
         case .inbox, .account:
             if ThreadListOptimistic.leavesInboxList(
                 inInbox: t.inInbox,
-                inSpam: t.inSpam,
+                inSpam: becameSpam,
                 snoozeUntil: t.snoozeUntil,
                 showArchived: chips.showArchived,
                 showSent: chips.showSent,
@@ -859,17 +866,17 @@ extension MailStore {
             return t.inSpam || !t.inInbox || !t.inSocial
         case .starred:
             // Sticky keep after unstar so triage can continue in Starred.
-            return t.inSpam || (!t.isStarred && !starStateKeepIds.contains(t.id))
+            return becameSpam || (!t.isStarred && !starStateKeepIds.contains(t.id))
         case .snoozed:
-            return !SidebarCounts.isActivelySnoozed(t) || t.inSpam
+            return !SidebarCounts.isActivelySnoozed(t) || becameSpam
         case .trash:
             return !t.inTrash
         case .spam:
             return !t.inSpam
         case .important:
-            return t.inSpam || !t.isImportant
+            return becameSpam || !t.isImportant
         case .allMail, .sent, .drafts, .labels, .label, .saved:
-            return t.inSpam
+            return becameSpam
         default:
             return false
         }

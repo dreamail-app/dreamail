@@ -39,11 +39,14 @@ enum SidebarCounts {
     /// default): it removes a category from the inbox badge only.
     /// Actively snoozed mail is list-hidden from Inbox/Promo/Social and must
     /// not inflate those unread badges (it still counts under Snoozed).
+    /// `partlySpam`: a spam conversation with live messages too
+    /// (`ThreadListQuery.outsideSpamSQL`), which the row alone cannot tell.
     static func memberships(
         of thread: MailThread,
         now: Date = Date(),
         hideCategories: Set<String> = [],
-        categoryRowsOff: Set<String> = []
+        categoryRowsOff: Set<String> = [],
+        partlySpam: Bool = false
     ) -> Set<String> {
         var result = Set<String>()
         // An account with "Show Promotions and Social" off has no rows for
@@ -68,16 +71,17 @@ enum SidebarCounts {
                 result.insert("inbox")
             }
         }
+        let discarded = thread.inTrash || (thread.inSpam && !thread.inInbox && !partlySpam)
         if thread.reminderAt != nil {
             result.insert("reminders")
         }
-        if thread.isStarred && !thread.inTrash && !thread.inSpam {
+        if thread.isStarred && !discarded {
             result.insert("starred")
         }
-        if sleeping && !thread.inTrash && !thread.inSpam {
+        if sleeping && !discarded {
             result.insert("snoozed")
         }
-        if thread.inDrafts && !thread.inTrash && !thread.inSpam {
+        if thread.inDrafts && !discarded {
             result.insert("drafts")
         }
         // Same predicates as `fetchLabelUnread` and the Spam count.
@@ -227,13 +231,14 @@ enum SidebarCounts {
             reminderAt IS NOT NULL
             """)
         let starred = try count(db, account: activeAccount, where: """
-            isStarred = 1 AND inTrash = 0 AND inSpam = 0
+            isStarred = 1 AND inTrash = 0 AND \(ThreadListQuery.outsideSpamSQL)
             """)
         let snoozed = try count(db, account: activeAccount, where: """
-            snoozeUntil IS NOT NULL AND snoozeUntil > ? AND inTrash = 0 AND inSpam = 0
+            snoozeUntil IS NOT NULL AND snoozeUntil > ? AND inTrash = 0
+            AND \(ThreadListQuery.outsideSpamSQL)
             """, arguments: [now])
         let drafts = try count(db, account: activeAccount, where: """
-            inDrafts = 1 AND inTrash = 0 AND inSpam = 0
+            inDrafts = 1 AND inTrash = 0 AND \(ThreadListQuery.outsideSpamSQL)
             """)
         // Unread spam, the number Gmail shows on its Spam row
         // (`thread_unread_spam`, v65).

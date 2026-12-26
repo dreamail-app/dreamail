@@ -61,11 +61,11 @@ final class SidebarCountsIndexTests: XCTestCase {
             }
             try self.assertIndexedCount(db, sql: """
                 SELECT COUNT(*) FROM thread
-                WHERE isStarred = 1 AND inTrash = 0 AND inSpam = 0
+                WHERE isStarred = 1 AND inTrash = 0 AND \(ThreadListQuery.outsideSpamSQL)
                 """)
             try self.assertIndexedCount(db, sql: """
                 SELECT COUNT(*) FROM thread
-                WHERE inDrafts = 1 AND inTrash = 0 AND inSpam = 0
+                WHERE inDrafts = 1 AND inTrash = 0 AND \(ThreadListQuery.outsideSpamSQL)
                 """)
         }
     }
@@ -143,7 +143,7 @@ final class SidebarCountsIndexTests: XCTestCase {
                           "got: \(rem)")
             let snooze = try self.explainDetail(db, sql: """
                 SELECT COUNT(*) FROM thread
-                WHERE snoozeUntil IS NOT NULL AND snoozeUntil > ? AND inTrash = 0 AND inSpam = 0
+                WHERE snoozeUntil IS NOT NULL AND snoozeUntil > ? AND inTrash = 0 AND \(ThreadListQuery.outsideSpamSQL)
                 """, arguments: [Date()])
             XCTAssertTrue(snooze.localizedCaseInsensitiveContains("thread_snoozed_active"),
                           "got: \(snooze)")

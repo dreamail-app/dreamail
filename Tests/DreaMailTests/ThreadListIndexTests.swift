@@ -127,7 +127,11 @@ final class ThreadListIndexTests: XCTestCase {
                                (ThreadListQuery.label(account: "a@example.com",
                                                       SearchThreadQuery.labelCondition("Label_1")),
                                 "thread_on_accountId_lastDate")] {
-                assertIndexedOrder(try plan(db, page(q)), index: index)
+                let p = try plan(db, page(q))
+                assertIndexedOrder(p, index: index)
+                // The spam check looks its messages up by conversation.
+                XCTAssertFalse(p.contains("SCAN message"), p)
+                XCTAssertTrue(p.contains("SEARCH message USING INDEX message_on_threadId"), p)
             }
         }
     }

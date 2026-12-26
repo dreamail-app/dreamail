@@ -2,7 +2,7 @@ import XCTest
 import GRDB
 
 /// Spam shows only in Spam, as in Gmail: every other list and sidebar count
-/// leaves it out. "Load older" neither skips nor repeats a row.
+/// leaves it out, unless the conversation has live messages too. "Load older" neither skips nor repeats a row.
 final class ThreadListSpamTests: XCTestCase {
     private let account = "a@example.com"
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -30,11 +30,10 @@ final class ThreadListSpamTests: XCTestCase {
         return q
     }
 
-    func testOnlySpamListsSpam() throws {
+    /// Every list but the bare Inbox ones, which need INBOX.
+    private var lists: [(String, QueryInterfaceRequest<MailThread>)] {
         let label = SearchThreadQuery.labelCondition("Label_1")
-        let lists: [(String, QueryInterfaceRequest<MailThread>)] = [
-            ("inbox", ThreadListQuery.inbox(now: now)),
-            ("account", ThreadListQuery.accountInbox(account, now: now)),
+        return [
             ("show archived", ThreadListQuery.widenedInbox(archived: true)),
             ("show sent", ThreadListQuery.widenedInbox(archived: false)),
             ("important", ThreadListQuery.important()),
@@ -45,8 +44,15 @@ final class ThreadListSpamTests: XCTestCase {
             ("labels", ThreadListQuery.labels()),
             ("label", ThreadListQuery.label(account: account, label)),
             ("all mail", ThreadListQuery.allMail()),
-            ("saved view", ThreadListQuery.savedViewBase(showArchived: false, now: now)),
             ("saved view, archived", ThreadListQuery.savedViewBase(showArchived: true, now: now)),
+        ]
+    }
+
+    func testOnlySpamListsSpam() throws {
+        let lists = lists + [
+            ("inbox", ThreadListQuery.inbox(now: now)),
+            ("account", ThreadListQuery.accountInbox(account, now: now)),
+            ("saved view", ThreadListQuery.savedViewBase(showArchived: false, now: now)),
         ]
         let db = try makeDB([thread("live"), thread("spam", spam: true), thread("trash", trash: true)])
         try db.read { db in
@@ -61,6 +67,43 @@ final class ThreadListSpamTests: XCTestCase {
             XCTAssertEqual(try search("in:spam"), ["spam"])
             XCTAssertEqual(try search("in:anywhere"), ["live", "spam", "trash"])
         }
+    }
+
+    /// Each case is its messages' labels, the thread flagged spam. As Gmail:
+    /// one live message shows the conversation, the trash does not count.
+    func testLiveMessageKeepsPartlySpamConversation() throws {
+        let cases: [(id: String, labels: [String], shown: Bool)] = [
+            ("mixed", ["SENT STARRED Label_1", "SPAM UNREAD"], true),
+            ("all-spam", ["SENT SPAM STARRED Label_1", "SPAM"], false),
+            ("rest-trashed", ["SENT TRASH", "SPAM"], false),
+            // "Report spam", not synced yet: the messages still look live.
+            ("just-reported", ["SENT STARRED Label_1", "UNREAD"], false),
+            // A label that only contains the word is not SPAM.
+            ("other-label", ["Label_SPAM", "Label_1"], false),
+        ]
+        let q = try makeDB(cases.map { thread($0.id, spam: true) })
+        try q.write { db in
+            for c in cases {
+                for (n, labels) in c.labels.enumerated() {
+                    try db.execute(sql: """
+                        INSERT INTO message (id, accountId, gmailId, threadId, fromHeader, toHeader, ccHeader,
+                                             subject, snippet, bodyText, messageIdHeader, referencesHeader, date, isUnread, labelIds)
+                        VALUES (?, ?, ?, ?, '', '', '', '', '', '', '', '', ?, 0, ?)
+                        """, arguments: ["\(c.id)-\(n)", account, "\(c.id)-\(n)", c.id, now, labels])
+                }
+            }
+        }
+        let shown = cases.filter(\.shown).map(\.id)
+        try q.read { db in
+            for (name, request) in lists {
+                XCTAssertEqual(try request.fetchAll(db).map(\.id), shown, name)
+            }
+            XCTAssertEqual(try ThreadListQuery.spam().fetchCount(db), cases.count)
+            let counts = try SidebarCounts.fetch(db: db, activeAccount: nil, badgeAccount: nil, now: now).counts
+            for key in ["starred", "drafts"] { XCTAssertEqual(counts[key], shown.count, key) }
+        }
+        let mixed = SidebarCounts.memberships(of: thread("mixed", spam: true), now: now, partlySpam: true)
+        XCTAssertEqual(mixed, ["starred", "drafts", "spam"])
     }
 
     /// Snoozed too, and the counts: from the database and optimistic alike.

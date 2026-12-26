@@ -32,11 +32,27 @@ enum ThreadListQuery {
             .select(min(Column("snoozeUntil")), as: Date.self).fetchOne(db)
     }
 
+    /// Out of spam, as Gmail: `inSpam` is set by one spam message, so a
+    /// conversation that also has a message outside spam and trash is shown
+    /// (as DEC-081 for the trash). The message rows say so only once one of
+    /// them is SPAM: "Report spam" writes the thread row alone, and its
+    /// messages stay as they were until the next sync. INBOX never goes with
+    /// SPAM on a message. Only `inSpam` rows reach the EXISTS; the `+` is
+    /// `allMail`'s.
+    static let outsideSpamSQL = """
+        (+inSpam = 0 OR inInbox = 1 OR (
+            EXISTS (SELECT 1 FROM message WHERE message.threadId = thread.id
+                    AND (' ' || message.labelIds || ' ') LIKE '% SPAM %')
+            AND EXISTS (SELECT 1 FROM message WHERE message.threadId = thread.id
+                    AND (' ' || message.labelIds || ' ') NOT LIKE '% SPAM %'
+                    AND (' ' || message.labelIds || ' ') NOT LIKE '% TRASH %')))
+        """
+
     /// Snoozed list: a future snooze set on this Mac, out of trash and spam. Gmail's
     /// own snoozes are not in the API, so they never show here.
     static func snoozed(now: Date) -> QueryInterfaceRequest<MailThread> {
         MailThread.filter(Column("snoozeUntil") != nil && Column("snoozeUntil") > now
-                          && Column("inTrash") == false && Column("inSpam") == false)
+                          && Column("inTrash") == false).filter(sql: outsideSpamSQL)
     }
 
     /// Local snoozes of one account to hand back to Gmail's Inbox before the
@@ -68,7 +84,7 @@ enum ThreadListQuery {
     /// then sorted the whole mailbox for one page): nearly every row matches,
     /// so walking the date order and stopping after a page is always cheaper.
     static func allMail() -> QueryInterfaceRequest<MailThread> {
-        MailThread.filter(sql: "+inTrash = 0 AND +inSpam = 0")
+        MailThread.filter(sql: "+inTrash = 0 AND \(outsideSpamSQL)")
     }
 
     /// `keepIds`: rows just unstarred, kept until the user leaves the list.
@@ -76,23 +92,23 @@ enum ThreadListQuery {
         // Even an empty OR keeps SQLite from walking the Starred index.
         let shown = keepIds.isEmpty ? Column("isStarred") == true
             : Column("isStarred") == true || keepIds.contains(Column("id"))
-        return MailThread.filter(shown && Column("inTrash") == false && Column("inSpam") == false)
+        return MailThread.filter(shown && Column("inTrash") == false).filter(sql: outsideSpamSQL)
     }
 
     static func sent() -> QueryInterfaceRequest<MailThread> {
-        MailThread.filter(Column("inSent") == true
-                          && Column("inTrash") == false && Column("inSpam") == false)
+        MailThread.filter(Column("inSent") == true && Column("inTrash") == false)
+            .filter(sql: outsideSpamSQL)
     }
 
     static func drafts() -> QueryInterfaceRequest<MailThread> {
-        MailThread.filter(Column("inDrafts") == true
-                          && Column("inTrash") == false && Column("inSpam") == false)
+        MailThread.filter(Column("inDrafts") == true && Column("inTrash") == false)
+            .filter(sql: outsideSpamSQL)
     }
 
     /// Any user label via junction (Label_*); system labels never match.
     static func labels() -> QueryInterfaceRequest<MailThread> {
         MailThread.filter(sql: """
-            inTrash = 0 AND inSpam = 0 AND EXISTS (
+            inTrash = 0 AND \(outsideSpamSQL) AND EXISTS (
                 SELECT 1 FROM thread_label WHERE thread_label.threadId = thread.id)
             """)
     }
