@@ -73,18 +73,33 @@ extension MailStore {
                 endSyncStatus(progress)
                 classificationTask = nil
             }
-            var done = 0
+            var done = 0, declined = 0
             for thread in targets {
                 guard !Task.isCancelled, !isShuttingDown else { return }
                 let from = thread.participants.isEmpty ? thread.fromDisplay : thread.participants
                 let prompt = LLMPrompts.classify(subject: thread.subject, from: from,
                                                  snippet: thread.snippet, categories: Classifier.categories)
                 do {
-                    let raw = try await LLMTaskRunner.generate(task: .triage, prompt: prompt)
+                    let raw: String?
+                    do {
+                        raw = try await LLMTaskRunner.generate(task: .triage, prompt: prompt)
+                    } catch where AITriage.isAboutOneMail(error) {
+                        // Stored as Other: asked again, it would stop every
+                        // pass before the older mail.
+                        raw = nil
+                        declined += 1
+                    }
                     try Task.checkCancellation()
-                    let category = Classifier.normalize(raw)
-                    try await db.write { database in
+                    let category = try await db.write { database in
+                        var category = Classifier.normalize(raw ?? "")
+                        if raw != nil {
+                            let messages = try Message.filter(Column("threadId") == thread.id).fetchAll(database)
+                            let newest = NotificationActions.newestFromOthers(messages, accountId: thread.accountId)
+                            category = Classifier.settle(category,
+                                                         isListMail: newest.map(ListUnsubscribe.isListMail) ?? false)
+                        }
                         try ThreadAICategory(threadId: thread.id, category: category).save(database)
+                        return category
                     }
                     aiCategories[thread.id] = category
                     done += 1
@@ -100,7 +115,8 @@ extension MailStore {
                 }
             }
             if !quiet {
-                showNotice("Sorted \(done) thread\(done == 1 ? "" : "s") with AI.")
+                showNotice("Sorted \(done) thread\(done == 1 ? "" : "s") with AI."
+                    + (declined == 0 ? "" : " The model declined \(declined), now in Other."))
             }
         }
     }

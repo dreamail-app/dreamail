@@ -269,10 +269,7 @@ enum EmailReaction {
                             openPGP: Bool, ownReactionCount: Int) -> Unavailable? {
         if openPGP || message.isEncrypted == true || message.isPGPMIME == true { return .openPGP }
         if singleMessageId(message.messageIdHeader) == nil { return .noMessageId }
-        let precedence = (message.precedence ?? "").trimmingCharacters(in: .whitespaces).lowercased()
-        if !(message.listUnsubscribe ?? "").isEmpty || precedence == "list" || precedence == "bulk" {
-            return .mailingList
-        }
+        if ListUnsubscribe.isListMail(message) { return .mailingList }
         let recipients = addresses(message.toHeader + "," + message.ccHeader)
         if Set(recipients).count > maxRecipients { return .tooManyRecipients }
         let account = accountId.lowercased()

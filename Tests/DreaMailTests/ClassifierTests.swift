@@ -24,6 +24,16 @@ final class ClassifierTests: XCTestCase {
         XCTAssertEqual(Classifier.normalize(""), "Other")
     }
 
+    /// DEC-305: list mail is never FYI or Other; the rest is the model's.
+    func testListMailSettlesOnNewsletter() {
+        let expected = ["Reply needed": "Reply needed", "FYI": "Newsletter", "Newsletter": "Newsletter",
+                        "Receipt": "Receipt", "Other": "Newsletter"]
+        for category in Classifier.categories {
+            XCTAssertEqual(Classifier.settle(category, isListMail: true), expected[category])
+            XCTAssertEqual(Classifier.settle(category, isListMail: false), category)
+        }
+    }
+
     func testRespectsCustomCategorySet() {
         let cats = ["Urgent", "Later"]
         // "reply" keyword maps to "Reply needed", which isn't enabled here, so

@@ -2,6 +2,15 @@ import XCTest
 
 final class AITriageTests: XCTestCase {
 
+    /// A declined mail must not stop the sort of the others.
+    func testOnlyADeclinedMailIsAboutOneMail() {
+        XCTAssertTrue(AITriage.isAboutOneMail(AppleOnDeviceWire.WireError.declined("No")))
+        XCTAssertTrue(AITriage.isAboutOneMail(AppleOnDeviceWire.WireError.tooLong))
+        XCTAssertFalse(AITriage.isAboutOneMail(AppleOnDeviceWire.WireError.toolsUnsupported))
+        XCTAssertFalse(AITriage.isAboutOneMail(URLError(.cannotConnectToHost)))
+        XCTAssertFalse(AITriage.isAboutOneMail(LLMClientError.http(429)))
+    }
+
     func testAutoClassifyDefaultsOn() {
         let d = UserDefaults(suiteName: "AITriageTests.\(UUID().uuidString)")!
         d.removeObject(forKey: AITriage.autoClassifyKey)
