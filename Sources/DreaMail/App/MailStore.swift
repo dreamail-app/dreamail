@@ -206,6 +206,14 @@ final class MailStore {
     /// Conversation whose content is mounted in the reading pane. This can
     /// intentionally lag list focus while keyboard browsing coalesces repeats.
     private(set) var openedThreadId: String?
+    private let readingPaneHold = ReadingPaneHold()
+    /// The conversation the reading pane draws: the opened one, or for a
+    /// moment the one before it (`ReadingPaneHold`). Actions go to
+    /// `openedThreadId`.
+    var paneThreadId: String? {
+        if let held = readingPaneHold.heldId, threads.contains(where: { $0.id == held }) { return held }
+        return openedThreadId
+    }
     /// Conversations the user marked unread (or marked a message of unread)
     /// since the selection last changed: auto mark-read must not undo that
     /// (`MarkReadOnOpen`). Emptied on a new selection or when the
@@ -4857,6 +4865,40 @@ struct ComposeRequest: Identifiable {
             suppressing: suppressedDraftMessageIds)
     }
 
+    /// The reading pane's image decision for a message about to open: the
+    /// card's, minus the opt-ins (they reset per conversation).
+    func opensWithRemoteImages(_ message: Message, threadId: String) -> Bool {
+        RemoteImagePolicy.autoLoads(
+            message: message,
+            threadInSpam: thread(withId: threadId)?.inSpam ?? false,
+            policy: RemoteImagePolicy.stored(),
+            vipEmails: vipEmails)
+    }
+
+    /// True when the reading pane can show the conversation in its final
+    /// place at once. The Trash reader has no cached payload: never held back.
+    func readingPaneIsReady(threadId: String) -> Bool {
+        if opensTrashReader(threadId: threadId) { return true }
+        guard let payload = warmThreadDetail(threadId: threadId) else { return false }
+        return HTMLBodyNeighborPrerender.knowsOpeningHeight(
+            payload, fontScale: Self.readingPaneFontScale()) {
+                opensWithRemoteImages($0, threadId: threadId)
+            }
+    }
+
+    /// Load the conversation and paint its newest body out of sight.
+    func prepareReadingPane(threadId: String) async {
+        let revision = contentRevision(of: threadId)
+        let payload = await threadDetailPayload(threadId: threadId).payload
+        // A load slower than the hold: the pane already draws this one.
+        guard !Task.isCancelled, paneThreadId != threadId,
+              contentRevision(of: threadId) == revision else { return }
+        await HTMLBodyNeighborPrerender.paintOpening(
+            payload, threadId: threadId, fontScale: Self.readingPaneFontScale()) {
+                opensWithRemoteImages($0, threadId: threadId)
+            }
+    }
+
     /// Keep a resolved `cid:` body with the cached payload of its thread, so
     /// the next open of this conversation paints the images at once and
     /// makes no attachment request. `revision` is the one captured when the
@@ -5660,7 +5702,15 @@ struct ComposeRequest: Identifiable {
             "openDetail(\(id ?? "nil")) opened=\(openedThreadId ?? "nil")")
         guard openedThreadId != id else { return }
         PerfMetrics.measure(.navDetailOpen, meta: id == nil ? "close" : "open") {
+            let previous = openedThreadId
             openedThreadId = id
+            readingPaneHold.opened(
+                // On the list, with no pane, the last conversation is not on
+                // screen: nothing to keep there.
+                id, previous: readingPaneHiddenForCompose ? nil : previous,
+                isListed: { id in threads.contains { $0.id == id } },
+                isReady: { readingPaneIsReady(threadId: $0) },
+                prepare: { [weak self] in await self?.prepareReadingPane(threadId: $0) })
             // Leaving the conversation; a new selection clears it too (in
             // `selectedThreadId`), not a lagging open, which would drop a
             // "Mark as unread" made on the selection before it opened.

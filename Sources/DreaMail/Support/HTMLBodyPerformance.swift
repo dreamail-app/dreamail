@@ -68,17 +68,20 @@ struct HTMLBodyHeightCache {
     }
 
     /// Store an estimate (an offscreen pre-render) only when `key` has no
-    /// entry yet, so it never replaces a height measured in the pane. It
-    /// enters at the eviction end: estimates for neighbors the user may never
-    /// open must not push real measurements out of the cache.
+    /// entry at this width, so it never replaces a height measured in the
+    /// pane as it is now. It enters at the eviction end: estimates for
+    /// neighbors the user may never open must not push real measurements out
+    /// of the cache. In a full cache it takes the second place's slot, so the
+    /// two neighbors of one conversation do not evict each other.
     mutating func storeIfAbsent(_ height: CGFloat, width: CGFloat, for key: String) {
-        guard entries[key] == nil, height > 0, width > 0 else { return }
+        guard height > 0, width > 0 else { return }
+        if let known = entries[key], abs(known.width - width) <= Self.widthTolerance { return }
+        order.removeAll { $0 == key }
+        while order.count >= capacity {
+            entries.removeValue(forKey: order.remove(at: min(1, order.count - 1)))
+        }
         entries[key] = Entry(height: height, width: width)
         order.insert(key, at: 0)
-        while order.count > capacity, let evicted = order.first {
-            order.removeFirst()
-            entries.removeValue(forKey: evicted)
-        }
     }
 
     mutating func removeAll() {

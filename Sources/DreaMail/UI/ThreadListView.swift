@@ -827,8 +827,12 @@ private struct SelectionBarIcon: View {
 private struct ThreadSelectionList<Content: View>: View {
     @EnvironmentObject private var listFocus: ListFocusState
     @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
+    @AppStorage(ListDensity.storageKey) private var densityRaw = ListDensity.compact.rawValue
     /// The list's width, once measured; nil keeps the single line.
     @State private var listWidth: Double?
+    private var wraps: Bool {
+        listWidth.map { ThreadRowWrapping.wraps(width: $0, fontScale: fontScale) } ?? false
+    }
     let topMargin: CGFloat
     let bottomMargin: CGFloat
     let onSelect: (String?) -> Void
@@ -857,6 +861,11 @@ private struct ThreadSelectionList<Content: View>: View {
         // Section headers take their content's height, not the taller
         // system minimum.
         .environment(\.defaultMinListHeaderHeight, 1)
+        // The table counts a row it has not measured yet at this height. At
+        // the system's 24 pt, scrolling up over such rows moved the list by
+        // the difference, up to 46 pt a row.
+        .environment(\.defaultMinListRowHeight, ThreadListMetrics(
+            density: .from(raw: densityRaw), fontScale: fontScale).rowHeight(wraps: wraps))
         .scrollContentBackground(.hidden)
         // Matching air above the first group.
         .contentMargins(.top, topMargin, for: .scrollContent)
@@ -864,9 +873,7 @@ private struct ThreadSelectionList<Content: View>: View {
         .contentMargins(.bottom, bottomMargin, for: .scrollContent)
         // Gmail's narrow rows: three lines below the threshold. Rows read it
         // from the environment, so only a crossing redraws them.
-        .environment(\.threadRowWraps, listWidth.map {
-            ThreadRowWrapping.wraps(width: $0, fontScale: fontScale)
-        } ?? false)
+        .environment(\.threadRowWraps, wraps)
         .onGeometryChange(for: Double.self) { Double($0.size.width.rounded()) } action: { listWidth = $0 }
     }
 }
@@ -951,8 +958,8 @@ private struct ThreadListSections: View, Equatable {
                 // as the sender and subject of any row, in both appearances.
                 // The whole break between sections is this header: a small
                 // gap, then the title at its own height. No footer: on macOS
-                // a footer is a row of its own (minimum height, no row
-                // background), which read as a missing white row.
+                // a footer is a row of its own (at its own height, no
+                // row background), which read as a missing white row.
                 Group {
                     if store.selectedView == .labels {
                         labelSectionHeader(title, count: threads.count)
@@ -979,10 +986,12 @@ private struct ThreadListSections: View, Equatable {
                 .padding(.top, Self.sectionGap * fontScale - Self.systemHeaderTopInset)
             }
         }
+        // Section footers, not rows: a row would take the thread rows' minimum
+        // height (`ThreadSelectionList`), three lines in a narrow list.
         if store.olderMailOffline {
             // DEC-124: no network for older mail. No automatic retry; the
             // footer comes back once a sync succeeds.
-            Section {
+            Section {} footer: {
                 Text("Offline")
                     .font(.system(size: 12 * fontScale))
                     .foregroundStyle(.secondary)
@@ -991,7 +1000,7 @@ private struct ThreadListSections: View, Equatable {
                     .accessibilityIdentifier("threadListOlderFooter.offline")
             }
         } else if store.hasMoreThreads || store.isLoadingMore {
-            Section {
+            Section {} footer: {
                 Button {
                     store.loadMoreThreads()
                 } label: {
@@ -2620,7 +2629,7 @@ struct ThreadRow: View, Equatable {
     /// The marker leads the sender line, as in Gmail; the star sits in the
     /// right column, centred on lines 2 and 3.
     private var wrappedRow: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: ThreadListMetrics.wrappedLineSpacing) {
             HStack(alignment: .center, spacing: 8) {
                 checkButton
                 importanceMarker
@@ -2635,7 +2644,7 @@ struct ThreadRow: View, Equatable {
                 .animation(.easeOut(duration: 0.12), value: hovering)
             }
             HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ThreadListMetrics.wrappedLineSpacing) {
                     subjectText
                         .font(.system(size: 14 * fontScale))
                         .lineLimit(1)

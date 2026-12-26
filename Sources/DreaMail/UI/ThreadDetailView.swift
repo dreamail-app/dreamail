@@ -173,6 +173,12 @@ struct ThreadDetailView: View {
     @State private var scrollDisarmGate = InlineScrollDisarmGate()
     @State private var refreshTask: Task<Void, Never>?
     @State private var detailLoadGeneration = 0
+    /// False once this pane is gone: a result arriving later is dropped and
+    /// starts no download. Not `openedThreadId`: the pane also stays while
+    /// the next conversation prepares (`ReadingPaneHold`), and may be
+    /// opened again before it leaves.
+    @State private var presence = Presence()
+    private final class Presence { var onScreen = true }
     /// Content revision this pane's messages were built from, so a change to
     /// some *other* conversation never triggers a reload here.
     @State private var seenContentRevision: ThreadContentRevision?
@@ -480,8 +486,7 @@ struct ThreadDetailView: View {
                         readyInterval.end(extraMeta: "cancelled")
                         return
                     }
-                    if loadGeneration == detailLoadGeneration,
-                       splitMode || store.openedThreadId == thread.id {
+                    if loadGeneration == detailLoadGeneration {
                         applyDetailPayload(load.payload, proxy: proxy)
                         readyInterval.end(
                             extraMeta: "\(load.cacheHit ? "cache_hit" : "cache_miss")"
@@ -549,6 +554,7 @@ struct ThreadDetailView: View {
                 scrollDisarmGate.setWheelArmed(armed && inlineComposeActive)
             }
             .onAppear {
+                presence.onScreen = true
                 // `init` seeds `messages` without running its `didSet`.
                 toolbarModel.publish(threadId: thread.id, messages: messages)
                 toolbarModel.install(
@@ -561,6 +567,7 @@ struct ThreadDetailView: View {
                     threadId: thread.id)
             }
             .onDisappear {
+                presence.onScreen = false
                 toolbarModel.uninstall(threadId: thread.id)
                 cancelSummary()
                 disarmAutoPin()
@@ -720,7 +727,9 @@ struct ThreadDetailView: View {
         MarkReadOnOpen.Arm(
             threadId: thread.id,
             lastDate: thread.lastDate,
-            active: appearsActive,
+            // Not while the next conversation prepares: opened again, this
+            // one must arm again.
+            active: appearsActive && (splitMode || store.openedThreadId == thread.id),
             delay: MarkReadOnOpen.delay(
                 setting: MarkReadDelay.resolved(storedRaw: markReadDelayRaw),
                 inReadingPane: !focusMode && !compactMode))
@@ -843,7 +852,7 @@ struct ThreadDetailView: View {
         let threadId = thread.id
         deletedLoadTask = Task {
             let load = await store.deletedMessagesForReadingPane(threadId: threadId)
-            guard !Task.isCancelled, splitMode || store.openedThreadId == threadId else { return }
+            guard !Task.isCancelled else { return }
             withAnimation(PMMotion.interactive) {
                 deletedLoad = load
                 if reveal { showsDeleted = true }
@@ -1017,8 +1026,7 @@ struct ThreadDetailView: View {
             // suppression-only refresh hits the warm entry.
             let load = await store.threadDetailPayload(threadId: thread.id)
             guard !Task.isCancelled,
-                  loadGeneration == detailLoadGeneration,
-                  splitMode || store.openedThreadId == thread.id else { return }
+                  loadGeneration == detailLoadGeneration else { return }
             // Superseded initial .task leaves messages empty; when merge is
             // the first population, apply the same anchor/seed as open.
             let wasEmpty = messages.isEmpty
@@ -1188,7 +1196,7 @@ struct ThreadDetailView: View {
     @MainActor
     private func fetchBody(id: String) async {
         guard let loaded = await store.messageBodyForReadingPane(id: id),
-              splitMode || store.openedThreadId == thread.id,
+              presence.onScreen,
               let currentIdx = messages.firstIndex(where: { $0.id == id })
         else { return }
         messages[currentIdx] = loaded.message
@@ -1231,7 +1239,7 @@ struct ThreadDetailView: View {
                     fontScale: scale)
             }.value
             await MainActor.run {
-                guard splitMode || store.openedThreadId == thread.id else { return }
+                guard presence.onScreen else { return }
                 if let idx = messages.firstIndex(where: { $0.id == id }) {
                     var merged = result.message
                     // Keep any session CID-inlined HTML if we already resolved it.
@@ -1273,7 +1281,10 @@ struct ThreadDetailView: View {
             guard let result = await store.inlineCIDImages(
                 message: msg, attachments: atts, html: html)
             else {
-                await MainActor.run { cidResolveDidFinish(id: id) }
+                await MainActor.run {
+                    guard presence.onScreen else { return }
+                    cidResolveDidFinish(id: id)
+                }
                 return
             }
             // The inlined body embeds base64 image bytes (often MBs). Scan
@@ -1287,7 +1298,7 @@ struct ThreadDetailView: View {
                     fontScale: scale)
             }.value
             await MainActor.run {
-                guard splitMode || store.openedThreadId == thread.id else { return }
+                guard presence.onScreen else { return }
                 // Same turn: a card must never see the inlined HTML without
                 // its prep (it would fall back to the DB prep's `cid:` head).
                 cidInlinedHTMLById[id] = result.html
@@ -1555,10 +1566,7 @@ struct ThreadDetailView: View {
         // Pre-render paints the blocked variant only (no remote request for
         // mail the user has not opened); a neighbour whose open loads images
         // shows that paint first and loads them on open. The decision only
-        // picks the body from the cache: the card's, minus the opt-ins
-        // (they reset per conversation).
-        let policy = RemoteImagePolicy.stored()
-        let vipEmails = store.vipEmails
+        // picks the body from the cache.
         HTMLBodyNeighborPrerender.schedule(
             openedThreadId: thread.id,
             displayOrder: order,
@@ -1567,11 +1575,7 @@ struct ThreadDetailView: View {
                 await store.threadDetailPayload(threadId: threadId).payload
             },
             opensWithRemoteImages: { [store] threadId, message in
-                RemoteImagePolicy.autoLoads(
-                    message: message,
-                    threadInSpam: store.thread(withId: threadId)?.inSpam ?? false,
-                    policy: policy,
-                    vipEmails: vipEmails)
+                store.opensWithRemoteImages(message, threadId: threadId)
             })
     }
 
@@ -2250,6 +2254,8 @@ struct MessageCard: View {
     @State private var bodyTopInCard: CGFloat = 0
     /// The row's width, for the date's narrow-pane rule; nil until measured.
     @State private var rowWidth: CGFloat?
+    /// Keeps this header in place when opening it closes a long message above.
+    @State private var scrollHold = MessageScrollHold()
     private static let cardSpace = "messageCard"
     private static let exposesRowFrame =
         ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
@@ -2463,6 +2469,7 @@ struct MessageCard: View {
 
     private func expandCard() {
         if !expanded {
+            scrollHold.hold()
             withAnimation(.easeOut(duration: 0.12)) {
                 expandedMessageIds = expandPolicy.applyingExpand(
                     id: message.id, currently: expandedMessageIds)
@@ -3242,6 +3249,7 @@ struct MessageCard: View {
             }
         }
         .coordinateSpace(.named(Self.cardSpace))
+        .background { MessageScrollHold.Marker(hold: scrollHold) }
         .sheet(item: $menuSheet) { sheet in
             switch sheet {
             case .filter(let target): GmailFilterEditorSheet(target: target)

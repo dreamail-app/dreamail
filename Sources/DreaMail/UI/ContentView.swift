@@ -333,7 +333,8 @@ struct ContentView: View {
             // Full-window style ignores the reading-pane flag entirely; the
             // focus-mode onChange below owns compose placement there.
             guard !fullWindowThreads else { return }
-            store.readingPaneHiddenForCompose = readingPaneHidden
+            // Last: `openDetail` must see whether a pane was on screen.
+            defer { store.readingPaneHiddenForCompose = readingPaneHidden }
             store.promoteInlineComposeIfNeeded(
                 openThreadId: store.openedThreadId,
                 readingPaneHidden: readingPaneHidden)
@@ -348,9 +349,13 @@ struct ContentView: View {
                 }
             }
         }
+        // The style changed in Settings, with no other change to follow.
+        .onChange(of: fullWindowThreads) {
+            store.readingPaneHiddenForCompose = effectivePaneHidden
+        }
         .onChange(of: store.threadFocusMode) {
             guard opensFullWindow else { return }
-            store.readingPaneHiddenForCompose = !store.threadFocusMode
+            defer { store.readingPaneHiddenForCompose = !store.threadFocusMode }
             // Going back to the list with an inline reply open keeps the
             // draft as a floating card instead of tearing it down.
             store.promoteInlineComposeIfNeeded(
@@ -1275,9 +1280,16 @@ struct ContentView: View {
         // Equatable host: ContentView re-renders for many reasons (compose,
         // toasts, layout) but must not rebuild ThreadDetailView until
         // openedThreadId actually changes.
+        let shownId = store.paneThreadId
         DetailPaneHost(
-            openedThreadId: store.openedThreadId,
-            thread: store.openedThreadId.flatMap { id in
+            shownThreadId: shownId,
+            thread: shownId.flatMap { id in
+                store.threads.first(where: { $0.id == id })
+            },
+            // The toolbar acts on the opened conversation, as the list,
+            // the keys and the menus do, also while the previous one is
+            // still on screen.
+            toolbarThread: store.openedThreadId.flatMap { id in
                 store.threads.first(where: { $0.id == id })
             },
             compact: compact,
@@ -1287,9 +1299,12 @@ struct ContentView: View {
             // Read here because DetailPaneHost is deliberately store-free.
             // Non-mutating, so evaluating it in `body` has no side effects.
             trashReader: OpenFromSearch.showsTrashReader(
-                openedId: store.openedThreadId, projected: store.trashViewProjectedIds),
-            initialPayload: store.openedThreadId.flatMap {
+                openedId: shownId, projected: store.trashViewProjectedIds),
+            initialPayload: shownId.flatMap {
                 store.warmThreadDetail(threadId: $0)
+            },
+            toolbarMessages: store.openedThreadId.flatMap {
+                store.warmThreadDetail(threadId: $0)?.messages
             },
             onBack: {
                 if store.threadFocusMode {
@@ -1384,8 +1399,10 @@ private struct MenuFactsObserver: View {
 /// Isolates reading-pane identity from list-focus churn. Compared only on the
 /// fields that should remount or reconfigure the conversation UI.
 private struct DetailPaneHost: View, Equatable {
-    let openedThreadId: String?
+    let shownThreadId: String?
     let thread: MailThread?
+    /// The opened conversation: `thread`, except while that one is held.
+    let toolbarThread: MailThread?
     let compact: Bool
     let focusMode: Bool
     let paneHidden: Bool
@@ -1399,6 +1416,8 @@ private struct DetailPaneHost: View, Equatable {
     /// is only consumed when `.id(thread.id)` builds a new pane, which cannot
     /// happen without `thread` — which *is* compared — changing first.
     let initialPayload: ThreadDetailPayload?
+    /// The same for the toolbar: read until the pane publishes its messages.
+    let toolbarMessages: [Message]?
     let onBack: () -> Void
     let onReply: (Message) -> Void
     @State private var toolbarModel = ThreadToolbarModel()
@@ -1409,8 +1428,9 @@ private struct DetailPaneHost: View, Equatable {
     // `paneHidden`; onBack reads store live). If you capture a new value in a
     // closure, add its mirror here or it will go stale.
     static func == (lhs: DetailPaneHost, rhs: DetailPaneHost) -> Bool {
-        lhs.openedThreadId == rhs.openedThreadId
+        lhs.shownThreadId == rhs.shownThreadId
             && lhs.thread == rhs.thread
+            && lhs.toolbarThread == rhs.toolbarThread
             && lhs.compact == rhs.compact
             && lhs.focusMode == rhs.focusMode
             && lhs.paneHidden == rhs.paneHidden
@@ -1420,7 +1440,7 @@ private struct DetailPaneHost: View, Equatable {
 
     var body: some View {
         Group {
-            if let thread {
+            if let thread, let toolbarThread {
                 // The remount (`.id`) must sit inside a container, and the
                 // toolbar outside it. With `.id` directly on the column's
                 // content, or the toolbar declared inside the remounted
@@ -1439,11 +1459,11 @@ private struct DetailPaneHost: View, Equatable {
                         .id(trashReader ? "\(thread.id)#trash" : thread.id)
                 }
                 .modifier(ThreadDetailToolbar(
-                    thread: thread,
+                    thread: toolbarThread,
                     compactMode: compact,
                     focusMode: focusMode,
                     model: toolbarModel,
-                    initialMessages: initialPayload?.messages,
+                    initialMessages: toolbarMessages,
                     onBack: onBack,
                     onReply: onReply))
             } else {
