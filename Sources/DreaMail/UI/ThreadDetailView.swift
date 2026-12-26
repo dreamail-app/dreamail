@@ -2250,6 +2250,8 @@ struct MessageCard: View {
     @State private var bodyTopInCard: CGFloat = 0
     /// The row's width, for the date's narrow-pane rule; nil until measured.
     @State private var rowWidth: CGFloat?
+    /// Keeps this header in place when opening it closes a long message above.
+    @State private var scrollHold = MessageScrollHold()
     private static let cardSpace = "messageCard"
     private static let exposesRowFrame =
         ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
@@ -2463,6 +2465,7 @@ struct MessageCard: View {
 
     private func expandCard() {
         if !expanded {
+            scrollHold.hold()
             withAnimation(.easeOut(duration: 0.12)) {
                 expandedMessageIds = expandPolicy.applyingExpand(
                     id: message.id, currently: expandedMessageIds)
@@ -3242,6 +3245,7 @@ struct MessageCard: View {
             }
         }
         .coordinateSpace(.named(Self.cardSpace))
+        .background { MessageScrollHold.Marker(hold: scrollHold) }
         .sheet(item: $menuSheet) { sheet in
             switch sheet {
             case .filter(let target): GmailFilterEditorSheet(target: target)
