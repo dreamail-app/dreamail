@@ -40,6 +40,22 @@ struct ListScrollToTop: NSViewRepresentable {
             guard let table = findTable() else { return }
             table.allowsTypeSelect = false
             configured = table
+            // Rows not measured yet keep the estimate the table had when they
+            // came in: take the new one when the rows change shape.
+            rowHeight = table.observe(\.rowHeight, options: [.old, .new]) { [weak self] _, change in
+                guard change.oldValue != change.newValue else { return }
+                DispatchQueue.main.async { self?.applyRowHeight() }
+            }
+        }
+
+        private var rowHeight: NSKeyValueObservation?
+
+        private func applyRowHeight() {
+            guard let configured else { return }
+            NSAnimationContext.runAnimationGroup {
+                $0.duration = 0
+                configured.noteHeightOfRows(withIndexesChanged: IndexSet(0..<configured.numberOfRows))
+            }
         }
 
         private func findTable() -> NSTableView? {

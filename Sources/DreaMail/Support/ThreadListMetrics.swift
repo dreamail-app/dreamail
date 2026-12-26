@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import SwiftUI
 
 /// Gmail's "Density" setting for the thread list: Comfortable
@@ -36,6 +36,24 @@ struct ThreadListMetrics: Equatable {
 
     /// The row's content: the trailing strip (chips, icons, date).
     var rowContentHeight: Double { ThreadRowChipLayout.trailingStripHeight * fontScale }
+
+    /// Gap between the lines of a wrapped row.
+    static let wrappedLineSpacing = 2.0
+    /// What the plain List adds above and below a row's content, together
+    /// (measured on macOS 27).
+    private static let systemRowInsets = 8.0
+
+    /// Height of a whole row in the list: one line, or three when it wraps.
+    /// The List's minimum row height, so never more than the real one.
+    func rowHeight(wraps: Bool) -> Double {
+        var height = 2 * rowVerticalPadding + rowContentHeight + Self.systemRowInsets
+        if wraps {
+            let font = NSFont.systemFont(ofSize: 14 * fontScale)
+            height += rowContentHeight + 2 * Self.wrappedLineSpacing
+                + (font.ascender - font.descender).rounded(.up)
+        }
+        return height
+    }
 
     /// Extra hit area of a hover action, above and below. Compact: no more
     /// than the row's padding, so a target never reaches the next row.

@@ -22,6 +22,35 @@ final class ThreadListMetricsTests: XCTestCase {
         }
     }
 
+    /// The heights the table measured for real rows on macOS 27, and the
+    /// subject line as SwiftUI draws it: each point the estimate falls short
+    /// moves the list by as much when the row is measured, and more than the
+    /// real height would make every row taller.
+    @MainActor
+    func testRowHeightEstimateIsTheRealOne() {
+        let measured: [(ListDensity, Double, line: Double, wrapped: Double)] = [
+            (.compact, 0.9, 28, 63.5), (.comfortable, 0.9, 35, 70.5),
+            (.compact, 1, 30, 69), (.comfortable, 1, 38, 77),
+            (.compact, 1.25, 35.5, 83), (.comfortable, 1.25, 45.5, 93),
+        ]
+        for (density, scale, line, wrapped) in measured {
+            let m = ThreadListMetrics(density: density, fontScale: scale)
+            for (estimate, real) in [(m.rowHeight(wraps: false), line), (m.rowHeight(wraps: true), wrapped)] {
+                // The table rounds to half points.
+                XCTAssertLessThanOrEqual(estimate, real + 0.25, "\(density) \(scale)")
+                XCTAssertGreaterThan(estimate, real - 1, "\(density) \(scale)")
+            }
+        }
+        for scale in AppFontScale.options.map(\.value) {
+            let m = ThreadListMetrics(density: .compact, fontScale: scale)
+            let text = m.rowHeight(wraps: true) - m.rowHeight(wraps: false)
+                - m.rowContentHeight - 2 * ThreadListMetrics.wrappedLineSpacing
+            let drawn = NSHostingView(rootView: Text("Subject").font(.system(size: 14 * scale))).fittingSize.height
+            XCTAssertLessThanOrEqual(text, drawn + 0.25, "\(scale)")
+            XCTAssertGreaterThan(text, drawn - 1, "\(scale)")
+        }
+    }
+
     func testMissingOrMalformedStoredValueIsCompact() {
         XCTAssertEqual(ListDensity.from(raw: ""), .compact)
         XCTAssertEqual(ListDensity.from(raw: "nope"), .compact)
