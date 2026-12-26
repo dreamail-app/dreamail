@@ -56,6 +56,34 @@ extension MailStore {
         var plainText = false
         /// Gmail label ids put on the sent message (compose "⋮" → Label).
         var labelIds: [String] = []
+        /// The try of this message, or of the version it was edited from,
+        /// that may have reached Gmail: looked up before this one goes
+        /// (DEC-307). Nil: never tried, sent with no lookup.
+        var attempt: SendAttempt? = nil
+
+        /// This message was reopened from `restored`: an earlier try of that
+        /// one is still to be checked. Unchanged, it is the same message and
+        /// keeps its Message-ID; edited, it is another one with its own.
+        /// shortcut: closing the card into a Gmail draft forgets the try;
+        /// keep it with the draft if a double send is ever reported there.
+        mutating func continueAttempt(of restored: PendingSend, signed: Bool, encrypted: Bool) {
+            guard let earlier = restored.attempt else { return }
+            attempt = earlier
+            let raw = restored.rawMessage
+            let before = restored.content(
+                signed: raw != nil && restored.rawMessageSigned ?? true,
+                encrypted: raw.map(PGPComposeEncryption.isEncrypted(raw:)) ?? false)
+            if content(signed: signed, encrypted: encrypted) == before { messageId = restored.messageId }
+        }
+
+        private func content(signed: Bool, encrypted: Bool) -> SendContent {
+            SendContent(accountId: accountId, fromEmail: effectiveFromEmail, to: to, cc: cc, bcc: bcc,
+                        subject: subject, body: body, attachments: attachments, plainText: plainText,
+                        signed: signed, encrypted: encrypted)
+        }
+
+        /// The try to look up is of the version before the user's edit.
+        var isEdited: Bool { attempt.map { $0.messageId != messageId } ?? false }
 
         /// Effective From identity email.
         var effectiveFromEmail: String {
@@ -76,6 +104,7 @@ extension MailStore {
                 replacingDraftId: replacingDraft?.id,
                 attachmentsJSON: ScheduledSend.encodeAttachments(attachments),
                 createdAt: Date(), messageId: messageId,
+                attemptedMessageId: attempt?.messageId, attemptedAccountId: attempt?.accountId,
                 signatureStyle: signatureStyle?.storageValue,
                 plainText: plainText, labelIds: labelIds.joined(separator: " "),
                 rawMessage: rawMessage)
@@ -91,9 +120,7 @@ extension MailStore {
             return
         }
         // A second send flushes the first immediately — one window at a time.
-        if let previous = takePendingSend() {
-            Task { await self.performSend(previous) }
-        }
+        if let previous = takePendingSend() { startSend(previous) }
         setPendingDraftSuppressed(pending.replacingDraft, suppressed: true)
         var pending = pending
         pending.echo = insertSentEcho(for: pending)
@@ -171,10 +198,7 @@ extension MailStore {
     /// `p` as a Scheduled row due now.
     private func insertScheduledNow(_ p: PendingSend) throws {
         let row = p.scheduled(at: Date())
-        try db.write { db in
-            try AccountLifecycle.requireLiveAccount(db, id: row.accountId)
-            try row.insert(db)
-        }
+        try db.write { db in try row.insertForLiveAccounts(db) }
     }
 
     /// Keep `p` in Scheduled, due now, when it can never come back into
@@ -195,7 +219,36 @@ extension MailStore {
     /// Send the queued message now (window elapsed, or the app is quitting).
     func flushPendingSend() async {
         guard let p = takePendingSend() else { return }
-        await performSend(p)
+        await startSend(p).value
+    }
+
+    /// Every send runs here, where quitting can wait for it.
+    @discardableResult
+    private func startSend(_ p: PendingSend) -> Task<Void, Never> {
+        let id = UUID()
+        let task = Task {
+            await self.performSend(p, id: id)
+            self.runningSends[id] = nil
+        }
+        runningSends[id] = RunningSend(task: task)
+        return task
+    }
+
+    /// Quitting: a message still being looked up goes to Scheduled at once,
+    /// and the next launch looks again; its task then does nothing more. A
+    /// message already on its way to a server is waited for, and so is the
+    /// one in the undo window, sent now.
+    func finishRunningSendsForQuit() async {
+        for (id, send) in runningSends {
+            guard let p = send.lookingUp else { continue }
+            // Not stored: the task goes on, and is waited for below.
+            guard (try? insertScheduledNow(p)) != nil else { continue }
+            runningSends[id] = nil
+            send.task.cancel()
+        }
+        await flushPendingSend()
+        // One started meanwhile too; each task removes its own entry.
+        while let send = runningSends.values.first { await send.task.value }
     }
 
     private func takePendingSend() -> PendingSend? {
@@ -215,18 +268,21 @@ extension MailStore {
         /// an address's own server is out of reach: it waits in Scheduled
         /// and is tried again (DEC-104, DEC-270), with this notice.
         case deferredRetry(notice: String)
+        /// Quitting put it in Scheduled during the lookup.
+        case keptAtQuit
     }
 
     /// Undo window elapsed. Offline, the message moves to the Scheduled list
     /// as "waiting for connection" and goes out on reconnect — the composer
     /// does not reopen with an error the user can do nothing about.
-    private func performSend(_ p: PendingSend) async {
-        let outcome = await attemptSend(p)
+    private func performSend(_ p: PendingSend, id: UUID) async {
+        var p = p
+        let outcome = await attemptSend(&p, id: id)
         NotchCenter.shared.sendFinished(messageId: p.messageId, sent: outcome == .sent)
         // Not sent: it must not stay looking sent in its conversation.
         if outcome != .sent { removeSentEcho(p.echo) }
         switch outcome {
-        case .sent, .failed:
+        case .sent, .failed, .keptAtQuit:
             break
         case .deferredOffline:
             queueSendForReconnect(p)
@@ -235,11 +291,45 @@ extension MailStore {
         }
     }
 
-    private func attemptSend(_ p: PendingSend) async -> SendOutcome {
+    /// A message tried before is looked up in Gmail first (DEC-307); one
+    /// never tried goes straight out. Records in `p` a try that may have
+    /// arrived.
+    private func attemptSend(_ p: inout PendingSend, id: UUID) async -> SendOutcome {
+        if let attempt = p.attempt {
+            // Quitting: the next launch looks it up.
+            guard !isShuttingDown else { return .deferredRetry(notice: Self.smtpRetryNotice) }
+            runningSends[id]?.lookingUp = p
+            let check = await sentCheck(attempt)
+            guard runningSends[id] != nil else { return .keptAtQuit }
+            runningSends[id]?.lookingUp = nil
+            switch ScheduledSendPolicy.resend(after: check, edited: p.isEdited,
+                                              lastSMTPAttempt: smtpAttemptAt[attempt.messageId]) {
+            case .send:
+                break
+            case .alreadySent(let copy):
+                await finishAlreadySent(p, copy: copy, accountId: attempt.accountId ?? apiAccountId(for: p))
+                return .sent
+            case .handBack(let reason):
+                // No compose to go back to: the sweep holds it in Scheduled.
+                guard reopensInCompose(p), !isShuttingDown else {
+                    return .deferredRetry(notice: Self.smtpRetryNotice)
+                }
+                p.attempt = nil
+                restoreFailedSend(p, error: reason)
+                return .failed
+            case .wait(let error):
+                if let error, OfflinePolicy.shouldDefer(error) {
+                    isOffline = true
+                    return .deferredOffline
+                }
+                return .deferredRetry(notice: Self.smtpRetryNotice)
+            }
+        }
         do {
             try await deliver(p)
             return .sent
         } catch {
+            if ScheduledSendPolicy.mayHaveArrived(error) { p.attempt = ownAttempt(p) }
             if OfflinePolicy.shouldDefer(error) {
                 isOffline = true
                 return .deferredOffline
@@ -250,9 +340,24 @@ extension MailStore {
             if let smtp = SMTPError.unwrap(error), smtp.isTemporary || smtp == .outcomeUnknown {
                 return .deferredRetry(notice: (error as? OwnServerError)?.retryNotice ?? Self.smtpRetryNotice)
             }
+            // No compose to go back to: the next launch tries it again and
+            // hands it back.
+            guard !isShuttingDown else { return .deferredRetry(notice: Self.smtpRetryNotice) }
             restoreFailedSend(p, error: error)
             return .failed
         }
+    }
+
+    /// Gmail already has `p`: the try that sent it threw before its
+    /// cleanup, which happens now.
+    private func finishAlreadySent(_ p: PendingSend, copy: GMessageList.Ref, accountId account: String) async {
+        if let draft = p.replacingDraft { await deleteUnderlyingDraft(draft, silent: true) }
+        if let echo = p.echo { await adoptSentMessage(copy, accountId: account, replacingEcho: echo) }
+        isOffline = false
+        setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
+        if !p.labelIds.isEmpty { Task { await self.labelSentMessage(p, gmailId: copy.id, accountId: account) } }
+        showNotice("This message was already sent")
+        Task { await self.sync(accountId: account) }
     }
 
     /// Hand `p` to Gmail. Throws with nothing changed locally, so the caller
@@ -268,7 +373,7 @@ extension MailStore {
                                     rawMessage: p.rawMessage, replacingEcho: p.echo)
         if !p.labelIds.isEmpty {
             // Not awaited: the message is sent, a failed label is only said.
-            Task { await self.labelSentMessage(p, gmailId: sentId) }
+            Task { await self.labelSentMessage(p, gmailId: sentId, accountId: self.apiAccountId(for: p)) }
         }
         isOffline = false
         setPendingDraftSuppressed(p.replacingDraft, suppressed: false)
@@ -312,6 +417,11 @@ extension MailStore {
             replyAccountId: local.forward ? nil
                 : local.replyToMessageId.flatMap { messageBody(id: $0) }?.accountId,
             draftAccountId: local.replacingDraftId.flatMap { messageBody(id: $0) }?.accountId)
+    }
+
+    /// A try of `p` itself, as `sentCheck` looks it up.
+    private func ownAttempt(_ p: PendingSend) -> SendAttempt {
+        SendAttempt(accountId: apiAccountId(for: p), messageId: p.messageId)
     }
 
     /// Park a send that found no network: a scheduled row due *now*, which
@@ -469,8 +579,7 @@ extension MailStore {
         let row = p.scheduled(at: date)
         do {
             try db.write { db in
-                try AccountLifecycle.requireLiveAccount(db, id: row.accountId)
-                try row.insert(db)
+                try row.insertForLiveAccounts(db)
                 if let retiringLocalID { _ = try LocalDraft.deleteOne(db, key: retiringLocalID) }
                 if let retiringEncryptedID { _ = try EncryptedDraft.deleteOne(db, key: retiringEncryptedID) }
             }
@@ -514,11 +623,16 @@ extension MailStore {
     /// encrypted message in a build without OpenPGP, which could not come
     /// back into compose on undo: it goes now, as it is.
     func sendScheduledNow(_ s: ScheduledSend) {
+        // Read first: taking the row forgets its hold.
+        let hold = s.id.flatMap { scheduledSendHolds[$0]?.hold }
         guard takeScheduledSend(s) else { return }
-        let p = pendingSend(from: s)
+        var p = pendingSend(from: s)
         guard reopensInCompose(p) else {
+            if ScheduledSendPolicy.sendsBothVersions(hold: hold, edited: p.isEdited) {
+                p.attempt = nil
+            }
             showNotice("Sending…")
-            Task { await self.performSend(p) }
+            startSend(p)
             return
         }
         queueSend(p)
@@ -559,17 +673,21 @@ extension MailStore {
                     arguments: [messageId, id])
             }
         }
-        return PendingSend(accountId: s.accountId, fromEmail: s.effectiveFromEmail,
-                           to: s.toHeader, cc: s.ccHeader,
-                           bcc: s.bccHeader, subject: s.subject, body: s.body,
-                           replyTo: replyTo, forward: s.forward,
-                           attachments: s.attachments, replacingDraft: draft,
-                           messageId: messageId,
-                           signatureStyle: s.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)),
-                           rawMessage: s.rawMessage,
-                           restorable: !s.holdsEncryptedRaw,
-                           plainText: s.plainText,
-                           labelIds: s.labelIds.split(separator: " ").map(String.init))
+        var p = PendingSend(accountId: s.accountId, fromEmail: s.effectiveFromEmail,
+                            to: s.toHeader, cc: s.ccHeader,
+                            bcc: s.bccHeader, subject: s.subject, body: s.body,
+                            replyTo: replyTo, forward: s.forward,
+                            attachments: s.attachments, replacingDraft: draft,
+                            messageId: messageId,
+                            signatureStyle: s.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)),
+                            rawMessage: s.rawMessage,
+                            restorable: !s.holdsEncryptedRaw,
+                            plainText: s.plainText,
+                            labelIds: s.labelIds.split(separator: " ").map(String.init))
+        // A row past its time may have been tried, whatever ended the try
+        // (a crash included).
+        p.attempt = s.attempt ?? (s.sendAt <= Date() ? ownAttempt(p) : nil)
+        return p
     }
 
     private func armScheduledSendTimer() {
@@ -628,11 +746,14 @@ extension MailStore {
                   scheduledSends.contains(where: { $0.id == rowId }) else { continue }
             let previous = holds[rowId]
             let now = Date()
-            let p = pendingSend(from: s)
-            let account = apiAccountId(for: p)
+            var p = pendingSend(from: s)
+            var account = apiAccountId(for: p)
+            let attempt = p.attempt ?? ownAttempt(p)
             // An account already known to need sign-in is not asked again:
             // each try would hit Google's token endpoint with a dead token.
+            // Nor is the account the earlier try is looked up in.
             let blocked = accountsNeedingReauth.contains(account)
+                || attempt.accountId.map(accountsNeedingReauth.contains) == true
                 ? ScheduledSendPolicy.Hold.signIn : blockedAccounts[account]
             if let blocked {
                 holds[rowId] = .next(blocked, previous: previous, now: now)
@@ -643,31 +764,54 @@ extension MailStore {
 
             var action: ScheduledSendPolicy.Action?
             var failure: Error?
-            switch await sentCheck(p) {
-            case .sent:
-                // An earlier attempt reached Gmail after all. `send` threw
-                // before its cleanup, so the draft it replaced is still
-                // there and would read as an unsent message.
-                _ = try? await db.write { db in try ScheduledSend.deleteOne(db, key: rowId) }
-                holds[rowId] = nil
-                if let draft = p.replacingDraft {
-                    await deleteUnderlyingDraft(draft, silent: true)
-                }
-                continue
-            case .notSent:
-                // Gmail may not have filed an SMTP send in Sent yet; an
-                // address's own server's outcome may be unknown (DEC-270).
-                if ScheduledSendPolicy.waitsForSentCopy(lastSMTPAttempt: smtpAttemptAt[p.messageId], now: now) {
-                    holds[rowId] = .next(.retry, previous: previous, now: now)
-                    continue
-                }
-            case .unknown(let error):
+            let edited = p.isEdited
+            let check = await sentCheck(attempt)
+            if case .unknown(let error) = check {
                 failure = error
                 action = ScheduledSendPolicy.action(
                     afterSentCheckFailure: error, failingSince: previous?.since, now: now)
+                account = attempt.accountId ?? account
+            }
+            if let earlier = ScheduledSendPolicy.earlierVersion(after: check, edited: edited, gaveUp: action == nil) {
+                // The edited text goes back to the user: sending it too is
+                // their choice, so the next Send does not look again.
+                failure = earlier
+                action = composeRequest != nil || !reopensInCompose(p) || isShuttingDown
+                    ? .hold(.rejected) : .restoreToCompose
+                p.attempt = nil
+            } else {
+                switch check {
+                case .sent(let copy):
+                    // An earlier attempt reached Gmail after all. `send` threw
+                    // before its cleanup, so the draft it replaced is still
+                    // there and would read as an unsent message.
+                    _ = try? await db.write { db in try ScheduledSend.deleteOne(db, key: rowId) }
+                    holds[rowId] = nil
+                    await finishAlreadySent(p, copy: copy, accountId: attempt.accountId ?? account)
+                    continue
+                case .notSent:
+                    // Gmail may not have filed an SMTP send in Sent yet; an
+                    // address's own server's outcome may be unknown (DEC-270).
+                    if ScheduledSendPolicy.waitsForSentCopy(lastSMTPAttempt: smtpAttemptAt[attempt.messageId], now: now) {
+                        holds[rowId] = .next(.retry, previous: previous, now: now)
+                        continue
+                    }
+                case .unanswerable:
+                    holds[rowId] = .next(.retry, previous: previous, now: now)
+                    continue
+                case .unknown:
+                    break
+                }
             }
             if action == nil {
                 do {
+                    if edited {
+                        // From here on it is this version that may have
+                        // arrived: recorded before it goes.
+                        try await db.write { db in try ScheduledSend.forgetAttempt(db, id: rowId) }
+                        reloadScheduledSends()
+                        p.attempt = ownAttempt(p)
+                    }
                     try await deliver(p)
                     _ = try? await db.write { db in try ScheduledSend.deleteOne(db, key: rowId) }
                     holds[rowId] = nil
@@ -681,7 +825,7 @@ extension MailStore {
                     action = ScheduledSendPolicy.action(
                         // Held in Scheduled, as with an open card, when it
                         // cannot come back into compose.
-                        afterSendFailure: error, composeIsOpen: composeRequest != nil || !reopensInCompose(p),
+                        afterSendFailure: error, composeIsOpen: composeRequest != nil || !reopensInCompose(p) || isShuttingDown,
                         failingSince: previous?.since, now: now)
                 }
             }
@@ -797,8 +941,7 @@ extension MailStore {
     /// Puts the labels picked in compose on the sent message, as Gmail
     /// does. A message that went over SMTP (OpenPGP) has no id from the
     /// send: it is looked up by its Message-ID.
-    private func labelSentMessage(_ p: PendingSend, gmailId: String?) async {
-        let account = apiAccountId(for: p)
+    private func labelSentMessage(_ p: PendingSend, gmailId: String?, accountId account: String) async {
         let gmail = client(for: account)
         do {
             var id = gmailId
@@ -926,28 +1069,23 @@ extension MailStore {
                                                   sign: sign, passphrase: passphrase)
     }
 
-    private enum SentCheck {
-        case sent
-        case notSent
-        /// The lookup itself failed; whether Gmail has the message is unknown.
-        case unknown(Error)
-    }
-
     /// A send timeout (or 5xx) is ambiguous: Gmail may have accepted the
     /// message while the client saw a failure. Search by the stable RFC id
     /// before replaying a persisted send. A lookup that fails is reported
     /// as such — treating it as "not sent" is how a retry becomes a
     /// duplicate (`ScheduledSendPolicy.action(afterSentCheckFailure:)`).
-    private func sentCheck(_ pending: PendingSend) async -> SentCheck {
-        guard let query = SendThreading.rfc822MessageIdQuery(pending.messageId) else {
+    private func sentCheck(_ attempt: SendAttempt) async -> ScheduledSendPolicy.SentCheck {
+        guard let query = SendThreading.rfc822MessageIdQuery(attempt.messageId) else {
             return .notSent
         }
+        guard let accountId = attempt.accountId, isKnownAccount(accountId) else { return .unanswerable }
         do {
             // The mailbox `send` used, which for a reply is the thread's
-            // owner and not necessarily `pending.accountId`.
-            let page = try await client(for: apiAccountId(for: pending)).listMessages(
-                query: query, maxResults: 1)
-            return (page.messages ?? []).isEmpty ? .notSent : .sent
+            // owner and not necessarily the message's `accountId`. A copy
+            // already moved to Trash was sent all the same.
+            let page = try await client(for: accountId).listMessages(
+                query: query, maxResults: 1, includeSpamTrash: true)
+            return page.messages?.first.map { .sent($0) } ?? .notSent
         } catch {
             return .unknown(error)
         }

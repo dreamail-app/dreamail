@@ -571,7 +571,7 @@ final class PGPComposeEncryptionTests: XCTestCase {
         let nowBody = store[now.upperBound...]
         XCTAssertLessThan(try XCTUnwrap(nowBody.range(of: "guard reopensInCompose(p) else {")).lowerBound,
                           try XCTUnwrap(nowBody.range(of: "queueSend(p)")).lowerBound)
-        XCTAssertTrue(store.contains("composeIsOpen: composeRequest != nil || !reopensInCompose(p),"),
+        XCTAssertTrue(store.contains("composeIsOpen: composeRequest != nil || !reopensInCompose(p) || isShuttingDown,"),
                       "the scheduled sweep holds it rather than restoring it")
     }
 

@@ -4271,8 +4271,11 @@ struct ComposeView: View {
                 decryptedQuote: decryptedQuote)
             pending.plainText = plainTextMode
             // Labels of the From account only (From may have changed).
-            pending.labelIds = store.userLabels(forAccount: fromAccountId)
-                .filter { sendLabelIds.contains($0.id) }.map(\.gmailLabelId)
+            let labels = store.userLabels(forAccount: fromAccountId)
+            pending.labelIds = sendLabelIds.compactMap { id in labels.first { $0.id == id }?.gmailLabelId }
+            if let restored = request.restore {
+                pending.continueAttempt(of: restored, signed: signsOutgoing, encrypted: encryptsOutgoing)
+            }
             return pending
         } catch {
             self.error = error.localizedDescription
