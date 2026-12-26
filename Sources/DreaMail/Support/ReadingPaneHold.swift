@@ -34,12 +34,12 @@ final class ReadingPaneHold {
         return !isReady(opened)
     }
 
-    /// `previous` was open until now.
+    /// `previous` was on screen until now; nil: no conversation was.
     func opened(_ id: String?, previous: String?,
                 isListed: (String) -> Bool, isReady: (String) -> Bool,
                 prepare: @escaping @MainActor (String) async -> Void) {
         task?.cancel()
-        let shown = heldId ?? previous
+        let shown = previous == nil ? nil : heldId ?? previous
         guard let id, Self.holds(opened: id, shown: shown,
                                  isListed: isListed, isReady: isReady) else { return release() }
         if heldId != shown { heldId = shown }

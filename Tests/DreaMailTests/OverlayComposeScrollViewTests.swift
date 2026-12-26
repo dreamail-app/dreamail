@@ -4,12 +4,13 @@ import XCTest
 /// Adapted from MishMail (ddfb13b, MIT).
 @MainActor
 final class OverlayComposeScrollViewTests: XCTestCase {
-    func testScrollerExistsOnlyFromAScrollToTheNextEdit() throws {
+    func testScrollerIsOnOnlyFromAScrollToTheNextEdit() throws {
         let scroll = OverlayComposeScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         scroll.documentView = text
         text.string = String(repeating: "line\n", count: 40)
         XCTAssertFalse(scroll.hasVerticalScroller)
+        XCTAssertNotNil(scroll.verticalScroller, "created during a wheel scroll, it is not shown for it")
 
         let width = scroll.contentView.bounds.width
         let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel,

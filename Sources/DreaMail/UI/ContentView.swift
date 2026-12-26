@@ -333,7 +333,8 @@ struct ContentView: View {
             // Full-window style ignores the reading-pane flag entirely; the
             // focus-mode onChange below owns compose placement there.
             guard !fullWindowThreads else { return }
-            store.readingPaneHiddenForCompose = readingPaneHidden
+            // Last: `openDetail` must see whether a pane was on screen.
+            defer { store.readingPaneHiddenForCompose = readingPaneHidden }
             store.promoteInlineComposeIfNeeded(
                 openThreadId: store.openedThreadId,
                 readingPaneHidden: readingPaneHidden)
@@ -348,9 +349,13 @@ struct ContentView: View {
                 }
             }
         }
+        // The style changed in Settings, with no other change to follow.
+        .onChange(of: fullWindowThreads) {
+            store.readingPaneHiddenForCompose = effectivePaneHidden
+        }
         .onChange(of: store.threadFocusMode) {
             guard opensFullWindow else { return }
-            store.readingPaneHiddenForCompose = !store.threadFocusMode
+            defer { store.readingPaneHiddenForCompose = !store.threadFocusMode }
             // Going back to the list with an inline reply open keeps the
             // draft as a floating card instead of tearing it down.
             store.promoteInlineComposeIfNeeded(

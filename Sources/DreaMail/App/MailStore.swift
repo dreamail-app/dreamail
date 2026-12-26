@@ -4894,7 +4894,9 @@ struct ComposeRequest: Identifiable {
     func prepareReadingPane(threadId: String) async {
         let revision = contentRevision(of: threadId)
         let payload = await threadDetailPayload(threadId: threadId).payload
-        guard !Task.isCancelled, contentRevision(of: threadId) == revision else { return }
+        // A load slower than the hold: the pane already draws this one.
+        guard !Task.isCancelled, paneThreadId != threadId,
+              contentRevision(of: threadId) == revision else { return }
         await HTMLBodyNeighborPrerender.paintOpening(
             payload, threadId: threadId, fontScale: Self.readingPaneFontScale()) {
                 opensWithRemoteImages($0, threadId: threadId)
@@ -5707,7 +5709,9 @@ struct ComposeRequest: Identifiable {
             let previous = openedThreadId
             openedThreadId = id
             readingPaneHold.opened(
-                id, previous: previous,
+                // On the list, with no pane, the last conversation is not on
+                // screen: nothing to keep there.
+                id, previous: readingPaneHiddenForCompose ? nil : previous,
                 isListed: { id in threads.contains { $0.id == id } },
                 isReady: { readingPaneIsReady(threadId: $0) },
                 prepare: { [weak self] in await self?.prepareReadingPane(threadId: $0) })

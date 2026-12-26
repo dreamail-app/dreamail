@@ -958,8 +958,8 @@ private struct ThreadListSections: View, Equatable {
                 // as the sender and subject of any row, in both appearances.
                 // The whole break between sections is this header: a small
                 // gap, then the title at its own height. No footer: on macOS
-                // a footer is a row of its own (minimum height, no row
-                // background), which read as a missing white row.
+                // a footer is a row of its own (at its own height, no
+                // row background), which read as a missing white row.
                 Group {
                     if store.selectedView == .labels {
                         labelSectionHeader(title, count: threads.count)

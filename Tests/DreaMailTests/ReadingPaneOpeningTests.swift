@@ -89,6 +89,10 @@ final class ReadingPaneOpeningTests: XCTestCase {
         // Back to the one on screen, or closed: at once.
         open("c", from: "e", prepare: never)
         XCTAssertNil(hold.heldId)
+        // Back on the list (no pane on screen) while one is still held.
+        open("d", from: "c", prepare: never)
+        open("e", from: nil, prepare: never)
+        XCTAssertNil(hold.heldId, "nothing was on screen")
         open("d", from: "c", prepare: never)
         open(nil, from: "d", prepare: never)
         XCTAssertNil(hold.heldId)

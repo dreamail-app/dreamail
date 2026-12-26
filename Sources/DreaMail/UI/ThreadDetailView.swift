@@ -1281,7 +1281,10 @@ struct ThreadDetailView: View {
             guard let result = await store.inlineCIDImages(
                 message: msg, attachments: atts, html: html)
             else {
-                await MainActor.run { cidResolveDidFinish(id: id) }
+                await MainActor.run {
+                    guard presence.onScreen else { return }
+                    cidResolveDidFinish(id: id)
+                }
                 return
             }
             // The inlined body embeds base64 image bytes (often MBs). Scan
