@@ -377,7 +377,7 @@ final class SensitiveMaskTests: XCTestCase {
         XCTAssertEqual(toolSent("Thread not found: x482915y"), sent("Thread not found: x[code-7f3a2c-1]y"))
         // A combining mark makes the last digit another character.
         XCTAssertEqual(try restored("query", "[password-7f3a2c-3]\u{301}"), .string("welcome\u{301}"))
-        XCTAssertFalse(toolSent("Not found: welcome\u{301}").contains("welcome"))
+        XCTAssertNil(toolSent("Not found: welcome\u{301}").range(of: "welcome", options: .literal))
         XCTAssertEqual(try restored("body", "密码是[code-7f3a2c-1]谢谢"), .string("密码是482915谢谢"))
         let tokens = values(in: "482915", "1500", "welcome")
         XCTAssertEqual(try restored("title", tokens), .string("482915 1500 welcome"))
