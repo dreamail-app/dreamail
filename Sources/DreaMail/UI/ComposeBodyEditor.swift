@@ -152,8 +152,8 @@ struct ComposeBodyEditor: NSViewRepresentable {
         textView.onAcceptSuggestion = { [weak coord = context.coordinator] in
             coord?.acceptSuggestion() ?? false
         }
-        textView.onDismissSuggestion = { [weak coord = context.coordinator] in
-            coord?.suggestions?.cancel()
+        textView.onDismissSuggestion = { [weak coord = context.coordinator] escaped in
+            if escaped { coord?.suggestions?.dismiss() } else { coord?.suggestions?.cancel() }
         }
         context.coordinator.bindFormatTarget()
         Coordinator.highlight(textView, fontSize: fontSize)
@@ -230,6 +230,8 @@ struct ComposeBodyEditor: NSViewRepresentable {
 
         if textView.ghostText != ghostText {
             textView.ghostText = ghostText
+            // Typing along a suggestion can complete a greeting, which wins.
+            if !ghostText.isEmpty { context.coordinator.suggestions?.cancel() }
         }
         context.coordinator.suggestionSource = inlineSuggestions
         // Encrypt turned on, the setting turned off, the `/` picker opened.
@@ -465,8 +467,9 @@ struct ComposeBodyEditor: NSViewRepresentable {
             }
         }
 
-        /// Restarts the suggestion pause on an edit or caret move; a
-        /// programmatic rewrite (a prefill, an AI draft) only hides it.
+        /// Restarts the suggestion pause on an edit or caret move, unless the
+        /// edit types the suggestion itself; a programmatic rewrite (a
+        /// prefill, an AI draft) only hides it.
         private func suggestInput(_ textView: ComposeBodyTextView) {
             // No work per keystroke with the setting off, and no cached ghost
             // once Encrypt is on.
@@ -478,8 +481,10 @@ struct ComposeBodyEditor: NSViewRepresentable {
                 let controller = InlineSuggestionController(fetch: InlineSuggestions.liveFetch)
                 controller.onSuggestion = { [weak textView] text in
                     guard let textView else { return }
+                    // Read out once, not again for each letter typed along it.
+                    let isNew = textView.suggestionText.isEmpty
                     textView.suggestionText = text
-                    guard !text.isEmpty else { return }
+                    guard isNew, !text.isEmpty else { return }
                     NSAccessibility.post(element: textView, notification: .announcementRequested,
                                          userInfo: [
                                             .announcement: "Suggestion: \(text). Tab to accept",
@@ -873,7 +878,8 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
         }
     }
     var onAcceptSuggestion: (() -> Bool)?
-    var onDismissSuggestion: (() -> Void)?
+    /// True for Esc.
+    var onDismissSuggestion: ((Bool) -> Void)?
     /// What is drawn after the caret.
     var displayedGhost: String {
         InlineSuggestions.ghost(greeting: ghostText, suggestion: suggestionText)
@@ -906,12 +912,17 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
     }
 
     /// Gmail: Tab accepts; → accepts too (the ghost only shows at the end
-    /// of a line). Any other key hides the suggestion.
+    /// of a line). A key that types the suggestion's next character keeps
+    /// the rest (DEC-299); any other key hides it.
     override func keyDown(with event: NSEvent) {
         let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
         let accepts = plain && (event.keyCode == 48 || event.keyCode == 124)
-        if !suggestionText.isEmpty, !accepts { onDismissSuggestion?() }
+        let typesAlong = event.modifierFlags.isDisjoint(with: [.command, .control])
+            && InlineSuggestions.rest(of: suggestionText, after: event.characters ?? "") != nil
+        if !suggestionText.isEmpty, !accepts, !typesAlong { onDismissSuggestion?(event.keyCode == 53) }
         super.keyDown(with: event)
+        // The key started an input method's composition instead of typing.
+        if !suggestionText.isEmpty, hasMarkedText() { onDismissSuggestion?(false) }
     }
 
     override func insertTab(_ sender: Any?) {
@@ -944,7 +955,7 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
         let ok = super.resignFirstResponder()
         if ok {
             onFocusChange?(false)
-            onDismissSuggestion?()
+            onDismissSuggestion?(false)
         }
         return ok
     }

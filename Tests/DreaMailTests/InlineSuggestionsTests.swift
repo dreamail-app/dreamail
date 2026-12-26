@@ -186,6 +186,15 @@ final class InlineSuggestionsTests: XCTestCase {
         XCTAssertEqual(InlineSuggestions.cleaned(" see\u{202E}you\u{200B} soon\u{0007}"), " seeyou soon")
         XCTAssertEqual(InlineSuggestions.cleaned(" \u{200B}\u{202E}"), "")
         XCTAssertEqual(InlineSuggestions.cleaned(" with 👩\u{200D}💻"), " with 👩\u{200D}💻")
+        XCTAssertEqual(InlineSuggestions.cleaned(" so\u{034F}on\u{00AD}\u{2800}\u{180E}\u{206A}\u{FFF9}\u{E0100}\u{FE01}"),
+                       " soon")
+        let emoji = " ok ❤\u{FE0F} 👩\u{200D}💻 1\u{FE0F}\u{20E3}"
+        XCTAssertEqual(Array(InlineSuggestions.cleaned(emoji).unicodeScalars), Array(emoji.unicodeScalars))
+    }
+
+    func testCleanedTypesApostrophesAsTheEditorDoes() {
+        XCTAssertEqual(InlineSuggestions.cleaned(" l’allegato"), " l'allegato")
+        XCTAssertEqual(InlineSuggestions.cleaned(" è ‘urgente’"), " è 'urgente'")
     }
 
     // MARK: - Gates
@@ -314,6 +323,175 @@ final class InlineSuggestionsTests: XCTestCase {
         await waitUntil { controller.suggestion == " soon" }
         XCTAssertEqual(fake.prompts, ["Talk to you"])
         XCTAssertEqual(controller.suggestion, " soon")
+    }
+
+    // MARK: - Typing along the ghost, ignored suggestions (DEC-299)
+
+    /// A controller with `answer` showing after `text`.
+    private func shown(_ answer: String, after text: String, below: String = "",
+                       now: @escaping () -> Date = Date.init) async -> (InlineSuggestionController, FakeFetch) {
+        let fake = FakeFetch(answer: answer)
+        let controller = InlineSuggestionController(debounce: .milliseconds(10), now: now, fetch: fake.fetch)
+        type(text, below: below, into: controller)
+        await waitUntil { controller.suggestion == answer }
+        return (controller, fake)
+    }
+
+    private func type(_ text: String, below: String = "", into controller: InlineSuggestionController) {
+        controller.inputChanged(text: text + below, caretUTF16: (text as NSString).length) { $0 }
+    }
+
+    func testTypingTheSuggestionKeepsTheRestWithNoRequest() async {
+        // A signature below, an emoji before the caret and one in the ghost.
+        let below = "\n\n-- \nAlice"
+        let (controller, fake) = await shown(" a 👍🏽 è ok", after: "Ciao 👋 vediamo", below: below)
+        var seen: [String] = []
+        controller.onSuggestion = { seen.append($0) }
+        var text = "Ciao 👋 vediamo"
+        for (typed, rest) in [(" ", "a 👍🏽 è ok"), ("a", " 👍🏽 è ok"), (" ", "👍🏽 è ok"),
+                              ("👍🏽", " è ok"), (" e\u{300}", " ok")] {
+            text += typed
+            type(text, below: below, into: controller)
+            type(text, below: below, into: controller)
+            XCTAssertEqual(controller.suggestion, rest)
+        }
+        XCTAssertFalse(seen.contains(""), "never hidden in between")
+        await settle(.milliseconds(100))
+        XCTAssertEqual(fake.prompts, ["Ciao 👋 vediamo"])
+        XCTAssertEqual(controller.accept(), " ok")
+    }
+
+    func testAnyOtherEditHidesTheSuggestion() async {
+        let start = "Talk to you"
+        for (text, caret) in [("Talk to you,", 12), ("Talk to yo", 10), (start, 4),
+                              ("Talk to you e", 13), ("Walk to you ", 12), (" Talk to you", 12)] {
+            let (controller, _) = await shown(" soon", after: start)
+            controller.inputChanged(text: text, caretUTF16: caret) { _ in nil }
+            XCTAssertEqual(controller.suggestion, "", text)
+        }
+        // Half of a composed character, and a skin tone left out.
+        XCTAssertNil(InlineSuggestions.rest(of: "e\u{301} ok", after: "e"))
+        XCTAssertNil(InlineSuggestions.rest(of: "👍🏽", after: "👍"))
+        XCTAssertNil(InlineSuggestions.rest(of: " soon", after: ""))
+    }
+
+    func testAFullyTypedSuggestionStartsTheNormalPause() async {
+        let (controller, fake) = await shown(" soon", after: "Talk to you")
+        type("Talk to you soon", into: controller)
+        XCTAssertEqual(controller.suggestion, "")
+        await waitUntil { fake.prompts == ["Talk to you", "Talk to you soon"] }
+        XCTAssertEqual(controller.pause, .milliseconds(10), "typing it is not ignoring it")
+    }
+
+    /// "Il 1" alone reads as a data line, but the ghost was accepted there.
+    func testTypingADateAlongKeepsTheRest() async {
+        let (controller, fake) = await shown(" 12 gennaio va bene", after: "Ci sentiamo.\nIl")
+        var text = "Ci sentiamo.\nIl"
+        for letter in " 12 gennaio" {
+            text.append(letter)
+            type(text, into: controller)
+        }
+        XCTAssertEqual(controller.suggestion, " va bene")
+        XCTAssertEqual(fake.prompts.count, 1)
+        XCTAssertNil(InlineSuggestions.requestPrefix(text: "Ci sentiamo.\nIl 1", caretUTF16: 17),
+                     "no new request there")
+    }
+
+    /// Why typing along needs no sign-off check: no word end inside a
+    /// sign-off's last line gets a ghost that could be typed up to it.
+    func testNoGhostStartsInsideASignOff() {
+        for (above, last) in [("Va bene.\n", "- Mario Rossi"), ("Va bene.\nGrazie,\n", "Mario D'Angelo"),
+                              ("Va bene.\nBest,\n", "The Acme team"),
+                              ("Va bene.\nGrazie, resto a disposizione.\n", "Mario Rossi")] {
+            XCTAssertTrue(InlineSuggestions.endsWithSignOff(above + last))
+            for count in 1...last.count {
+                let text = above + last.prefix(count)
+                XCTAssertNil(InlineSuggestions.requestPrefix(text: text, caretUTF16: (text as NSString).length), text)
+            }
+        }
+    }
+
+    /// A slow typist gets a new ghost before five characters: each one
+    /// typed past counts; one that comes back after a click does not.
+    func testANewSuggestionCountsTheIgnoredOneBefore() async {
+        let (controller, _) = await shown(" soon", after: "Talk to you")
+        var text = "Talk to you"
+        for (word, pause) in [(" all", 110), (" to", 210)] {
+            for letter in word {
+                text.append(letter)
+                type(text, into: controller)
+            }
+            await waitUntil { controller.suggestion == " soon" }
+            XCTAssertEqual(controller.pause, .milliseconds(pause))
+        }
+        controller.inputChanged(text: text, caretUTF16: 2) { $0 }
+        XCTAssertEqual(controller.suggestion, "")
+        type(text, into: controller)
+        await waitUntil { controller.suggestion == " soon" }
+        controller.cancel()
+        type(text, into: controller)
+        await waitUntil { controller.suggestion == " soon" }
+        XCTAssertEqual(controller.pause, .milliseconds(210))
+    }
+
+    func testIgnoredSuggestionsLengthenThePause() async {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let (controller, _) = await shown(" soon", after: "Talk to you", now: { clock })
+        // Four characters past it, one of them typed twice: not ignored yet.
+        for text in ["Talk to you,", "Talk to you, ", "Talk to you, x", "Talk to you, ", "Talk to you, y"] {
+            type(text, into: controller)
+        }
+        XCTAssertEqual(controller.pause, .milliseconds(10))
+        for text in ["Talk to you, y,", "Talk to you, y,,", "Talk to you, y,,,,,,,,"] {
+            type(text, into: controller)
+            XCTAssertEqual(controller.pause, .milliseconds(110), "one suggestion counts once")
+        }
+        // Esc counts at once, up to six steps.
+        var text = "Talk to you, y,,,,,,,,"
+        for step in 2...8 {
+            text += " all"
+            type(text, into: controller)
+            await waitUntil { controller.suggestion == " soon" }
+            controller.dismiss()
+            controller.dismiss()
+            XCTAssertEqual(controller.pause, .milliseconds(10 + 100 * min(step, 6)))
+        }
+        // A caret move is not writing; ten minutes without writing reset it.
+        clock.addTimeInterval(InlineSuggestionController.idleReset - 1)
+        controller.inputChanged(text: text, caretUTF16: 2) { $0 }
+        XCTAssertEqual(controller.pause, .milliseconds(610))
+        clock.addTimeInterval(1)
+        controller.inputChanged(text: text, caretUTF16: 3) { $0 }
+        XCTAssertEqual(controller.pause, .milliseconds(10))
+    }
+
+    func testAcceptingResetsThePause() async {
+        let (controller, _) = await shown(" soon", after: "Talk to you")
+        controller.dismiss()
+        XCTAssertEqual(controller.pause, .milliseconds(110))
+        type("Talk to you", into: controller)
+        await waitUntil { controller.suggestion == " soon" }
+        XCTAssertEqual(controller.accept(), " soon")
+        type("Talk to you soon", into: controller)
+        XCTAssertEqual(controller.pause, .milliseconds(10))
+    }
+
+    /// AppKit's own callbacks (caret move, then text change) for each typed
+    /// letter: none of them carries a half-made edit that hides the ghost.
+    func testATextViewsCallbacksKeepTheSuggestion() async {
+        let (controller, _) = await shown(" soon", after: "Talk to you")
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        view.string = "Talk to you"
+        view.setSelectedRange(NSRange(location: 11, length: 0))
+        let feed = SuggestionFeed(controller)
+        view.delegate = feed
+        var seen: [String] = []
+        controller.onSuggestion = { seen.append($0) }
+        for letter in [" ", "s", "x"] {
+            view.insertText(letter, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        XCTAssertEqual(view.string, "Talk to you sx")
+        XCTAssertEqual(seen, ["soon", "oon", ""])
     }
 
     func testAFailureBacksOffBeforeTheNextRequest() async {
@@ -479,6 +657,19 @@ final class InlineSuggestionsTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(condition(), "timed out", file: file, line: line)
+    }
+}
+
+/// Passes the body's edits and caret moves on, as the editor's coordinator does.
+@MainActor
+private final class SuggestionFeed: NSObject, NSTextViewDelegate {
+    let controller: InlineSuggestionController
+    init(_ controller: InlineSuggestionController) { self.controller = controller }
+    func textDidChange(_ notification: Notification) { feed(notification) }
+    func textViewDidChangeSelection(_ notification: Notification) { feed(notification) }
+    private func feed(_ notification: Notification) {
+        guard let view = notification.object as? NSTextView else { return }
+        controller.inputChanged(text: view.string, caretUTF16: view.selectedRange().location) { _ in nil }
     }
 }
 
