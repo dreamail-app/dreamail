@@ -96,8 +96,30 @@ final class MessageBodyHeightTests: XCTestCase {
         var cache = HTMLBodyHeightCache(capacity: 4)
         let key = HTMLBodyHeightCache.key(contentID: "m1:full", fontScale: 1.0)
         cache.store(1_100, width: 560, for: key)
-        cache.storeIfAbsent(900, width: 720, for: key)
+        cache.storeIfAbsent(900, width: 560.5, for: key)
         XCTAssertEqual(cache.height(for: key, width: 560), 1_100)
+    }
+
+    func testPrerenderEstimateReplacesAHeightFromAnotherWidth() {
+        var cache = HTMLBodyHeightCache(capacity: 4)
+        cache.store(1_100, width: 560, for: "m1:full")
+        cache.storeIfAbsent(900, width: 720, for: "m1:full")
+        XCTAssertEqual(cache.height(for: "m1:full", width: 720), 900)
+        XCTAssertEqual(cache.order, ["m1:full"])
+    }
+
+    func testAFullCacheKeepsTheEstimatesOfBothNeighbours() {
+        var cache = HTMLBodyHeightCache()
+        for i in 0..<cache.capacity { cache.store(500, width: 560, for: "m\(i)") }
+        for i in 0..<4 {
+            cache.storeIfAbsent(900, width: 560, for: "prev\(i)")
+            cache.storeIfAbsent(800, width: 560, for: "next\(i)")
+            XCTAssertEqual(cache.entries["prev\(i)"]?.height, 900)
+            XCTAssertEqual(cache.entries["next\(i)"]?.height, 800)
+        }
+        XCTAssertEqual(cache.entries.count, cache.capacity)
+        XCTAssertEqual(cache.entries.values.filter { $0.height == 500 }.count, cache.capacity - 2,
+                       "unopened neighbours take two places, not more")
     }
 
     func testPrerenderEstimatesAreEvictedBeforeMeasurements() {
