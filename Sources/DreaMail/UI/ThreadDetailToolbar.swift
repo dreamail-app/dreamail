@@ -364,7 +364,7 @@ private struct MoreMenuContent: View {
             }
             .help("Move to (\(store.keyBindings.displayKey(for: .moveTo)))")
             Divider()
-            if thread.inSpam {
+            if store.offersNotSpam(thread) {
                 Button {
                     store.markNotSpam(thread)
                 } label: {

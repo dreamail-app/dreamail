@@ -208,12 +208,12 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                 guard let thread = try MailThread.fetchOne(db, key: threadId) else {
                     throw MCPToolError("Thread not found: \(threadId)")
                 }
-                var msgs = TrashedMessages.shown(
+                var msgs = TrashedMessages.withoutSpam(TrashedMessages.shown(
                     try Message
                         .filter(Column("threadId") == threadId)
                         .order(Column("date"))
                         .fetchAll(db),
-                    threadInTrash: thread.inTrash)
+                    threadInTrash: thread.inTrash))
                 let ids = msgs.map(\.id)
                 if !ids.isEmpty {
                     let bodies = try MessageBody
@@ -305,12 +305,12 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                 throw MCPToolError("reply_to_thread_id not found: \(threadId)")
             }
             // Prefer the newest non-draft message as the reply parent.
-            let msgs = TrashedMessages.shown(
+            let msgs = TrashedMessages.withoutSpam(TrashedMessages.shown(
                 try Message
                     .filter(Column("threadId") == threadId)
                     .order(Column("date").desc)
                     .fetchAll(db),
-                threadInTrash: thread.inTrash)
+                threadInTrash: thread.inTrash))
             return msgs.first { msg in
                 let labels = Set(msg.labelIds.split(separator: " ").map(String.init))
                 return !labels.contains("DRAFT")
@@ -707,7 +707,7 @@ extension MailStore {
             recipients: visible, subject: draft.subject, hiddenCount: hiddenAddrs.count,
             from: draft.fromHeader)
 
-        let others = messages(inThread: draft.threadId)
+        let others = TrashedMessages.withoutSpam(messages(inThread: draft.threadId))
             .filter { !ForwardComposer.isLiveDraft($0.labelIds) }
         if !others.isEmpty {
             let threadAddrs = others.flatMap { message -> [String] in

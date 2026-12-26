@@ -640,7 +640,7 @@ private struct SelectionBar: View {
         let allPhase = store.allConversationsPhase
         // `actionableCheckedThreads`, without reading the checked set twice.
         let state = SelectionBarState(actionable: checked.filter { !store.isPartlyTrashedRow($0) },
-                                      checked: checked)
+                                      checked: checked, isSpam: { store.offersNotSpam($0) })
         let actions = state.actions
         let side = SelectionBarLayout.side(fontScale: fontScale)
         // One slot more: Gmail's More (⋮) is always there, for Forward as
@@ -1151,6 +1151,7 @@ private struct ThreadRowMenuItems: View {
             // A Trash row of an otherwise live conversation takes no
             // thread-wide action (`MailStore.isPartlyTrashedRow`).
             isPartlyTrashed: { store.isPartlyTrashedRow($0) },
+            isSpam: { store.offersNotSpam($0) },
             senderAddress: address,
             senderIsVIP: vipAction.map { action -> Bool in
                 if case .remove = action { return true }
@@ -1255,7 +1256,7 @@ private struct ThreadRowMenuItems: View {
             // the toolbar's for one row; both offer Undo.
             Button {
                 if bulk { store.markSpamChecked() }
-                else if thread.inSpam { store.markNotSpam(thread) } else { store.markSpam(thread) }
+                else if store.offersNotSpam(thread) { store.markNotSpam(thread) } else { store.markSpam(thread) }
             } label: { label }
         case .blockSender:
             RowBlockMenuItem(store: store, thread: thread) {

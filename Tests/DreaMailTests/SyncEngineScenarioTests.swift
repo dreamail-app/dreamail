@@ -11,6 +11,7 @@ final class SyncEngineScenarioTests: XCTestCase {
     private var account = ""
     private var dbQueue: DatabaseQueue!
     private var session: URLSession!
+    private var arrival = Date.distantPast
 
     override func setUpWithError() throws {
         account = "sync-\(UUID().uuidString.prefix(8))@example.com"
@@ -453,7 +454,8 @@ final class SyncEngineScenarioTests: XCTestCase {
         _ = try await engine().syncNow()
         let after = try XCTUnwrap(thread("t-m1"))
         XCTAssertTrue(after.inInbox)
-        XCTAssertTrue(after.inSpam, "the Spam list has it too")
+        XCTAssertFalse(after.inSpam, "live, not a spam conversation")
+        XCTAssertTrue(after.hasSpam)
         XCTAssertFalse(after.isUnread)
         XCTAssertEqual(after.lastDate, before.lastDate)
         XCTAssertEqual(after.lastInboundDate, before.lastInboundDate)
@@ -497,6 +499,19 @@ final class SyncEngineScenarioTests: XCTestCase {
         XCTAssertEqual(try thread("t-new")?.inSpam, true)
         XCTAssertEqual(try thread("t-old")?.inInbox, true)
         XCTAssertEqual(Set(try queued().keys), ["t-new"])
+    }
+
+    /// Mail that arrives while a pass runs is newer than `lastSyncAt`: a
+    /// search that stores it first does not take it for old mail.
+    func testLastSyncAtIsFromBeforeTheHistoryRead() async throws {
+        try seed(historyId: "100")
+        try block("bad@example.com")
+        SyncStubProtocol.state.route("GET /history", .json(#"{"historyId":"100"}"#))
+        SyncStubProtocol.state.onRequest("GET /history") { self.arrival = Date() }
+        _ = try await engine().syncNow()
+        let stored = try await dbQueue.read { [account] in try Account.fetchOne($0, key: account)?.lastSyncAt }
+        let synced = try XCTUnwrap(stored)
+        XCTAssertLessThan(synced, arrival)
     }
 
     // MARK: - A8 for every listing (shared guard)

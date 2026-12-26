@@ -22,7 +22,7 @@ enum ThreadListQuery {
     /// adds INBOX on Gmail, which must never reach a discarded conversation.
     static func dueSnoozes(now: Date) -> QueryInterfaceRequest<MailThread> {
         MailThread.filter(Column("snoozeUntil") != nil && Column("snoozeUntil") <= now
-                          && Column("inTrash") == false).filter(sql: outsideSpamSQL)
+                          && Column("inTrash") == false && Column("inSpam") == false)
     }
 
     /// When the wake timer must fire next: the earliest snooze the sweep
@@ -49,6 +49,16 @@ enum ThreadListQuery {
                     AND (' ' || message.labelIds || ' ') NOT LIKE '% TRASH %')))
         """
 
+    /// A conversation with spam in it: in Spam, or live in the Inbox with a
+    /// spam message (`MailThread.hasSpam`). The label union keeps the EXISTS
+    /// to the few that name SPAM.
+    static let hasSpamSQL = """
+        (inSpam = 1 OR ((' ' || thread.labelIds || ' ') LIKE '% SPAM %'
+            AND EXISTS (SELECT 1 FROM message WHERE message.threadId = thread.id
+                        AND (' ' || message.labelIds || ' ') LIKE '% SPAM %'
+                        AND (' ' || message.labelIds || ' ') NOT LIKE '% TRASH %')))
+        """
+
     /// Snoozed list: a future snooze set on this Mac, out of trash and spam. Gmail's
     /// own snoozes are not in the API, so they never show here.
     static func snoozed(now: Date) -> QueryInterfaceRequest<MailThread> {
@@ -62,7 +72,7 @@ enum ThreadListQuery {
     static func snoozesToRelease(accountId: String) -> QueryInterfaceRequest<MailThread> {
         MailThread.filter(Column("accountId") == accountId
                           && Column("snoozeUntil") != nil
-                          && Column("inTrash") == false).filter(sql: outsideSpamSQL)
+                          && Column("inTrash") == false && Column("inSpam") == false)
     }
 
     /// Unified inbox. Category filtering is layered on by the chips.
@@ -143,7 +153,7 @@ enum ThreadListQuery {
     /// Gmail's Spam view: what the cache holds of it (see the PR notes:
     /// the backfill does not list spam, history and "Report spam" do).
     static func spam() -> QueryInterfaceRequest<MailThread> {
-        MailThread.filter(Column("inSpam") == true)
+        MailThread.filter(sql: hasSpamSQL)
     }
 
     /// Match gmail.com's Promotions tab: in-inbox category mail, never spam.

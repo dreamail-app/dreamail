@@ -222,4 +222,17 @@ final class MissingMessagesRetryTests: XCTestCase {
             }
         XCTAssertTrue(result.missing.isEmpty)
     }
+
+    /// What the history said about a message lasts through its retries.
+    func testArrivalIsKeptAndALaterRescueReplacesIt() {
+        let now = Date()
+        var m = MissingMessages()
+        m.noteMissed(["a", "b"], notFound: false, now: now, arrived: { _ in true })
+        m.noteMissed(["a"], notFound: false, now: now)
+        m.noteMissed(["b"], notFound: false, now: now, arrived: { _ in false })
+        m.noteMissed(["c"], notFound: false, now: now)
+        XCTAssertEqual(m.entries["a"]?.arrived, true)
+        XCTAssertEqual(m.entries["b"]?.arrived, false)
+        XCTAssertNil(m.entries["c"]?.arrived)
+    }
 }

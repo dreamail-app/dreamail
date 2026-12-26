@@ -832,7 +832,7 @@ extension MailStore {
             if parsed.starred, !t.isStarred, !starStateKeepIds.contains(t.id) {
                 return true
             }
-            return !parsed.includesLocation(inTrash: t.inTrash, inSpam: t.inSpam)
+            return !parsed.includesLocation(inTrash: t.inTrash, inSpam: parsed.location == .spam ? t.hasSpam : t.inSpam)
         }
         if t.inTrash {
             if case .trash = selectedView { return false }
@@ -874,7 +874,7 @@ extension MailStore {
         case .trash:
             return !t.inTrash
         case .spam:
-            return !t.inSpam
+            return !t.hasSpam
         case .important:
             return becameSpam || !t.isImportant
         case .allMail, .sent, .drafts, .labels, .label, .saved:
@@ -978,6 +978,12 @@ extension MailStore {
         }
     }
 
+    /// "Not spam" in place of "Report spam": a spam conversation, and in the
+    /// Spam view also one that is live in the Inbox with a spam message.
+    func offersNotSpam(_ thread: MailThread) -> Bool {
+        thread.inSpam || (selectedView == .spam && thread.hasSpam)
+    }
+
     /// Gmail moves the whole thread to Spam; it leaves the inbox locally
     /// right away and drops out of Promotions/Social (those views exclude
     /// `inSpam`). Matches blocklist's labelIds/denorm update so optimistic
@@ -1029,14 +1035,14 @@ extension MailStore {
     /// Bulk spam: if any checked row is not spam, mark all spam; else not-spam
     /// all (mirrors star/read bulk majority and the single-thread `!` toggle).
     func markSpamChecked() {
-        if deferToAllConversations(actionableCheckedThreads.contains { !$0.inSpam } ? .spam : .notSpam) {
+        if deferToAllConversations(actionableCheckedThreads.contains { !offersNotSpam($0) } ? .spam : .notSpam) {
             return
         }
         guard !refusesPartlyTrashed(checkedThreadsInOrder) else { return }
         let targets = actionableCheckedThreads
         guard !targets.isEmpty else { return }
         let focus = selectedThreadId
-        let markAsSpam = targets.contains { !$0.inSpam }
+        let markAsSpam = targets.contains { !offersNotSpam($0) }
         let action: ThreadUndo.Action = markAsSpam ? .spam : .notSpam
         let acted = mutateThreads(targets, autoAdvanceAction: markAsSpam ? "spam" : "not-spam",
                                   remote: ThreadUndo.remote(action), local: {

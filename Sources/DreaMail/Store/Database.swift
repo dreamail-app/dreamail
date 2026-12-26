@@ -83,6 +83,10 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
 
     var labels: [String] { labelIds.split(separator: " ").map(String.init) }
 
+    /// Some message is spam, also in a conversation that is live in the Inbox
+    /// (`inSpam` false). SQL twin: `ThreadListQuery.hasSpamSQL`.
+    var hasSpam: Bool { inSpam || labels.contains("SPAM") }
+
     /// User-label Gmail ids (`Label_*`) from the space-separated `labelIds`.
     var userLabelIds: [String] {
         labels.filter { $0.hasPrefix("Label_") }
@@ -121,12 +125,15 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     /// safe to recompute from the historical union — discarded drafts).
     mutating func applyLabelMutation(add: Set<String> = [], remove: Set<String> = []) {
         var set = Set(labels)
+        // Live with a spam message in it: stays live, whatever the edit.
+        let liveWithSpam = !inSpam && set.contains("SPAM")
         if isStarred { set.insert("STARRED") } else { set.remove("STARRED") }
         if inInbox { set.insert("INBOX") } else { set.remove("INBOX") }
         set.subtract(remove)
         set.formUnion(add)
         labelIds = set.sorted().joined(separator: " ")
         syncFlagsFromLabelIds()
+        if inInbox || (liveWithSpam && !add.contains("SPAM")) { inSpam = false }
         if add.contains("TRASH") { inTrash = true }
         if remove.contains("TRASH") { inTrash = false }
         if add.contains("DRAFT") { inDrafts = true }

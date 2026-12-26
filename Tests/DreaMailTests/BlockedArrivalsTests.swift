@@ -51,6 +51,105 @@ final class BlockedArrivalsTests: XCTestCase {
         XCTAssertEqual(try queued(q), ["me@example.com:t1"])
     }
 
+    /// Rescued, then the blocked sender writes again, then someone else
+    /// replies: that reply is Inbox mail everywhere, and nothing of the spam.
+    func testOthersRepliesInARescuedConversationAreInboxMail() throws {
+        let q = try makeDB()
+        try store(q, "m1", thread: "t1", labels: "INBOX", arrived: false)
+        var state = NewMailNotifications()
+        func notified() throws -> [String] {
+            let current = try q.read { try NewMailNotifications.unreadInboxCandidates($0, now: self.t0) }
+            return state.fresh(current: current, now: t0, demoMode: false, isBlocked: { $0 == "bad@example.com" })
+        }
+        func counts() throws -> [String: Int] {
+            try q.read { try SidebarCounts.fetch(db: $0, activeAccount: nil, badgeAccount: nil, now: self.t0).counts }
+        }
+        XCTAssertEqual(try notified(), [])
+        try store(q, "m2", thread: "t1", at: 60)
+        XCTAssertEqual(try notified(), [])
+        XCTAssertEqual(try counts()["inbox"], 0)
+        let spamBefore = try counts()["spam"]
+
+        let row = try store(q, "good", thread: "t1", from: "Ann <ann@example.com>", at: 120)
+        XCTAssertEqual(try notified(), [row.id])
+        XCTAssertEqual(try counts()["inbox"], 1)
+        XCTAssertEqual(try counts()["spam"], spamBefore)
+        // The blocked sender's later mail does not become what Reply answers.
+        try store(q, "m3", thread: "t1", at: 180)
+        try q.read { db in
+            XCTAssertEqual(try NotificationActions.shownMessageIds(db, threads: [row]), [row.id: "\(self.me):good"])
+            XCTAssertEqual(try MenuBarContent.fetch(db, badgeAccount: nil, hideCategories: [], categoryRowsOff: [],
+                                                    now: self.t0).unread.map(\.id), [row.id])
+            func search(_ text: String) throws -> [String] {
+                try SearchThreadQuery.fetch(search: text, db: db, context: .init(), limit: 10).map(\.id)
+            }
+            XCTAssertEqual(try search("from:ann"), [row.id])
+            XCTAssertEqual(try search("in:spam"), [row.id])
+            XCTAssertEqual(try MCPSearch.local(db, query: "ann", limit: 5, offset: 0, account: nil).map(\.id), [row.id])
+            XCTAssertEqual(try MCPSearch.byIds(db, [row.id], query: "ann").map(\.id), [row.id])
+            XCTAssertEqual(try ThreadListQuery.spam().fetchAll(db).map(\.id), [row.id])
+        }
+    }
+
+    /// The row's own edits keep that reading until the next sync.
+    func testLocalEditsKeepARescuedConversationLive() throws {
+        let q = try makeDB()
+        try store(q, "m1", thread: "t1", labels: "INBOX", arrived: false)
+        let live = try store(q, "m2", thread: "t1", at: 60)
+        var row = live
+        row.applyLabelMutation(add: ["Label_1"])
+        XCTAssertFalse(row.inSpam)
+        ThreadUndo.apply(.archive, &row)
+        row.applyLabelMutation(add: ["Label_2"])
+        XCTAssertFalse(row.inSpam)
+        row = live
+        ThreadUndo.apply(.spam, &row)
+        XCTAssertTrue(row.inSpam)
+        XCTAssertFalse(row.inInbox)
+        // A star on one message, before any sync, leaves the spam one alone.
+        try q.write { db in
+            try TrashedMessages.applyMessageEdit(db, thread: live, ids: ["m1"], add: ["STARRED"], remove: [])
+            XCTAssertEqual(try MailThread.fetchOne(db, key: live.id)?.inSpam, false)
+            let labels = try String.fetchOne(db, sql: "SELECT labelIds FROM message WHERE gmailId = 'm2'")
+            XCTAssertEqual(labels?.contains("SPAM"), true)
+        }
+    }
+
+    /// What Ask AI, MCP and summaries read.
+    func testAssistantsNeverReadTheSpamOfALiveConversation() throws {
+        let q = try makeDB()
+        for (id, labels) in [("live", "INBOX"), ("spam", "SPAM"), ("draft", "DRAFT")] {
+            try store(q, id, thread: "t1", labels: labels, arrived: false)
+        }
+        let all = try q.read { try Message.order(Column("gmailId")).fetchAll($0) }
+        XCTAssertEqual(TrashedMessages.withoutSpam(all).map(\.gmailId), ["draft", "live"])
+        XCTAssertEqual(ThreadSummaryPolicy.sentMessages(all).map(\.gmailId), ["live"])
+        let onlySpam = all.filter { $0.gmailId != "live" }
+        XCTAssertEqual(TrashedMessages.withoutSpam(onlySpam), onlySpam)
+    }
+
+    /// Block while a sync runs: stored messages without their row yet.
+    func testBlockFilesMessagesStoredWithoutTheirRow() throws {
+        let q = try makeDB()
+        try q.write { try $0.execute(sql: "DELETE FROM blockedSender") }
+        try store(q, "listed", thread: "t1")
+        try store(q, "old", thread: "t2", from: "ok@example.com")
+        try store(q, "new", thread: "t2", at: 60)
+        try store(q, "other", thread: "t3", from: "Not <xbad@example.com>")
+        try store(q, "bare", thread: "t4")
+        try q.write { db in
+            try db.execute(sql: "DELETE FROM thread WHERE gmailThreadId IN ('t3', 't4')")
+            try db.execute(sql: "UPDATE thread SET lastDate = ? WHERE gmailThreadId = 't2'", arguments: [self.t0])
+            try BlockedSender(email: "bad@example.com").save(db)
+            try BlockedArrivals.fileUnlisted(db, from: "bad@example.com")
+        }
+        let spam = try q.read {
+            try String.fetchSet($0, sql: "SELECT gmailId FROM message WHERE labelIds LIKE '%SPAM%'")
+        }
+        XCTAssertEqual(spam, ["new", "bare"], "the listed one is moved with its conversation")
+        XCTAssertEqual(try queued(q), ["me@example.com:t2", "me@example.com:t4"])
+    }
+
     /// A search or "Keep mail from" downloads old mail again: not new.
     func testMailFromBeforeTheLastSyncIsNotNew() throws {
         let q = try makeDB()

@@ -1576,9 +1576,13 @@ final class MailStore {
         // suspension, so a block performed as the app quits cannot start a new
         // read after the shutdown sequence has begun.
         guard !isShuttingDown else { return }
+        // shortcut: a quit right after Block, before these writes, leaves this
+        // mail in the Inbox; store the move with the block if it is reported.
         let pool = db
         let hits = await PerfMetrics.measureAsync(.syncBlocklist) {
-            (try? await pool.read { try BlockedArrivals.conversations(from: email).fetchAll($0) }) ?? []
+            // Before the read: what gets its row in between, the read finds.
+            try? await pool.write { try BlockedArrivals.fileUnlisted($0, from: email) }
+            return (try? await pool.read { try BlockedArrivals.conversations(from: email).fetchAll($0) }) ?? []
         }
         // Never an account's own address or alias, as Gmail's block is per account.
         for thread in hits where !isOwnAddress(email, accountId: thread.accountId) {
@@ -5187,7 +5191,7 @@ struct ComposeRequest: Identifiable {
         case .markSpam:
             if !checkedThreadIds.isEmpty { markSpamChecked() }
             else if let t = selectedThread {
-                if t.inSpam { markNotSpam(t) } else { markSpam(t) }
+                if offersNotSpam(t) { markNotSpam(t) } else { markSpam(t) }
             }
         case .next: moveSelection(1)
         case .prev: moveSelection(-1)

@@ -120,13 +120,15 @@ struct SelectionBarState: Equatable {
     /// copies (`moveThreads`).
     let canMove: Bool
 
-    init(actionable: [MailThread], checked: [MailThread]? = nil) {
+    /// `isSpam`: `MailStore.offersNotSpam`.
+    init(actionable: [MailThread], checked: [MailThread]? = nil,
+         isSpam: (MailThread) -> Bool = \.inSpam) {
         starring = actionable.isEmpty || actionable.contains { !$0.isStarred }
         anyUnread = actionable.contains { $0.isUnread }
         canAct = !actionable.isEmpty
         canTrash = actionable.contains { !$0.inTrash }
         movesToInbox = InboxMove.offered(for: actionable)
-        allSpam = !actionable.isEmpty && actionable.allSatisfy(\.inSpam)
+        allSpam = !actionable.isEmpty && actionable.allSatisfy(isSpam)
         hasMail = actionable.contains { !InboxMove.isDraftOnly($0) }
         canMove = !(checked ?? actionable).isEmpty
     }

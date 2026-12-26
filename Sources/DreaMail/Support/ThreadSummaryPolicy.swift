@@ -5,7 +5,7 @@ enum ThreadSummaryPolicy {
     static let autoSummarizeKey = "ai.autoSummarizeLocalThreads"
 
     static func sentMessages(_ messages: [Message]) -> [Message] {
-        messages.filter { !ForwardComposer.hasDraftLabel($0.labelIds) }
+        TrashedMessages.withoutSpam(messages).filter { !ForwardComposer.hasDraftLabel($0.labelIds) }
             .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
     }
 

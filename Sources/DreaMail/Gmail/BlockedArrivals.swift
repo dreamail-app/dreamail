@@ -19,6 +19,9 @@ enum BlockedArrivals {
               try !OwnAddresses.of(db, accountId: message.accountId).contains(from) else { return message }
         // Mail from before the last sync is only downloaded again (a search,
         // a wider "Keep mail from"): it had its turn. No sync yet: all is new.
+        // shortcut: this Mac's clock against Gmail's date. With a clock that
+        // runs ahead, new mail first stored by a search or after an expired
+        // history can pass as old; take the time from Gmail if it is seen.
         if arrived == nil,
            let synced = try Account.fetchOne(db, key: message.accountId)?.lastSyncAt,
            message.date <= synced { return message }
@@ -32,6 +35,22 @@ enum BlockedArrivals {
         var filed = message
         filed.labelIds = SyncEngine.applyLabelDelta(labelIds: message.labelIds, add: ["SPAM"], remove: ["INBOX"])
         return filed
+    }
+
+    /// Just blocked, while a sync runs: the sender's Inbox messages it has
+    /// stored but not yet shown in a conversation row, which
+    /// `conversations(from:)` cannot find. Call inside one write, after the
+    /// block is saved.
+    static func fileUnlisted(_ db: Database, from email: String) throws {
+        // The LIKE only narrows the read (`_` matches more); `filed` decides.
+        let messages = try Message.fetchAll(db, sql: """
+            SELECT message.* FROM message LEFT JOIN thread ON thread.id = message.threadId
+            WHERE (thread.id IS NULL OR message.date > thread.lastDate)
+              AND message.fromHeader LIKE '%' || ? || '%'
+            """, arguments: [email])
+        for message in messages {
+            try filed(db, message, arrived: true).updateChanges(db, from: message)
+        }
     }
 
     /// What pressing Block moves to Spam: the conversations `email` wrote in

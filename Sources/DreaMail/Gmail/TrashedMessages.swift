@@ -19,6 +19,15 @@ enum TrashedMessages {
         return live.isEmpty ? messages : live
     }
 
+    /// `messages` as an assistant reads them (Ask AI, MCP, summaries, reply
+    /// suggestions): no spam message of a conversation that has others, so a
+    /// blocked sender's text never reaches a model through it. One that is
+    /// only spam (and drafts) is read as it is.
+    static func withoutSpam(_ messages: [Message]) -> [Message] {
+        let live = messages.filter { !SyncEngine.labelIdsContain($0.labelIds, "SPAM") }
+        return live.contains { !isDraft($0) } ? live : messages
+    }
+
     /// `messages` as the Trash view shows them: a conversation in the trash
     /// shows all; a live one with trashed messages shows only those.
     static func inTrashView(_ messages: [Message], threadInTrash: Bool) -> [Message] {
@@ -157,7 +166,7 @@ enum TrashedMessages {
                               ("INBOX", thread.inInbox),
                               // Just reported: no message says SPAM yet.
                               // Partly spam: one does, the rest stay live.
-                              ("SPAM", thread.inSpam)] {
+                              ("SPAM", thread.hasSpam)] {
             let holders = visible.filter { SyncEngine.labelIdsContain($0.labelIds, label) }
             if !flag, !holders.isEmpty {
                 try relabel(db, accountId: thread.accountId, ids: holders.map(\.gmailId),

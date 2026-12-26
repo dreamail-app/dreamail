@@ -131,6 +131,9 @@ actor SyncEngine {
             try Account.fetchOne(db, key: accountId)
         }
         guard let account else { return .none }
+        // `lastSyncAt`: before Gmail is asked, so mail that arrives during
+        // the pass is newer than it (`BlockedArrivals`).
+        let startedAt = Date()
 
         // The label list once per `idleWriteInterval`, or when history names
         // a label not stored (below): labels rarely change between passes.
@@ -155,18 +158,13 @@ actor SyncEngine {
             // No first sync runs while nothing is kept: a later window
             // starts a fresh one.
             UserDefaults.standard.removeObject(forKey: Self.firstSyncHistoryKey(accountId: accountId))
-            let now = Date()
-            let stamp = Self.persistsLastSync(previous: lastSyncPersistedAt, now: now, changed: false)
+            // No `lastSyncAt`: nothing was downloaded, and mail that arrives
+            // meanwhile is new to a later window (`BlockedArrivals`).
             try await db.write { [accountId] db in
                 try db.execute(
                     sql: "UPDATE account SET historyId = NULL WHERE id = ? AND historyId IS NOT NULL",
                     arguments: [accountId])
-                if stamp {
-                    try db.execute(sql: "UPDATE account SET lastSyncAt = ? WHERE id = ?",
-                                   arguments: [now, accountId])
-                }
             }
-            if stamp { lastSyncPersistedAt = now }
             return drainContentChange()
         }
 
@@ -273,11 +271,10 @@ actor SyncEngine {
             }
         }
 
-        let now = Date()
-        if Self.persistsLastSync(previous: lastSyncPersistedAt, now: now,
+        if Self.persistsLastSync(previous: lastSyncPersistedAt, now: startedAt,
                                  changed: contentFullyRebuilt || !touchedThreadIds.isEmpty) {
-            try await commitAccountState(lastSyncAt: now)
-            lastSyncPersistedAt = now
+            try await commitAccountState(lastSyncAt: startedAt)
+            lastSyncPersistedAt = startedAt
         }
         return drainContentChange()
     }
@@ -774,12 +771,14 @@ actor SyncEngine {
     }
 
     /// Records ids a catch-up could not download (see `MissingMessages`).
-    private func noteMissedMessages(notFound: [String], skipped: [String]) {
+    /// `arrived`: as `PendingUpsert.arrived`, for the retry.
+    private func noteMissedMessages(notFound: [String], skipped: [String],
+                                    arrived: (String) -> Bool? = { _ in nil }) {
         guard !notFound.isEmpty || !skipped.isEmpty else { return }
         var missing = MissingMessages.load(accountId: accountId)
         let now = Date()
-        missing.noteMissed(notFound, notFound: true, now: now)
-        missing.noteMissed(skipped, notFound: false, now: now)
+        missing.noteMissed(notFound, notFound: true, now: now, arrived: arrived)
+        missing.noteMissed(skipped, notFound: false, now: now, arrived: arrived)
         missing.save(accountId: accountId)
     }
 
@@ -835,7 +834,8 @@ actor SyncEngine {
             let parsed = await MessageParser.parseConcurrently(
                 report.messages, accountId: accountId)
             let items = parsed.map {
-                PendingUpsert(message: $0.0, attachments: $0.1, headersOnly: false, arrived: true)
+                PendingUpsert(message: $0.0, attachments: $0.1, headersOnly: false,
+                              arrived: missing.entries[$0.0.gmailId]?.arrived)
             }
             if !items.isEmpty {
                 touched = try await db.write { db in
@@ -1831,7 +1831,8 @@ actor SyncEngine {
 
         fullFetch.subtract(deleted)
         // The rest are label changes of messages not stored here.
-        let added = fullFetch
+        let new = fullFetch.subtracting(outOfSpam)
+        func arrived(_ id: String) -> Bool? { new.contains(id) }
         for id in deleted { labelOps.removeValue(forKey: id) }
         for id in fullFetch { labelOps.removeValue(forKey: id) }
 
@@ -1942,7 +1943,8 @@ actor SyncEngine {
                 retryExhausted += report.retryExhaustedIds.count
                 // History moves past these: keep them for later passes
                 // (`MissingMessages`) instead of losing them for good.
-                noteMissedMessages(notFound: report.notFoundIds, skipped: report.skippedIds)
+                noteMissedMessages(notFound: report.notFoundIds, skipped: report.skippedIds,
+                                   arrived: arrived)
                 for range in Self.parseSliceRanges(count: report.messages.count) {
                     let slice = Array(report.messages[range])
                     let parsedSlice = await MessageParser.parseConcurrently(
@@ -1950,8 +1952,7 @@ actor SyncEngine {
                     for (message, attachments) in parsedSlice {
                         writeBuffer.append(PendingUpsert(
                             message: message, attachments: attachments, headersOnly: false,
-                            arrived: added.contains(message.gmailId)
-                                && !outOfSpam.contains(message.gmailId)))
+                            arrived: arrived(message.gmailId)))
                         if writeBuffer.count >= Self.writeChunkSize {
                             try await flushUpserts(&writeBuffer, into: &touchedKeys)
                         }
@@ -2483,7 +2484,8 @@ actor SyncEngine {
             inDrafts: trashDraft.inDrafts,
             inPromotions: tabs.promotions,
             inSocial: tabs.social,
-            inSpam: allLabels.contains("SPAM"),
+            // A spam message in a live conversation (DEC-313): not a spam one.
+            inSpam: allLabels.contains("SPAM") && placing.count == messages.count,
             fromEmail: MessageParser.emailAddress(newest.fromHeader).lowercased(),
             allFromEmails: ThreadLabels.allFromEmails(from: messages),
             // Inbox-only sort / remind-if-no-reply. Nil when pure outbound so
@@ -2491,7 +2493,7 @@ actor SyncEngine {
             lastInboundDate: lastInboundDate(messages: placing, accountId: accountId),
             mutedAt: existing?.mutedAt,
             isEncrypted: messages.contains { $0.isEncrypted == true },
-            personalLevel: messages.first { !isOwnOutbound($0, accountEmail: accountId.lowercased()) }
+            personalLevel: placing.first { !isOwnOutbound($0, accountEmail: accountId.lowercased()) }
                 .map { PersonalLevel.of(to: $0.toHeader, cc: $0.ccHeader,
                                         listUnsubscribe: $0.listUnsubscribe,
                                         own: ownAddresses ?? [accountId.lowercased()]).rawValue } ?? 0,
