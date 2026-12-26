@@ -455,7 +455,7 @@ final class PGPComposeEncryptionTests: XCTestCase {
             XCTAssertEqual(compose.components(separatedBy: writer).count - 1, 1, writer)
         }
         let start = try XCTUnwrap(compose.range(of: "private func performPersist(silent: Bool, syncAfter: Bool) async {"))
-        let end = try XCTUnwrap(compose.range(of: "private var attachmentSourcesStillLoading: [Message] {", range: start.upperBound..<compose.endIndex))
+        let end = try XCTUnwrap(compose.range(of: "private func withMissingAttachments(", range: start.upperBound..<compose.endIndex))
         let body = String(compose[start.upperBound..<end.lowerBound])
         let first = try XCTUnwrap(body.range(of: "if encryptsOutgoing { return await performEncryptedPersist(silent: silent) }"))
         let late = try XCTUnwrap(body.range(of: "// writes it on this Mac).\n        guard !encryptsOutgoing && !holdsPlaintextForPGPDefault else {"))

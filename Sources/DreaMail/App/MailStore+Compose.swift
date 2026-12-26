@@ -1258,6 +1258,7 @@ extension MailStore {
                       body: String, replyTo message: Message? = nil, forward: Bool = false,
                       forwardAll: Bool = false,
                       attachments: [MIMEBuilder.Attachment] = [],
+                      missingAttachments: [MissingAttachment] = [],
                       replacing draft: Message? = nil,
                       local: LocalDraft? = nil,
                       silent: Bool = false,
@@ -1286,8 +1287,9 @@ extension MailStore {
         row.forward = forward; row.forwardAll = forwardAll
         row.replacingDraftId = draft?.id
         row.signatureStyle = signatureStyle?.storageValue
+        row.missingAttachments = missingAttachments.isEmpty ? nil : missingAttachments
         row.updatedAt = now
-        if !isOffline {
+        if DraftSavePolicy.uploads(isOffline: isOffline, missing: missingAttachments) {
             do {
                 guard let saved = try await saveDraft(
                     from: accountId, fromEmail: fromEmail, to: to, cc: cc, bcc: bcc,
@@ -1345,7 +1347,7 @@ extension MailStore {
             // `saveDraft` bannered "Draft not saved"; the text is in the Outbox now.
             lastError = DraftSavePolicy.keptAfterRejectionMessage(rejection)
         } else if !silent {
-            showNotice(OfflinePolicy.localDraftNotice)
+            showNotice(missingAttachments.isEmpty ? OfflinePolicy.localDraftNotice : MissingAttachment.keptNotice)
         }
         return .keptLocally(stored)
     }
@@ -1433,7 +1435,10 @@ extension MailStore {
         // connection or a sign-in to renew stops the run.
         var lastTried: LocalDraft?
         let report = await OutboxUpload.run(
-            rows.filter { $0.id.map { composingLocalDraftIds[$0] == nil } ?? true },
+            rows.filter {
+                ($0.id.map { composingLocalDraftIds[$0] == nil } ?? true)
+                    && DraftSavePolicy.uploads(isOffline: false, missing: $0.missingAttachments)
+            },
             isCancelled: { isShuttingDown },
             needsReauthorization: AccountLifecycle.isReauthRequired
         ) { local in
@@ -1539,7 +1544,11 @@ extension MailStore {
                                   to: row.toHeader, cc: row.ccHeader, bcc: row.bccHeader,
                                   subject: row.subject, body: row.body,
                                   replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
-                                  attachments: row.attachments, replacingDraft: nil,
+                                  attachments: row.attachments,
+                                  // Not retired yet: it has the missing files (DEC-310).
+                                  replacingDraft: row.missingAttachments?.lazy
+                                      .compactMap { self.messageBody(id: $0.messageId) }
+                                      .first { ForwardComposer.isLiveDraft($0.labelIds) },
                                   signatureStyle: row.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)))
         var request = ComposeRequest(replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
                                      restore: restore)

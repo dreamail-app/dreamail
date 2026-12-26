@@ -35,6 +35,8 @@ struct EncryptedDraft: Codable, Identifiable, Hashable, FetchableRecord, Persist
     /// or forwards, exactly as it was put in (v76, plan item 9): what
     /// turning Encrypt off must remove first. Nil: none.
     var decryptedQuote: String? = nil
+    /// Files of the message not in `attachmentsJSON` (v110, DEC-310).
+    var missingAttachments: [MissingAttachment]? = nil
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 
     var effectiveFromEmail: String {

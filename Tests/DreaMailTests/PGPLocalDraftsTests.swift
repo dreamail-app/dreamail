@@ -379,7 +379,7 @@ final class PGPLocalDraftsTests: XCTestCase {
     func testWithEncryptOnNoDraftsCreateOrUpdateAndNoOutboxRow() throws {
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
         let persist = try section(compose, from: "private func performPersist(silent: Bool, syncAfter: Bool) async {",
-                                  to: "private var attachmentSourcesStillLoading: [Message] {")
+                                  to: "private func withMissingAttachments(")
         let local = try XCTUnwrap(persist.range(of: "if encryptsOutgoing { return await performEncryptedPersist(silent: silent) }"))
         for writer in ["store.persistDraft(", "store.saveDraft("] {
             let at = try XCTUnwrap(persist.range(of: writer), writer)

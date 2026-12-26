@@ -6055,6 +6055,7 @@ struct ComposeRequest: Identifiable {
             return decrypted.attachments
         }
         var rows = attachments(for: message.id)
+        if demoMode, let files = try DemoSeed.retriedFiles(for: rows) { return files }
         // An attached message (a PEC `postacert.eml`) is listed with its own
         // files: the forward takes the .eml only, which holds them. Which
         // rows are inside it comes from Gmail's tree, read again here.
