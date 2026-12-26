@@ -22,7 +22,7 @@ enum ThreadListQuery {
     /// adds INBOX on Gmail, which must never reach a discarded conversation.
     static func dueSnoozes(now: Date) -> QueryInterfaceRequest<MailThread> {
         MailThread.filter(Column("snoozeUntil") != nil && Column("snoozeUntil") <= now
-                          && Column("inTrash") == false && Column("inSpam") == false)
+                          && Column("inTrash") == false).filter(sql: outsideSpamSQL)
     }
 
     /// When the wake timer must fire next: the earliest snooze the sweep
@@ -62,7 +62,7 @@ enum ThreadListQuery {
     static func snoozesToRelease(accountId: String) -> QueryInterfaceRequest<MailThread> {
         MailThread.filter(Column("accountId") == accountId
                           && Column("snoozeUntil") != nil
-                          && Column("inTrash") == false && Column("inSpam") == false)
+                          && Column("inTrash") == false).filter(sql: outsideSpamSQL)
     }
 
     /// Unified inbox. Category filtering is layered on by the chips.

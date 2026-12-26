@@ -29,16 +29,6 @@ enum SnoozeWake {
         return .sequence([.modify(add: ["INBOX"]), .modifyMessages(ids: [id], add: ["UNREAD"])])
     }
 
-    /// A blocked sender's conversation coming due goes to Spam instead, as
-    /// `MailStore.applyBlocklist` would move it once in the Inbox: one Gmail
-    /// change, never an Inbox moment in between.
-    static let blockedRemote = RemoteThreadChange.modify(add: ["SPAM"], remove: ["INBOX"])
-
-    static func applyBlocked(_ t: inout MailThread) {
-        t.snoozeUntil = nil
-        t.applyLabelMutation(add: ["SPAM"], remove: ["INBOX"])
-    }
-
     /// The newest message's date as far as the row tells. `lastDate`,
     /// except while the row sorts at its wake: then the newest inbound
     /// date, which is the newest message's unless that one is the user's
@@ -48,13 +38,14 @@ enum SnoozeWake {
         return t.lastInboundDate ?? .distantPast
     }
 
-    /// Gmail id of the conversation's newest message, drafts and trashed
-    /// messages left out.
+    /// Gmail id of the conversation's newest message; drafts, trashed
+    /// and spam messages left out.
     static func newestMessageId(_ db: Database, threadId: String) throws -> String? {
         try String.fetchOne(db, sql: """
             SELECT gmailId FROM message WHERE threadId = ?
             AND (' ' || labelIds || ' ') NOT LIKE '% DRAFT %'
             AND (' ' || labelIds || ' ') NOT LIKE '% TRASH %'
+            AND (' ' || labelIds || ' ') NOT LIKE '% SPAM %'
             ORDER BY date DESC LIMIT 1
             """, arguments: [threadId])
     }

@@ -22,7 +22,7 @@ final class UnblockOfferTests: XCTestCase {
         XCTAssertNil(offer([]))
         XCTAssertNil(offer([thread("1", from: "ok@example.com", all: "ok@example.com")]))
         XCTAssertNil(offer([thread("1", account: "b@y.com", from: "b@y.com", all: "b@y.com")]),
-                     "the account's own address never counts, as in the sweep")
+                     "the account's own address never counts")
     }
 
     func testNamesTheBlockedSenderWhoeverWroteLast() {
@@ -31,12 +31,12 @@ final class UnblockOfferTests: XCTestCase {
                            thread("3", from: "ok@example.com")])
         XCTAssertEqual(found?.senders, ["bad@example.com"])
         XCTAssertEqual(found?.threadIds, ["a@x.com:1", "a@x.com:2"])
-        XCTAssertEqual(found?.text, "bad@example.com is blocked: their mail will go back to Spam")
+        XCTAssertEqual(found?.text, "bad@example.com is still blocked: new mail goes to Spam")
     }
 
     func testCountsSeveralBlockedSenders() {
         let found = offer([thread("1", from: "bad@example.com"), thread("2", from: "worse@example.com")])
         XCTAssertEqual(found?.senders, ["bad@example.com", "worse@example.com"])
-        XCTAssertEqual(found?.text, "2 senders are blocked: their mail will go back to Spam")
+        XCTAssertEqual(found?.text, "2 senders are still blocked: new mail goes to Spam")
     }
 }

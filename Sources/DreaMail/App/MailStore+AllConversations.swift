@@ -170,15 +170,10 @@ extension MailStore {
         }
         let accounts = allConversationsAccounts(spec).filter { account == nil || $0 == account }
         allConversationsProgress = "\(action.doing): listing the conversations…"
-        allConversationsHoldsBlocklist = action == .notSpam
         allConversationsTask = Task {
             defer {
                 allConversationsTask = nil
                 allConversationsProgress = nil
-                if allConversationsHoldsBlocklist {
-                    allConversationsHoldsBlocklist = false
-                    Task { await applyBlocklist() }
-                }
             }
             var listed: [(account: String, ids: [String])] = []
             do {
@@ -248,8 +243,6 @@ extension MailStore {
                 for account in accounts where self.isKnownAccount(account) {
                     await self.sync(accountId: account)
                 }
-                // Blocked mail the sync just stored as back in the Inbox.
-                if action == .notSpam { await self.applyBlocklist() }
             }
         }
     }

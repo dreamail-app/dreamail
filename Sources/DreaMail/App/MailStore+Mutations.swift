@@ -173,7 +173,8 @@ extension MailStore {
     }
 
     /// After a sync pass: send now what the pass queued itself (a muted
-    /// conversation's new mail, `MutedThreads`), not one poll later. Only
+    /// conversation's new mail, `MutedThreads`; a blocked sender's,
+    /// `BlockedArrivals`), not one poll later. Only
     /// when the queue grew, so rows kept for a server error are not retried
     /// twice per poll.
     func flushEditsQueuedBySync(before: Int) async {
@@ -1498,26 +1499,15 @@ extension MailStore {
             let threads = woken.map(\.0)
             var newest: [String: String] = [:]
             for (thread, id) in woken { newest[thread.id] = id }
-            // A blocked sender's goes to Spam instead (`SnoozeWake.blockedRemote`).
-            let blocked = Set(threads.filter {
-                NewMailNotifications.hasBlockedSender(
-                    fromEmail: $0.fromEmail, allFromEmails: $0.allFromEmails,
-                    own: ownAddresses(accountId: $0.accountId), isBlocked: { isBlocked($0) })
-            }.map(\.id))
             // Same picker rule as unsnooze: close it only for these threads.
             if let picked = snoozingThread?.id, threads.contains(where: { $0.id == picked }) {
                 dismissSnoozePicker()
             }
             // One bulk mutation: one transaction, Gmail calls bounded per account.
             mutateThreads(threads, remote: .modify(), remotes: Dictionary(uniqueKeysWithValues: threads.map {
-                ($0.id, blocked.contains($0.id) ? SnoozeWake.blockedRemote
-                    : SnoozeWake.remote(newestMessageId: newest[$0.id]))
+                ($0.id, SnoozeWake.remote(newestMessageId: newest[$0.id]))
             })) {
-                if blocked.contains($0.id) {
-                    SnoozeWake.applyBlocked(&$0)
-                } else {
-                    SnoozeWake.apply(&$0, now: now, markUnread: newest[$0.id] != nil)
-                }
+                SnoozeWake.apply(&$0, now: now, markUnread: newest[$0.id] != nil)
             }
             // As for new mail, under its rules (`NewMailNotifications`).
             await notifyNewMail()

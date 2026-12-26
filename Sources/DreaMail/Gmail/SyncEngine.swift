@@ -835,7 +835,7 @@ actor SyncEngine {
             let parsed = await MessageParser.parseConcurrently(
                 report.messages, accountId: accountId)
             let items = parsed.map {
-                PendingUpsert(message: $0.0, attachments: $0.1, headersOnly: false)
+                PendingUpsert(message: $0.0, attachments: $0.1, headersOnly: false, arrived: true)
             }
             if !items.isEmpty {
                 touched = try await db.write { db in
@@ -1745,10 +1745,13 @@ actor SyncEngine {
                 deletedIds: (item.messagesDeleted ?? []).map(\.message.id),
                 index: index)
         }
+        let outOfSpam = Set(items.flatMap { $0.labelsRemoved ?? [] }
+            .filter { ($0.labelIds ?? []).contains("SPAM") }.map(\.message.id))
         let slices = HistorySlicer.slices(records, maxMessages: Self.historySliceMessages)
         for (n, slice) in slices.enumerated() {
             let sliceItems = slice.records.map { items[$0.index] }
-            let failed = try await applyHistory(records: sliceItems, progress: progress)
+            let failed = try await applyHistory(records: sliceItems, outOfSpam: outOfSpam,
+                                                progress: progress)
             if failed > 0 {
                 // What did land is flushed; the history id stays at the
                 // previous slice so this one replays next pass.
@@ -1802,7 +1805,8 @@ actor SyncEngine {
     /// uncached messages, in-place label patches for cached ones, deletes.
     /// Returns how many fetches were still failing after retries (those ids
     /// are not in the store; the caller must not advance past them).
-    private func applyHistory(records: [GHistoryList.Item],
+    /// `outOfSpam`: messages taken out of Spam anywhere in the pass's history.
+    private func applyHistory(records: [GHistoryList.Item], outOfSpam: Set<String>,
                               progress: (@Sendable (String) -> Void)?) async throws -> Int {
         // messagesAdded (and label changes for unknown local messages) need a
         // full getMessage; label-only changes on cached messages apply locally.
@@ -1826,6 +1830,8 @@ actor SyncEngine {
         }
 
         fullFetch.subtract(deleted)
+        // The rest are label changes of messages not stored here.
+        let added = fullFetch
         for id in deleted { labelOps.removeValue(forKey: id) }
         for id in fullFetch { labelOps.removeValue(forKey: id) }
 
@@ -1943,7 +1949,9 @@ actor SyncEngine {
                         slice, accountId: accountId)
                     for (message, attachments) in parsedSlice {
                         writeBuffer.append(PendingUpsert(
-                            message: message, attachments: attachments, headersOnly: false))
+                            message: message, attachments: attachments, headersOnly: false,
+                            arrived: added.contains(message.gmailId)
+                                && !outOfSpam.contains(message.gmailId)))
                         if writeBuffer.count >= Self.writeChunkSize {
                             try await flushUpserts(&writeBuffer, into: &touchedKeys)
                         }
@@ -2122,6 +2130,8 @@ actor SyncEngine {
         /// only — leave `message_body` and attachment rows untouched so a
         /// payload-less get cannot wipe already-cached bodies.
         var headersOnly: Bool = false
+        /// New mail, as far as Gmail's history tells (`BlockedArrivals`).
+        var arrived: Bool? = nil
     }
 
     /// Writes a batch of messages (and attachments) in the caller's open
@@ -2190,6 +2200,7 @@ actor SyncEngine {
             let bodyHTML = msg.bodyHTML
             msg.bodyText = ""
             msg.bodyHTML = nil
+            if existing == nil { msg = try BlockedArrivals.filed(db, msg, arrived: item.arrived) }
             try writeMessageRow(db, msg, existing: existing)
             try MessageBody(messageId: msg.id, bodyText: bodyText, bodyHTML: bodyHTML).save(db)
             // Cached inline images of the old content cascade with the
@@ -2424,14 +2435,15 @@ actor SyncEngine {
         // state, date and snippet, as in Gmail (DEC-165), but is not one of
         // its messages (DEC-133): subject, participants and count skip it.
         let shown = EmailReaction.split(messages).shown
-        guard !shown.isEmpty, let newest = messages.first else { return nil }
+        let placing = BlockedArrivals.placing(messages, snoozed: existing?.snoozeUntil != nil)
+        guard !shown.isEmpty, let newest = placing.first else { return nil }
         let unionLabels = Set(every.flatMap { $0.labelIds.split(separator: " ").map(String.init) })
         let allLabels = Set(messages.flatMap { $0.labelIds.split(separator: " ").map(String.init) })
         // Primary vs Promotions/Social tabs: newest INBOX-bearing message wins.
         // Union of all historical labels would pin a personal reply under
         // Promotions forever when an older archived invite still carries
         // CATEGORY_PROMOTIONS (Gmail Primary surfaces the conversation).
-        let tabs = tabCategoryFlags(messages: messages)
+        let tabs = tabCategoryFlags(messages: placing)
 
         // Participants in chronological order, deduped, own account as "me".
         var seen = Set<String>()
@@ -2453,7 +2465,7 @@ actor SyncEngine {
             // Newest any message — Sent/Drafts/search/row timestamps need this.
             // Never below a snooze's wake (DEC-292): newer mail passes it.
             lastDate: max(newest.date, existing?.wokeAt ?? newest.date),
-            isUnread: messages.contains { $0.isUnread },
+            isUnread: placing.contains { $0.isUnread },
             isStarred: allLabels.contains("STARRED"),
             inInbox: allLabels.contains("INBOX"),
             inTrash: trashDraft.inTrash,
@@ -2461,7 +2473,7 @@ actor SyncEngine {
             labelIds: unionLabels.sorted().joined(separator: " "),
             // Local snooze; Gmail-style wake on new *inbound* activity only.
             snoozeUntil: preservedSnoozeUntil(
-                existing: existing, messages: messages, accountId: accountId),
+                existing: existing, messages: placing, accountId: accountId),
             participants: participants.joined(separator: " .. "),
             messageCount: shown.count,
             hasAttachment: shown.contains { $0.hasAttachment },
@@ -2476,7 +2488,7 @@ actor SyncEngine {
             allFromEmails: ThreadLabels.allFromEmails(from: messages),
             // Inbox-only sort / remind-if-no-reply. Nil when pure outbound so
             // own follow-ups never look like "they replied."
-            lastInboundDate: lastInboundDate(messages: messages, accountId: accountId),
+            lastInboundDate: lastInboundDate(messages: placing, accountId: accountId),
             mutedAt: existing?.mutedAt,
             isEncrypted: messages.contains { $0.isEncrypted == true },
             personalLevel: messages.first { !isOwnOutbound($0, accountEmail: accountId.lowercased()) }

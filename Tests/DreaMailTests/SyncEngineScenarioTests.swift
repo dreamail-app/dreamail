@@ -378,6 +378,127 @@ final class SyncEngineScenarioTests: XCTestCase {
         XCTAssertEqual(try storedHistoryId(), "102")
     }
 
+    // MARK: - Blocked senders (DEC-313)
+
+    private func block(_ email: String) throws {
+        try dbQueue.write { try BlockedSender(email: email).save($0) }
+    }
+
+    private func added(_ id: String, record: String, thread: String) -> String {
+        #"{"id":"\#(record)","messagesAdded":[{"message":{"id":"\#(id)","threadId":"\#(thread)"}}]}"#
+    }
+
+    private func outOfSpam(_ id: String, record: String, thread: String) -> String {
+        #"{"id":"\#(record)","labelsRemoved":[{"message":{"id":"\#(id)","threadId":"\#(thread)"},"labelIds":["SPAM"]}]}"#
+    }
+
+    private func routeInboxMail(_ id: String, thread: String, from: String = "bad@example.com", date: Date = Date()) {
+        SyncStubProtocol.state.route("GET /messages/\(id)", .json("""
+            {"id":"\(id)","threadId":"\(thread)","labelIds":["INBOX","UNREAD"],
+             "internalDate":"\(Int(date.timeIntervalSince1970 * 1000))",
+             "payload":{"mimeType":"text/plain","headers":[{"name":"From","value":"Bad <\(from)>"},{"name":"Subject","value":"Example"}]}}
+            """))
+    }
+
+    private func thread(_ id: String) throws -> MailThread? {
+        try dbQueue.read { try MailThread.fetchOne($0, key: "\(self.account):\(id)") }
+    }
+
+    private func queued() throws -> [String: RemoteThreadChange] {
+        try dbQueue.read { db in
+            Dictionary(uniqueKeysWithValues: try PendingThreadOp.fetchAll(db).compactMap { row in
+                row.change.map { (row.gmailThreadId, $0) }
+            })
+        }
+    }
+
+    /// Mail that arrived since the last pass, seconds or days ago, goes to
+    /// Spam once: the move waits in the edit queue until Gmail takes it, and
+    /// "Not spam" then holds, also after a restart.
+    func testBlockedSendersNewMailGoesToSpamOnce() async throws {
+        try seed(historyId: "100")
+        try block("bad@example.com")
+        let stub = SyncStubProtocol.state
+        stub.route("GET /history",
+            .json(#"{"historyId":"102","history":[\#(added("n1", record: "101", thread: "t-n1")),\#(added("ok", record: "102", thread: "t-ok"))]}"#),
+            // "Not spam" on gmail.com or a phone.
+            .json(#"{"historyId":"104","history":[\#(outOfSpam("n1", record: "103", thread: "t-n1")),{"id":"104","labelsAdded":[{"message":{"id":"n1","threadId":"t-n1"},"labelIds":["INBOX"]}]}]}"#),
+            .json(#"{"historyId":"104"}"#))
+        routeInboxMail("n1", thread: "t-n1", date: Date().addingTimeInterval(-5 * 86_400))
+        routeInboxMail("ok", thread: "t-ok", from: "ok@example.com")
+        _ = try await engine().syncNow()
+        XCTAssertEqual(try thread("t-n1")?.inSpam, true)
+        XCTAssertEqual(try thread("t-n1")?.inInbox, false)
+        XCTAssertEqual(try thread("t-ok")?.inInbox, true)
+        XCTAssertEqual(try queued(), ["t-n1": .modifyMessages(ids: ["n1"], add: ["SPAM"], remove: ["INBOX"])])
+
+        try execute("DELETE FROM pendingThreadOp") // Gmail took it
+        _ = try await engine().syncNow()
+        XCTAssertEqual(try thread("t-n1")?.inInbox, true)
+        _ = try await engine().syncNow()
+        XCTAssertEqual(try thread("t-n1")?.inInbox, true)
+        XCTAssertEqual(try thread("t-n1")?.inSpam, false)
+        XCTAssertEqual(try queued(), [:])
+    }
+
+    /// Only the new message goes to Spam: the conversation stays where it
+    /// was in the Inbox, read, with its own preview.
+    func testBlockedSendersNewMailInARescuedConversation() async throws {
+        try seed(historyId: "100")
+        try block("sam@example.com")
+        let before = try XCTUnwrap(thread("t-m1"))
+        SyncStubProtocol.state.route("GET /history",
+            .json(#"{"historyId":"101","history":[\#(added("n1", record: "101", thread: "t-m1"))]}"#))
+        routeInboxMail("n1", thread: "t-m1", from: "sam@example.com")
+        _ = try await engine().syncNow()
+        let after = try XCTUnwrap(thread("t-m1"))
+        XCTAssertTrue(after.inInbox)
+        XCTAssertTrue(after.inSpam, "the Spam list has it too")
+        XCTAssertFalse(after.isUnread)
+        XCTAssertEqual(after.lastDate, before.lastDate)
+        XCTAssertEqual(after.lastInboundDate, before.lastInboundDate)
+        XCTAssertEqual(try labelIds("m1"), "INBOX")
+        XCTAssertEqual(try labelIds("n1"), "SPAM UNREAD")
+        XCTAssertEqual(try queued(), ["t-m1": .modifyMessages(ids: ["n1"], add: ["SPAM"], remove: ["INBOX"])])
+    }
+
+    /// Mail this Mac never stored, taken out of Spam elsewhere: a label
+    /// change alone, or received and rescued since the last pass.
+    func testMailRescuedElsewhereBeforeItWasStoredStays() async throws {
+        try seed(historyId: "100")
+        try block("bad@example.com")
+        SyncStubProtocol.state.route("GET /history",
+            .json(#"{"historyId":"103","history":[\#(outOfSpam("old", record: "101", thread: "t-old")),\#(added("new", record: "102", thread: "t-new")),\#(outOfSpam("new", record: "103", thread: "t-new"))]}"#))
+        routeInboxMail("old", thread: "t-old")
+        routeInboxMail("new", thread: "t-new")
+        _ = try await engine().syncNow()
+        XCTAssertEqual(try thread("t-old")?.inInbox, true)
+        XCTAssertEqual(try thread("t-new")?.inInbox, true)
+        XCTAssertEqual(try queued(), [:])
+    }
+
+    /// The app was closed so long that Gmail's history expired: mail since
+    /// the last sync is new, older mail listed again is not.
+    func testExpiredHistoryFilesOnlyMailSinceTheLastSync() async throws {
+        try seed(historyId: "100")
+        try block("bad@example.com")
+        let lastSync = Date().addingTimeInterval(-20 * 86_400)
+        try await dbQueue.write { [account] db in
+            try db.execute(sql: "UPDATE account SET lastSyncAt = ? WHERE id = ?", arguments: [lastSync, account])
+        }
+        let stub = SyncStubProtocol.state
+        stub.route("GET /history", .status(404, "{}"))
+        stub.route("GET /profile", .json(#"{"emailAddress":"x@example.com","historyId":"500"}"#))
+        stub.route("GET /messages", .json(#"{"messages":[{"id":"new","threadId":"t-new"},{"id":"old","threadId":"t-old"}]}"#))
+        routeInboxMail("new", thread: "t-new", date: lastSync.addingTimeInterval(86_400))
+        routeInboxMail("old", thread: "t-old", date: lastSync.addingTimeInterval(-86_400))
+        _ = try await engine().syncNow()
+        XCTAssertEqual(try thread("t-new")?.inInbox, false)
+        XCTAssertEqual(try thread("t-new")?.inSpam, true)
+        XCTAssertEqual(try thread("t-old")?.inInbox, true)
+        XCTAssertEqual(Set(try queued().keys), ["t-new"])
+    }
+
     // MARK: - A8 for every listing (shared guard)
 
     func testPageTokensStopOnAnyRepeat() throws {

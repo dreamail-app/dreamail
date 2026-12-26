@@ -248,9 +248,6 @@ final class MailStore {
     /// The run's progress line in the banner; nil when none runs.
     var allConversationsProgress: String?
     @ObservationIgnored var allConversationsTask: Task<Void, Never>?
-    /// Set for the whole of a "Not spam" run: `applyBlocklist` waits for its
-    /// end, when "Unblock" is offered.
-    @ObservationIgnored var allConversationsHoldsBlocklist = false
     /// The app menu's enabled states (`currentMenuFacts`); written only
     /// when a value flips.
     var menuFacts = MenuFacts()
@@ -812,13 +809,7 @@ final class MailStore {
     var unreadCounts: [String: Int] = [:]   // sidebar badges
     var notice: String?                      // transient confirmation toast
     /// The toast's one button ("Show in Finder" after a download), if any.
-    private(set) var noticeAction: NoticeAction? {
-        didSet {
-            // The last offer to unblock is gone: the sweep goes on.
-            if oldValue?.offersUnblock == true, !offersUnblock { Task { await applyBlocklist() } }
-        }
-    }
-    private var offersUnblock: Bool { noticeAction?.offersUnblock ?? false }
+    private(set) var noticeAction: NoticeAction?
     @ObservationIgnored
     private var uiTestDownloadsReset = false
     @ObservationIgnored
@@ -1554,7 +1545,7 @@ final class MailStore {
         guard e.contains("@") else { return }
         try? db.write { try BlockedSender(email: e).save($0) }
         loadBlocked()
-        Task { await applyBlocklist() }
+        Task { await moveToSpam(from: e) }
         showNotice("Blocked \(e) — their mail goes to Spam")
     }
 
@@ -1577,57 +1568,23 @@ final class MailStore {
         showNotice(normalized.count == 1 ? "Unblocked \(normalized[0])" : "Unblocked \(normalized.count) senders")
     }
 
-    /// Moves every inbox thread from a blocked sender to Spam. Quiet (no
-    /// per-thread undo toast — blocking is the undoable act, via Unblock).
-    /// Runs on block and after each sync so new arrivals never linger.
-    /// Matches denorm `fromEmail` / `allFromEmails` in SQL (no full inbox load).
-    ///
-    /// Async: this runs at the end of every sync, and the scan is over the
-    /// whole inbox. On the main actor that was a SQLCipher decrypt burst once
-    /// a minute, landing in the middle of whatever the user was typing.
-    func applyBlocklist() async {
+    /// The mail already here from a sender just blocked goes to Spam, once.
+    /// Quiet (no per-thread undo toast: blocking is the undoable act, via
+    /// Unblock). Later mail is filed as it arrives (`BlockedArrivals`).
+    private func moveToSpam(from email: String) async {
         // `prepareForTermination` sets this on the main actor before its first
         // suspension, so a block performed as the app quits cannot start a new
         // read after the shutdown sequence has begun.
-        guard !isShuttingDown, !blockedEmails.isEmpty else { return }
-        let blocked = Array(blockedEmails)
+        guard !isShuttingDown else { return }
         let pool = db
-        let hits = await PerfMetrics.measureAsync(.syncBlocklist, meta: "blocked=\(blocked.count)") {
-            (try? await pool.read { db -> [MailThread] in
-                // Exact token match — no LIKE (underscore is common in emails
-                // and is a single-char wildcard under LIKE).
-                var parts: [String] = []
-                var args: [String] = []
-                for e in blocked {
-                    parts.append("""
-                        (fromEmail = ?
-                         OR instr(' ' || allFromEmails || ' ', ' ' || ? || ' ') > 0)
-                        """)
-                    args.append(contentsOf: [e, e])
-                }
-                return try MailThread.fetchAll(
-                    db,
-                    sql: """
-                        SELECT * FROM thread
-                        WHERE inInbox = 1 AND inTrash = 0
-                          AND (\(parts.joined(separator: " OR ")))
-                        """,
-                    arguments: StatementArguments(args))
-            }) ?? []
+        let hits = await PerfMetrics.measureAsync(.syncBlocklist) {
+            (try? await pool.read { try BlockedArrivals.conversations(from: email).fetchAll($0) }) ?? []
         }
-        // Checked after the read: a run may have started during it. While a
-        // notice offers "Unblock" all mail waits, not only its own: a second
-        // "Not spam" on the same sender replaces the first one's notice.
-        guard !allConversationsHoldsBlocklist, !offersUnblock else { return }
-        // The SQL matches any blocked address; a thread's own account and
-        // aliases never count against it (`hasBlockedSender`).
-        for thread in hits where NewMailNotifications.hasBlockedSender(
-            fromEmail: thread.fromEmail, allFromEmails: thread.allFromEmails,
-            own: ownAddresses(accountId: thread.accountId), isBlocked: { isBlocked($0) }) {
-            mutateThread(thread, remote: .modify(add: ["SPAM"], remove: ["INBOX"])) { t in
-                // Same path as markSpam — preserves tab-category denorm and
-                // keeps labelIds / inSpam / inInbox coherent.
-                t.applyLabelMutation(add: ["SPAM"], remove: ["INBOX"])
+        // Never an account's own address or alias, as Gmail's block is per account.
+        for thread in hits where !isOwnAddress(email, accountId: thread.accountId) {
+            mutateThread(thread, remote: ThreadUndo.remote(.spam)) { t in
+                t.snoozeUntil = nil
+                ThreadUndo.apply(.spam, &t)
             }
         }
     }
@@ -2545,10 +2502,7 @@ struct ComposeRequest: Identifiable {
         sendIdentities = fallbackIdentities()
         reloadSavedViews()
         loadVIPs()
-        // Tiny table, but correctness-critical before any early Sync All:
-        // applyBlocklist with an empty set is a silent no-op. Keep this on
-        // the launch path so a future "defer more" pass does not re-open the
-        // window that put it in runDeferredStartupWork.
+        // Tiny table: the menus and the notifications of an early sync ask it.
         loadBlocked()
         // A crash or force quit leaves the last number on the Dock icon (the
         // system keeps it). Clear it before the first recount can paint:

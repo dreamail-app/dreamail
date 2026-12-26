@@ -1,0 +1,125 @@
+import XCTest
+import GRDB
+
+/// Block sender acts on mail when it arrives, once (DEC-313). Whole sync
+/// passes are in `SyncEngineScenarioTests`.
+final class BlockedArrivalsTests: XCTestCase {
+    private let me = "me@example.com"
+    private let other = "bad@example.com"   // the user's second account, blocked from the first
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func makeDB() throws -> DatabaseQueue {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        try q.write { db in
+            for id in [self.me, self.other] {
+                try Account(id: id, displayName: "A", historyId: nil, lastSyncAt: nil, senderName: "").save(db)
+            }
+            try BlockedSender(email: "bad@example.com").save(db)
+        }
+        return q
+    }
+
+    @discardableResult
+    private func store(_ q: DatabaseQueue, _ id: String, thread: String, account: String? = nil,
+                       from: String = "Bad <Bad@example.com>", labels: String = "INBOX UNREAD",
+                       at offset: TimeInterval = 0, arrived: Bool? = nil) throws -> MailThread {
+        let account = account ?? me
+        let message = Message(
+            id: "\(account):\(id)", accountId: account, gmailId: id, threadId: "\(account):\(thread)",
+            fromHeader: from, toHeader: account, ccHeader: "", bccHeader: "", subject: "S",
+            date: t0.addingTimeInterval(offset), snippet: id, bodyText: "", bodyHTML: nil,
+            messageIdHeader: "", referencesHeader: "", labelIds: labels,
+            isUnread: labels.contains("UNREAD"), hasAttachment: false)
+        return try q.write { db in
+            try SyncEngine.upsertDerivingThreads(
+                db, items: [.init(message: message, attachments: [], arrived: arrived)], accountId: account)
+            return try XCTUnwrap(MailThread.fetchOne(db, key: message.threadId))
+        }
+    }
+
+    private func queued(_ q: DatabaseQueue) throws -> [String] {
+        try q.read { try PendingThreadOp.fetchAll($0).map { "\($0.accountId):\($0.gmailThreadId)" }.sorted() }
+    }
+
+    func testEachAccountFilesItsOwnMailAndNeverItsOwnAddress() throws {
+        let q = try makeDB()
+        XCTAssertTrue(try store(q, "m1", thread: "t1").inSpam)
+        XCTAssertTrue(try store(q, "m2", thread: "t2", account: other).inInbox, "its own address")
+        XCTAssertTrue(try store(q, "m3", thread: "t3", from: "ok@example.com").inInbox)
+        XCTAssertFalse(try store(q, "m4", thread: "t4", labels: "Label_1").inSpam, "not in the Inbox")
+        XCTAssertEqual(try queued(q), ["me@example.com:t1"])
+    }
+
+    /// A search or "Keep mail from" downloads old mail again: not new.
+    func testMailFromBeforeTheLastSyncIsNotNew() throws {
+        let q = try makeDB()
+        try q.write { [t0, me] in
+            try $0.execute(sql: "UPDATE account SET lastSyncAt = ? WHERE id = ?", arguments: [t0, me])
+        }
+        XCTAssertTrue(try store(q, "old", thread: "t1", at: -60).inInbox)
+        XCTAssertTrue(try store(q, "new", thread: "t2", at: 60).inSpam)
+        XCTAssertTrue(try store(q, "late", thread: "t3", at: -60, arrived: true).inSpam, "Gmail says it is new")
+        XCTAssertTrue(try store(q, "seen", thread: "t4", at: 60, arrived: false).inInbox)
+    }
+
+    /// Gmail still says INBOX while the move waits offline.
+    func testQueuedMoveSurvivesARefreshAndARefusalPutsItBack() throws {
+        let q = try makeDB()
+        try store(q, "m1", thread: "t1")
+        let refreshed = try store(q, "m1", thread: "t1")
+        XCTAssertTrue(refreshed.inSpam)
+        XCTAssertFalse(refreshed.inInbox)
+        try q.write { [me] db in
+            let row = try XCTUnwrap(PendingThreadOp.fetchOne(db))
+            try row.delete(db)
+            try TrashedMessages.revertStoredRestores(db, accountId: me, change: XCTUnwrap(row.change))
+            try SyncEngine.deriveThreads(db, for: ["\(me):t1"], accountId: me)
+            XCTAssertEqual(try MailThread.fetchOne(db, key: "\(me):t1")?.inInbox, true)
+        }
+    }
+
+    func testBlockTakesTheInboxAndSnoozedMailOfThatSenderOnly() throws {
+        let q = try makeDB()
+        try store(q, "m1", thread: "inbox", arrived: false)
+        try store(q, "m2", thread: "mixed", arrived: false)
+        try store(q, "m3", thread: "mixed", from: "ok@example.com", at: 60)
+        try store(q, "m4", thread: "archived", labels: "")
+        try store(q, "m5", thread: "snoozed", labels: "")
+        try store(q, "m6", thread: "rescued", from: "worse@example.com")
+        try store(q, "m7", thread: "trash", labels: "TRASH")
+        try q.write { try $0.execute(sql: "UPDATE thread SET snoozeUntil = ? WHERE gmailThreadId = 'snoozed'",
+                                     arguments: [Date.distantFuture]) }
+        XCTAssertEqual(try q.read {
+            Set(try BlockedArrivals.conversations(from: "bad@example.com").fetchAll($0).map(\.gmailThreadId))
+        }, ["inbox", "mixed", "snoozed"])
+    }
+
+    /// A rescued conversation, snoozed: the sender's new mail goes to Spam
+    /// and the snooze holds; at its time it comes back to the Inbox.
+    func testSnoozedRescuedConversationStillWakesInTheInbox() throws {
+        let q = try makeDB()
+        let wake = t0.addingTimeInterval(3600)
+        try store(q, "m1", thread: "t1", labels: "", arrived: false)
+        try q.write { try $0.execute(sql: "UPDATE thread SET snoozeUntil = ?", arguments: [wake]) }
+        XCTAssertEqual(try store(q, "m2", thread: "t1", at: 60).snoozeUntil, wake)
+        let (due, newest) = try q.read { db in
+            (try ThreadListQuery.dueSnoozes(now: wake).fetchAll(db),
+             try SnoozeWake.newestMessageId(db, threadId: "\(self.me):t1"))
+        }
+        XCTAssertEqual(due.map(\.gmailThreadId), ["t1"])
+        XCTAssertEqual(newest, "m1")
+        var row = try XCTUnwrap(due.first)
+        SnoozeWake.apply(&row, now: wake)
+        XCTAssertTrue(row.inInbox)
+    }
+
+    /// Spam reported on Gmail, with the user's own reply left out of it: the
+    /// snooze ends, as before.
+    func testSpamReportedOnGmailEndsTheSnooze() throws {
+        let q = try makeDB()
+        try store(q, "m1", thread: "t1", from: me, labels: "SENT")
+        try q.write { try $0.execute(sql: "UPDATE thread SET snoozeUntil = ?", arguments: [Date.distantFuture]) }
+        XCTAssertNil(try store(q, "m2", thread: "t1", from: "ok@example.com", labels: "SPAM", at: -60).snoozeUntil)
+    }
+}

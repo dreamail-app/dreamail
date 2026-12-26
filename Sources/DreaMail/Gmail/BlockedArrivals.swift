@@ -1,0 +1,63 @@
+import Foundation
+import GRDB
+
+/// "Block sender" as in Gmail (DEC-313): the block acts once on each message,
+/// when it arrives, and never again. What the user takes out of Spam, here or
+/// on Gmail, stays out. No state is kept: a message is new when its row is
+/// first inserted. Its move to Spam is stored with the row and waits in the
+/// edit queue (`PendingThreadOp`), so an offline or failed move is retried.
+enum BlockedArrivals {
+    /// `message` as first stored. From a blocked sender and in the Inbox: in
+    /// Spam, with the same edit queued for Gmail, on that message only.
+    /// `arrived`: what the sync knows (Gmail's history says it was added, or
+    /// that it was only relabelled); nil goes by the date. Call inside the
+    /// write that inserts it.
+    static func filed(_ db: Database, _ message: Message, arrived: Bool?) throws -> Message {
+        guard arrived != false, SyncEngine.labelIdsContain(message.labelIds, "INBOX") else { return message }
+        let from = ThreadRowMenu.normalized(MessageParser.emailAddress(message.fromHeader))
+        guard try BlockedSender.exists(db, key: from),
+              try !OwnAddresses.of(db, accountId: message.accountId).contains(from) else { return message }
+        // Mail from before the last sync is only downloaded again (a search,
+        // a wider "Keep mail from"): it had its turn. No sync yet: all is new.
+        if arrived == nil,
+           let synced = try Account.fetchOne(db, key: message.accountId)?.lastSyncAt,
+           message.date <= synced { return message }
+        try PendingThreadOp.enqueue(
+            db, accountId: message.accountId,
+            gmailThreadId: String(message.threadId.dropFirst(message.accountId.count + 1)),
+            change: .modifyMessages(ids: [message.gmailId], add: ["SPAM"], remove: ["INBOX"]),
+            // Never dated before the message, on a Mac whose clock is behind:
+            // the derive lays a queued edit over older messages only.
+            now: max(Date(), message.date))
+        var filed = message
+        filed.labelIds = SyncEngine.applyLabelDelta(labelIds: message.labelIds, add: ["SPAM"], remove: ["INBOX"])
+        return filed
+    }
+
+    /// What pressing Block moves to Spam: the conversations `email` wrote in
+    /// that are in the Inbox, or snoozed and due back there.
+    static func conversations(from email: String) -> QueryInterfaceRequest<MailThread> {
+        // Exact token match, no LIKE: `_` is common in addresses and a
+        // wildcard there.
+        MailThread.filter(sql: """
+            (inInbox = 1 OR snoozeUntil IS NOT NULL) AND inTrash = 0
+            AND (fromEmail = ? OR instr(' ' || allFromEmails || ' ', ' ' || ? || ' ') > 0)
+            """, arguments: [email, email])
+    }
+
+    /// The messages that place a conversation in the list: a spam message in
+    /// one that stays in the Inbox (or snoozed) does not make it unread, move
+    /// it up, show as its preview or notify. `messages` for any other.
+    static func placing(_ messages: [Message], snoozed: Bool) -> [Message] {
+        let live = messages.filter { !SyncEngine.labelIdsContain($0.labelIds, "SPAM") }
+        guard live.count < messages.count, !live.isEmpty,
+              live.contains(where: {
+                  // Snoozed: no INBOX. The user's own replies alone do not
+                  // count, or spam reported on Gmail would wake.
+                  SyncEngine.labelIdsContain($0.labelIds, "INBOX")
+                      || (snoozed && !SyncEngine.isOwnOutbound($0, accountEmail: $0.accountId.lowercased()))
+              })
+        else { return messages }
+        return live
+    }
+}

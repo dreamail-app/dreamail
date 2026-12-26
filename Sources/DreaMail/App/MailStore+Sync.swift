@@ -232,7 +232,7 @@ extension MailStore {
 
     /// Sync every account with true parallelism at the SyncEngine layer
     /// (each engine is an independent actor). MainActor work — reload,
-    /// blocklist, contacts — runs once at the end.
+    /// notifications, contacts — runs once at the end.
     ///
     /// - Parameter interactive: User-initiated sync (toolbar, menu, banner).
     ///   Background timer / activation catch-up pass `false` so brief offline
@@ -252,7 +252,6 @@ extension MailStore {
         defer { lastSyncAttemptedAt = Date() }
         let ids = accounts.map(\.id)
         guard !ids.isEmpty else {
-            await applyBlocklist()
             await notifyNewMail()
             rebuildContacts()
             await autoClassifyNewMail()
@@ -362,15 +361,13 @@ extension MailStore {
         await reloadAccountsOffMain()
         syncPeopleContacts()
         // The steady state for an idle mailbox is "history returned nothing".
-        // Re-running the list query, the blocklist scan, the unread diff and
-        // the classifier every 60 seconds to reach the same answer was pure
+        // Re-running the list query, the unread diff and the classifier every 60 seconds to reach the same answer was pure
         // main-actor tax.
         guard anyThreadsChanged else {
             await AppDatabase.shared.checkpointIfNeededOffMain()
             return
         }
         reloadThreads()  // once for all accounts, not once per account
-        await applyBlocklist()
         await notifyNewMail()
         await settleNewMailBacklog(syncIds, alreadyNotified: true)
         rebuildContacts()
@@ -529,9 +526,9 @@ extension MailStore {
     }
 
     func notifyNewMail() async {
-        // `applyBlocklist` runs just before this and moves blocked senders'
-        // mail to Spam optimistically; the row write is still queued. Reading
-        // ahead of it would see that mail as unread inbox and notify for it.
+        // "Block sender" moves the sender's mail to Spam optimistically; the
+        // row write may still be queued. Reading ahead of it would see that
+        // mail as unread inbox and notify for it.
         _ = await threadMutationPersistenceTask?.value
         guard !isShuttingDown else { return }
         let current = await currentUnreadInboxCandidates()
@@ -540,8 +537,7 @@ extension MailStore {
         let stillNew = Set(current.filter { $0.isUnread && $0.inInbox && !$0.inTrash }.map(\.id))
         NotchCenter.shared.remove { $0.kind == .mail && !$0.isSample && !stillNew.contains($0.threadId) }
         let pool = db
-        // The blocked check repeats here: a block that lands after the sweep
-        // above has no Spam move yet.
+        // The blocked check covers a block whose Spam move is not stored yet.
         let fresh = newMailNotifications.fresh(
             current: current, now: Date(), demoMode: demoMode,
             hide: inboxBadgeHideCategories,
