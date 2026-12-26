@@ -314,6 +314,37 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertEqual(q.moreCount, 0)
     }
 
+    /// Pointer on the pill or focus in its empty reply field: both `hold`.
+    func testACodeWaitsForThePillInUseThenComesUp() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push([pill(1), pill(2)], now: t0)
+        q.hold(true, now: t0)
+        q.push([codePill(3)], now: t0)
+        XCTAssertEqual(q.current?.id, "p1", "not swapped under the pointer")
+        XCTAssertFalse(q.showHeldCode(now: t0))
+        q.hold(false, now: t0)
+        XCTAssertTrue(q.showHeldCode(now: t0))
+        XCTAssertEqual(q.current?.id, "p3")
+        XCTAssertEqual(q.waiting.map(\.id), ["p1", "p2"])
+        q.hold(true, now: t0)
+        q.hold(false, now: t0)
+        XCTAssertFalse(q.showHeldCode(now: t0), "once")
+    }
+
+    func testClosingKeepsACodeNotShownYet() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push([pill(1), pill(2)], now: t0)
+        q.hold(true, now: t0)
+        q.push([codePill(3)], now: t0)
+        q.close(now: t0)
+        XCTAssertEqual(q.current?.id, "p3")
+        XCTAssertEqual(q.moreCount, 0)
+        q.close(now: t0)
+        XCTAssertTrue(q.isEmpty)
+    }
+
     func testTheSampleClosesAlone() {
         var q = NotchQueue()
         q.apply(.untilClosed, style: .notch, now: t0)

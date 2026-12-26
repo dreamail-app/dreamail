@@ -207,7 +207,9 @@ final class NotchCenter {
     private func updateHold() {
         let hold = queue.shouldHold(hovering: hovering, typing: typing)
         // Asked first: a mutating call re-renders the pill even when idle.
-        if hold != queue.held { queue.hold(hold, now: Date()) }
+        guard hold != queue.held else { return }
+        queue.hold(hold, now: Date())
+        if queue.showHeldCode(now: Date()) { refresh() }
     }
 
     /// The reply field has focus.
