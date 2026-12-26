@@ -421,7 +421,7 @@ struct NotchQueue: Equatable {
     /// test sample closes only itself.
     mutating func close(now: Date) {
         if holdsMailUntilClosed, current?.isSample == false {
-            waiting.removeAll { $0.kind == .mail && drafts[$0.identity] == nil && !isHeldCode($0) }
+            waiting = waiting.filter { $0.kind != .mail || drafts[$0.identity] != nil || isHeldCode($0) }
         }
         dismiss(now: now)
     }
@@ -453,7 +453,7 @@ struct NotchQueue: Equatable {
             shownAt = now
             return
         }
-        show(waiting.removeFirst(), now: now)
+        show(waiting.remove(at: waiting.firstIndex(where: isHeldCode) ?? 0), now: now)
     }
 
     /// The reply field's text; typing holds the pill like the pointer does.

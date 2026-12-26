@@ -332,6 +332,18 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertFalse(q.showHeldCode(now: t0), "once")
     }
 
+    func testAHeldCodeComesUpBeforeTheMailASendCovered() {
+        var q = NotchQueue()
+        q.push([pill(1)], now: t0)
+        q.hold(true, now: t0)
+        q.push([codePill(3)], now: t0)
+        let send = NotchPill.sending(messageId: "<m@x>", undoId: UUID())
+        q.push(send, now: t0, front: true)
+        q.remove(now: t0) { $0.id == send.id }
+        XCTAssertEqual(q.current?.id, "p3")
+        XCTAssertEqual(q.waiting.map(\.id), ["p1"])
+    }
+
     func testClosingKeepsACodeNotShownYet() {
         var q = NotchQueue()
         q.apply(.untilClosed, style: .notch, now: t0)
