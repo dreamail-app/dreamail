@@ -73,6 +73,21 @@ final class ThreadListIndexTests: XCTestCase {
         }
     }
 
+    /// The Priority candidates have no SQL limit (`PriorityCandidates.fetch`
+    /// stops the cursor): they must come in date order from an index, not
+    /// from a sort of every match.
+    func testPriorityCandidatesWalkASortIndex() throws {
+        try makeDB().read { db in
+            let one = ThreadListQuery.inbox().filter(Column("accountId") == "a@example.com")
+            for base in [ThreadListQuery.inbox(), one] {
+                for mode in [PrioritySplit.Mode.starred, .starredImportant] {
+                    let q = try XCTUnwrap(PriorityCandidates.request(base, mode: mode, newerThan: Date()))
+                    assertIndexedOrder(try plan(db, q), index: "_sort")
+                }
+            }
+        }
+    }
+
     /// Load older adds the cursor predicate on the same sort key.
     func testInboxLoadOlderWalksSortIndex() throws {
         try makeDB().read { db in

@@ -19,6 +19,15 @@ enum TrashedMessages {
         return live.isEmpty ? messages : live
     }
 
+    /// `messages` as an assistant reads them (Ask AI, MCP, summaries, reply
+    /// suggestions): no spam message of a conversation that has others, so a
+    /// blocked sender's text never reaches a model through it. One that is
+    /// only spam (and drafts) is read as it is.
+    static func withoutSpam(_ messages: [Message]) -> [Message] {
+        let live = messages.filter { !SyncEngine.labelIdsContain($0.labelIds, "SPAM") }
+        return live.contains { !isDraft($0) } ? live : messages
+    }
+
     /// `messages` as the Trash view shows them: a conversation in the trash
     /// shows all; a live one with trashed messages shows only those.
     static func inTrashView(_ messages: [Message], threadInTrash: Bool) -> [Message] {
@@ -153,17 +162,31 @@ enum TrashedMessages {
         let thread = try MailThread.fetchOne(db, key: captured.id) ?? captured
         let messages = try Message.filter(Column("threadId") == thread.id).fetchAll(db)
         let visible = Self.shown(messages, threadInTrash: thread.inTrash)
+        // "Not spam" reaches the trashed messages too, and puts the others in
+        // the Inbox. SPAM is added only to a conversation just reported (its
+        // messages still say live): one that is spam in part keeps the others
+        // out of it.
+        let isSpam = { (m: Message) in SyncEngine.labelIdsContain(m.labelIds, "SPAM") }
+        if !thread.hasSpam {
+            let spam = messages.filter(isSpam)
+            try relabel(db, accountId: thread.accountId, ids: spam.map(\.gmailId), add: [], remove: ["SPAM"])
+            if thread.inInbox {
+                try relabel(db, accountId: thread.accountId, ids: visible.filter(isSpam).map(\.gmailId),
+                            add: ["INBOX"], remove: [])
+            }
+        } else if thread.inSpam, BlockedArrivals.isLive(visible) || !visible.contains(where: isSpam) {
+            try relabel(db, accountId: thread.accountId, ids: visible.map(\.gmailId), add: ["SPAM"], remove: [])
+        }
         for (label, flag) in [("UNREAD", thread.isUnread), ("STARRED", thread.isStarred),
-                              ("INBOX", thread.inInbox),
-                              // Just reported: no message says SPAM yet.
-                              // Partly spam: one does, the rest stay live.
-                              ("SPAM", thread.inSpam)] {
+                              ("INBOX", thread.inInbox)] {
             let holders = visible.filter { SyncEngine.labelIdsContain($0.labelIds, label) }
             if !flag, !holders.isEmpty {
                 try relabel(db, accountId: thread.accountId, ids: holders.map(\.gmailId),
                             add: [], remove: [label])
             } else if flag, holders.isEmpty {
-                try relabel(db, accountId: thread.accountId, ids: visible.map(\.gmailId),
+                // Gmail never puts INBOX on a message that stays in Spam.
+                let targets = label == "INBOX" && thread.hasSpam ? visible.filter { !isSpam($0) } : visible
+                try relabel(db, accountId: thread.accountId, ids: targets.map(\.gmailId),
                             add: [label], remove: [])
             }
         }
@@ -191,10 +214,14 @@ enum TrashedMessages {
     /// open conversation (star, delete, mark unread, and their undo). These
     /// are its `modifyMessages` steps, except the re-trash step of a trash
     /// undo (`ThreadUndo.undoTrashRemote`): it adds TRASH right after the
-    /// thread-level un-trash and only ever reached the thread row.
+    /// thread-level un-trash and only ever reached the thread row. So does
+    /// the re-spam step of a "Not spam" or "Report spam" undo
+    /// (`ThreadUndo.undoSpamRemote`), after a thread-level SPAM removal.
     /// shortcut: a message delete queued offline right after the undo of a
     /// conversation trash has the same shape, so a refusal of that delete
     /// leaves the message trashed locally until the next sync of its labels.
+    /// The same for a blocked sender's new message queued after a "Not spam"
+    /// not sent yet: refused, it stays in Spam here until that sync.
     /// Pure — tested.
     static func storedRestores(in change: RemoteThreadChange)
         -> [(ids: [String], add: [String], remove: [String])] {
@@ -206,6 +233,9 @@ enum TrashedMessages {
             case .modifyMessages(let ids, let add, let remove):
                 if add.contains("TRASH"), index > 0,
                    case .modify(_, let before) = steps[index - 1], before.contains("TRASH") {
+                    continue
+                }
+                if add.contains("SPAM"), steps[..<index].contains(where: { $0.removeLabels.contains("SPAM") }) {
                     continue
                 }
                 out.append((ids: ids, add: add, remove: remove))
@@ -236,6 +266,22 @@ enum TrashedMessages {
             try relabel(db, accountId: accountId, ids: r.ids, add: r.remove, remove: r.add)
         }
         return !restores.isEmpty
+    }
+
+    /// `message` as just read from Gmail, with the queued edits that name it
+    /// laid on: every `modifyMessages` step, the re-trash and re-spam ones
+    /// too, since they are its final state. Call inside the write.
+    static func layingStoredEdits(_ db: Database, on message: Message) throws -> Message {
+        let gmailThreadId = String(message.threadId.dropFirst(message.accountId.count + 1))
+        guard let change = try PendingThreadOp
+            .filter(Column("accountId") == message.accountId && Column("gmailThreadId") == gmailThreadId)
+            .fetchOne(db)?.change else { return message }
+        let steps: [RemoteThreadChange]
+        if case .sequence(let inner) = change { steps = inner } else { steps = [change] }
+        return steps.reduce(message) {
+            guard case .modifyMessages = $1 else { return $0 }
+            return SyncEngine.applyingLocalEdit($1, to: $0)
+        }
     }
 
     private static func relabel(_ db: Database, accountId: String, ids: [String],

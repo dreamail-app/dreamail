@@ -175,6 +175,7 @@ enum NotificationActions {
         messages.sorted { $0.date > $1.date }.first { m in
             !SyncEngine.isOwnOutbound(m, accountEmail: accountId.lowercased())
                 && !SyncEngine.labelIdsContain(m.labelIds, "TRASH")
+                && !SyncEngine.labelIdsContain(m.labelIds, "SPAM")
                 && !SyncEngine.labelIdsContain(m.labelIds, "DRAFT")
         }
     }

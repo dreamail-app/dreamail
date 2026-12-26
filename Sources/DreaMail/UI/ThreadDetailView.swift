@@ -693,7 +693,7 @@ struct ThreadDetailView: View {
                         scrollTargetId: starredTargetId)
                         ? paneViewportHeight : nil,
                     loadImagesForThread: $loadRemoteImagesForThread,
-                    threadInSpam: thread.inSpam,
+                    threadInSpam: thread.inSpam || (thread.hasSpam && RemoteImagePolicy.isSpam(labelIds: message.labelIds)),
                     onReply: { onReply(message) },
                     onBlockSender: { email in
                         blockTarget = BlockTarget(email: email, accountId: message.accountId)
@@ -817,7 +817,7 @@ struct ThreadDetailView: View {
                     expandPolicy: messageExpandPolicy,
                     expandedMessageIds: $expandedMessageIds,
                     loadImagesForThread: $loadRemoteImagesForThread,
-                    threadInSpam: thread.inSpam,
+                    threadInSpam: thread.inSpam || (thread.hasSpam && RemoteImagePolicy.isSpam(labelIds: message.labelIds)),
                     inTrash: true,
                     onReply: {},
                     onRestore: {

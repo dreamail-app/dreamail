@@ -3497,7 +3497,7 @@ struct ComposeView: View {
     /// (latestInboundMessage) and it must hold here too.
     private var suggestionSourceMessage: Message? {
         guard let original else { return nil }
-        let thread = store.messages(inThread: original.threadId)
+        let thread = TrashedMessages.withoutSpam(store.messages(inThread: original.threadId))
         return thread.last(where: {
             !SyncEngine.isOwnOutbound($0, accountEmail: fromAccountId)
         }) ?? original

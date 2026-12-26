@@ -143,7 +143,7 @@ extension MailStore {
     /// and encrypting need the window. It answers the message the alert
     /// showed (`message`); when that is unknown or gone, compose opens too.
     func replyFromNotification(_ thread: MailThread, text: String, message: String?) {
-        let messages = messages(inThread: thread.id)
+        let messages = TrashedMessages.withoutSpam(messages(inThread: thread.id))
             .filter { !$0.labelIds.split(separator: " ").contains("DRAFT") }
         let shown = NotificationActions.shownMessage(message, in: messages)
         guard accounts.first(where: { $0.id == thread.accountId })?.notificationDetails == true,

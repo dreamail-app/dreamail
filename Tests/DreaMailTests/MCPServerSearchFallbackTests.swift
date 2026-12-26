@@ -71,7 +71,7 @@ final class MCPServerSearchFallbackTests: XCTestCase {
             [])
     }
 
-    /// Mirrors MCPBridge.threadsByIds ordering: caller order wins over SQL order.
+    /// Gmail's order wins over SQL order.
     func testThreadsByIdsPreservesCallerOrder() throws {
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q)
@@ -95,7 +95,7 @@ final class MCPServerSearchFallbackTests: XCTestCase {
             }
         }
 
-        // Also seed a trashed thread that must be dropped (matches MCPBridge.threadsByIds).
+        // Also seed a trashed thread that must be dropped.
         try q.write { db in
             try db.execute(sql: """
                 INSERT INTO thread (id, accountId, gmailThreadId, subject, snippet,
@@ -108,16 +108,15 @@ final class MCPServerSearchFallbackTests: XCTestCase {
 
         let order = ["ron@x.com:t2", "ron@x.com:t1", "ron@x.com:t3",
                      "ron@x.com:tTrash", "ron@x.com:missing"]
-        let found = try q.read { db -> [String] in
-            // Mirrors MCPBridge.threadsByIds: by-id + hide trash + caller order.
-            let rows = try MailThread
-                .filter(order.contains(Column("id")))
-                .filter(Column("inTrash") == false)
-                .fetchAll(db)
-            let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
-            return order.compactMap { byId[$0]?.subject }
+        func found(_ query: String) throws -> [String] {
+            try q.read { try MCPSearch.byIds($0, order, query: query).map(\.subject) }
         }
-        XCTAssertEqual(found, ["Second", "First", "Third"])
+        XCTAssertEqual(try found("jane"), ["Second", "First", "Third"])
+
+        // Spam only when the query names it, as in the app's search (DEC-312).
+        try q.write { try $0.execute(sql: "UPDATE thread SET inSpam = 1 WHERE id = 'ron@x.com:t1'") }
+        XCTAssertEqual(try found("jane"), ["Second", "Third"])
+        XCTAssertEqual(try found("jane in:spam"), ["Second", "First", "Third"])
     }
 
     // MARK: - Every account (DEC-302)
@@ -161,6 +160,19 @@ final class MCPServerSearchFallbackTests: XCTestCase {
                 }
                 XCTAssertEqual(try ids(nil), ["b@example.com:1", "a@example.com:1"], query)
                 XCTAssertEqual(try ids("a@example.com"), ["a@example.com:1"], query)
+            }
+        }
+    }
+
+    /// As the app's default search and `list_threads`: no spam (DEC-312).
+    func testLocalSearchLeavesSpamOut() throws {
+        let q = try makeSearchDB([("a@example.com:1", "2026-01-01 12:00:00"),
+                                  ("a@example.com:2", "2026-02-01 12:00:00")])
+        try q.write { try $0.execute(sql: "UPDATE thread SET inSpam = 1, inInbox = 0 WHERE id = 'a@example.com:2'") }
+        try q.read { db in
+            for query in ["invoice", "#"] {
+                XCTAssertEqual(try MCPSearch.local(db, query: query, limit: 1, offset: 0, account: nil).map(\.id),
+                               ["a@example.com:1"], query)
             }
         }
     }

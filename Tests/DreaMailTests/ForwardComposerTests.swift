@@ -227,6 +227,9 @@ final class ForwardComposerTests: XCTestCase {
         let filtered = ForwardComposer.forwardableMessages([a, draft, b])
         XCTAssertEqual(filtered.map(\.gmailId), ["m1", "m3"])
         XCTAssertFalse(filtered.contains { $0.bodyText.contains("secret") })
+        let spam = message(id: "m4", from: "c@x.com", body: "C", html: nil, date: date, labels: "SPAM")
+        XCTAssertEqual(ForwardComposer.forwardableMessages([a, spam, b]).map(\.gmailId), ["m1", "m3"])
+        XCTAssertEqual(ForwardComposer.forwardableMessages([spam]).map(\.gmailId), ["m4"], "all spam")
     }
 
     func testMatchHTMLUpgradeExcludesDraftsFromForwardAllPackage() {

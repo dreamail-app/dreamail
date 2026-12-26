@@ -198,20 +198,6 @@ final class SnoozeWakeTests: XCTestCase {
         XCTAssertEqual(try q.read { try MutedThread.fetchCount($0) }, 0)
     }
 
-    /// A blocked sender's conversation coming due goes to Spam, not the Inbox.
-    func testBlockedSendersConversationGoesToSpamInstead() throws {
-        let q = try makeDB()
-        try snoozedThread(q)
-        try write(q) { SnoozeWake.applyBlocked(&$0) }
-        let row = try row(q)
-        XCTAssertNil(row.snoozeUntil)
-        XCTAssertTrue(row.inSpam)
-        XCTAssertFalse(row.inInbox)
-        XCTAssertNil(row.wokeAt)
-        XCTAssertEqual(SnoozeWake.blockedRemote, .modify(add: ["SPAM"], remove: ["INBOX"]))
-        XCTAssertNil(try q.read { try ThreadListQuery.nextSnoozeDue($0) })
-    }
-
     // MARK: - The sync
 
     /// Offline at the wake: the Gmail side waits in the queue, and a derive

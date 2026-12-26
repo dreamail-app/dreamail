@@ -16,6 +16,15 @@ struct MissingMessages: Codable, Equatable {
         var lastTried: Date
         var attempts: Int
         var lastWasNotFound: Bool
+        /// Gmail's history said it is new mail, or only relabelled (taken
+        /// out of Spam); nil when unknown (`BlockedArrivals`).
+        var arrived: Bool? = nil
+        /// Missed without history: the account's last sync back then, since
+        /// the retry comes after a later one.
+        var syncedAt: Date? = nil
+
+        /// `arrived`, for the message now read with this `date`.
+        func arrived(_ date: Date) -> Bool? { arrived ?? syncedAt.map { date > $0 } }
     }
 
     private(set) var entries: [String: Entry] = [:]
@@ -53,16 +62,21 @@ struct MissingMessages: Codable, Equatable {
     }
 
     /// A catch-up could not download `ids` (`notFound`: Gmail answered 404).
-    mutating func noteMissed(_ ids: [String], notFound: Bool, now: Date) {
+    mutating func noteMissed(_ ids: [String], notFound: Bool, now: Date,
+                             syncedAt: Date? = nil,
+                             arrived: (String) -> Bool? = { _ in nil }) {
         for id in ids {
             if var entry = entries[id] {
                 entry.lastTried = now
                 entry.attempts += 1
                 entry.lastWasNotFound = notFound
+                entry.arrived = arrived(id) ?? entry.arrived
+                entry.syncedAt = entry.syncedAt ?? syncedAt
                 entries[id] = entry
             } else {
                 entries[id] = Entry(firstSeen: now, lastTried: now, attempts: 1,
-                                    lastWasNotFound: notFound)
+                                    lastWasNotFound: notFound, arrived: arrived(id),
+                                    syncedAt: syncedAt)
             }
         }
         trim()
