@@ -216,6 +216,37 @@ final class NotchPanelUITests: XCTestCase {
         XCTAssertFalse(open.exists, "the second mail does not come up")
     }
 
+    /// DEC-306: the arrows show the other mail and change none. A reply
+    /// being typed never moves to the other sender.
+    func testArrowsMoveBetweenTheWaitingMails() {
+        let app = launch(notch: "t1,t2:detailed", arguments: ["-notchPillDuration", "untilClosed"])
+        let open = element(app, "notch.pill.open")
+        XCTAssertTrue(open.appears(timeout: 10), "the pill shows")
+        let first = open.label
+        let previous = element(app, "notch.previous"), next = element(app, "notch.next")
+        XCTAssertFalse(previous.isEnabled, "nothing before the first")
+        let reply = element(app, "notch.reply")
+        reply.click()
+        reply.typeText("Thanks")
+        XCTAssertTrue(UITestWait.until(3) { (reply.value as? String) == "Thanks" })
+        next.click()
+        XCTAssertTrue(UITestWait.until(5) { open.label != first }, "the second mail: \(open.label)")
+        XCTAssertFalse(next.isEnabled, "nothing after the last")
+        // Time for a late write from the field that went away.
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertNotEqual(reply.value as? String, "Thanks", "the text stayed with the first mail")
+        previous.click()
+        XCTAssertTrue(UITestWait.until(5) { open.label == first }, "back to the first: \(open.label)")
+        XCTAssertTrue(UITestWait.until(3) { (reply.value as? String) == "Thanks" },
+                      "with its text: \(String(describing: reply.value))")
+        let shot = XCTAttachment(screenshot: element(app, "notch.pill").screenshot())
+        shot.name = "notch-arrows"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t1").exists)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t2").exists)
+    }
+
     /// "All displays": a pill on the simulated notch and one on the second
     /// display, lower on the screen; handling it on either closes both.
     func testAllDisplaysShowsOnePillEachAndClosesTogether() {

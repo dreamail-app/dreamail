@@ -357,6 +357,100 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertTrue(q.isEmpty)
     }
 
+    // MARK: Arrows (DEC-306)
+
+    func testTheArrowsMoveBothWaysAndKeepTheDraft() {
+        var q = NotchQueue()
+        var first = pill(1)
+        first.canReply = true
+        q.push([first, pill(2), pill(3)], now: t0)
+        q.setReply("Half a reply")
+        q.browse(forward: false, now: t0)
+        XCTAssertEqual(q.current?.id, "p1", "nothing before the first")
+        q.browse(forward: true, now: t0)
+        XCTAssertEqual(q.positionText, "2 of 3")
+        XCTAssertEqual(q.replyDraft, "", "the text stays with its mail")
+        XCTAssertFalse(q.accepts("p2", now: t0, armDelay: 0.5), "a click meant for p1's buttons")
+        q.browse(forward: true, now: t0)
+        q.browse(forward: true, now: t0)
+        XCTAssertEqual(q.current?.id, "p3", "nothing after the last")
+        XCTAssertFalse(q.canGoForward)
+        q.browse(forward: false, now: t0)
+        q.browse(forward: false, now: t0)
+        XCTAssertEqual(q.current?.id, "p1")
+        XCTAssertEqual(q.replyDraft, "Half a reply")
+        XCTAssertEqual(q.positionText, "1 of 3")
+    }
+
+    func testAnActionOnTheLastGoesBackToTheMailMovedPast() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push([pill(1), pill(2)], now: t0)
+        q.browse(forward: true, now: t0)
+        q.dismiss(now: t0)
+        XCTAssertEqual(q.current?.id, "p1")
+        XCTAssertEqual(q.moreCount, 0)
+    }
+
+    func testTheMailMovedPastGoesWithTheQueue() {
+        // Closed by the user, or its time over on the last one.
+        for duration in [NotchPillDuration.untilClosed, .normal] {
+            var q = NotchQueue()
+            q.apply(duration, style: .notch, now: t0)
+            q.push([pill(1), pill(2)], now: t0)
+            q.browse(forward: true, now: t0)
+            if duration == .untilClosed { q.close(now: t0) } else { q.tick(now: t0.addingTimeInterval(6)) }
+            XCTAssertTrue(q.isEmpty, duration.rawValue)
+        }
+    }
+
+    func testAReplyOnTheMailMovedPastOutlivesTheQueue() {
+        for duration in [NotchPillDuration.untilClosed, .normal] {
+            var q = NotchQueue()
+            q.apply(duration, style: .notch, now: t0)
+            var first = pill(1)
+            first.canReply = true
+            q.push([first, pill(2), pill(3)], now: t0)
+            q.setReply("Half a reply")
+            q.browse(forward: true, now: t0)
+            q.browse(forward: true, now: t0)
+            if duration == .untilClosed { q.close(now: t0) } else { q.tick(now: t0.addingTimeInterval(6)) }
+            XCTAssertEqual(q.current?.id, "p1", duration.rawValue)
+            XCTAssertEqual(q.replyDraft, "Half a reply")
+            XCTAssertEqual(q.moreCount, 0, "the mail with no text went")
+        }
+    }
+
+    func testTheArrowsStopBeforeASend() {
+        var q = NotchQueue()
+        q.push([pill(1)], now: t0)
+        q.push(NotchPill.sending(messageId: "<m@x>", undoId: UUID()), now: t0, front: true)
+        var sample = pill(9)
+        sample.isSample = true
+        q.push(sample, now: t0)
+        XCTAssertFalse(q.canGoForward)
+    }
+
+    func testTheMailMovedPastFollowsWithdrawalsCodesAndNewMessages() {
+        var q = NotchQueue()
+        q.push([codePill(1), pill(2), pill(3)], now: t0)
+        q.browse(forward: true, now: t0)
+        q.browse(forward: true, now: t0)
+        let late = t0.addingTimeInterval(MenuBarContent.codeWindow)
+        XCTAssertTrue(q.hasStaleCode(now: late))
+        q.expireCodes(now: late)
+        XCTAssertFalse(q.hasStaleCode(now: late))
+
+        q.push([pill(2)], now: t0)
+        XCTAssertEqual(q.passed.map(\.id), ["p1"], "a new message is new again")
+        XCTAssertEqual(q.waiting.map(\.id), ["p2"])
+        q.remove(now: t0) { $0.id == "p1" }
+        XCTAssertEqual(q.positionText, "1 of 2")
+        q.browse(forward: true, now: t0)
+        XCTAssertTrue(q.apply(.normal, style: .system, now: t0))
+        XCTAssertTrue(q.isEmpty)
+    }
+
     func testTheSampleClosesAlone() {
         var q = NotchQueue()
         q.apply(.untilClosed, style: .notch, now: t0)

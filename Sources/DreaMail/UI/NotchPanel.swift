@@ -285,6 +285,14 @@ final class NotchCenter {
         refresh()
     }
 
+    /// The arrows. No arm delay: they stay in place from pill to pill, so
+    /// quick clicks are meant, and they change no mail.
+    func browse(forward: Bool, pillId: String) {
+        guard queue.current?.id == pillId else { return }
+        queue.browse(forward: forward, now: Date())
+        refresh()
+    }
+
     /// The Close button: as Esc, for its own pill only.
     func close(pillId: String) {
         guard accepts(pillId) else { return }
@@ -511,6 +519,7 @@ struct NotchPillView: View {
 
     private func content(_ pill: NotchPill) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            if pill.kind == .mail, center.queue.moreCount > 0 { browseRow(pill) }
             // Without Reply the buttons fit beside the text: one row.
             if pill.kind == .mail, !pill.canReply {
                 HStack(spacing: 6) {
@@ -542,6 +551,37 @@ struct NotchPillView: View {
 
     private var notchHeight: CGFloat { center.insets[displayId] ?? 32 }
 
+    /// "‹ 1 of 3 ›" (DEC-306), at the top: the arrows stay under the pointer
+    /// while the pills' heights change.
+    private func browseRow(_ pill: NotchPill) -> some View {
+        HStack(spacing: 6) {
+            arrow("chevron.left", "Previous notification", id: "notch.previous",
+                  enabled: center.queue.canGoBack) { center.browse(forward: false, pillId: pill.id) }
+            Text(center.queue.positionText)
+                .font(.caption.weight(.semibold)).monospacedDigit()
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("notch.position")
+            arrow("chevron.right", "Next notification", id: "notch.next",
+                  enabled: center.queue.canGoForward) { center.browse(forward: true, pillId: pill.id) }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func arrow(_ symbol: String, _ label: String, id: String, enabled: Bool,
+                       action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .bold))
+                .frame(width: 28, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+
     private func openButton(_ pill: NotchPill) -> some View {
         Button { center.perform(.open, pillId: pill.id) } label: {
             header(pill)
@@ -565,7 +605,8 @@ struct NotchPillView: View {
                         Text(pill.accountTitle).font(.caption).foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    if center.queue.moreCount > 0 {
+                    // Mail has its arrows (`browseRow`).
+                    if pill.kind != .mail, center.queue.moreCount > 0 {
                         Text("+\(center.queue.moreCount)")
                             .font(.caption.weight(.semibold))
                             .padding(.horizontal, 6).padding(.vertical, 1)
