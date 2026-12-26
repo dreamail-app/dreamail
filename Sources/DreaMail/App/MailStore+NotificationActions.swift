@@ -32,7 +32,11 @@ extension MailStore {
                 return try MailThread.fetchOne(db, key: target.threadId)
             }) ?? nil
             guard let self, !self.isShuttingDown else { return }
-            Notifier.removeNotifications(withIdentifiers: [requestId])
+            // macOS takes an answered notification away itself; withdrawing
+            // would also drop a later message's pill (`NotchQueue.push`).
+            if case .reply = action {} else {
+                Notifier.removeNotifications(withIdentifiers: [requestId])
+            }
             guard let thread else {
                 if action == .open { NSApp.activate(ignoringOtherApps: true) }
                 return
@@ -56,8 +60,8 @@ extension MailStore {
             else { return }
             NotificationActions.copyConcealed(code)
             trashCodeMail(threadId: thread.id, code: code)
-        case .reply(let text):
-            replyFromNotification(thread, text: text)
+        case .reply(let text, let message):
+            replyFromNotification(thread, text: text, message: message)
         }
     }
 
@@ -136,13 +140,16 @@ extension MailStore {
     /// compose. Only for an account that shows sender and subject (the only
     /// one offered Reply). An encrypted original, or an account that signs or
     /// encrypts by default, opens compose with the text instead: signing
-    /// and encrypting need the window.
-    func replyFromNotification(_ thread: MailThread, text: String) {
+    /// and encrypting need the window. It answers the message the alert
+    /// showed (`message`); when that is unknown or gone, compose opens too.
+    func replyFromNotification(_ thread: MailThread, text: String, message: String?) {
+        let messages = messages(inThread: thread.id)
+            .filter { !$0.labelIds.split(separator: " ").contains("DRAFT") }
+        let shown = NotificationActions.shownMessage(message, in: messages)
         guard accounts.first(where: { $0.id == thread.accountId })?.notificationDetails == true,
-              let original = messages(inThread: thread.id)
-                .last(where: { !$0.labelIds.split(separator: " ").contains("DRAFT") })
+              let original = shown ?? messages.last
         else { return }
-        if replyNeedsCompose(to: original) {
+        if shown == nil || replyNeedsCompose(to: original) {
             NSApp.activate(ignoringOtherApps: true)
             // Opens in its account's context, as Gmail's notification opens
             // that account's tab; "All accounts" shows it already (DEC-288).
@@ -184,11 +191,12 @@ extension MailStore {
         let pool = db
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            let found = try? await pool.read { db in
-                (try keys.compactMap { try MailThread.fetchOne(db, key: $0) },
-                 NotificationContent.detailAccounts(db))
+            let found = try? await pool.read { db -> ([MailThread], Set<String>, [String: String]) in
+                let threads = try keys.compactMap { try MailThread.fetchOne(db, key: $0) }
+                return (threads, NotificationContent.detailAccounts(db),
+                        try NotificationActions.shownMessageIds(db, threads: threads))
             }
-            guard let self, let (threads, details) = found, !threads.isEmpty else { return }
+            guard let self, let (threads, details, shown) = found, !threads.isEmpty else { return }
             // The demo inbox holds no code: `DREAMAIL_DEMO_NOTCH_CODE` is
             // text to find one in, as in a mail's preview (first pill only).
             var items = threads.enumerated().map { i, thread in
@@ -196,7 +204,8 @@ extension MailStore {
                 return NotificationContent.MailItem(
                     accountId: thread.accountId, threadId: thread.id, sender: thread.fromDisplay,
                     subject: thread.subject,
-                    code: VerificationCode.find(in: text ?? thread.subject + "\n" + thread.snippet))
+                    code: VerificationCode.find(in: text ?? thread.subject + "\n" + thread.snippet),
+                    messageId: shown[thread.id])
             }
             self.autoCopyCode(&items)
             NotchCenter.shared.show(zip(items, threads).map { item, thread in

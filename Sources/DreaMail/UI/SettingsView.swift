@@ -1284,6 +1284,7 @@ struct GeneralSettings: View {
     @AppStorage(ImportanceMarkers.indicatorsKey) private var showPersonalIndicators = ImportanceMarkers.indicatorsDefault
     @AppStorage("badgeScope") private var badgeScopeRaw = MailStore.BadgeScope.all.rawValue
     @AppStorage(NotchDisplays.storageKey) private var notchDisplaysRaw = NotchDisplays.main.rawValue
+    @AppStorage(NotchPillDuration.storageKey) private var notchPillDurationRaw = NotchPillDuration.normal.rawValue
     @AppStorage(NotificationStyle.storageKey) private var notificationStyleRaw = NotificationStyle.defaultStyle.rawValue
     @AppStorage(MenuBarContent.storageKey) private var showMenuBarExtra = false
     @AppStorage(MailCheckFrequency.storageKey) private var mailCheckRaw = MailCheckFrequency.automatic.rawValue
@@ -1416,6 +1417,18 @@ struct GeneralSettings: View {
                             }
                         }
                         .accessibilityIdentifier("settings.notchDisplays")
+                        Picker("Keep on screen", selection: $notchPillDurationRaw) {
+                            ForEach(NotchPillDuration.allCases) { duration in
+                                Text(duration == .normal ? "\(duration.title) (default)" : duration.title)
+                                    .tag(duration.rawValue)
+                            }
+                        }
+                        .accessibilityIdentifier("settings.notchPillDuration")
+                        if notchPillDurationRaw == NotchPillDuration.untilClosed.rawValue {
+                            Text("The pill is not hidden while you share or record your screen.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("settings.notchPillDuration.sharing")
+                        }
                     }
                     if notificationStyleRaw == NotificationStyle.notch.rawValue,
                        NotchCenter.targets().isEmpty {
