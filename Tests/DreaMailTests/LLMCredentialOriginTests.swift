@@ -125,14 +125,18 @@ final class LLMCredentialOriginTests: XCTestCase {
         XCTAssertEqual(net.requests.count, 2)
     }
 
+    /// With no mask given, `stream` still hides the code (DEC-300).
     func testGenerationAtTheSavedOriginReachesTheTransport() async {
         let config = saved("https://api.openai.com/v1")
         do {
             for try await _ in await client.stream(
-                messages: [LLMMessage(role: .user, text: "hi")],
+                messages: [LLMMessage(role: .user, text: "Your code is 482915")],
                 tools: [], config: config, model: "model-a", task: .drafts) {}
         } catch {}
         XCTAssertEqual(net.requests.count, 1)
+        let body = String(decoding: net.requests.first?.httpBody ?? Data(), as: UTF8.self)
+        XCTAssertTrue(body.contains("Your code is [code-"), body)
+        XCTAssertFalse(body.contains("482915"), body)
         XCTAssertEqual(net.requests.first?.value(forHTTPHeaderField: "Authorization"),
                        "Bearer \(secrets.value)")
     }

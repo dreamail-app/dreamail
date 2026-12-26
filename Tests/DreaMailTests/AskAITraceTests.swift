@@ -56,19 +56,19 @@ final class AskAITraceTests: XCTestCase {
 
     func testFinishedMarksQueuedSendUndoable() {
         let running = AskAITrace.running(LLMToolCall(
-            id: "c1", name: "send_draft", argumentsJSON: #"{"draft_id":"d"}"#))
+            id: "c1", name: "send_draft", argumentsJSON: #"{"draft_id":"d"}"#), redact: { $0 })
         let done = AskAITrace.finished(
             from: running,
             result: LLMToolResult(callID: "c1",
                                   content: #"{"status":"queued","undoSeconds":10,"messageId":"send-1"}"#,
-                                  isError: false))
+                                  isError: false), redact: { $0 })
         XCTAssertEqual(done.status, .done)
         XCTAssertEqual(done.queuedMessageID, "send-1")
         let oldReceipt = LLMToolResult(callID: "c1", content: #"{"status":"queued"}"#, isError: false)
-        XCTAssertNil(AskAITrace.finished(from: running, result: oldReceipt).queuedMessageID)
+        XCTAssertNil(AskAITrace.finished(from: running, result: oldReceipt, redact: { $0 }).queuedMessageID)
         let failed = AskAITrace.finished(
             from: running,
-            result: LLMToolResult(callID: "c1", content: "nope", isError: true))
+            result: LLMToolResult(callID: "c1", content: "nope", isError: true), redact: { $0 })
         XCTAssertEqual(failed.status, .failed)
         XCTAssertNil(failed.queuedMessageID)
     }
@@ -106,7 +106,7 @@ final class AskAITraceTests: XCTestCase {
         let calls = [LLMToolCall(id: "c1", name: "get_thread",
                                  argumentsJSON: #"{"thread_id":"t1"}"#)]
         let results = [LLMToolResult(callID: "c1", content: "# Hello\n", isError: false)]
-        let traces = AskAITrace.traces(calls: calls, results: results)
+        let traces = AskAITrace.traces(calls: calls, results: results, redact: { $0 })
         XCTAssertEqual(traces.count, 1)
         XCTAssertEqual(traces[0].status, .done)
         XCTAssertEqual(traces[0].threads.first?.id, "t1")

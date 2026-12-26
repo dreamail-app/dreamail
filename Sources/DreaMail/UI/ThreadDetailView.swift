@@ -1795,8 +1795,9 @@ struct ThreadDetailView: View {
                 summaryError = nil
             }
             await loadPersistedSummary()
-            guard !Task.isCancelled, !summarizing,
-                  let resolved = LLMTaskRunner.resolve(.summaries),
+            guard autoSummarizeLocal, let resolved = LLMTaskRunner.resolve(.summaries),
+                  await Ollama.knowsOrigin(resolved.config, model: resolved.model),
+                  !Task.isCancelled, !summarizing,
                   ThreadSummaryPolicy.shouldAutoSummarize(
                     messages: messages, config: resolved.config, model: resolved.model,
                     enabled: autoSummarizeLocal),
