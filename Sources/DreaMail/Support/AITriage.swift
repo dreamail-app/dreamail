@@ -26,6 +26,14 @@ enum AITriage {
                 && LLMRemotePolicy.isOllamaCloudModel(model ?? config.defaultModel))
     }
 
+    /// The model declined this one mail; the next ones can still be sorted.
+    static func isAboutOneMail(_ error: Error) -> Bool {
+        switch error as? AppleOnDeviceWire.WireError {
+        case .declined, .tooLong: true
+        default: false
+        }
+    }
+
     static func isFailurePauseActive(pausedUntil: Date?, now: Date = Date()) -> Bool {
         guard let pause = pausedUntil else { return false }
         return pause > now
