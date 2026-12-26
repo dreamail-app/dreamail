@@ -162,6 +162,21 @@ enum TrashedMessages {
         let thread = try MailThread.fetchOne(db, key: captured.id) ?? captured
         let messages = try Message.filter(Column("threadId") == thread.id).fetchAll(db)
         let visible = Self.shown(messages, threadInTrash: thread.inTrash)
+        // "Not spam" reaches the trashed messages too, and puts the others in
+        // the Inbox. SPAM is added only to a conversation just reported (its
+        // messages still say live): one that is spam in part keeps the others
+        // out of it.
+        let isSpam = { (m: Message) in SyncEngine.labelIdsContain(m.labelIds, "SPAM") }
+        if !thread.hasSpam {
+            let spam = messages.filter(isSpam)
+            try relabel(db, accountId: thread.accountId, ids: spam.map(\.gmailId), add: [], remove: ["SPAM"])
+            if thread.inInbox {
+                try relabel(db, accountId: thread.accountId, ids: visible.filter(isSpam).map(\.gmailId),
+                            add: ["INBOX"], remove: [])
+            }
+        } else if thread.inSpam, BlockedArrivals.isLive(visible) || !visible.contains(where: isSpam) {
+            try relabel(db, accountId: thread.accountId, ids: visible.map(\.gmailId), add: ["SPAM"], remove: [])
+        }
         for (label, flag) in [("UNREAD", thread.isUnread), ("STARRED", thread.isStarred),
                               ("INBOX", thread.inInbox)] {
             let holders = visible.filter { SyncEngine.labelIdsContain($0.labelIds, label) }
@@ -169,19 +184,11 @@ enum TrashedMessages {
                 try relabel(db, accountId: thread.accountId, ids: holders.map(\.gmailId),
                             add: [], remove: [label])
             } else if flag, holders.isEmpty {
-                try relabel(db, accountId: thread.accountId, ids: visible.map(\.gmailId),
+                // Gmail never puts INBOX on a message that stays in Spam.
+                let targets = label == "INBOX" && thread.hasSpam ? visible.filter { !isSpam($0) } : visible
+                try relabel(db, accountId: thread.accountId, ids: targets.map(\.gmailId),
                             add: [label], remove: [])
             }
-        }
-        // "Not spam" reaches the trashed messages too. SPAM is added only to a
-        // conversation just reported (its messages still say live): one that
-        // is spam in part keeps the others out of it.
-        if !thread.hasSpam {
-            let spam = messages.filter { SyncEngine.labelIdsContain($0.labelIds, "SPAM") }
-            try relabel(db, accountId: thread.accountId, ids: spam.map(\.gmailId), add: [], remove: ["SPAM"])
-        } else if thread.inSpam, BlockedArrivals.isLive(visible)
-                    || !visible.contains(where: { SyncEngine.labelIdsContain($0.labelIds, "SPAM") }) {
-            try relabel(db, accountId: thread.accountId, ids: visible.map(\.gmailId), add: ["SPAM"], remove: [])
         }
         // A user label added or removed from the list is also on the thread
         // row only: without this the derive below took it off (or put it
@@ -213,6 +220,8 @@ enum TrashedMessages {
     /// shortcut: a message delete queued offline right after the undo of a
     /// conversation trash has the same shape, so a refusal of that delete
     /// leaves the message trashed locally until the next sync of its labels.
+    /// The same for a blocked sender's new message queued after a "Not spam"
+    /// not sent yet: refused, it stays in Spam here until that sync.
     /// Pure — tested.
     static func storedRestores(in change: RemoteThreadChange)
         -> [(ids: [String], add: [String], remove: [String])] {
@@ -259,15 +268,19 @@ enum TrashedMessages {
         return !restores.isEmpty
     }
 
-    /// `message` as just read from Gmail, with the edits stored on its row
-    /// (`storedRestores`) that still wait in the queue. Call inside the write.
+    /// `message` as just read from Gmail, with the queued edits that name it
+    /// laid on: every `modifyMessages` step, the re-trash and re-spam ones
+    /// too, since they are its final state. Call inside the write.
     static func layingStoredEdits(_ db: Database, on message: Message) throws -> Message {
         let gmailThreadId = String(message.threadId.dropFirst(message.accountId.count + 1))
         guard let change = try PendingThreadOp
             .filter(Column("accountId") == message.accountId && Column("gmailThreadId") == gmailThreadId)
             .fetchOne(db)?.change else { return message }
-        return storedRestores(in: change).reduce(message) {
-            SyncEngine.applyingLocalEdit(.modifyMessages(ids: $1.ids, add: $1.add, remove: $1.remove), to: $0)
+        let steps: [RemoteThreadChange]
+        if case .sequence(let inner) = change { steps = inner } else { steps = [change] }
+        return steps.reduce(message) {
+            guard case .modifyMessages = $1 else { return $0 }
+            return SyncEngine.applyingLocalEdit($1, to: $0)
         }
     }
 

@@ -21,11 +21,14 @@ enum ComposeDrafts {
                 .split(whereSeparator: \.isWhitespace).map(String.init)
             if let last = tokens.last {
                 let bare = last.trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
-                if let match = nonDrafts.last(where: {
-                    let mid = $0.messageIdHeader
+                // The others first: a spam message can carry a copied id.
+                let isParent = { (m: Message) in
+                    let mid = m.messageIdHeader
                         .trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
                     return !mid.isEmpty && mid == bare
-                }) {
+                }
+                if let match = TrashedMessages.withoutSpam(nonDrafts).last(where: isParent)
+                    ?? nonDrafts.last(where: isParent) {
                     return match
                 }
             }

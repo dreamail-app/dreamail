@@ -134,11 +134,13 @@ enum ThreadUndo {
     /// Gmail side of the undo of "Report spam" and "Not spam": the messages
     /// that were spam before go back to Spam, the others stay out of it.
     /// `spamIds`: `BlockedArrivals.spamIds`; nil is a conversation all in
-    /// Spam, or a read that failed.
+    /// Spam. Nil on a live one with spam in it (the read failed): no undo, a
+    /// conversation-wide change would move the wrong messages.
     /// shortcut: a spam message Gmail has and this Mac does not comes out of
     /// Spam with the others; list the thread's ids from Gmail if it is seen.
     static func undoSpamRemote(_ action: Action, original: MailThread,
-                               spamIds: [String]?) -> RemoteThreadChange {
+                               spamIds: [String]?) -> RemoteThreadChange? {
+        if spamIds == nil, original.hasSpam, !original.inSpam { return nil }
         let inbox = original.inInbox ? ["INBOX"] : []
         let base: RemoteThreadChange
         if spamIds == nil, original.inSpam {

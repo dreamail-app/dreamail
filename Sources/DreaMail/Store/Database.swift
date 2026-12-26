@@ -3417,7 +3417,7 @@ final class AppDatabase: @unchecked Sendable {
         // v111: a conversation with a spam message and live mail from others is
         // no longer in Spam (DEC-313, `BlockedArrivals.placing`). Its read
         // state, preview and date follow at its next sync. Not one with a
-        // queued edit: it may just have been reported.
+        // queued edit that names SPAM: it may just have been reported.
         m.registerMigration("v111") { db in
             try db.execute(sql: """
                 UPDATE thread SET inSpam = 0 WHERE inSpam = 1 AND inTrash = 0
@@ -3430,7 +3430,8 @@ final class AppDatabase: @unchecked Sendable {
                          OR ((' ' || labelIds || ' ') NOT LIKE '% SENT %'
                              AND instr(lower(fromHeader), lower(message.accountId)) = 0)))
                 AND NOT EXISTS (SELECT 1 FROM pendingThreadOp WHERE pendingThreadOp.accountId = thread.accountId
-                    AND pendingThreadOp.gmailThreadId = thread.gmailThreadId)
+                    AND pendingThreadOp.gmailThreadId = thread.gmailThreadId
+                    AND instr(CAST(changeJSON AS TEXT), '"SPAM"') > 0)
                 """)
         }
         return m

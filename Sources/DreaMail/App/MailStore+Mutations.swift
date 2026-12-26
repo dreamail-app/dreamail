@@ -1039,11 +1039,14 @@ extension MailStore {
             let spamIds = await spamIds.value
             guard let self else { return }
             let before = Dictionary(originals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let remotes = before.compactMapValues {
+                ThreadUndo.undoSpamRemote(action, original: $0, spamIds: spamIds[$0.id])
+            }
+            if remotes.count < before.count {
+                self.lastError = "Couldn't undo: the conversation's messages couldn't be read."
+            }
             self.mutateThreads(
-                acted, remote: .modify(),
-                remotes: before.mapValues {
-                    ThreadUndo.undoSpamRemote(action, original: $0, spamIds: spamIds[$0.id])
-                },
+                acted.filter { remotes[$0.id] != nil }, remote: .modify(), remotes: remotes,
                 alwaysChained: true,
                 local: { thread in
                     guard let original = before[thread.id] else { return }

@@ -33,8 +33,9 @@ final class SpamMatrixTests: XCTestCase {
 
     private enum Moment: CaseIterable {
         /// The edit still in the queue; Gmail has it and the sync ran; Gmail
-        /// has it, no sync yet, and another message is starred.
-        case queued, synced, thenStar
+        /// has it, no sync yet, and another message is starred, or the good
+        /// one deleted.
+        case queued, synced, thenStar, thenDeleteGood
     }
 
     private struct Flags: Equatable, CustomStringConvertible {
@@ -104,7 +105,7 @@ final class SpamMatrixTests: XCTestCase {
                 else { ThreadUndo.restore(act, wasInInbox: original.inInbox, &$0) }
             }
             return [remote, isSpamEdit
-                ? ThreadUndo.undoSpamRemote(act, original: original, spamIds: spamIds)
+                ? try XCTUnwrap(ThreadUndo.undoSpamRemote(act, original: original, spamIds: spamIds))
                 : ThreadUndo.undoRemote(act, wasInInbox: original.inInbox)]
         }
         switch action {
@@ -148,11 +149,30 @@ final class SpamMatrixTests: XCTestCase {
                             // Gmail's side starts from the same labels.
                             let gmail = try Message.fetchAll(db)
                             guard let sent = try run(action, undo: undo, db) else { return }
+                            var delete: MessageActionPlan.Edit?
+                            if moment == .thenDeleteGood {
+                                guard let good = try Message.fetchOne(db, key: "\(me):g"),
+                                      let state = try MessageActionPlan.State.load(db, message: good),
+                                      case .message(let edit, _) = MessageActionPlan.delete(state) else { return }
+                                delete = edit
+                            }
                             cells += 1
                             let cell = "\(state.name) / \(action)\(undo ? ", undone" : "") / \(moment)"
-                            let local = Flags(try row(db))
-                            let after = gmail.map { message in
+                            var local = Flags(try row(db))
+                            var after = gmail.map { message in
                                 sent.reduce(message) { SyncEngine.applyingLocalEdit($1, to: $0) }
+                            }
+                            /// The rows an edit left, against Gmail's.
+                            func assertRowsMatchGmail() throws {
+                                for message in after {
+                                    let row = try XCTUnwrap(Message.fetchOne(db, key: message.id))
+                                    for label in ["SPAM", "INBOX"]
+                                    where SyncEngine.labelIdsContain(row.labelIds, label)
+                                        != SyncEngine.labelIdsContain(message.labelIds, label) {
+                                        failures.append("\(cell): \(message.gmailId) here \(row.labelIds), "
+                                                        + "on Gmail \(message.labelIds)")
+                                    }
+                                }
                             }
                             switch moment {
                             case .queued:
@@ -167,10 +187,23 @@ final class SpamMatrixTests: XCTestCase {
                                 let id = state.good == nil || action == .deleteGood ? "b" : "g"
                                 try TrashedMessages.applyMessageEdit(
                                     db, thread: row(db), ids: [id], add: ["STARRED"], remove: [])
+                                try assertRowsMatchGmail()
+                            case .thenDeleteGood:
+                                let edit = try XCTUnwrap(delete)
+                                try TrashedMessages.applyMessageEdit(
+                                    db, thread: row(db), ids: edit.ids, add: edit.add, remove: edit.remove)
+                                after = after.map {
+                                    SyncEngine.applyingLocalEdit(
+                                        .modifyMessages(ids: edit.ids, add: edit.add, remove: edit.remove), to: $0)
+                                }
+                                try assertRowsMatchGmail()
+                                local = Flags(try row(db))
+                                for message in after { try message.save(db) }
+                                try SyncEngine.deriveThreads(db, for: [key], accountId: me)
                             }
                             let derived = Flags(try row(db))
                             if derived != local { failures.append("\(cell): row \(local), derive \(derived)") }
-                            if undo, derived != before { failures.append("\(cell): was \(before), now \(derived)") }
+                            if undo, moment != .thenDeleteGood, derived != before { failures.append("\(cell): was \(before), now \(derived)") }
 
                             // What the messages say, here and on Gmail.
                             let stored = moment == .queued ? after : after + (try Message.fetchAll(db))
@@ -191,6 +224,6 @@ final class SpamMatrixTests: XCTestCase {
             }
         }
         XCTAssertEqual(failures, [], "\(failures.count) of \(cells) cells\n" + failures.joined(separator: "\n"))
-        XCTAssertEqual(cells, 312, "an action is no longer offered, or newly is: check the new cells")
+        XCTAssertEqual(cells, 383, "an action is no longer offered, or newly is: check the new cells")
     }
 }

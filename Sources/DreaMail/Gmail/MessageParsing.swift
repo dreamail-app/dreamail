@@ -926,9 +926,10 @@ enum ForwardComposer {
     }
 
     /// Messages safe to include in Forward all — unsent drafts must not leak
-    /// to third parties. Order preserved (call with oldest-first rows).
+    /// to third parties, nor a spam message of a conversation that has others
+    /// (DEC-313). Order preserved (call with oldest-first rows).
     static func forwardableMessages(_ messages: [Message]) -> [Message] {
-        messages.filter { !hasDraftLabel($0.labelIds) }
+        TrashedMessages.withoutSpam(messages).filter { !hasDraftLabel($0.labelIds) }
     }
 
     /// Newest non-draft message in an oldest-first list. Shared by keyboard

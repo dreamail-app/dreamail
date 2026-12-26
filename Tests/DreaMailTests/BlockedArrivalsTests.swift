@@ -270,11 +270,35 @@ final class BlockedArrivalsTests: XCTestCase {
         try q.write { [me] db in
             let ids = try BlockedArrivals.spamIds(db, threads: [row])[row.id]
             XCTAssertEqual(ids, ["m2"])
-            let change = ThreadUndo.remote(.notSpam)
-                .merged(with: ThreadUndo.undoSpamRemote(.notSpam, original: row, spamIds: ids))
+            let change = try ThreadUndo.remote(.notSpam)
+                .merged(with: XCTUnwrap(ThreadUndo.undoSpamRemote(.notSpam, original: row, spamIds: ids)))
             try TrashedMessages.revertStoredRestores(db, accountId: me, change: change)
             XCTAssertEqual(try Message.fetchOne(db, key: "\(me):m2")?.labelIds, "SPAM")
         }
+    }
+
+    /// The spam ids could not be read: no conversation-wide change.
+    func testNoUndoWithoutTheSpamIdsOfALiveConversation() throws {
+        let q = try makeDB()
+        try store(q, "m1", thread: "t1", from: "ok@example.com", labels: "INBOX")
+        let row = try store(q, "m2", thread: "t1", labels: "SPAM", at: 60)
+        for action in [ThreadUndo.Action.spam, .notSpam] {
+            XCTAssertNil(ThreadUndo.undoSpamRemote(action, original: row, spamIds: nil))
+        }
+    }
+
+    /// A "Not spam" still queued, then new mail of the blocked sender: a
+    /// second read of that mail keeps it in Spam.
+    func testNewSpamAfterAQueuedNotSpamSurvivesARefresh() throws {
+        let q = try makeDB()
+        try store(q, "m1", thread: "t1", labels: "SPAM", arrived: false)
+        try q.write { db in
+            try PendingThreadOp.enqueue(db, accountId: self.me, gmailThreadId: "t1",
+                                        change: ThreadUndo.remote(.notSpam), now: self.t0)
+        }
+        try store(q, "m2", thread: "t1", at: 60)
+        try store(q, "m2", thread: "t1", at: 60)
+        XCTAssertEqual(try q.read { try Message.fetchOne($0, key: "\(self.me):m2")?.labelIds }, "SPAM UNREAD")
     }
 
     /// v111: rows stored before DEC-313 take the new `inSpam`, by the rule
@@ -282,10 +306,10 @@ final class BlockedArrivalsTests: XCTestCase {
     func testMigrationClearsTheFlagOfLiveConversationsOnly() throws {
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q, upTo: "v110")
-        let conversations: [(id: String, from: String, labels: String, queued: Bool)] = [
-            ("inbox", "ok@example.com", "INBOX", false), ("archived", "ok@example.com", "", false),
-            ("own", "Me <Me@example.com>", "SENT", false), ("trashed", "ok@example.com", "INBOX TRASH", false),
-            ("queued", "ok@example.com", "INBOX", true),
+        let conversations: [(id: String, from: String, labels: String, queued: String?)] = [
+            ("inbox", "ok@example.com", "INBOX", nil), ("archived", "ok@example.com", "", nil),
+            ("own", "Me <Me@example.com>", "SENT", nil), ("trashed", "ok@example.com", "INBOX TRASH", nil),
+            ("queued", "ok@example.com", "INBOX", "SPAM"), ("starred", "ok@example.com", "INBOX", "STARRED"),
         ]
         try q.write { db in
             try Account(id: self.me, displayName: "A", historyId: nil, lastSyncAt: nil, senderName: "").save(db)
@@ -298,17 +322,17 @@ final class BlockedArrivalsTests: XCTestCase {
                         referencesHeader: "", labelIds: labels, isUnread: false, hasAttachment: false).save(db)
                 }
                 try SyncEngine.deriveThreads(db, for: ["\(self.me):\(c.id)"], accountId: self.me)
-                if c.queued {
-                    try PendingThreadOp.enqueue(db, accountId: self.me, gmailThreadId: c.id, change: .modify(add: ["SPAM"]))
+                if let label = c.queued {
+                    try PendingThreadOp.enqueue(db, accountId: self.me, gmailThreadId: c.id, change: .modify(add: [label]))
                 }
             }
         }
         func live() throws -> Set<String> {
             try q.read { Set(try String.fetchAll($0, sql: "SELECT gmailThreadId FROM thread WHERE inSpam = 0")) }
         }
-        XCTAssertEqual(try live(), ["inbox", "archived", "queued"])
+        XCTAssertEqual(try live(), ["inbox", "archived", "queued", "starred"])
         try q.write { try $0.execute(sql: "UPDATE thread SET inSpam = 1") }
         try AppDatabase.migrator.migrate(q)
-        XCTAssertEqual(try live(), ["inbox", "archived"])
+        XCTAssertEqual(try live(), ["inbox", "archived", "starred"])
     }
 }
