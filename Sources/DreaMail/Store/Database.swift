@@ -410,7 +410,9 @@ struct ScheduledSend: Codable, Identifiable, Hashable, FetchableRecord, Persista
     var messageId: String = ""
     /// A try that may have reached Gmail, of this message or of the version
     /// it was edited from, and the mailbox it went from (v109, DEC-307).
-    /// Nil: none recorded; a row past its time counts as tried anyway.
+    /// No Message-ID: none recorded; a row past its time counts as tried
+    /// anyway. No account: it was removed, and the edited version still
+    /// waits for the user's word.
     var attemptedMessageId: String? = nil
     var attemptedAccountId: String? = nil
     /// `ComposeSignatureStyle.storageValue` (v68); nil for older rows.
@@ -431,8 +433,16 @@ struct ScheduledSend: Codable, Identifiable, Hashable, FetchableRecord, Persista
     }
 
     var attempt: SendAttempt? {
-        guard let attemptedMessageId, let attemptedAccountId else { return nil }
-        return SendAttempt(accountId: attemptedAccountId, messageId: attemptedMessageId)
+        attemptedMessageId.map { SendAttempt(accountId: attemptedAccountId, messageId: $0) }
+    }
+
+    /// The one way a row is stored: never for a removed account, nor with
+    /// a removed account's address as the one it was tried from.
+    func insertForLiveAccounts(_ db: Database) throws {
+        try AccountLifecycle.requireLiveAccount(db, id: accountId)
+        var row = self
+        if let tried = attemptedAccountId, try !Account.exists(db, key: tried) { row.attemptedAccountId = nil }
+        try row.insert(db)
     }
 
     static func forgetAttempt(_ db: Database, id: Int64) throws {

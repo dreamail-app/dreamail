@@ -94,11 +94,10 @@ enum AccountLifecycle {
             try db.execute(sql: "DELETE FROM \(table) WHERE accountId = ?",
                            arguments: [id])
         }
-        // Another account's scheduled message, first tried from this one.
-        try db.execute(sql: """
-            UPDATE scheduledSend SET attemptedMessageId = NULL, attemptedAccountId = NULL
-            WHERE attemptedAccountId = ?
-            """, arguments: [id])
+        // Another account's scheduled message, first tried from this one:
+        // the address goes, the mark that it was tried stays (DEC-307).
+        try db.execute(sql: "UPDATE scheduledSend SET attemptedAccountId = NULL WHERE attemptedAccountId = ?",
+                       arguments: [id])
         // Thread ids are "<account>:<gmailThreadId>". Not LIKE: `_` and `%`
         // are legal in an address and would match another account's rows.
         let prefix = "\(id):"
@@ -291,7 +290,7 @@ enum AccountLifecycle {
                 """)
         }
         try db.execute(sql: """
-            UPDATE scheduledSend SET attemptedMessageId = NULL, attemptedAccountId = NULL
+            UPDATE scheduledSend SET attemptedAccountId = NULL
             WHERE attemptedAccountId NOT IN (SELECT id FROM account)
             """)
         try db.execute(sql: "DELETE FROM threadAI WHERE threadId NOT IN (SELECT id FROM thread)")

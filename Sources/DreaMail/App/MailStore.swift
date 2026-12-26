@@ -3307,6 +3307,7 @@ struct ComposeRequest: Identifiable {
         accountSignInTask?.cancel()
 
         // Flush while the pool is still open (may write / send).
+        await finishRunningSendsForQuit()
         if pendingSend != nil {
             await flushPendingSend()
         }
@@ -5897,6 +5898,14 @@ struct ComposeRequest: Identifiable {
     /// Row the due-sweep is sending right now.
     @ObservationIgnored
     var scheduledSendInFlightRowId: Int64?
+    struct RunningSend {
+        let task: Task<Void, Never>
+        /// The message while Gmail is asked about its earlier try (DEC-307).
+        var lookingUp: PendingSend?
+    }
+    /// Sends past their undo window (`startSend`).
+    @ObservationIgnored
+    var runningSends: [UUID: RunningSend] = [:]
     /// Message-ID → when a message last went to an SMTP server: Gmail's
     /// for OpenPGP (DEC-104), which files it in Sent a little later, or an
     /// address's own (DEC-270). A Sent check right after can miss it

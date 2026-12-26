@@ -1,28 +1,5 @@
 import Foundation
 
-/// A try to send a message that may have reached Gmail: what to look up,
-/// and in which mailbox, before sending again (DEC-307).
-struct SendAttempt: Equatable {
-    let accountId: String
-    let messageId: String
-}
-
-/// Why an edited message is back in compose instead of sent (DEC-307).
-enum EarlierVersionError: LocalizedError {
-    case sent, unknown
-
-    var errorDescription: String? {
-        switch self {
-        case .sent:
-            return "An earlier version of this message was already sent. "
-                + "Your edited version was not: send it again only if you want both."
-        case .unknown:
-            return "An earlier version of this message may have been sent, and Gmail can’t confirm it. "
-                + "Check Sent before you send your edited version."
-        }
-    }
-}
-
 /// What the due-sweep does with a scheduled send that did not go out.
 /// Pure so the rules are unit-tested; `MailStore.fireDueScheduledSends`
 /// owns the rows.
@@ -129,6 +106,8 @@ enum ScheduledSendPolicy {
         case notSent
         /// The lookup itself failed; whether Gmail has the message is unknown.
         case unknown(Error)
+        /// The account it was tried from was removed: nobody can answer.
+        case unanswerable
     }
 
     /// Whether a failed send may have reached Gmail all the same: a
@@ -143,9 +122,9 @@ enum ScheduledSendPolicy {
     enum Resend {
         case send
         case alreadySent(GMessageList.Ref)
-        /// The version before the user's edit arrived: the edited one goes
-        /// back to compose, neither lost nor sent as a second message.
-        case handBack
+        /// The version before the user's edit arrived, or may have: the
+        /// edited one goes back to compose, neither lost nor sent unasked.
+        case handBack(EarlierVersionError)
         /// No answer yet (the error), or too early after an SMTP try (nil):
         /// it waits in Scheduled, whose sweep looks again.
         case wait(Error?)
@@ -154,11 +133,32 @@ enum ScheduledSendPolicy {
     /// Send pressed on a message tried before.
     static func resend(after check: SentCheck, edited: Bool, lastSMTPAttempt: Date?,
                        now: Date = Date()) -> Resend {
+        if let earlier = earlierVersion(after: check, edited: edited, gaveUp: false) { return .handBack(earlier) }
         switch check {
-        case .sent(let copy): return edited ? .handBack : .alreadySent(copy)
+        case .sent(let copy): return .alreadySent(copy)
         case .notSent: return waitsForSentCopy(lastSMTPAttempt: lastSMTPAttempt, now: now) ? .wait(nil) : .send
         case .unknown(let error): return .wait(error)
+        case .unanswerable: return .wait(nil)
         }
+    }
+
+    /// Why an edited message must not go without the user's word; nil when
+    /// it may. `gaveUp`: the sweep stopped waiting for an answer.
+    static func earlierVersion(after check: SentCheck, edited: Bool, gaveUp: Bool) -> EarlierVersionError? {
+        guard edited else { return nil }
+        switch check {
+        case .sent: return .sent
+        case .notSent: return nil
+        case .unknown: return gaveUp ? .unknown : nil
+        case .unanswerable: return .unknown
+        }
+    }
+
+    /// Send Now on an edited row the sweep already held for its earlier
+    /// version, and which cannot go back to compose (encrypted): the user
+    /// was told and wants both, so nothing is looked up again.
+    static func sendsBothVersions(hold: Hold?, edited: Bool, reopensInCompose: Bool) -> Bool {
+        hold == .rejected && edited && !reopensInCompose
     }
 
     /// How long after an SMTP attempt a Sent check that finds nothing is

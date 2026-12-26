@@ -121,13 +121,15 @@ final class ScheduledSendPolicyTests: XCTestCase {
             switch ScheduledSendPolicy.resend(after: check, edited: edited, lastSMTPAttempt: smtp, now: now) {
             case .send: return "send"
             case .alreadySent(let ref): return "already \(ref.id)"
-            case .handBack: return "hand back"
+            case .handBack(let reason): return "hand back: \(reason)"
             case .wait(let error): return error == nil ? "wait" : "wait: no answer"
             }
         }
         XCTAssertEqual(outcome(.sent(copy), edited: false), "already m1")
         // Neither sent as a second message nor dropped as "already sent".
-        XCTAssertEqual(outcome(.sent(copy), edited: true), "hand back")
+        XCTAssertEqual(outcome(.sent(copy), edited: true), "hand back: sent")
+        XCTAssertEqual(outcome(.unanswerable, edited: true), "hand back: unknown")
+        XCTAssertEqual(outcome(.unanswerable, edited: false), "wait")
         for edited in [false, true] {
             XCTAssertEqual(outcome(.notSent, edited: edited), "send")
             XCTAssertEqual(outcome(.notSent, edited: edited, smtp: now.addingTimeInterval(-5)), "wait")
@@ -144,7 +146,7 @@ final class ScheduledSendPolicyTests: XCTestCase {
         }
         // Undo window, Send Now, and Send again after a failure all end here.
         let attempt = try body("private func attemptSend(", "private func finishAlreadySent(")
-        XCTAssertLessThan(try XCTUnwrap(attempt.range(of: "ScheduledSendPolicy.resend(after: await sentCheck(attempt)")).lowerBound,
+        XCTAssertLessThan(try XCTUnwrap(attempt.range(of: "let check = await sentCheck(attempt)")).lowerBound,
                           try XCTUnwrap(attempt.range(of: "try await deliver(p)")).lowerBound)
         XCTAssertTrue(attempt.contains("if ScheduledSendPolicy.mayHaveArrived(error) { p.attempt = ownAttempt(p) }"))
         XCTAssertTrue(try body("private func pendingSend(from s: ScheduledSend)", "private func armScheduledSendTimer")
@@ -155,6 +157,65 @@ final class ScheduledSendPolicyTests: XCTestCase {
                           try XCTUnwrap(sweep.range(of: "try await deliver(p)")).lowerBound)
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
         XCTAssertTrue(compose.contains("pending.continueAttempt(of: restored,"))
+        // Taking the row forgets its hold, so it is read before.
+        let now = try body("func sendScheduledNow(", "func discardScheduledSend(")
+        XCTAssertLessThan(try XCTUnwrap(now.range(of: "let hold =")).lowerBound,
+                          try XCTUnwrap(now.range(of: "takeScheduledSend(s)")).lowerBound)
+        // Quitting knows every send: none is started outside `startSend`.
+        XCTAssertEqual(store.components(separatedBy: "await self.performSend(").count - 1, 1)
+        let app = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
+        XCTAssertLessThan(try XCTUnwrap(app.range(of: "await finishRunningSendsForQuit()")).lowerBound,
+                          try XCTUnwrap(app.range(of: "await DatabaseLifecycle.shutDown(")).lowerBound)
+    }
+
+    /// The sweep: an edited row waits for an answer, and once there is none
+    /// to come goes back to the user, never out by itself.
+    func testAnEditedRowIsNeverSentOverItsEarlierVersion() {
+        let copy = GMessageList.Ref(id: "m1", threadId: "t1")
+        let failed = ScheduledSendPolicy.SentCheck.unknown(GmailError.http(503, ""))
+        func rule(_ check: ScheduledSendPolicy.SentCheck, gaveUp: Bool = false) -> EarlierVersionError? {
+            ScheduledSendPolicy.earlierVersion(after: check, edited: true, gaveUp: gaveUp)
+        }
+        XCTAssertEqual(rule(.sent(copy)), .sent)
+        XCTAssertNil(rule(.notSent))
+        XCTAssertNil(rule(failed))
+        XCTAssertEqual(rule(failed, gaveUp: true), .unknown)
+        XCTAssertEqual(rule(.unanswerable), .unknown)
+        for check in [.sent(copy), failed, .unanswerable] as [ScheduledSendPolicy.SentCheck] {
+            XCTAssertNil(ScheduledSendPolicy.earlierVersion(after: check, edited: false, gaveUp: true))
+        }
+    }
+
+    /// An edited, encrypted row cannot go back to compose: Send Now after
+    /// the warning is the user's choice, or it would wait forever.
+    func testSendNowAfterTheWarningSendsAnEncryptedEditedRow() {
+        XCTAssertTrue(ScheduledSendPolicy.sendsBothVersions(hold: .rejected, edited: true, reopensInCompose: false))
+        // Not warned yet (also right after a relaunch), not edited, or compose can take it.
+        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: nil, edited: true, reopensInCompose: false))
+        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: .retry, edited: true, reopensInCompose: false))
+        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: .rejected, edited: false, reopensInCompose: false))
+        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: .rejected, edited: true, reopensInCompose: true))
+    }
+
+    func testAnyChangedFieldMakesAnotherMessage() {
+        let file = MIMEBuilder.Attachment(filename: "a.txt", mimeType: "text/plain", data: Data("a".utf8))
+        let sent = SendContent(accountId: "a@example.com", fromEmail: "a@example.com", to: "b@example.com",
+                               cc: "", bcc: "", subject: "Hi", body: "Text", attachments: [file],
+                               plainText: false, signed: false, encrypted: false)
+        let same = sent
+        XCTAssertEqual(same, sent)
+        let edits: [(inout SendContent) -> Void] = [
+            { $0.accountId = "c@example.com" }, { $0.fromEmail = "alias@example.com" },
+            { $0.to = "d@example.com" }, { $0.cc = "d@example.com" }, { $0.bcc = "d@example.com" },
+            { $0.subject = "Hi!" }, { $0.body = "Text." }, { $0.attachments = [] },
+            { $0.attachments = [MIMEBuilder.Attachment(filename: "a.txt", mimeType: "text/plain", data: Data("b".utf8))] },
+            { $0.plainText = true }, { $0.signed = true }, { $0.encrypted = true },
+        ]
+        for (index, edit) in edits.enumerated() {
+            var changed = sent
+            edit(&changed)
+            XCTAssertNotEqual(changed, sent, "edit \(index)")
+        }
     }
 
     func testHoldSkipsTheRestOfTheAccountExceptForARejectedMessage() {

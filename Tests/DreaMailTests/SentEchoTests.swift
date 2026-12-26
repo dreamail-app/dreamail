@@ -99,7 +99,7 @@ final class SentEchoTests: XCTestCase {
         let undo = try XCTUnwrap(store.range(of: "func cancelPendingSend() {"))
         let undoEnd = try XCTUnwrap(store.range(of: "\n    }\n", range: undo.upperBound..<store.endIndex))
         XCTAssertTrue(store[undo.upperBound..<undoEnd.lowerBound].contains("removeSentEcho(p.echo)"))
-        let perform = try XCTUnwrap(store.range(of: "private func performSend(_ p: PendingSend) async {"))
+        let perform = try XCTUnwrap(store.range(of: "private func performSend(_ p: PendingSend, id: UUID) async {"))
         let body = store[perform.upperBound...]
         XCTAssertLessThan(
             try XCTUnwrap(body.range(of: "if outcome != .sent { removeSentEcho(p.echo) }")).lowerBound,
