@@ -14,7 +14,9 @@ import Observation
 @Observable
 final class ReadingPaneHold {
     /// A slow body opens in steps rather than leave a click without effect.
-    static let limit: Duration = .milliseconds(300)
+    private let limit: Duration
+
+    init(limit: Duration = .milliseconds(300)) { self.limit = limit }
 
     /// The conversation still on screen; nil: the opened one is.
     private(set) var heldId: String?
@@ -41,13 +43,13 @@ final class ReadingPaneHold {
         guard let id, Self.holds(opened: id, shown: shown,
                                  isListed: isListed, isReady: isReady) else { return release() }
         if heldId != shown { heldId = shown }
-        let end = end ?? .now + Self.limit
+        let end = end ?? .now + limit
         self.end = end
         task = Task {
-            async let limit: Void = release(at: end)
+            async let timeout: Void = release(at: end)
             await prepare(id)
             if !Task.isCancelled { release() }
-            await limit
+            await timeout
         }
     }
 

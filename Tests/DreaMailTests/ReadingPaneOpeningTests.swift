@@ -64,7 +64,8 @@ final class ReadingPaneOpeningTests: XCTestCase {
     /// A burst: the first conversation gives way within one limit, to the
     /// last one opened, whatever the preparations do.
     func testABurstHoldsNoLongerThanOneOpenAndEndsOnTheLast() async throws {
-        let hold = ReadingPaneHold()
+        // Long steps: a slow CI runner must not reach the limit early.
+        let hold = ReadingPaneHold(limit: .seconds(2))
         func open(_ id: String?, from previous: String?, ready: Bool = false,
                   prepare: @escaping @MainActor (String) async -> Void) {
             hold.opened(id, previous: previous, isListed: { _ in true }, isReady: { _ in ready }, prepare: prepare)
@@ -73,12 +74,12 @@ final class ReadingPaneOpeningTests: XCTestCase {
         let start = ContinuousClock.now
         open("b", from: "a", prepare: never)
         XCTAssertEqual(hold.heldId, "a")
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .seconds(1))
         open("c", from: "b", prepare: never)
         XCTAssertEqual(hold.heldId, "a", "b was never on screen")
-        while hold.heldId != nil, .now - start < .seconds(5) { try await Task.sleep(for: .milliseconds(5)) }
+        while hold.heldId != nil, .now - start < .seconds(10) { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertNil(hold.heldId)
-        XCTAssertLessThan(.now - start, .milliseconds(200) + ReadingPaneHold.limit, "the limit started again")
+        XCTAssertLessThan(.now - start, .seconds(3), "the limit started again")
 
         // Prepared in time; a stale preparation releases nothing.
         open("d", from: "c", prepare: { _ in })
