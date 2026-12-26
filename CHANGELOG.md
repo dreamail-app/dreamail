@@ -7,6 +7,35 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.14.4] - 2026-12-27
+
+- **Fewer jumps while reading.** Opening a message below a long open one
+  keeps the header you clicked in view. A conversation you open for the first
+  time appears already in place, instead of moving when its text is laid out.
+- **Steadier list and compose.** Scrolling up in a long list after a jump no
+  longer makes the rows run ahead of your fingers, and the scroll bar no
+  longer flashes in compose each time you press Return.
+- **No spam in search suggestions.** Conversations marked as spam no longer
+  appear while you type a search or attach a conversation in Ask AI, and MCP
+  clients no longer get them from a search that does not ask for `in:spam`.
+- **VIP mail no longer pushes starred mail out of Priority.** "Pin at most"
+  now counts only the other conversations, however many VIPs are pinned.
+- **"Not spam" now holds for a blocked sender.** The conversation stays in the
+  Inbox, and only mail that arrives later from that sender goes to Spam, as in
+  Gmail. DreaMail reminds you that the sender is still blocked and offers
+  "Unblock".
+- **Spam inside a live conversation stays out of the way.** Replies from the
+  others count as unread, notify and show up in search as usual, and Ask AI and
+  MCP clients no longer read the spam message. Reply and Forward, "Forward
+  all" included, skip it, and archiving the conversation no longer sends it to
+  Spam.
+- **Undo of "Report spam" and "Not spam" is exact.** Only the messages that
+  were in Spam go back there.
+- **A snooze set and ended offline reaches Gmail.** An archived conversation
+  snoozed without a network now comes back to the Inbox on Gmail too.
+- **Priority settings apply at once.** Changing what pins to Priority, or how
+  many, now also finds mail further down the Inbox.
+
 ## [0.14.3] - 2026-12-26
 
 - **No double send after an uncertain failure.** When a send fails without a
