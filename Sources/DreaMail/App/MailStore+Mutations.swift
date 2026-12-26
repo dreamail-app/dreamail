@@ -446,12 +446,15 @@ extension MailStore {
                                         categoryRowsOff: categoryRowsOff)]
     }
 
+    /// Drops a recount in flight (`countsRefreshGeneration`), so every caller
+    /// must end in `scheduleThreadMutationReconciliation`, which counts again.
     private func applyOptimisticSidebarCountDelta(
         from old: MailThread, to updated: MailThread
     ) {
         let now = Date()
         let hide = inboxBadgeHideCategories
         if let activeAccountId, old.accountId != activeAccountId { return }
+        countsRefreshGeneration += 1
         let before = SidebarCounts.memberships(of: old, now: now, hideCategories: hide,
                                                categoryRowsOff: categoryRowsOff)
         let after = SidebarCounts.memberships(of: updated, now: now, hideCategories: hide,
@@ -856,17 +859,17 @@ extension MailStore {
             return t.inSpam || !t.inInbox || !t.inSocial
         case .starred:
             // Sticky keep after unstar so triage can continue in Starred.
-            return !t.isStarred && !starStateKeepIds.contains(t.id)
+            return t.inSpam || (!t.isStarred && !starStateKeepIds.contains(t.id))
         case .snoozed:
-            return !SidebarCounts.isActivelySnoozed(t) || t.inTrash
+            return !SidebarCounts.isActivelySnoozed(t) || t.inSpam
         case .trash:
             return !t.inTrash
         case .spam:
             return !t.inSpam
         case .important:
             return t.inSpam || !t.isImportant
-        case .allMail:
-            return false
+        case .allMail, .sent, .drafts, .labels, .label, .saved:
+            return t.inSpam
         default:
             return false
         }

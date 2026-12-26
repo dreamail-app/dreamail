@@ -50,8 +50,7 @@ final class ThreadListPagingTests: XCTestCase {
     func testSortCursorAndDisplayUseTheSameDate() {
         XCTAssertEqual(ThreadListPaging.sortDateSQL, "lastDate")
         XCTAssertEqual(ThreadListQuery.orderSQL, "lastDate DESC, id DESC")
-        XCTAssertEqual(ThreadListPaging.olderThanSQL,
-                       "(lastDate < ? OR (lastDate = ? AND id < ?))")
+        XCTAssertEqual(ThreadListPaging.olderThanSQL, "(lastDate, id) < (?, ?)")
         XCTAssertFalse(ThreadListPaging.olderThanSQL.contains("lastInboundDate"))
     }
 

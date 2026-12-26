@@ -71,13 +71,13 @@ enum SidebarCounts {
         if thread.reminderAt != nil {
             result.insert("reminders")
         }
-        if thread.isStarred && !thread.inTrash {
+        if thread.isStarred && !thread.inTrash && !thread.inSpam {
             result.insert("starred")
         }
-        if sleeping && !thread.inTrash {
+        if sleeping && !thread.inTrash && !thread.inSpam {
             result.insert("snoozed")
         }
-        if thread.inDrafts && !thread.inTrash {
+        if thread.inDrafts && !thread.inTrash && !thread.inSpam {
             result.insert("drafts")
         }
         // Same predicates as `fetchLabelUnread` and the Spam count.
@@ -227,13 +227,13 @@ enum SidebarCounts {
             reminderAt IS NOT NULL
             """)
         let starred = try count(db, account: activeAccount, where: """
-            isStarred = 1 AND inTrash = 0
+            isStarred = 1 AND inTrash = 0 AND inSpam = 0
             """)
         let snoozed = try count(db, account: activeAccount, where: """
-            snoozeUntil IS NOT NULL AND snoozeUntil > ? AND inTrash = 0
+            snoozeUntil IS NOT NULL AND snoozeUntil > ? AND inTrash = 0 AND inSpam = 0
             """, arguments: [now])
         let drafts = try count(db, account: activeAccount, where: """
-            inDrafts = 1 AND inTrash = 0
+            inDrafts = 1 AND inTrash = 0 AND inSpam = 0
             """)
         // Unread spam, the number Gmail shows on its Spam row
         // (`thread_unread_spam`, v65).

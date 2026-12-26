@@ -322,6 +322,10 @@ final class SelectionAdvanceTests: XCTestCase {
         XCTAssertFalse(ThreadListOptimistic.leavesInboxList(
             inInbox: false, inSpam: false, snoozeUntil: until,
             showArchived: true, now: now))
+        // Spam leaves it there too.
+        XCTAssertTrue(ThreadListOptimistic.leavesInboxList(
+            inInbox: false, inSpam: true, snoozeUntil: nil,
+            showArchived: true, now: now))
         // Plan must remove so keepIds cannot pin the row under is:unread.
         let plan = ThreadListOptimistic.plan(leavesCurrentList: true)
         XCTAssertEqual(plan.effect, .remove)

@@ -4053,7 +4053,7 @@ struct ComposeRequest: Identifiable {
                         keepIds: keepIds, starKeepIds: starKeepIds,
                         categoryRowsOff: categoryOff, activeAccount: activeAccount)
                         .filter(sql: ThreadListPaging.olderThanSQL,
-                                 arguments: [cursor.sortDate, cursor.sortDate, cursor.id])
+                                 arguments: [cursor.sortDate, cursor.id])
                     let rows = try q.order(sql: ThreadListQuery.orderSQL)
                         .limit(ThreadListPaging.probeLimit()).fetchAll(db)
                     return ThreadListPaging.splitPage(rows)
@@ -4430,9 +4430,6 @@ struct ComposeRequest: Identifiable {
                                   starKeepIds: [String] = []) -> QueryInterfaceRequest<MailThread> {
         var q = MailThread.all()
         let now = Date()
-        func notSnoozed(_ q: QueryInterfaceRequest<MailThread>) -> QueryInterfaceRequest<MailThread> {
-            ThreadListQuery.notSnoozed(q, now: now)
-        }
         switch view {
         // Inbox-style predicates live in ThreadListQuery so the sort-index
         // test (ThreadListIndexTests) runs the same SQL.
@@ -4444,8 +4441,7 @@ struct ComposeRequest: Identifiable {
         case .social:
             q = ThreadListQuery.social()
         case .starred:
-            q = q.filter((Column("isStarred") == true || starKeepIds.contains(Column("id")))
-                         && Column("inTrash") == false)
+            q = ThreadListQuery.starred(keepIds: starKeepIds)
         case .snoozed:
             q = ThreadListQuery.snoozed(now: now)
         case .important:
@@ -4453,15 +4449,11 @@ struct ComposeRequest: Identifiable {
         case .spam:
             q = ThreadListQuery.spam()
         case .labels:
-            // Any user label via junction (Label_*); system labels never match.
-            q = q.filter(sql: """
-                inTrash = 0 AND EXISTS (
-                    SELECT 1 FROM thread_label WHERE thread_label.threadId = thread.id)
-                """)
+            q = ThreadListQuery.labels()
         case .reminders:
             q = q.filter(Column("reminderAt") != nil)
         case .drafts:
-            q = q.filter(Column("inDrafts") == true && Column("inTrash") == false)
+            q = ThreadListQuery.drafts()
         case .scheduled:
             // Scheduled sends aren't threads; ScheduledListView renders them.
             q = q.none()
@@ -4469,7 +4461,7 @@ struct ComposeRequest: Identifiable {
             // Offline drafts aren't threads; OutboxListView renders them.
             q = q.none()
         case .sent:
-            q = q.filter(Column("inSent") == true && Column("inTrash") == false)
+            q = ThreadListQuery.sent()
         case .allMail:
             q = ThreadListQuery.allMail()
         case .trash:
@@ -4480,16 +4472,15 @@ struct ComposeRequest: Identifiable {
         case .account(let a):
             q = ThreadListQuery.accountInbox(a, now: now)
         case .label(let a, let labelId, _):
-            q = q.filter(Column("accountId") == a)
-            q = filterThreads(q, labelId: labelId, starKeepIds: starKeepIds)
+            q = ThreadListQuery.label(account: a, SearchThreadQuery.labelCondition(
+                labelId, starKeepIds: starKeepIds))
         case .saved(let id, _):
             guard let v = savedViews.first(where: { $0.id == id }) else { break }
-            q = q.filter(Column("inTrash") == false)
             // Lossless path: a "Save as view" snapshot carries the full chip
             // set as JSON. Apply the base (inbox unless archived) + account
             // scope, then layer every chip dimension via the shared helper.
             if let chips = v.chipsJSON.flatMap({ try? JSONDecoder().decode(FilterChips.self, from: $0) }) {
-                if !chips.showArchived { q = notSnoozed(q.filter(Column("inInbox") == true)) }
+                q = ThreadListQuery.savedViewBase(showArchived: chips.showArchived, now: now)
                 if let a = v.accountId { q = q.filter(Column("accountId") == a) }
                 if v.starredOnly {
                     q = q.filter(Column("isStarred") == true
@@ -4501,7 +4492,7 @@ struct ComposeRequest: Identifiable {
                 break
             }
             // Legacy path: views built in the ViewEditor form (structured fields).
-            if !v.showArchived { q = notSnoozed(q.filter(Column("inInbox") == true)) }
+            q = ThreadListQuery.savedViewBase(showArchived: v.showArchived, now: now)
             if let a = v.accountId { q = q.filter(Column("accountId") == a) }
             if let label = v.labelId {
                 q = filterThreads(q, labelId: label, starKeepIds: starKeepIds)
@@ -4545,17 +4536,12 @@ struct ComposeRequest: Identifiable {
     nonisolated private static func widen(_ q: QueryInterfaceRequest<MailThread>, for view: MailboxView,
                               archived: Bool, sent: Bool) -> QueryInterfaceRequest<MailThread> {
         // Rebuild without the inbox constraint for views where it applies.
-        // "Show archived" widens to everything not trashed; "Show sent" alone
-        // widens to inbox-or-sent. (Category chips are layered on afterwards.)
-        func widened(_ w: QueryInterfaceRequest<MailThread>) -> QueryInterfaceRequest<MailThread> {
-            if archived { return w }
-            return w.filter(Column("inInbox") == true || Column("inSent") == true)
-        }
+        // (Category chips are layered on afterwards.)
         switch view {
         case .inbox:
-            return widened(MailThread.filter(Column("inTrash") == false))
+            return ThreadListQuery.widenedInbox(archived: archived)
         case .account(let a):
-            return widened(MailThread.filter(Column("accountId") == a && Column("inTrash") == false))
+            return ThreadListQuery.widenedInbox(archived: archived).filter(Column("accountId") == a)
         default:
             return q
         }
@@ -4601,19 +4587,28 @@ struct ComposeRequest: Identifiable {
         // account and view may differ, so this result must not land.
         let reloadGeneration = threadReloadGeneration
         let pool = db
-        guard let (result, perAccount) = try? await pool.read({ db in
-            try PerfMetrics.measure(.reloadCounts) {
-                let now = Date()
-                let perAccount = try SidebarCounts.fetchUnreadByAccount(
-                    db: db, now: now, hideCategories: hideCategories, categoryRowsOff: categoryOff)
-                return (try MailStore.fetchSidebarCounts(db: db, activeAccount: activeAccount,
-                                                         badgeAccount: badgeAccount, now: now,
-                                                         hideCategories: hideCategories,
-                                                         categoryRowsOff: categoryOff,
-                                                         unreadByAccount: perAccount),
-                        perAccount)
+        let result: (counts: [String: Int], badge: Int)
+        let perAccount: [String: Int]
+        do {
+            (result, perAccount) = try await pool.read { db in
+                try PerfMetrics.measure(.reloadCounts) {
+                    let now = Date()
+                    let perAccount = try SidebarCounts.fetchUnreadByAccount(
+                        db: db, now: now, hideCategories: hideCategories, categoryRowsOff: categoryOff)
+                    return (try MailStore.fetchSidebarCounts(db: db, activeAccount: activeAccount,
+                                                             badgeAccount: badgeAccount, now: now,
+                                                             hideCategories: hideCategories,
+                                                             categoryRowsOff: categoryOff,
+                                                             unreadByAccount: perAccount),
+                            perAccount)
+                }
             }
-        }) else { return }
+        } catch {
+            if !Task.isCancelled {
+                NSLog("DreaMail: sidebar counts not read (%@)", DiagnosticLog.describe(error))
+            }
+            return
+        }
         guard !isShuttingDown,
               generation == countsRefreshGeneration,
               reloadGeneration == threadReloadGeneration else { return }
@@ -4629,7 +4624,9 @@ struct ComposeRequest: Identifiable {
 
     /// Latest `recount` wins: an older read still in flight
     /// (e.g. two quick badge-scope changes) must not overwrite a newer one.
-    @ObservationIgnored private var countsRefreshGeneration = 0
+    /// A local action bumps it too: a count read before the action would
+    /// undo its number. The action's reconciliation then counts again.
+    @ObservationIgnored var countsRefreshGeneration = 0
 
     /// The account the dock badge counts right now; nil = every account.
     var dockBadgeAccount: String? {

@@ -56,8 +56,9 @@ enum ThreadListPaging {
     static let sortDateSQL = "lastDate"
 
     /// SQL predicate for rows strictly older than `cursor` under
-    /// `ORDER BY lastDate DESC, id DESC`.
-    static let olderThanSQL = "(\(sortDateSQL) < ? OR (\(sortDateSQL) = ? AND id < ?))"
+    /// `ORDER BY lastDate DESC, id DESC`. A row value (both columns are NOT
+    /// NULL): the same predicate with an OR kept SQLite off the date index.
+    static let olderThanSQL = "(\(sortDateSQL), id) < (?, ?)"
 }
 
 /// Pure "Today / Yesterday / …" bucketing for the thread list date group.

@@ -292,9 +292,9 @@ enum ThreadListOptimistic {
         labelIds: String = "",
         now: Date = Date()
     ) -> Bool {
+        if inSpam { return true }
         if showArchived { return false }
         if let until = snoozeUntil, until > now { return true }
-        if inSpam { return true }
         if !inInbox {
             if showSent && labelIds.split(separator: " ").contains("SENT") { return false }
             return true
