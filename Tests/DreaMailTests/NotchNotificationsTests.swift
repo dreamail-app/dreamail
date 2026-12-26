@@ -263,6 +263,100 @@ final class NotchNotificationsTests: XCTestCase {
         }
     }
 
+    private func codePill(_ n: Int) -> NotchPill {
+        var p = pill(n)
+        p.code = "48219\(n)"
+        return p
+    }
+
+    /// DEC-304: a code does not wait behind older mail, whatever the time.
+    func testACodeGoesInFrontAndTheMailComesBack() {
+        for duration in NotchPillDuration.allCases {
+            var q = NotchQueue()
+            q.apply(duration, style: .notch, now: t0)
+            q.push([pill(1), pill(2)], now: t0)
+            q.push([codePill(5), pill(3), codePill(4)], now: t0)
+            XCTAssertEqual(q.current?.id, "p5", "the newest code")
+            XCTAssertEqual(q.waiting.map(\.id), ["p4", "p1", "p2", "p3"])
+            XCTAssertFalse(q.accepts("p5", now: t0, armDelay: 0.5), "not under a click meant for p1")
+        }
+    }
+
+    func testACodeInAWaitingConversationMovesItToTheFront() {
+        var q = NotchQueue()
+        q.push([pill(1), pill(2), pill(3)], now: t0)
+        q.push([codePill(3)], now: t0)
+        XCTAssertEqual(q.current?.code, "482193")
+        XCTAssertEqual(q.waiting.map(\.id), ["p1", "p2"])
+    }
+
+    func testACodeWaitsNextBehindAReplyOrASend() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        var written = pill(1)
+        written.canReply = true
+        q.push([written, pill(2)], now: t0)
+        q.setReply("Half a reply")
+        q.push([codePill(3)], now: t0)
+        XCTAssertEqual(q.current?.id, "p1", "the reply is not interrupted")
+        XCTAssertEqual(q.waiting.map(\.id), ["p3", "p2"])
+
+        let send = NotchPill.sending(messageId: "<m@x>", undoId: UUID())
+        q.push(send, now: t0, front: true)
+        q.push([codePill(4)], now: t0)
+        XCTAssertEqual(q.current?.id, send.id, "Undo stays")
+        q.remove(now: t0) { $0.id == send.id }
+        XCTAssertEqual(q.current?.id, "p4")
+
+        q.close(now: t0)
+        XCTAssertEqual(q.current?.id, "p1", "the unsent text outlives the queue")
+        XCTAssertEqual(q.replyDraft, "Half a reply")
+        XCTAssertEqual(q.moreCount, 0)
+    }
+
+    /// Pointer on the pill or focus in its empty reply field: both `hold`.
+    func testACodeWaitsForThePillInUseThenComesUp() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push([pill(1), pill(2)], now: t0)
+        q.hold(true, now: t0)
+        q.push([codePill(3)], now: t0)
+        XCTAssertEqual(q.current?.id, "p1", "not swapped under the pointer")
+        XCTAssertFalse(q.showHeldCode(now: t0))
+        q.hold(false, now: t0)
+        XCTAssertTrue(q.showHeldCode(now: t0))
+        XCTAssertEqual(q.current?.id, "p3")
+        XCTAssertEqual(q.waiting.map(\.id), ["p1", "p2"])
+        q.hold(true, now: t0)
+        q.hold(false, now: t0)
+        XCTAssertFalse(q.showHeldCode(now: t0), "once")
+    }
+
+    func testAHeldCodeComesUpBeforeTheMailASendCovered() {
+        var q = NotchQueue()
+        q.push([pill(1)], now: t0)
+        q.hold(true, now: t0)
+        q.push([codePill(3)], now: t0)
+        let send = NotchPill.sending(messageId: "<m@x>", undoId: UUID())
+        q.push(send, now: t0, front: true)
+        q.remove(now: t0) { $0.id == send.id }
+        XCTAssertEqual(q.current?.id, "p3")
+        XCTAssertEqual(q.waiting.map(\.id), ["p1"])
+    }
+
+    func testClosingKeepsACodeNotShownYet() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push([pill(1), pill(2)], now: t0)
+        q.hold(true, now: t0)
+        q.push([codePill(3)], now: t0)
+        q.close(now: t0)
+        XCTAssertEqual(q.current?.id, "p3")
+        XCTAssertEqual(q.moreCount, 0)
+        q.close(now: t0)
+        XCTAssertTrue(q.isEmpty)
+    }
+
     func testTheSampleClosesAlone() {
         var q = NotchQueue()
         q.apply(.untilClosed, style: .notch, now: t0)

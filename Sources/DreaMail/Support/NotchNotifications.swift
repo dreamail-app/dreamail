@@ -228,6 +228,9 @@ struct NotchQueue: Equatable {
     private(set) var replyDraft = ""
     /// Drafts of pills another one went in front of, by `identity`.
     private var drafts: [String: String] = [:]
+    /// The newest code that found the pill on screen in use and has not been
+    /// shown yet, by `identity`.
+    private var heldCode: String?
     /// When the pill before the current one left the screen (`distantPast`
     /// when none did); an update in place keeps it.
     private(set) var shownAt: Date?
@@ -252,10 +255,19 @@ struct NotchQueue: Equatable {
     /// Pills after the current one, for the "+N" count.
     var moreCount: Int { waiting.count }
 
+    /// New mail, newest first as it is posted: the codes go in from the
+    /// oldest, so the newest one ends up on screen.
+    mutating func push(_ pills: [NotchPill], now: Date) {
+        for pill in pills.reversed() where pill.code != nil { push(pill, now: now) }
+        for pill in pills where pill.code == nil { push(pill, now: now) }
+    }
+
     /// A pill with an id already queued replaces it in place, but a later
     /// message never takes the place of one with a reply being written: it
     /// waits next. `front`: shown now, the current one goes back to the head
-    /// of the line (a send; the test sample is always shown now).
+    /// of the line (a send; the test sample is always shown now). A mail with
+    /// a sign-in code too (DEC-304), but behind a send or a pill in use
+    /// (pointer, reply) it waits next.
     mutating func push(_ pill: NotchPill, now: Date, front: Bool = false) {
         var pill = pill
         if pill.code != nil, pill.codeUntil == nil {
@@ -267,7 +279,7 @@ struct NotchQueue: Equatable {
                 deadline = deadline(for: pill, now: now)
             } else {
                 waiting.removeAll { $0.id == pill.id && drafts[$0.identity] == nil }
-                waiting.insert(pill, at: 0)
+                waitNext(pill)
             }
             return
         }
@@ -275,15 +287,38 @@ struct NotchQueue: Equatable {
         if let i = waiting.firstIndex(where: {
             $0.id == pill.id && ($0.identity == pill.identity || drafts[$0.identity] == nil)
         }) {
-            guard pill.isSample else { return waiting[i] = pill }
+            guard pill.isSample || pill.code != nil else { return waiting[i] = pill }
             waiting.remove(at: i)
         }
         guard let shown = current else { return show(pill, now: now) }
-        guard front || pill.isSample else { return waiting.append(pill) }
+        guard front || pill.isSample || pill.code != nil else { return waiting.append(pill) }
+        if pill.code != nil, shown.kind != .mail || held || !replyDraft.isEmpty {
+            return waitNext(pill)
+        }
         // Comes back with its pill.
         if !replyDraft.isEmpty { drafts[shown.identity] = replyDraft }
         waiting.insert(shown, at: 0)
         show(pill, now: now)
+    }
+
+    private mutating func waitNext(_ pill: NotchPill) {
+        waiting.insert(pill, at: 0)
+        if pill.code != nil { heldCode = pill.identity }
+    }
+
+    private func isHeldCode(_ pill: NotchPill) -> Bool {
+        pill.code != nil && pill.identity == heldCode
+    }
+
+    /// The pill on screen is no longer in use: the code that waited for it
+    /// comes up. True when it changed.
+    mutating func showHeldCode(now: Date) -> Bool {
+        guard !held, replyDraft.isEmpty, let shown = current, shown.kind == .mail,
+              let i = waiting.firstIndex(where: isHeldCode) else { return false }
+        let code = waiting.remove(at: i)
+        waiting.insert(shown, at: 0)
+        show(code, now: now)
+        return true
     }
 
     /// Off screen, not removed, while the user presents (DEC-236).
@@ -381,10 +416,12 @@ struct NotchQueue: Equatable {
     }
 
     /// The user closes the pill (X or Esc). With "Until I close it" the mail
-    /// waiting behind goes too (DEC-303). The test sample closes only itself.
+    /// waiting behind goes too (DEC-303), except a code not shown yet and a
+    /// reply half written (a send, then a code, went in front of it). The
+    /// test sample closes only itself.
     mutating func close(now: Date) {
         if holdsMailUntilClosed, current?.isSample == false {
-            waiting.removeAll { $0.kind == .mail }
+            waiting = waiting.filter { $0.kind != .mail || drafts[$0.identity] != nil || isHeldCode($0) }
         }
         dismiss(now: now)
     }
@@ -416,7 +453,7 @@ struct NotchQueue: Equatable {
             shownAt = now
             return
         }
-        show(waiting.removeFirst(), now: now)
+        show(waiting.remove(at: waiting.firstIndex(where: isHeldCode) ?? 0), now: now)
     }
 
     /// The reply field's text; typing holds the pill like the pointer does.
@@ -426,6 +463,7 @@ struct NotchQueue: Equatable {
     }
 
     private mutating func show(_ pill: NotchPill, now: Date) {
+        if pill.identity == heldCode { heldCode = nil }
         if current?.id != pill.id || current?.messageId != pill.messageId {
             replyDraft = drafts.removeValue(forKey: pill.identity) ?? ""
             // Armed from when the previous pill left: now when it is
