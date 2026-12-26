@@ -12,7 +12,7 @@ enum SwitchBench {
     static let env = ProcessInfo.processInfo.environment
     static let isOn = env["DREAMAIL_BENCH_SWITCH"] == "1"
         && UITestIdentity.allowsStateReset(environment: env, bundleIdentifier: Bundle.main.bundleIdentifier)
-    static let accounts = [DemoSeed.account, DemoSeed.secondAccount, DemoSeed.benchAccount]
+    static let accounts = [DemoSeed.account, DemoSeed.secondAccount]
     /// Fictional thread rows straight into the table, `perAccount` for each
     /// account. The list never reads message rows, so none are made.
     static func seed(_ db: Database) throws {

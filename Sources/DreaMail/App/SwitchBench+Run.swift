@@ -48,7 +48,7 @@ extension SwitchBench {
             let busy = spans.map { [ms($0.start), ms($0.end)] }.filter { $0[1] - $0[0] >= 0.5 }
             let record: [String: Any] = [
                 "scenario": name, "round": round, "rows": store.threads.count, "set_ms": ms(changed),
-                "busy": busy, "list": times(.reloadList), "vip": times(.reloadVIP),
+                "busy": busy, "list": times(.reloadList) + times(.pageLoadMore), "vip": times(.reloadVIP),
                 "counts": times(.reloadCounts), "total": times(.reloadTotal), "layout": times(.listGroup),
             ]
             let json = (try? JSONSerialization.data(withJSONObject: record)).flatMap { String(data: $0, encoding: .utf8) }
@@ -62,6 +62,12 @@ extension SwitchBench {
                                  ("label", label), ("inbox", .inbox)] {
                 await measure(name, round) { store.goTo(view) }
             }
+        }
+        // "Load older" in All Mail, one page further each round.
+        store.goTo(.allMail)
+        try? await Task.sleep(for: .seconds(2))
+        for round in 0...rounds {
+            await measure("load older", round) { store.loadMoreThreads() }
         }
         if store.accounts.count > 1 {
             for round in 0...rounds {

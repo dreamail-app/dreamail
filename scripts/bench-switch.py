@@ -52,6 +52,11 @@ def app_path():
 
 
 def launch(app, args, log):
+    running = subprocess.run(["pgrep", "-f", r"/DreaMail[^/]*\.app/Contents/MacOS/"], capture_output=True, text=True)
+    for pid in running.stdout.split():
+        info = subprocess.run(["lsappinfo", "info", "-only", "bundleid", pid], capture_output=True, text=True).stdout
+        if smooth.UI_TEST_BUNDLE_ID in info:
+            raise SystemExit(f"the UI-test app is running (pid {pid}): quit it first")
     # A fresh demo database: nothing a previous run left (indexes, statistics).
     shutil.rmtree(DEMO_DB, ignore_errors=True)
     env = {"DREAMAIL_DEMO": "1", "DREAMAIL_UI_TEST": "1", "DREAMAIL_BENCH_SWITCH": "1",
@@ -75,7 +80,7 @@ def launch(app, args, log):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--threads", type=int, default=0, help="extra threads per account, three accounts (0: the demo inbox)")
+    ap.add_argument("--threads", type=int, default=0, help="extra threads per account, two accounts (0: the demo inbox)")
     ap.add_argument("--rows", type=int, default=100, help="rows each list loads")
     ap.add_argument("--rounds", type=int, default=12)
     ap.add_argument("--no-build", action="store_true")
@@ -98,7 +103,6 @@ def main():
         except ProcessLookupError:
             pass
         time.sleep(1)
-        # A build without the third account would take it for a real one and not seed.
         shutil.rmtree(DEMO_DB, ignore_errors=True)
     text = log.read_text()
     if args.raw:
