@@ -339,6 +339,14 @@ enum ListUnsubscribe {
         return declared || hasBulkCategory(labelIds: message.labelIds)
     }
 
+    /// Declares itself list or bulk mail: `List-Unsubscribe`, or
+    /// `Precedence: list` or `bulk`. Unlike `looksBulk`, the sender's word
+    /// alone, and no Gmail category (Updates also holds personal notices).
+    static func isListMail(_ message: Message) -> Bool {
+        let precedence = (message.precedence ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        return !(message.listUnsubscribe ?? "").isEmpty || precedence == "list" || precedence == "bulk"
+    }
+
     static func hasBulkCategory(labelIds: String) -> Bool {
         labelIds.split(separator: " ").contains {
             bulkCategories.contains(String($0))

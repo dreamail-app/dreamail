@@ -124,6 +124,9 @@ enum AppleOnDeviceWire {
     enum WireError: LocalizedError, Equatable {
         case toolsUnsupported
         case tooLong
+        /// The model will not process this text: its safety check, a refusal
+        /// or a language it does not know. Carries the system's own message.
+        case declined(String)
 
         var errorDescription: String? {
             switch self {
@@ -131,6 +134,8 @@ enum AppleOnDeviceWire {
                 return "Apple's on-device model cannot use tools. Pick another model for this task in Settings → AI."
             case .tooLong:
                 return "This is too long for Apple's on-device model. Pick another model for this task in Settings → AI."
+            case .declined(let message):
+                return message
             }
         }
     }
@@ -185,6 +190,17 @@ enum AppleOnDeviceWire {
         state.finish().forEach(yield)
     }
 
+    /// The system's errors about the text itself as `WireError`; the others
+    /// (busy, model not ready) unchanged.
+    static func wireError(_ error: Error) -> Error {
+        switch error as? LanguageModelError {
+        case .contextSizeExceeded: WireError.tooLong
+        case .guardrailViolation, .refusal, .unsupportedLanguageOrLocale:
+            WireError.declined(error.localizedDescription)
+        default: error
+        }
+    }
+
     static let liveSession: AppleOnDeviceSession = { request in
         AsyncThrowingStream { continuation in
             let task = Task {
@@ -199,10 +215,8 @@ enum AppleOnDeviceWire {
                         continuation.yield(AppleOnDeviceSnapshot(text: snapshot.content, usage: usage))
                     }
                     continuation.finish()
-                } catch LanguageModelError.contextSizeExceeded(_) {
-                    continuation.finish(throwing: WireError.tooLong)
                 } catch {
-                    continuation.finish(throwing: error)
+                    continuation.finish(throwing: wireError(error))
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
