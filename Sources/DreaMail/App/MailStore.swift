@@ -3647,7 +3647,15 @@ struct ComposeRequest: Identifiable {
             firstSyncPendingAccountIds = nextFirstSync
         }
         if nextLabels != labelsByAccount {
+            func inScope(_ labels: [String: [LabelRow]]) -> [LabelRow] {
+                labels.values.flatMap { $0 }.filter { activeAccountId == nil || $0.accountId == activeAccountId }
+            }
+            var nextChips = chips
+            nextChips.dropLostLabel(from: inScope(labelsByAccount), to: inScope(nextLabels))
             labelsByAccount = nextLabels
+            if nextChips != chips { chips = nextChips }
+            // A label gone elsewhere takes its saved views with it.
+            reloadSavedViews()
         }
         // Its own database read: `snapshot` may be the empty fallback of a
         // failed read, which would make every account look removed.
@@ -3664,7 +3672,11 @@ struct ComposeRequest: Identifiable {
     }
 
     func reloadSavedViews() {
-        savedViews = (try? db.read { try SavedView.order(Column("name")).fetchAll($0) }) ?? []
+        guard let views = try? db.read({ try SavedView.order(Column("name")).fetchAll($0) }) else { return }
+        savedViews = views
+        if case .saved(let id, _) = selectedView, !savedViews.contains(where: { $0.id == id }) {
+            selectedView = .inbox
+        }
     }
 
     /// Chip toggles arrive in bursts (typing a sender, flipping several
@@ -3809,7 +3821,7 @@ struct ComposeRequest: Identifiable {
                             limit: fetchLimit)
                     } else {
                         let q = MailStore.listRequest(
-                            view: view, savedViews: savedViewsSnapshot, chips: chips,
+                            view: view, savedViews: savedViewsSnapshot, chips: chips, labels: allLabels,
                             keepIds: keepIds, starKeepIds: starKeepIds,
                             categoryRowsOff: categoryOff, activeAccount: activeAccount)
                         listRequest = q
@@ -4020,6 +4032,7 @@ struct ComposeRequest: Identifiable {
         let categoryOff = categoryRowsOff
         let keepIds = Array(readStateKeepIds)
         let starKeepIds = Array(starStateKeepIds)
+        let allLabels = labelsByAccount.values.flatMap { $0 }
         let savedViewsSnapshot = savedViews
         let activeVIP = activeVIPEmails
         let liveOpened = currentLiveOpenedFromTrashId()
@@ -4036,7 +4049,7 @@ struct ComposeRequest: Identifiable {
             ) {
                 try await pool.read { db -> (page: [MailThread], hasMore: Bool) in
                     let q = MailStore.listRequest(
-                        view: view, savedViews: savedViewsSnapshot, chips: chips,
+                        view: view, savedViews: savedViewsSnapshot, chips: chips, labels: allLabels,
                         keepIds: keepIds, starKeepIds: starKeepIds,
                         categoryRowsOff: categoryOff, activeAccount: activeAccount)
                         .filter(sql: ThreadListPaging.olderThanSQL,
@@ -4312,8 +4325,10 @@ struct ComposeRequest: Identifiable {
     /// unread-only filter), so the row doesn't vanish under your cursor.
     /// `starKeepIds` are the same idea for star-gated membership: just-unstarred
     /// threads under category hide / starred-only filters.
+    /// `labels`: where the label chip's name is looked up; empty: by its id.
     // nonisolated: pure query builder — safe to call from DatabasePool.read.
     nonisolated static func applyChips(_ query: QueryInterfaceRequest<MailThread>, _ chips: FilterChips,
+                           labels: [LabelRow],
                            keepIds: [String] = [],
                            starKeepIds: [String] = [],
                            categoryRowsOff: Set<String> = []) -> QueryInterfaceRequest<MailThread> {
@@ -4329,15 +4344,14 @@ struct ComposeRequest: Identifiable {
         if let labelId = chips.labelId {
             if chips.labelExclude {
                 if labelId.hasPrefix("Label_") {
-                    q = q.filter(sql: """
-                        NOT EXISTS (SELECT 1 FROM thread_label
-                                    WHERE threadId = thread.id AND labelId = ?)
-                        """, arguments: [labelId])
+                    let (sql, arguments) = SearchThreadQuery.labelCondition(
+                        labelId, name: chips.labelName, labels: labels)
+                    q = q.filter(sql: "NOT (\(sql))", arguments: arguments)
                 } else {
                     q = q.filter(!Column("labelIds").like("%\(labelId)%"))
                 }
             } else {
-                q = filterThreads(q, matchingLabelIds: [labelId],
+                q = filterThreads(q, labelId: labelId, name: chips.labelName, labels: labels,
                                   starKeepIds: starKeepIds)
             }
         }
@@ -4394,21 +4408,24 @@ struct ComposeRequest: Identifiable {
     /// widening and filters, the account and the hidden category rows.
     /// Shared by the reload, Load older and "Select all N" (DEC-262).
     nonisolated static func listRequest(view: MailboxView, savedViews: [SavedView], chips: FilterChips,
+                                        labels: [LabelRow],
                                         keepIds: [String], starKeepIds: [String],
                                         categoryRowsOff: Set<String>,
                                         activeAccount: String?) -> QueryInterfaceRequest<MailThread> {
-        var q = baseQuery(for: view, savedViews: savedViews, keepIds: keepIds, starKeepIds: starKeepIds)
+        var q = baseQuery(for: view, savedViews: savedViews, labels: labels,
+                          keepIds: keepIds, starKeepIds: starKeepIds)
         if chips.showArchived || chips.showSent {
             // Widen from inbox-only before layering the other chips.
             q = widen(q, for: view, archived: chips.showArchived, sent: chips.showSent)
         }
-        q = applyChips(q, chips, keepIds: keepIds, starKeepIds: starKeepIds,
+        q = applyChips(q, chips, labels: labels, keepIds: keepIds, starKeepIds: starKeepIds,
                        categoryRowsOff: categoryRowsOff)
         if let activeAccount { q = q.filter(Column("accountId") == activeAccount) }
         return CategoryRows.restrict(q, view: view, activeAccount: activeAccount, off: categoryRowsOff)
     }
 
     nonisolated private static func baseQuery(for view: MailboxView, savedViews: [SavedView],
+                                  labels: [LabelRow],
                                   keepIds: [String] = [],
                                   starKeepIds: [String] = []) -> QueryInterfaceRequest<MailThread> {
         var q = MailThread.all()
@@ -4464,7 +4481,7 @@ struct ComposeRequest: Identifiable {
             q = ThreadListQuery.accountInbox(a, now: now)
         case .label(let a, let labelId, _):
             q = q.filter(Column("accountId") == a)
-            q = filterThreads(q, matchingLabelIds: [labelId], starKeepIds: starKeepIds)
+            q = filterThreads(q, labelId: labelId, starKeepIds: starKeepIds)
         case .saved(let id, _):
             guard let v = savedViews.first(where: { $0.id == id }) else { break }
             q = q.filter(Column("inTrash") == false)
@@ -4478,14 +4495,16 @@ struct ComposeRequest: Identifiable {
                     q = q.filter(Column("isStarred") == true
                                  || starKeepIds.contains(Column("id")))
                 }
-                q = applyChips(q, chips, keepIds: keepIds, starKeepIds: starKeepIds)
+                // In a view of one account the label's id is exact.
+                q = applyChips(q, chips, labels: v.accountId == nil ? labels : [],
+                               keepIds: keepIds, starKeepIds: starKeepIds)
                 break
             }
             // Legacy path: views built in the ViewEditor form (structured fields).
             if !v.showArchived { q = notSnoozed(q.filter(Column("inInbox") == true)) }
             if let a = v.accountId { q = q.filter(Column("accountId") == a) }
             if let label = v.labelId {
-                q = filterThreads(q, matchingLabelIds: [label], starKeepIds: starKeepIds)
+                q = filterThreads(q, labelId: label, starKeepIds: starKeepIds)
             }
             if v.unreadOnly { q = q.filter(Column("isUnread") == true || keepIds.contains(Column("id"))) }
             if v.starredOnly {
@@ -4513,53 +4532,14 @@ struct ComposeRequest: Identifiable {
         return q
     }
 
-    /// Match threads that have any of `labelIds`. User labels (`Label_*`) use
-    /// the `thread_label` junction; system / category labels keep LIKE / denorm.
-    /// `starKeepIds` widen the STARRED system-label case (just-unstarred stickiness).
-    nonisolated static func filterThreads(
-        _ q: QueryInterfaceRequest<MailThread>,
-        matchingLabelIds ids: [String],
-        starKeepIds: [String] = []
+    /// Threads with a label, under the rules of `SearchThreadQuery.labelCondition`.
+    nonisolated private static func filterThreads(
+        _ q: QueryInterfaceRequest<MailThread>, labelId: String, name: String? = nil,
+        labels: [LabelRow] = [], starKeepIds: [String]
     ) -> QueryInterfaceRequest<MailThread> {
-        guard !ids.isEmpty else { return q }
-        let user = ids.filter { $0.hasPrefix("Label_") }
-        let system = ids.filter { !$0.hasPrefix("Label_") }
-        var parts: [String] = []
-        var args: [any DatabaseValueConvertible] = []
-        if !user.isEmpty {
-            let ors = user.map { _ in
-                "EXISTS (SELECT 1 FROM thread_label WHERE threadId = thread.id AND labelId = ?)"
-            }.joined(separator: " OR ")
-            parts.append("(\(ors))")
-            args.append(contentsOf: user)
-        }
-        for s in system {
-            switch s {
-            case "STARRED":
-                if starKeepIds.isEmpty {
-                    parts.append("isStarred = 1")
-                } else {
-                    let placeholders = starKeepIds.map { _ in "?" }.joined(separator: ",")
-                    parts.append("(isStarred = 1 OR id IN (\(placeholders)))")
-                    args.append(contentsOf: starKeepIds)
-                }
-            case "INBOX": parts.append("inInbox = 1")
-            // A label filter, not the Trash view: no projected rows here,
-            // so only conversations entirely in the trash.
-            case "TRASH": parts.append("inTrash = 1")
-            case "SENT": parts.append("inSent = 1")
-            case "DRAFT": parts.append("inDrafts = 1")
-            case "SPAM": parts.append("inSpam = 1")
-            case "CATEGORY_PROMOTIONS": parts.append("inPromotions = 1")
-            case "CATEGORY_SOCIAL": parts.append("inSocial = 1")
-            default:
-                parts.append("labelIds LIKE ?")
-                args.append("%\(s)%")
-            }
-        }
-        guard !parts.isEmpty else { return q }
-        return q.filter(sql: "(\(parts.joined(separator: " OR ")))",
-                        arguments: StatementArguments(args))
+        let (sql, arguments) = SearchThreadQuery.labelCondition(
+            labelId, name: name, labels: labels, starKeepIds: starKeepIds)
+        return q.filter(sql: "(\(sql))", arguments: arguments)
     }
 
     nonisolated private static func widen(_ q: QueryInterfaceRequest<MailThread>, for view: MailboxView,
@@ -6037,13 +6017,19 @@ struct ComposeRequest: Identifiable {
                 message, withAttachments: true, fetchRaw: { try await client.getRawMessage(id: $0) }) else {
                 throw PGPReplyQuoteError.notDecrypted
             }
+            guard decrypted.omittedAttachments == 0 else {
+                throw PGPReplyQuoteError.filesOmitted(decrypted.omittedAttachments)
+            }
             return decrypted.attachments
         }
         var rows = attachments(for: message.id)
+        if demoMode, let files = try DemoSeed.retriedFiles(for: rows) { return files }
         // An attached message (a PEC `postacert.eml`) is listed with its own
         // files: the forward takes the .eml only, which holds them. Which
         // rows are inside it comes from Gmail's tree, read again here.
-        if !demoMode, rows.contains(where: { $0.mimeType == "message/rfc822" }) {
+        // So are the rows of a message that has files but lost its rows.
+        if !demoMode, rows.contains(where: { $0.mimeType == "message/rfc822" })
+            || (rows.isEmpty && message.hasAttachment) {
             let g = try await client(for: message.accountId)
                 .getMessage(id: message.gmailId, format: "full")
             let accountId = message.accountId

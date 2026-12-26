@@ -482,7 +482,7 @@ final class LabelMenuEditsTests: XCTestCase {
         chips.labelId = "L2"
         chips.labelName = "Bandi/PRIN"
         let changes = try LabelRename.plan(label: rows[0], name: "Calls", parent: nil, rows: rows).get()
-        for c in changes { chips.followRename(labelId: c.gmailLabelId, from: c.from, to: c.to) }
+        chips.followRename(changes, others: [])
         XCTAssertEqual(chips.labelName, "Calls/PRIN")
         XCTAssertEqual(chips.labelId, "L2")
 
@@ -492,33 +492,84 @@ final class LabelMenuEditsTests: XCTestCase {
         withName.labelId = "L2"
         withName.labelName = "Bandi/PRIN"
         named[0].chipsJSON = try JSONEncoder().encode(withName)
-        let updated = LabelRename.views(named, after: changes, accountId: a)
-        XCTAssertTrue(LabelRename.views(named, after: changes, accountId: b).isEmpty,
+        let updated = LabelRename.views(named, after: changes, accountId: a, allLabels: rows)
+        XCTAssertTrue(LabelRename.views(named, after: changes, accountId: b, allLabels: rows).isEmpty,
                       "another account's view is not touched")
         XCTAssertEqual(updated.map(\.id), [1])
         let decoded = try JSONDecoder().decode(FilterChips.self, from: XCTUnwrap(updated.first?.chipsJSON))
         XCTAssertEqual(decoded.labelName, "Calls/PRIN")
 
-        var dropped = chips
-        dropped.labelExclude = true
-        dropped.dropLabel(row("L2", "Calls/PRIN"))
-        XCTAssertNil(dropped.labelId)
-        XCTAssertNil(dropped.labelName)
-        XCTAssertFalse(dropped.labelExclude)
-        var otherAccount = chips
-        otherAccount.dropLabel(row("L2", "Something else", account: b))
-        XCTAssertEqual(otherAccount.labelId, "L2", "same id, another label: kept")
+        // The filter goes with the last label of its name.
+        let ours = row("L2", "Calls/PRIN"), theirs = row("L9", "calls/prin", account: b)
+        let sameId = row("L2", "Something else", account: b)
+        func left(_ new: [LabelRow]) -> FilterChips {
+            var left = chips
+            left.labelExclude = true
+            left.dropLostLabel(from: [ours, theirs, sameId], to: new)
+            return left
+        }
+        XCTAssertNil(left([sameId]).labelId)
+        XCTAssertNil(left([sameId]).labelName)
+        XCTAssertFalse(left([sameId]).labelExclude)
+        XCTAssertEqual(left([theirs, sameId]).labelName, "Calls/PRIN", "the other account still has it")
+        XCTAssertEqual(left([row("L2", "Renamed")]).labelId, "L2", "renamed on Gmail: not gone")
+    }
+
+    /// A view of every account stands for a name: renaming one account's
+    /// label must not take it away from the others.
+    func testARenameMovesAViewOfEveryAccountOnlyWhenNoOtherHasTheName() throws {
+        var saved = view(1, account: nil, labelId: nil)
+        saved.setLabel(row("L2", "Bandi/PRIN"))
+        let theirs = row("L9", "bandi/prin", account: b)
+        let changes = try LabelRename.plan(label: rows[0], name: "Calls", parent: nil, rows: rows).get()
+        XCTAssertTrue(LabelRename.views([saved], after: changes, accountId: a, allLabels: rows + [theirs]).isEmpty)
+        // Then the other account renames its own: found by name, with its id.
+        let last = LabelRename.Change(rowId: theirs.id, gmailLabelId: "L9", from: theirs.name, to: "Calls/PRIN")
+        let moved = LabelRename.views([saved], after: [last], accountId: b, allLabels: [theirs])
+        XCTAssertEqual(moved.first?.labelId, "L9")
+        XCTAssertEqual(moved.first?.labelName(in: []), "Calls/PRIN")
+    }
+
+    /// A → A/B moves A/B to A/B/B: a filter on A must not follow both.
+    func testAFilterFollowsOneRenameOnly() throws {
+        let labels = [row("L1", "A"), row("L2", "A/B")]
+        let changes = [LabelRename.Change(rowId: id("L1"), gmailLabelId: "L1", from: "A", to: "A/B"),
+                       LabelRename.Change(rowId: id("L2"), gmailLabelId: "L2", from: "A/B", to: "A/B/B")]
+        for order in [changes, changes.reversed()] {
+            var saved = view(1, account: nil, labelId: nil)
+            saved.setLabel(labels[0])
+            let moved = try XCTUnwrap(LabelRename.views([saved], after: order, accountId: a, allLabels: labels).first)
+            XCTAssertEqual(moved.labelName(in: []), "A/B")
+            XCTAssertEqual(moved.labelId, "L1")
+        }
+    }
+
+    /// "Save as view…" in one account with a filter picked on another.
+    func testAFilterTakesTheAccountsOwnLabelOfItsName() {
+        var chips = FilterChips()
+        (chips.labelId, chips.labelName, chips.labelExclude) = ("Label_1", "Work", true)
+        var known = chips
+        known.resolveLabel(in: [row("Label_1", "Receipts", account: b), row("Label_2", "work", account: b)])
+        XCTAssertEqual(known.labelId, "Label_2")
+        XCTAssertEqual(known.labelName, "work")
+        XCTAssertTrue(known.labelExclude)
+        var unknown = chips
+        unknown.resolveLabel(in: [row("Label_1", "Receipts", account: b)])
+        XCTAssertNil(unknown.labelId, "never the other account's id")
+        XCTAssertNil(unknown.labelName)
+        var sent = chips
+        (sent.labelId, sent.labelName) = ("SENT", "Sent")
+        sent.resolveLabel(in: [])
+        XCTAssertEqual(sent.labelId, "SENT")
     }
 
     func testSelectionAfterRemovalAndRename() {
         let removed = LabelRemoval.order(rows[0], rows: rows)
         let open = MailboxView.label(account: a, labelId: "L3", name: "Bandi/PRIN/2025")
-        XCTAssertEqual(LabelSelection.afterRemoval(open, removed: removed, views: []), .inbox)
+        XCTAssertEqual(LabelSelection.afterRemoval(open, removed: removed), .inbox)
         let otherAccount = MailboxView.label(account: b, labelId: "L1", name: "Bandi/other")
-        XCTAssertNil(LabelSelection.afterRemoval(otherAccount, removed: removed, views: []))
-        XCTAssertNil(LabelSelection.afterRemoval(.starred, removed: removed, views: []))
-        let savedView = view(9, account: a, labelId: "L2")
-        XCTAssertEqual(LabelSelection.afterRemoval(.saved(9, "v9"), removed: removed, views: [savedView]), .inbox)
+        XCTAssertNil(LabelSelection.afterRemoval(otherAccount, removed: removed))
+        XCTAssertNil(LabelSelection.afterRemoval(.starred, removed: removed))
 
         XCTAssertEqual(LabelSelection.afterRename(open, names: [id("L3"): "Calls/PRIN/2025"]),
                        .label(account: a, labelId: "L3", name: "Calls/PRIN/2025"))
@@ -571,6 +622,46 @@ final class LabelMenuEditsTests: XCTestCase {
         XCTAssertTrue(changes.updated.isEmpty)
     }
 
+    /// A view of every account stands for its label's name on each of them:
+    /// it goes with the last label of that name, whatever its id.
+    func testNamedSavedViewOfEveryAccountGoesWithTheLastLabelOfThatName() {
+        let ours = row("L1", "Work"), theirs = row("L9", "work", account: b)
+        let sameId = row("L1", "Receipts", account: b)
+        var saved = view(1, account: nil, labelId: nil)
+        saved.setLabel(ours)
+        func removed(_ gone: LabelRow, left: [LabelRow]) -> [Int64?] {
+            LabelRemoval.views([saved], removing: [gone], allLabels: left + [gone]).removed.map(\.id)
+        }
+        XCTAssertEqual(removed(ours, left: [theirs, sameId]), [], "the other account still has Work")
+        XCTAssertEqual(removed(theirs, left: [sameId]), [1])
+        XCTAssertEqual(removed(ours, left: [sameId]), [1], "the same id under another name does not keep it")
+        XCTAssertEqual(removed(sameId, left: [ours]), [])
+        XCTAssertEqual(removed(row("L1", "Job"), left: []), [1], "renamed on Gmail: shown by id")
+
+        // One that only excludes it keeps the rest and forgets the label.
+        var chips = FilterChips()
+        (chips.labelId, chips.labelName, chips.labelExclude) = ("L1", "Work", true)
+        saved.chipsJSON = try? JSONEncoder().encode(chips)
+        let changes = LabelRemoval.views([saved], removing: [theirs], allLabels: [sameId, theirs])
+        XCTAssertEqual(changes.updated.map(\.id), [1])
+        XCTAssertNil(changes.updated.first?.labelId)
+    }
+
+    /// The view editor picks labels by name, since ids repeat.
+    func testViewEditorLabelNames() throws {
+        let work = row("L1", "Work"), receipts = row("L1", "Receipts", account: b)
+        var everywhere = view(1, account: nil, labelId: nil)
+        XCTAssertNil(everywhere.labelName(in: [work, receipts]))
+        everywhere.setLabel(work)
+        XCTAssertEqual(everywhere.labelId, "L1")
+        XCTAssertEqual(everywhere.labelName(in: [receipts, work]), "Work")
+        XCTAssertEqual(everywhere.labelName(in: [row("L1", "Job")]), "Job", "renamed on Gmail")
+        XCTAssertEqual(view(2, account: b, labelId: "L1").labelName(in: [work, receipts]), "Receipts")
+        XCTAssertEqual(view(3, account: nil, labelId: "SENT").labelName(in: [work]), "Sent")
+        XCTAssertEqual(LabelRow.byName([receipts, work, row("L9", "work", account: b)]).map(\.name),
+                       ["Receipts", "Work"])
+    }
+
     /// "Not label Newsletters" still works without the label: the view stays
     /// and only loses that filter.
     func testASavedViewThatOnlyExcludesTheLabelStays() throws {
@@ -590,6 +681,19 @@ final class LabelMenuEditsTests: XCTestCase {
         XCTAssertNil(kept.labelName)
         XCTAssertFalse(kept.labelExclude)
         XCTAssertEqual(kept.read, .unread, "the rest of the view is kept")
+    }
+
+    /// "Save as view…" writes the excluded label in the column too.
+    func testASavedExclusionStaysWithTheIdInTheColumnToo() {
+        var excluding = view(1, account: a, labelId: nil)
+        var chips = FilterChips()
+        (chips.labelId, chips.labelName, chips.labelExclude) = ("L2", "Bandi/PRIN", true)
+        excluding.labelId = "L2"
+        excluding.chipsJSON = try? JSONEncoder().encode(chips)
+        let changes = LabelRemoval.views([excluding], removing: [rows[1]], allLabels: rows)
+        XCTAssertTrue(changes.removed.isEmpty)
+        XCTAssertEqual(changes.updated.map(\.id), [1])
+        XCTAssertNil(changes.updated.first?.labelId)
     }
 
     func testRemovalForgetsSavedViewsAndUserDefaults() throws {

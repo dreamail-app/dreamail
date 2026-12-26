@@ -105,6 +105,22 @@ final class ThreadListIndexTests: XCTestCase {
         }
     }
 
+    /// The Labels chip: the account check must not cost the sort index, and
+    /// each row looks its label up by primary key.
+    func testInboxWithLabelChipWalksSortIndex() throws {
+        let labels = ["a@example.com", "b@example.com"].map {
+            LabelRow(id: "\($0):Label_1", accountId: $0, gmailLabelId: "Label_1", name: "Work", type: "user")
+        }
+        try makeDB().read { db in
+            for rows in [labels, Array(labels.prefix(1))] {
+                let (sql, arguments) = SearchThreadQuery.labelCondition("Label_1", name: "Work", labels: rows)
+                let p = try plan(db, page(ThreadListQuery.inbox().filter(sql: "(\(sql))", arguments: arguments)))
+                assertIndexedOrder(p, index: "thread_inbox_sort")
+                XCTAssertTrue(p.contains("(threadId=? AND labelId=?)"), p)
+            }
+        }
+    }
+
     func testPromotionsAndSocialWalkSortIndexes() throws {
         try makeDB().read { db in
             assertIndexedOrder(try plan(db, page(ThreadListQuery.promotions())),

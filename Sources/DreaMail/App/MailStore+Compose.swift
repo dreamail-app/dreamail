@@ -409,6 +409,16 @@ extension MailStore {
             draftAccountId: p.replacingDraft?.accountId)
     }
 
+    /// The same for an Outbox draft: `saveDraft` uploads a reply through its
+    /// conversation's account, whatever From says.
+    private func apiAccountId(for local: LocalDraft) -> String {
+        SendIdentityResolver.apiAccountId(
+            requested: local.accountId,
+            replyAccountId: local.forward ? nil
+                : local.replyToMessageId.flatMap { messageBody(id: $0) }?.accountId,
+            draftAccountId: local.replacingDraftId.flatMap { messageBody(id: $0) }?.accountId)
+    }
+
     /// A try of `p` itself, as `sentCheck` looks it up.
     private func ownAttempt(_ p: PendingSend) -> SendAttempt {
         SendAttempt(accountId: apiAccountId(for: p), messageId: p.messageId)
@@ -1396,6 +1406,7 @@ extension MailStore {
                       body: String, replyTo message: Message? = nil, forward: Bool = false,
                       forwardAll: Bool = false,
                       attachments: [MIMEBuilder.Attachment] = [],
+                      missingAttachments: [MissingAttachment] = [],
                       replacing draft: Message? = nil,
                       local: LocalDraft? = nil,
                       silent: Bool = false,
@@ -1424,8 +1435,9 @@ extension MailStore {
         row.forward = forward; row.forwardAll = forwardAll
         row.replacingDraftId = draft?.id
         row.signatureStyle = signatureStyle?.storageValue
+        row.missingAttachments = missingAttachments.isEmpty ? nil : missingAttachments
         row.updatedAt = now
-        if !isOffline {
+        if DraftSavePolicy.uploads(isOffline: isOffline, missing: missingAttachments) {
             do {
                 guard let saved = try await saveDraft(
                     from: accountId, fromEmail: fromEmail, to: to, cc: cc, bcc: bcc,
@@ -1483,7 +1495,7 @@ extension MailStore {
             // `saveDraft` bannered "Draft not saved"; the text is in the Outbox now.
             lastError = DraftSavePolicy.keptAfterRejectionMessage(rejection)
         } else if !silent {
-            showNotice(OfflinePolicy.localDraftNotice)
+            showNotice(missingAttachments.isEmpty ? OfflinePolicy.localDraftNotice : MissingAttachment.keptNotice)
         }
         return .keptLocally(stored)
     }
@@ -1516,6 +1528,11 @@ extension MailStore {
         localDrafts = (try? db.read {
             try LocalDraft.order(Column("updatedAt").desc).fetchAll($0)
         }) ?? []
+    }
+
+    /// The Outbox drafts an upload can take: not those with missing files.
+    var uploadableLocalDrafts: [LocalDraft] {
+        localDrafts.filter { DraftSavePolicy.uploads(isOffline: false, missing: $0.missingAttachments) }
     }
 
     /// Reopen an Outbox draft in compose. The row stays until the editor
@@ -1551,8 +1568,9 @@ extension MailStore {
     /// Upload Outbox drafts as real Gmail drafts, oldest first, skipping the
     /// one open in compose (its editor owns it). Stops at the first
     /// connectivity failure. One Drafts-mailbox sync afterwards so the
-    /// uploaded rows appear where the user expects them.
-    func flushLocalDrafts() async {
+    /// uploaded rows appear where the user expects them. `interactive`: the
+    /// user asked, so an account that still needs sign-in says so again.
+    func flushLocalDrafts(interactive: Bool = false) async {
         // Read-only cache (F-02): an uploaded draft could not leave the
         // Outbox, so the next flush would upload it again. Also reached from
         // the Outbox list's button, hence the notice.
@@ -1567,47 +1585,60 @@ extension MailStore {
             if !localDrafts.isEmpty { reloadLocalDrafts() }
             return
         }
-        // One refused draft never holds up the others (DEC-130): only a lost
-        // connection or a sign-in to renew stops the run.
-        var lastTried: LocalDraft?
+        // One refused draft never holds up the others (DEC-130), nor does an
+        // account to sign in to again (DEC-309): only a lost connection does.
         let report = await OutboxUpload.run(
-            rows.filter { $0.id.map { composingLocalDraftIds[$0] == nil } ?? true },
+            rows.filter {
+                ($0.id.map { composingLocalDraftIds[$0] == nil } ?? true)
+                    && DraftSavePolicy.uploads(isOffline: false, missing: $0.missingAttachments)
+            }
+            .map { (local: $0, account: apiAccountId(for: $0)) },
+            account: { $0.account },
+            isSignedOut: { accountsNeedingReauth.contains($0) },
             isCancelled: { isShuttingDown },
             needsReauthorization: AccountLifecycle.isReauthRequired
-        ) { local in
-            lastTried = local
+        ) { row in
+            let local = row.local
             let replyTo = local.replyToMessageId.flatMap { messageBody(id: $0) }
             let draft = local.replacingDraftId.flatMap { messageBody(id: $0) }
-            guard try await saveDraft(
-                from: local.accountId, fromEmail: local.fromEmail, to: local.toHeader,
-                cc: local.ccHeader, bcc: local.bccHeader, subject: local.subject,
-                body: local.body, replyTo: replyTo, forward: local.forward,
-                attachments: local.attachments, replacing: draft, silent: true,
-                syncAfter: false,
-                signatureStyle: local.signatureStyle.map(ComposeSignatureStyle.init(storageValue:))) != nil
-            else { return false }
+            do {
+                guard try await saveDraft(
+                    from: local.accountId, fromEmail: local.fromEmail, to: local.toHeader,
+                    cc: local.ccHeader, bcc: local.bccHeader, subject: local.subject,
+                    body: local.body, replyTo: replyTo, forward: local.forward,
+                    attachments: local.attachments, replacing: draft, silent: true,
+                    syncAfter: false,
+                    signatureStyle: local.signatureStyle.map(ComposeSignatureStyle.init(storageValue:))) != nil
+                else { return false }
+            } catch where AccountLifecycle.isReauthRequired(error) {
+                // Now, not after the run: a sign-in completed while the
+                // other drafts upload must not be asked for again.
+                requireReauthorization(for: row.account)
+                throw error
+            }
             isOffline = false
             deleteLocalDraft(local, silent: true)
             return true
         }
-        switch report.stoppedBy {
-        case .offline: isOffline = true
-        case .reauthorization: if let lastTried { requireReauthorization(for: lastTried.accountId) }
-        case nil: break
+        if report.wentOffline { isOffline = true }
+        for account in report.needingSignIn.sorted() where accountsNeedingReauth.contains(account) {
+            requireReauthorization(for: account, interactive: interactive)
         }
         // Reported once per draft and edit: the next flush retries it quietly.
         let fresh = report.rejected.filter { entry in
-            guard let id = entry.row.id else { return true }
-            return reportedOutboxRejections[id] != entry.row.updatedAt
+            guard let id = entry.row.local.id else { return true }
+            return reportedOutboxRejections[id] != entry.row.local.updatedAt
         }
-        for entry in fresh { if let id = entry.row.id { reportedOutboxRejections[id] = entry.row.updatedAt } }
+        for entry in fresh {
+            if let id = entry.row.local.id { reportedOutboxRejections[id] = entry.row.local.updatedAt }
+        }
         if fresh.count == 1 {
-            lastError = OutboxUpload.rejectionMessage(subject: fresh[0].row.subject,
+            lastError = OutboxUpload.rejectionMessage(subject: fresh[0].row.local.subject,
                                                       reason: fresh[0].error.localizedDescription)
         } else if fresh.count > 1 {
             lastError = OutboxUpload.rejectionMessage(count: fresh.count)
         }
-        for account in Set(report.uploaded.map(\.accountId)) {
+        for account in Set(report.uploaded.map { $0.account }) {
             await syncDraftMailbox(account)
         }
         // Entries that are not addresses travel in the draft
@@ -1661,7 +1692,7 @@ extension MailStore {
         // makes a new draft instead of updating the one being deleted. The
         // record retries a delete that fails.
         if let deletion = saved.deletion { Task { await self.retireServerDraft(deletion) } }
-        if !silent { showNotice(EncryptedDraft.savedNotice) }
+        if !silent { showNotice(saved.draft.keepsGmailDraft ? MissingAttachment.gmailDraftKept : EncryptedDraft.savedNotice) }
         return saved.draft
     }
 
@@ -1677,12 +1708,41 @@ extension MailStore {
                                   to: row.toHeader, cc: row.ccHeader, bcc: row.bccHeader,
                                   subject: row.subject, body: row.body,
                                   replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
-                                  attachments: row.attachments, replacingDraft: nil,
+                                  attachments: row.attachments,
+                                  // Not retired yet: it has the missing files (DEC-310).
+                                  replacingDraft: gmailDraftKept(for: row),
                                   signatureStyle: row.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)))
         var request = ComposeRequest(replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
                                      restore: restore)
         request.encryptedDraft = row
         openCompose(request)
+    }
+
+    /// The Gmail draft an encrypted draft still needs for its missing files.
+    private func gmailDraftKept(for row: EncryptedDraft) -> Message? {
+        row.missingAttachments?.lazy
+            .compactMap { self.messageBody(id: $0.messageId) }
+            .first { ForwardComposer.isLiveDraft($0.labelIds) }
+    }
+
+    /// Discard in Drafts: the Gmail draft it still has goes too, as with
+    /// Discard in compose; recorded with the deletion, so it is tried again
+    /// until Gmail no longer has it.
+    func discardEncryptedDraft(_ row: EncryptedDraft) {
+        guard row.keepsGmailDraft, let id = row.id, let gmailDraft = gmailDraftKept(for: row) else {
+            return deleteEncryptedDraft(row)
+        }
+        do {
+            let deletion = try db.write { db in
+                try PGPLocalDrafts.discard(db, id: id, retiring: gmailDraft)
+            }
+            composingEncryptedDrafts[id] = nil
+            reloadEncryptedDrafts()
+            showNotice(EncryptedDraft.discardedNotice)
+            Task { await retireServerDraft(deletion) }
+        } catch {
+            lastError = "Draft not discarded: \(error.localizedDescription)"
+        }
     }
 
     /// Delete an encrypted draft (Discard, or its message was sent or

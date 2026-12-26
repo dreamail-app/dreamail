@@ -1475,7 +1475,7 @@ struct FilterBar: View {
                             queuedSends: store.scheduledSends.filter {
                                 OfflinePolicy.isWaitingForConnection(sendAt: $0.sendAt)
                             }.count,
-                            localDrafts: store.localDrafts.count,
+                            localDrafts: store.uploadableLocalDrafts.count,
                             pendingEdits: store.pendingThreadOpCount))
                             .accessibilityIdentifier("syncStatusOffline")
                     } else if store.syncStatus.isEmpty {
@@ -2004,15 +2004,17 @@ struct FilterBar: View {
             }
 
             if field == .label {
-                Picker("", selection: bound.chips.labelId) {
+                Picker("", selection: Binding(
+                    get: { allLabels.first(where: isPicked)?.name },
+                    set: { store.chips.labelName = $0 })) {
                     Text("Any").tag(String?.none)
-                    ForEach(allLabels, id: \.gmailLabelId) { label in
-                        Text(label.name).tag(String?.some(label.gmailLabelId))
+                    ForEach(allLabels) { label in
+                        Text(label.name).tag(String?.some(label.name))
                     }
                 }
                 .labelsHidden()
-                .onChange(of: store.chips.labelId) {
-                    store.chips.labelName = allLabels.first { $0.gmailLabelId == store.chips.labelId }?.name
+                .onChange(of: store.chips.labelName) {
+                    store.chips.labelId = allLabels.first(where: isPicked)?.gmailLabelId
                     store.chips.labelExclude = fieldExclude
                 }
             } else {
@@ -2138,6 +2140,11 @@ struct FilterBar: View {
         chips.labelExclude = base.labelExclude
         chips.showArchived = base.showArchived
         chips.category.show = base.categoryShow
+        // A label chip may have been picked on another account; the label
+        // of a label view is already its account's own.
+        if let account = base.accountId, store.chips.labelId != nil {
+            chips.resolveLabel(in: store.userLabels(forAccount: account))
+        }
         var v = SavedView.empty()
         v.name = store.selectedView.title + " (filtered)"
         v.accountId = base.accountId
@@ -2185,15 +2192,17 @@ struct FilterBar: View {
         store.lastSyncByAccount.values.min()
     }
 
+    private func isPicked(_ label: LabelRow) -> Bool {
+        store.chips.labelName.map(label.isNamed) ?? false
+    }
+
     private var allLabels: [LabelRow] {
         // Scoped to the account the sidebar is on; every account's labels
-        // only in the unified (all-accounts) view.
+        // only in the unified (all-accounts) view, where the filter stands
+        // for the name on each account: one row per name.
         let labels = store.activeAccountId.map { store.userLabels(forAccount: $0) }
             ?? store.labelsByAccount.values.flatMap { $0 }
-        var seen = Set<String>()
-        // Dedupe by the account-scoped row id: raw Gmail label ids (Label_1, Label_9…)
-        // collide across accounts and would silently drop labels.
-        return labels.filter { seen.insert($0.id).inserted }.sorted { $0.name < $1.name }
+        return LabelRow.byName(labels)
     }
 
     /// A persistent toggle chip: highlighted while its filter is on.
@@ -2268,7 +2277,7 @@ struct FilterBar: View {
     /// One selectable label row: a colored dot, the name, and a check when it's
     /// the active filter.
     private func labelFilterRow(_ label: LabelRow) -> some View {
-        let selected = store.chips.labelId == label.gmailLabelId
+        let selected = isPicked(label)
         let colors = store.labelColors(label.name, account: label.accountId)
         return Button {
             store.chips.labelId = label.gmailLabelId

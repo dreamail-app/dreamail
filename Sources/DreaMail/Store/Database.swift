@@ -630,6 +630,9 @@ struct LocalDraft: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     var updatedAt: Date
     /// `ComposeSignatureStyle.storageValue` (v68); nil for older rows.
     var signatureStyle: String? = nil
+    /// Files of the draft not in `attachmentsJSON` (v110, DEC-310): the row
+    /// is not uploaded while there are any.
+    var missingAttachments: [MissingAttachment]? = nil
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 
     var effectiveFromEmail: String {
@@ -755,7 +758,7 @@ struct LabelRow: Codable, Identifiable, Hashable, FetchableRecord, PersistableRe
     static let unsorted = 1_000_000
     var id: String          // "<account>:<labelId>"
     var accountId: String
-    var gmailLabelId: String
+    var gmailLabelId: String   // unique only within the account
     var name: String
     var type: String
     /// Unused since the label color sheet became Gmail-only: kept, not read
@@ -3396,6 +3399,12 @@ final class AppDatabase: @unchecked Sendable {
             try db.alter(table: "scheduledSend") { t in
                 t.add(column: "attemptedMessageId", .text)
                 t.add(column: "attemptedAccountId", .text)
+            }
+        }
+        // v110: the files a draft on this Mac could not load (DEC-310).
+        m.registerMigration("v110") { db in
+            for table in ["localDraft", "encryptedDraft"] {
+                try db.alter(table: table) { t in t.add(column: "missingAttachments", .text) }
             }
         }
         return m
