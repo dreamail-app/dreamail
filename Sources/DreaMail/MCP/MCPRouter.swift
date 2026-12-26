@@ -152,7 +152,8 @@ enum MCPRouter {
             let limit = MCPTools.clampedLimit(intArg(args, "limit"))
             return try await tools.searchThreads(
                 query: query, limit: limit,
-                offset: MCPTools.clampedOffset(intArg(args, "offset")))
+                offset: MCPTools.clampedOffset(intArg(args, "offset")),
+                account: stringArg(args, "account"))
 
         case "get_thread":
             guard let threadId = stringArg(args, "thread_id") else {

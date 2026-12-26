@@ -166,23 +166,11 @@ final class MCPServer: @unchecked Sendable {
         on conn: NWConnection,
         state: MCPConnectionState
     ) {
-        // Path / method gates before auth so probes don't need the token shape.
-        guard request.path == "/mcp" else {
-            reply(MCPHTTP.response(status: 404, reason: "Not Found"), on: conn, state: state)
-            return
-        }
-        guard request.method.uppercased() == "POST" else {
-            // GET /mcp and any other method → 405.
-            reply(MCPHTTP.response(status: 405, reason: "Method Not Allowed"), on: conn, state: state)
-            return
-        }
-
         lock.lock()
         let expected = token
         lock.unlock()
-        guard let presented = MCPHTTP.bearerToken(from: request.headers),
-              MCPServerSecurity.constantTimeEqual(presented, expected), !expected.isEmpty else {
-            reply(MCPHTTP.response(status: 401, reason: "Unauthorized"), on: conn, state: state)
+        if let refusal = MCPHTTP.refusal(of: request, token: expected) {
+            reply(refusal, on: conn, state: state)
             return
         }
 

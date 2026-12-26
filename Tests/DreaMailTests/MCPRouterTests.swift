@@ -16,6 +16,7 @@ private final class StubTools: MCPToolProvider, @unchecked Sendable {
     var removeVIPResult: Result<String, Error> = .success("{}")
 
     var lastListThreads: (mailbox: String, unreadOnly: Bool?, limit: Int, account: String?)?
+    var lastSearchAccount: String?
     var lastCreateDraft: (account: String, to: [String], subject: String)?
     var lastAddVIP: (email: String, group: String?, groups: [String]?)?
     var lastAddVIPs: (emails: [String], group: String?, groups: [String]?)?
@@ -26,7 +27,10 @@ private final class StubTools: MCPToolProvider, @unchecked Sendable {
         lastListThreads = (mailbox, unreadOnly, limit, account)
         return try listThreadsResult.get()
     }
-    func searchThreads(query: String, limit: Int, offset: Int) async throws -> String { try searchResult.get() }
+    func searchThreads(query: String, limit: Int, offset: Int, account: String?) async throws -> String {
+        lastSearchAccount = account
+        return try searchResult.get()
+    }
     func getThread(threadId: String) async throws -> String { try getThreadResult.get() }
     func listDrafts(account: String?) async throws -> String { try listDraftsResult.get() }
     func createDraft(
@@ -131,6 +135,19 @@ final class MCPRouterTests: XCTestCase {
             XCTAssertEqual(schema["type"] as? String, "object")
             XCTAssertNotNil(schema["properties"])
             XCTAssertFalse((tool["description"] as? String ?? "").isEmpty)
+        }
+    }
+
+    func testSearchPassesTheNamedAccount() async throws {
+        let stub = StubTools()
+        for (arguments, expected) in [
+            (["query": "acme"], nil),
+            (["query": "acme", "account": "b@example.com"], "b@example.com"),
+        ] as [([String: Any], String?)] {
+            _ = await MCPRouter.handle(
+                body: rpc("tools/call", params: ["name": "search_threads", "arguments": arguments]),
+                tools: stub)
+            XCTAssertEqual(stub.lastSearchAccount, expected)
         }
     }
 
