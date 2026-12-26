@@ -766,6 +766,21 @@ enum DemoSeed {
         </table></body></html>
         """
 
+    /// UI tests only: `DREAMAIL_DEMO_ATTACHMENT_RETRY=1` (with
+    /// `DREAMAIL_UI_TEST=1` and the UI-test build) makes compose's first
+    /// load of a message's files fail and the next ones give stand-in bytes.
+    @MainActor static func retriedFiles(for rows: [AttachmentRow]) throws -> [MIMEBuilder.Attachment]? {
+        let env = ProcessInfo.processInfo.environment
+        guard env["DREAMAIL_UI_TEST"] == "1", env["DREAMAIL_DEMO_ATTACHMENT_RETRY"] == "1",
+              UITestIdentity.isUITestBundle(Bundle.main.bundleIdentifier) else { return nil }
+        guard retriedFilesFailed else {
+            retriedFilesFailed = true
+            throw CocoaError(.fileReadUnknown)
+        }
+        return rows.map { .init(filename: $0.filename, mimeType: $0.mimeType, data: Data($0.filename.utf8)) }
+    }
+    @MainActor private static var retriedFilesFailed = false
+
     /// Attachment rows of the demo thread t13 (file names long enough to
     /// truncate, short ones, and enough of them to wrap). No bytes behind
     /// them: the demo never downloads.

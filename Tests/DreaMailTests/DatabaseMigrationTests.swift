@@ -247,6 +247,38 @@ final class DatabaseMigrationTests: XCTestCase {
         XCTAssertEqual(second?.labelIds, "Label_1 Label_2")
     }
 
+    /// v110: drafts kept before it have no missing file; one is stored
+    /// with the draft, on both tables (DEC-310).
+    func testUpgradeToV110KeepsDraftsAndStoresMissingFiles() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v107")
+        try q.write { db in
+            try db.execute(sql: "INSERT INTO account (id, displayName) VALUES ('a@example.com', 'A')")
+            for table in ["localDraft", "encryptedDraft"] {
+                try db.execute(sql: """
+                    INSERT INTO \(table) (accountId, fromEmail, toHeader, ccHeader, bccHeader, subject, body,
+                        forward, forwardAll, attachmentsJSON, createdAt, updatedAt)
+                    VALUES ('a@example.com', '', '', '', '', 'Kept', 'hi', 0, 0, ?, ?, ?)
+                    """, arguments: [Data("[]".utf8), Date(), Date()])
+            }
+        }
+        try AppDatabase.migrator.migrate(q)
+        let missing = [MissingAttachment(messageId: "a@example.com:d1", name: "plan.pdf")]
+        try q.write { db in
+            var local = try XCTUnwrap(try LocalDraft.fetchOne(db))
+            var encrypted = try XCTUnwrap(try EncryptedDraft.fetchOne(db))
+            XCTAssertEqual(local.subject, "Kept")
+            XCTAssertNil(local.missingAttachments)
+            XCTAssertNil(encrypted.missingAttachments)
+            local.missingAttachments = missing
+            encrypted.missingAttachments = missing
+            try local.update(db)
+            try encrypted.update(db)
+            XCTAssertEqual(try LocalDraft.fetchOne(db)?.missingAttachments, missing)
+            XCTAssertEqual(try EncryptedDraft.fetchOne(db)?.missingAttachments, missing)
+        }
+    }
+
     /// v101: a row scheduled before it reads as formatted and unlabelled.
     func testUpgradeToV101KeepsScheduledRows() throws {
         let q = try DatabaseQueue()

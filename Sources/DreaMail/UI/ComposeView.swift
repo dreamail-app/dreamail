@@ -95,6 +95,14 @@ struct ComposeView: View {
     /// A reopened draft: the Content-IDs of its images in body order, for
     /// its files once they are loaded.
     @State private var draftImageOrder: [String] = []
+    /// Files that belong here but are not in: loading (`loadingAttachments`)
+    /// or failed. Until none is left the draft stays on this Mac and Send
+    /// refuses (DEC-310).
+    @State private var missingAttachments: [MissingAttachment] = []
+    /// The draft's body before and after its image places went with a
+    /// failed load, and `draftImageOrder`: Retry puts them back if the text
+    /// is unchanged; otherwise the images come back as files.
+    @State private var draftImagePlaces: (full: String, removed: String, order: [String])?
     /// Filenames prefilled by a forward — not user-authored content.
     @State private var prefilledAttachmentNames: [String] = []
     /// Original attachments still downloading (forwards) — send waits.
@@ -570,6 +578,7 @@ struct ComposeView: View {
          outgoingSignatureStyle.storageValue ?? "",
          attachmentURLs.map(\.lastPathComponent).joined(separator: "|"),
          restoredAttachments.map(\.filename).joined(separator: "|"),
+         missingAttachments.map(\.messageId).joined(separator: "|"),
          inlineImages.compactMap(\.contentId).joined(separator: "|")]
             .joined(separator: "\u{1e}")
     }
@@ -686,8 +695,7 @@ struct ComposeView: View {
         draftStatus = .saving
         // Best effort on the files: an unreadable pick shouldn't lose the text.
         let attachments = (try? collectAttachments()) ?? restoredAttachments + inlineImages
-        let pendingSources = attachmentSourcesStillLoading
-        let (apiAccount, identity, to, cc, bcc, subj, body, old) =
+        let (apiAccount, identity, to, cc, bcc, subj, typed, old) =
             (fromAccountId, fromEmail,
              toTokens.joined(separator: ", "), ccTokens.joined(separator: ", "),
              bccTokens.joined(separator: ", "), subject, outgoingBody,
@@ -696,7 +704,7 @@ struct ComposeView: View {
         // Like the send path, a forward's original rides along so the
         // draft keeps its HTML formatting (it won't thread the draft).
         let (reply, isForward) = (request.replyTo, request.forward)
-        let atts = await withLoadedAttachments(attachments, loading: pendingSources)
+        let (atts, body, missing) = await withMissingAttachments(attachments, body: typed, closing: !silent)
         // Send, schedule, or discard can claim this draft while attachments load.
         if ComposeFinish.dropsLateDraftSave(finish) { return }
         // Encrypt turned on while the attachments loaded, or a From change
@@ -723,7 +731,8 @@ struct ComposeView: View {
                                                to: to, cc: cc, bcc: bcc, subject: subj,
                                                body: body, replyTo: reply, forward: isForward,
                                                forwardAll: request.forwardAll,
-                                               attachments: atts, replacing: old,
+                                               attachments: atts, missingAttachments: missing,
+                                               replacing: old,
                                                local: localDraft,
                                                silent: silent,
                                                syncAfter: syncAfter,
@@ -795,32 +804,39 @@ struct ComposeView: View {
         }
     }
 
-    /// Closed while the prefilled files were still downloading: their
-    /// chips aren't in yet, so they are fetched again before saving —
-    /// otherwise the re-saved draft would silently drop them.
-    private var attachmentSourcesStillLoading: [Message] {
-        guard loadingAttachments else { return [] }
-        if let draft = liveDraft { return [draft] }
-        // The decrypted files of an encrypted original go only into a save
-        // on this Mac (Encrypt on), never into one to Gmail.
-        if request.forward, original != nil {
-            return quoteSources.filter { encryptsOutgoing || !store.openPGP.isEncryptedOriginal($0) }
-        }
-        return []
-    }
-
-    /// `attachments` with the files of `sources` fetched again in front.
-    private func withLoadedAttachments(_ attachments: [MIMEBuilder.Attachment],
-                                       loading sources: [Message]) async -> [MIMEBuilder.Attachment] {
-        var atts = attachments
-        for source in sources {
+    /// What a save writes while files are missing: `attachments` and `body`,
+    /// and what stays missing. A save on closing tries them once more, or
+    /// a draft closed while its files still download would end up in the
+    /// Outbox; an autosave does not wait for them.
+    private func withMissingAttachments(_ attachments: [MIMEBuilder.Attachment], body: String, closing: Bool) async
+        -> (files: [MIMEBuilder.Attachment], body: String, missing: [MissingAttachment]) {
+        var (atts, missing) = (attachments, missingAttachments)
+        if closing, !missing.isEmpty, !store.isOffline {
+            var load = await loadFiles(of: missing)
+            if !encryptsOutgoing { load.withholdDecrypted(wanted: missing) }
             // A draft's images go back in after the files, in body order,
             // all of them: this save cannot take a place out of the text.
-            let loaded = (try? await store.loadAttachments(for: source, keepingContentIds: true)) ?? []
-            let split = ComposeInlineImages.split(loaded, order: draftImageOrder, showable: { _ in true })
+            let split = ComposeInlineImages.split(load.files, order: draftImageOrder, showable: { _ in true })
             atts = split.files + atts + split.images
+            missing = load.missing
         }
-        return atts
+        // The draft's image places go with its images.
+        let text = missing.isEmpty || draftImageOrder.isEmpty ? body : ComposeInlineImages.withoutPlaces(body)
+        return (atts, text, missing)
+    }
+
+    /// Loads the files of `sources`, from the messages that have them.
+    private func loadFiles(of sources: [MissingAttachment]) async -> MissingAttachment.Load {
+        await MissingAttachment.load(sources) { source in
+            guard let message = store.messageBody(id: source.messageId) else { throw MissingAttachment.Gone() }
+            if source.asMessage {
+                return [ForwardAsAttachment.attachment(raw: try await store.originalMessage(message),
+                                                       subject: message.subject)]
+            }
+            let files = try await store.loadAttachments(for: message, keepingContentIds: true)
+            guard !files.isEmpty || store.openPGP.isEncryptedOriginal(message) else { throw MissingAttachment.Gone() }
+            return files
+        }
     }
 
     /// One save with Encrypt on: on this Mac only, in the encrypted
@@ -845,7 +861,6 @@ struct ComposeView: View {
         }
         draftStatus = .saving
         let attachments = (try? collectAttachments()) ?? restoredAttachments + inlineImages
-        let pendingSources = attachmentSourcesStillLoading
         let now = Date()
         var row = encryptedDraft ?? EncryptedDraft(
             id: nil, accountId: fromAccountId, fromEmail: fromEmail,
@@ -867,9 +882,14 @@ struct ComposeView: View {
         row.signed = signsOutgoing
         row.decryptedQuote = decryptedQuote
         row.updatedAt = now
-        let (server, outbox) = (liveDraft, localDraft)
-        row.attachmentsJSON = ScheduledSend.encodeAttachments(
-            await withLoadedAttachments(attachments, loading: pendingSources))
+        let (gmailDraft, outbox) = (liveDraft, localDraft)
+        let (atts, body, missing) = await withMissingAttachments(attachments, body: row.body, closing: !silent)
+        row.attachmentsJSON = ScheduledSend.encodeAttachments(atts)
+        row.body = body
+        row.missingAttachments = missing.isEmpty ? nil : missing
+        // The Gmail draft may hold the only copy of the missing files: it
+        // goes with the first save that has them, or once they are removed.
+        let server = missing.isEmpty ? gmailDraft : nil
         // Send, schedule, or discard can claim this draft while attachments load.
         if ComposeFinish.dropsLateDraftSave(finish) { return }
         // Encrypt turned off while the attachments loaded: the save that
@@ -968,7 +988,8 @@ struct ComposeView: View {
         ComposeBlankDraft.isBlank(
             recipients: toTokens + ccTokens + bccTokens + [toDraft, ccDraft, bccDraft],
             subject: subject, body: body_ + quotedTail, signatureBlock: signatureState.block,
-            attachmentCount: attachmentURLs.count + restoredAttachments.count + inlineImages.count,
+            attachmentCount: attachmentURLs.count + restoredAttachments.count + inlineImages.count
+                + missingAttachments.count,
             hasMeeting: meeting != nil,
             stored: editingDraft.map { draft in
                 ComposeBlankDraft.stored(
@@ -1231,7 +1252,7 @@ struct ComposeView: View {
         .onChange(of: attachmentURLs) { scheduleAutosave() }
         // Dropped files land in restoredAttachments; chip removal must also
         // dirty the draft so a discarded drop doesn't reappear after restart.
-        .onChange(of: restoredAttachments.map(\.filename).joined(separator: "|")) {
+        .onChange(of: (restoredAttachments.map(\.filename) + missingAttachments.map(\.messageId)).joined(separator: "|")) {
             scheduleAutosave()
         }
         // An image replaced by another in the same place leaves the text as it was.
@@ -1616,18 +1637,21 @@ struct ComposeView: View {
                     .lineLimit(1)
                     .accessibilityIdentifier("draftStatusFailed")
             case .savedOffline:
-                Text(ComposeDraftStatusLayout.savedOfflineLabel)
+                Text(missingAttachments.isEmpty ? ComposeDraftStatusLayout.savedOfflineLabel : EncryptedDraft.savedLabel)
                     .font(.system(size: ComposeDraftStatusLayout.fontSize))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .help("No network — this draft is in the Outbox and uploads to Gmail Drafts when you're back online.")
+                    .help(missingAttachments.isEmpty
+                          ? "No network — this draft is in the Outbox and uploads to Gmail Drafts when you're back online."
+                          : MissingAttachment.keptExplanation)
                     .accessibilityIdentifier("draftStatusSavedOffline")
             case .savedOnThisMac:
                 Text(EncryptedDraft.savedLabel)
                     .font(.system(size: ComposeDraftStatusLayout.fontSize))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .help(EncryptedDraft.savedExplanation)
+                    .help(encryptedDraft?.keepsGmailDraft == true
+                          ? MissingAttachment.gmailDraftKept : EncryptedDraft.savedExplanation)
                     .accessibilityIdentifier("draftStatusSavedOnThisMac")
             }
         }
@@ -1658,6 +1682,8 @@ struct ComposeView: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 8).padding(.vertical, 4)
+            } else {
+                ForEach(missingAttachments, id: \.self) { missingAttachmentRow($0) }
             }
             ForEach(Array(restoredAttachments.enumerated()), id: \.offset) { idx, att in
                 attachmentRow(att.filename, bytes: att.data.count) {
@@ -1671,6 +1697,37 @@ struct ComposeView: View {
                 }
             }
         }
+    }
+
+    /// Files that did not load, as a row of the list: Retry and ×.
+    private func missingAttachmentRow(_ missing: MissingAttachment) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
+            Text(missing.name).font(.caption.weight(.medium))
+                .lineLimit(1).truncationMode(.middle)
+                .help(missing.name)
+            Text("not loaded").font(.caption).foregroundStyle(.secondary).fixedSize()
+            Spacer(minLength: 0)
+            Button("Retry") { loadMissingAttachments() }
+                .buttonStyle(.link).font(.caption)
+                .help("Load the attachments again")
+                .accessibilityLabel("Retry loading \(missing.name)")
+                .accessibilityIdentifier("compose.retryAttachments")
+            Button {
+                missingAttachments.removeAll { $0 == missing }
+                error = nil
+            } label: { Image(systemName: "xmark").font(.caption2.weight(.semibold)) }
+                .buttonStyle(.plain)
+                .pmHitTarget()
+                .help("Remove attachment")
+                .accessibilityLabel("Remove \(missing.name)")
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .frame(maxWidth: 440, alignment: .leading)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(missing.name), not loaded")
+        .accessibilityIdentifier("compose.missingAttachment")
     }
 
     private func attachmentRow(_ name: String, bytes: Int?,
@@ -2005,7 +2062,8 @@ struct ComposeView: View {
             // editor and the footer keep their room. A short card (an inline
             // reply in a low pane) squeezes it to about one row, never to
             // nothing.
-            if !attachmentURLs.isEmpty || !restoredAttachments.isEmpty || loadingAttachments {
+            if !attachmentURLs.isEmpty || !restoredAttachments.isEmpty || loadingAttachments
+                || !missingAttachments.isEmpty {
                 ScrollView {
                     // A vertical ScrollView centres narrower content.
                     attachmentRows
@@ -2737,6 +2795,10 @@ struct ComposeView: View {
             // thread (a PNG at most 16.7 MP); an undo send finds it cached.
             // Upgrade: an attachment that loads its image async and swaps it.
             inlineImages = r.attachments.filter { $0.contentId != nil }
+            // Files it was saved without are tried again (DEC-310).
+            missingAttachments = request.localDraft?.missingAttachments
+                ?? request.encryptedDraft?.missingAttachments ?? []
+            loadMissingAttachments()
             sendLabelIds = r.labelIds.map { "\(r.accountId):\($0)" }
             // As it was sent or scheduled (the mode is kept for the next ones too).
             plainTextMode = r.plainText
@@ -2788,7 +2850,8 @@ struct ComposeView: View {
             meeting = saved.proposal
             initialBody = ""   // a draft always counts as content
             // The draft's files come back as chips — re-saving keeps them.
-            prefillAttachments(of: draft)
+            missingAttachments = missingFiles(of: [draft])
+            loadMissingAttachments()
             focusBody()
             return
         }
@@ -2805,7 +2868,13 @@ struct ComposeView: View {
         // Forward as attachment: new mail, To empty (focus stays on To).
         if original == nil, !request.attachedMessages.isEmpty {
             subject = ForwardAsAttachment.subject(for: request.attachedMessages)
-            prefillAttachedMessages(request.attachedMessages)
+            // Each message's raw original (`format=raw`), as received (an
+            // encrypted one stays ciphertext), as an .eml chip.
+            missingAttachments = request.attachedMessages.map {
+                MissingAttachment(messageId: $0.id, name: MessageActions.downloadFilename(subject: $0.subject),
+                                  asMessage: true)
+            }
+            loadMissingAttachments()
             return
         }
         // New mail prefill: header click ("email to X") or system `mailto:`.
@@ -2960,14 +3029,17 @@ struct ComposeView: View {
         }
         let quoteKnown = sources.allSatisfy { !center.isEncryptedOriginal($0) || texts[$0.id] != nil }
         if quoteKnown { setPrefilledQuote(from: sources, texts: texts) }
-        let loading = sources.filter { !store.attachments(for: $0.id).isEmpty || center.isEncryptedOriginal($0) }
+        let files = missingFiles(of: sources)
+        let loading = sources.filter { source in files.contains { $0.messageId == source.id } }
         guard !loading.isEmpty else { return }
         loadingAttachments = true
+        missingAttachments = files
         decryptingQuote = !quoteKnown
         let known = texts
         Task { @MainActor in
             var found = known
             var collected: [MIMEBuilder.Attachment] = []
+            var failed: Set<String> = []
             var lastError: String?
             var (undecrypted, omitted) = (0, 0)
             for message in loading {
@@ -2975,6 +3047,7 @@ struct ComposeView: View {
                     do {
                         collected.append(contentsOf: try await store.loadAttachments(for: message))
                     } catch {
+                        failed.insert(message.id)
                         lastError = error.localizedDescription
                     }
                     continue
@@ -2995,6 +3068,9 @@ struct ComposeView: View {
             let kept = keepsDecrypted ? collected : collected.filter { $0.fromEncryptedOriginal != true }
             restoredAttachments.append(contentsOf: kept)
             prefilledAttachmentNames = restoredAttachments.map(\.filename)
+            // An original that did not decrypt is left out, text and files,
+            // and said so below: nothing to retry.
+            missingAttachments.removeAll { !failed.contains($0.messageId) }
             loadingAttachments = false
             decryptingQuote = false
             if undecrypted > 0 {
@@ -3002,9 +3078,7 @@ struct ComposeView: View {
             } else if omitted > 0 {
                 error = PGPReplyQuote.attachmentsOmitted(omitted)
             } else if let lastError {
-                error = collected.isEmpty
-                    ? "Couldn't load the attachments: \(lastError)"
-                    : "Some attachments couldn't be loaded: \(lastError)"
+                error = MissingAttachment.loadFailure(lastError)
             }
             guard keepsDecrypted, !quoteKnown, quotedTail.isEmpty, quoteStartInBody == nil else { return }
             setPrefilledQuote(from: sources, texts: found)
@@ -3287,67 +3361,84 @@ struct ComposeView: View {
         return "Replying to \(MessageParser.displayName(fromHeader: original.fromHeader))"
     }
 
-    /// Pulls attachments from one or more messages (forwarded original(s),
-    /// or a draft being reopened) into the card as removable chips. They
+    /// The messages of `messages` that have files, as not loaded yet.
+    private func missingFiles(of messages: [Message]) -> [MissingAttachment] {
+        messages.compactMap { message in
+            let names = store.attachments(for: message.id).map { SafeFilename.make($0.filename) }
+            // `hasAttachment` without rows: the rows were lost, not the files.
+            guard !names.isEmpty || message.hasAttachment || store.openPGP.isEncryptedOriginal(message) else { return nil }
+            return MissingAttachment(messageId: message.id,
+                                     name: names.isEmpty ? "Attachments" : names.joined(separator: ", "))
+        }
+    }
+
+    /// Loads `missingAttachments` into the card as removable chips: a draft
+    /// being reopened, messages forwarded as attachments, and Retry. They
     /// arrive async; Send holds until the download finishes, and they don't
     /// count as authored content for the save-on-close heuristic.
-    private func prefillAttachments(of messages: [Message]) {
-        let sources = messages.filter { !store.attachments(for: $0.id).isEmpty }
-        guard !sources.isEmpty else { return }
+    private func loadMissingAttachments() {
+        guard !loadingAttachments, !didFinish, !missingAttachments.isEmpty else { return }
         loadingAttachments = true
-        Task {
-            var collected: [MIMEBuilder.Attachment] = []
-            var lastError: String?
-            for message in sources {
-                do {
-                    collected.append(contentsOf: try await store.loadAttachments(
-                        for: message, keepingContentIds: true))
-                } catch {
-                    lastError = error.localizedDescription
-                }
+        error = nil
+        if let places = draftImagePlaces {
+            draftImagePlaces = nil
+            if body_ == places.removed {
+                draftImageOrder = places.order
+                keepingSavedState { setBody(places.full, caretUTF16: bodyCaretUTF16) }
             }
+        }
+        Task { @MainActor in
+            var load = await loadFiles(of: missingAttachments)
             // The draft images' copies for the editor, made off the main
             // actor (a forwarded original's become files).
             let order = Set(draftImageOrder)
-            let images = collected.filter { $0.contentId.map { order.contains(CIDImageInliner.normalize($0)) } ?? false }
+            let images = load.files.filter { $0.contentId.map { order.contains(CIDImageInliner.normalize($0)) } ?? false }
             await Task.detached { ComposeInlineImages.warm(images) }.value
-            await MainActor.run {
-                let wasSaved = contentFingerprint == lastSavedFingerprint
-                // A Gmail draft encrypted by another client is decrypted by
-                // `MailStore.loadAttachments`: its files come in only while
-                // Encrypt is on, never into a save to Gmail.
-                let kept = encryptsOutgoing ? collected : collected.filter { $0.fromEncryptedOriginal != true }
-                // The draft's images go back in its body (DEC-276); one
-                // the body cannot show, kept out (decrypted) or not loaded
-                // comes back as a file or not at all, and its place goes.
-                let split = ComposeInlineImages.split(kept, order: draftImageOrder)
-                inlineImages += split.images
-                restoredAttachments.append(contentsOf: split.files)
-                if !split.dropped.isEmpty {
-                    let fixed = ComposeInlineImages.removingPlaces(body_, split.dropped, caret: bodyCaretUTF16)
+            // A Gmail draft encrypted by another client is decrypted by
+            // `MailStore.loadAttachments`: its files come in only while
+            // Encrypt is on, never into a save to Gmail. Asked here, after
+            // the last wait: Encrypt may have gone off meanwhile.
+            if !encryptsOutgoing { load.withholdDecrypted(wanted: missingAttachments) }
+            // The draft's images go back in its body (DEC-276); one
+            // the body cannot show, kept out (decrypted) or not loaded
+            // comes back as a file or not at all, and its place goes.
+            let split = ComposeInlineImages.split(load.files, order: draftImageOrder)
+            inlineImages += split.images
+            restoredAttachments.append(contentsOf: split.files)
+            if !split.dropped.isEmpty {
+                let fixed = ComposeInlineImages.removingPlaces(body_, split.dropped, caret: bodyCaretUTF16)
+                if load.missing.isEmpty {
                     setBody(fixed.body, caretUTF16: fixed.caret)
-                    // After a failed download nothing is saved for this: the
-                    // Gmail draft keeps its images until the user edits, as
-                    // it keeps its other files.
-                    if lastError != nil, wasSaved { lastSavedFingerprint = contentFingerprint }
+                } else {
+                    // After a failed download nothing is saved for this.
+                    draftImagePlaces = (body_, fixed.body, draftImageOrder)
+                    draftImageOrder = []
+                    keepingSavedState { setBody(fixed.body, caretUTF16: fixed.caret) }
                 }
-                prefilledAttachmentNames = restoredAttachments.map(\.filename)
-                // Surface partial failures too — a 5-message Forward all with
-                // one bad attachment should not look like a clean success.
-                if let lastError {
-                    let failed = collected.isEmpty
-                        ? "Couldn't load the attachments: \(lastError)"
-                        : "Some attachments couldn't be loaded: \(lastError)"
-                    self.error = editingDraft == nil ? failed : LLMTaskRunner.withFullStop(failed)
-                        + " What you save or send now goes without them."
-                }
-                loadingAttachments = false
+            }
+            prefilledAttachmentNames += split.files.map(\.filename)
+            missingAttachments.removeAll { !load.missing.contains($0) }
+            loadingAttachments = false
+            if let reason = load.error {
+                error = MissingAttachment.loadFailure(reason)
+            } else if !request.attachedMessages.isEmpty {
+                error = ForwardAsAttachment.sizeNotice(restoredAttachments)
             }
         }
     }
 
-    private func prefillAttachments(of message: Message) {
-        prefillAttachments(of: [message])
+    /// A change that is not the user's: what was saved still counts as saved.
+    private func keepingSavedState(_ change: () -> Void) {
+        let wasSaved = contentFingerprint == lastSavedFingerprint
+        change()
+        if wasSaved { lastSavedFingerprint = contentFingerprint }
+    }
+
+    /// Send and schedule wait for the user's choice on missing files.
+    private func refusesForMissingAttachments() -> Bool {
+        guard let refusal = MissingAttachment.sendRefusal(missingAttachments) else { return false }
+        error = refusal
+        return true
     }
 
     /// UI tests only: `DREAMAIL_DEMO_COMPOSE_ATTACHMENTS=1` (with
@@ -3363,35 +3454,6 @@ struct ComposeView: View {
             .init(filename: $0.name, mimeType: $0.mime, data: Data($0.name.utf8))
         }
         prefilledAttachmentNames = restoredAttachments.map(\.filename)
-    }
-
-    /// Forward as attachment: each message's raw original (`format=raw`),
-    /// as received (an encrypted one stays ciphertext), as an .eml chip.
-    /// Fetched async like a forward's files; Send holds until they are in.
-    private func prefillAttachedMessages(_ messages: [Message]) {
-        loadingAttachments = true
-        Task { @MainActor in
-            var collected: [MIMEBuilder.Attachment] = []
-            var lastError: String?
-            for message in messages {
-                do {
-                    let raw = try await store.originalMessage(message)
-                    collected.append(ForwardAsAttachment.attachment(raw: raw, subject: message.subject))
-                } catch {
-                    lastError = error.localizedDescription
-                }
-            }
-            restoredAttachments.append(contentsOf: collected)
-            prefilledAttachmentNames = restoredAttachments.map(\.filename)
-            loadingAttachments = false
-            if let lastError {
-                self.error = collected.isEmpty
-                    ? "Couldn't attach the messages: \(lastError)"
-                    : "Some messages couldn't be attached: \(lastError)"
-            } else if let notice = ForwardAsAttachment.sizeNotice(collected) {
-                self.error = notice
-            }
-        }
     }
 
     // MARK: - Suggested replies
@@ -4318,6 +4380,7 @@ struct ComposeView: View {
         // Nothing goes while the OpenPGP default may still turn Encrypt on
         // (DEC-106); ⌘↩ reaches here past the disabled button.
         guard !holdsPlaintextForPGPDefault else { return }
+        if refusesForMissingAttachments() { return }
         if asksBeforeSending(.send) { return }
         if waitsForDriveAccess(.send) { return }
         if protectsOutgoing { return requestProtection(.send) }
@@ -4603,6 +4666,10 @@ struct ComposeView: View {
         formatTarget.forgetUndo?()
         let untouched = restoredAttachments.map(\.filename) == prefilledAttachmentNames
         restoredAttachments.removeAll { $0.fromEncryptedOriginal == true }
+        if request.forward {
+            let encrypted = Set(quoteSources.filter { store.openPGP.isEncryptedOriginal($0) }.map(\.id))
+            missingAttachments.removeAll { encrypted.contains($0.messageId) }
+        }
         if untouched { prefilledAttachmentNames = restoredAttachments.map(\.filename) }
     }
 
@@ -5474,6 +5541,7 @@ struct ComposeView: View {
 
     private func scheduleSend(at date: Date) {
         guard !holdsPlaintextForPGPDefault else { return }
+        if refusesForMissingAttachments() { return }
         if asksBeforeSending(.schedule(date)) { return }
         if waitsForDriveAccess(.schedule(date)) { return }
         if protectsOutgoing { return requestProtection(.schedule(date)) }
