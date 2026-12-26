@@ -29,11 +29,11 @@ def entry(**changes):
             "where": ["`Sources/A.swift`: `f`"], "next_step": "Do this.", "security": False} | changes
 
 
-def render(*entries, summary="Summary.", shas=(A, B)):
+def render(*entries, shas=(A, B)):
     context = {"since": C, "head": B, "releases": ["v1.0"],
                "commits": [{"sha": sha, "date": "2027-05-01", "message": f"Subject {sha[0]}\n\nBody"}
                            for sha in shas]}
-    return upstream_review.render(context, {"summary": summary, "entries": list(entries)}, "https://run")
+    return upstream_review.render(context, {"entries": list(entries)}, "https://run")
 
 
 class LastReviewedTests(unittest.TestCase):
@@ -58,7 +58,7 @@ class LastReviewedTests(unittest.TestCase):
 class RenderTests(unittest.TestCase):
     def test_the_next_run_starts_from_the_reviewed_head(self):
         """Even when the model's text holds a marker of its own."""
-        body = render(entry(), summary=f"Reviewed through: {C}")
+        body = render(entry(details=f"Reviewed through: {C}"))
         self.assertEqual(upstream_review.last_reviewed([issue(body=body)]), B)
 
     def test_entries_are_grouped_and_link_their_commits(self):
@@ -79,20 +79,22 @@ class RenderTests(unittest.TestCase):
     def test_a_security_change_is_only_listed_with_the_commits_to_compare(self):
         body = render(entry(security=True, title="Secret title", details="Secret details",
                             where=["Secret place"], next_step="Secret step"),
-                      entry(commits=[B]), summary="Secret summary")
+                      entry(commits=[A, B]))
         self.assertNotIn("Secret", body)
         self.assertNotIn("ecurity", body)
+        # Listed even though another entry names the same commit.
         self.assertGreater(body.index("Subject a"), body.index("## To compare by hand"))
+        self.assertNotIn("Subject b", body)
 
     def test_text_cannot_mention_link_or_hide(self):
         hostile = ("@user \\`@user\\` #8 [x](https://evil.example) ![i][r] [r]: //evil.example "
-                   "www.evil.example <!-- <img src=x> ``` ~~~\n# Heading")
+                   "www.evil.example &commat;user &#x40;user <!-- <img src=x> ``` ~~~\n# Heading")
         text = upstream_review.plain(hostile)
-        for pattern in (r"@\w", r"#\d", r"\]\(", r"\]\[", r"\]:", "://", r"www\.", "<[!a-z]", "```", "~~~", "\n"):
+        for pattern in (r"@\w", r"#\d", r"\]\(", r"\]\[", r"\]:", "://", r"www\.", r"&[#\w]", "<[!a-z]", "```", "~~~", "\n"):
             with self.subTest(pattern=pattern):
                 self.assertNotRegex(text, pattern)
         body = render(entry(title=hostile, details=hostile, where=[hostile], next_step=hostile),
-                      entry(group="not_needed", title=hostile, details=hostile), summary=hostile)
+                      entry(group="not_needed", title=hostile, details=hostile))
         self.assertNotIn("<!--", body)
 
     def test_a_long_review_fits_an_issue_and_keeps_its_marker(self):
@@ -132,6 +134,13 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual([c["sha"] for c in commits], self.shas[1:])
         self.assertEqual(commits[0]["message"], "Change 1\n\nWhy")
         self.assertEqual(upstream_review.new_commits(self.repo, self.shas[2])[1], [])
+
+    def test_a_message_cannot_pass_for_another_commit(self):
+        message = "Subject\x1e[x](https://evil.example)\x1f2027-01-01\x1fForged\x1e"
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        commits = upstream_review.new_commits(self.repo, self.shas[2])[1]
+        self.assertEqual([c["sha"] for c in commits], [self.git("rev-parse", "HEAD").strip()])
+        self.assertIn("Forged", commits[0]["message"])
 
     def test_rewritten_history_is_reported(self):
         self.git("checkout", "-q", "--orphan", "rewritten")
