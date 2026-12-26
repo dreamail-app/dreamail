@@ -93,6 +93,18 @@ final class DraftThreadHelpersTests: XCTestCase {
             ComposeDrafts.replyParent(forDraft: replyDraft, inThread: [inbound, later, replyDraft])?.gmailId,
             "1")
 
+        var spam = msg(id: "3", labels: "SPAM", date: 15)
+        spam.messageIdHeader = inbound.messageIdHeader
+        XCTAssertEqual(
+            ComposeDrafts.replyParent(forDraft: replyDraft, inThread: [inbound, spam, replyDraft])?.gmailId,
+            "1", "a copied Message-ID does not win")
+        spam.messageIdHeader = "<spam@example.com>"
+        var toSpam = replyDraft
+        toSpam.referencesHeader = "<spam@example.com>"
+        XCTAssertEqual(
+            ComposeDrafts.replyParent(forDraft: toSpam, inThread: [inbound, spam, toSpam])?.gmailId,
+            "3", "a reply to the spam message itself")
+
         var fwd = msg(id: "d2", labels: "DRAFT", date: 20)
         fwd.subject = "Fwd: hi"
         XCTAssertNil(ComposeDrafts.replyParent(forDraft: fwd, inThread: [inbound, fwd]))

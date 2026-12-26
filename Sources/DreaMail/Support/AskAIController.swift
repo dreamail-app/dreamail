@@ -840,7 +840,7 @@ final class AskAIController {
                     preferredAccount: store.selectedThread?.accountId,
                     threadAddresses: store.selectedThread.map { thread in
                         // Headers only, as create_draft's off-thread check.
-                        store.messageHeaders(inThread: thread.id).flatMap {
+                        TrashedMessages.withoutSpam(store.messageHeaders(inThread: thread.id)).flatMap {
                             AskAITools.addresses(in: $0.fromHeader) + AskAITools.addresses(in: $0.toHeader)
                                 + AskAITools.addresses(in: $0.ccHeader)
                         }
@@ -945,7 +945,7 @@ final class AskAIController {
                     argumentsJSON: call.argumentsJSON) {
             // Headers only: the off-thread check reads From/To/Cc, never the
             // bodies `messages(inThread:)` would hydrate from SQLCipher.
-            let threadAddresses = store.messageHeaders(inThread: threadID).flatMap { message in
+            let threadAddresses = TrashedMessages.withoutSpam(store.messageHeaders(inThread: threadID)).flatMap { message in
                 AskAITools.addresses(in: message.fromHeader)
                     + AskAITools.addresses(in: message.toHeader)
                     + AskAITools.addresses(in: message.ccHeader)
@@ -994,9 +994,9 @@ final class AskAIController {
                 guard let thread = try MailThread.fetchOne(db, key: threadId) else {
                     throw MCPToolError("Thread not found: \(threadId)")
                 }
-                let messages = TrashedMessages.shown(
+                let messages = TrashedMessages.withoutSpam(TrashedMessages.shown(
                     try Message.filter(Column("threadId") == threadId).order(Column("date")).fetchAll(db),
-                    threadInTrash: thread.inTrash)
+                    threadInTrash: thread.inTrash))
                 let byId = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
                 return try AttachmentRow.filter(messages.map(\.id).contains(Column("messageId")))
                     .fetchAll(db)
@@ -1111,7 +1111,8 @@ final class AskAIController {
         for id in ids {
             // Headers first (ids only), bodies once via `messagesWithBodies`.
             // `messages(inThread:)` here hydrated every body twice.
-            let headers = store.messageHeaders(inThread: id)
+            let headers = TrashedMessages.withoutSpam(TrashedMessages.shown(
+                store.messageHeaders(inThread: id), threadInTrash: store.thread(withId: id)?.inTrash ?? false))
             let hydrated = store.messagesWithBodies(ids: headers.map(\.id))
             let bodies = hydrated.isEmpty ? headers : hydrated
             guard !bodies.isEmpty else {

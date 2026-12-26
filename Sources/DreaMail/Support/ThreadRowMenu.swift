@@ -130,13 +130,14 @@ enum ThreadRowMenu {
         /// The guards hold when they hold for every target (the store
         /// leaves the others out and says so).
         init(threads: [MailThread], isPartlyTrashed: (MailThread) -> Bool,
+             isSpam: (MailThread) -> Bool = \.inSpam,
              senderAddress: String?, senderIsVIP: Bool?) {
             let one = threads.count == 1
             offersMoveToInbox = InboxMove.offered(for: threads)
             isUnread = threads.contains { $0.isUnread }
             isMuted = !threads.isEmpty && threads.allSatisfy(\.isMuted)
             isStarred = !threads.isEmpty && threads.allSatisfy(\.isStarred)
-            inSpam = !threads.isEmpty && threads.allSatisfy(\.inSpam)
+            inSpam = !threads.isEmpty && threads.allSatisfy(isSpam)
             hasMail = threads.contains { !InboxMove.isDraftOnly($0) }
             inTrash = !threads.isEmpty && threads.allSatisfy(\.inTrash)
             partlyTrashed = !threads.isEmpty && threads.allSatisfy(isPartlyTrashed)

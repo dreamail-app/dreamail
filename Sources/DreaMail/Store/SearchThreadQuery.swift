@@ -213,7 +213,7 @@ enum SearchThreadQuery {
         case .standard: return "inTrash = 0 AND inSpam = 0"
         // As the Trash view: partly trashed conversations too.
         case .trash: return TrashedMessages.inTrashViewSQL()
-        case .spam: return "inSpam = 1"
+        case .spam: return ThreadListQuery.hasSpamSQL
         case .anywhere: return "1"
         }
     }
@@ -270,7 +270,7 @@ enum SearchThreadQuery {
         case "TRASH": return ("inTrash = 1", [])
         case "SENT": return ("inSent = 1", [])
         case "DRAFT": return ("inDrafts = 1", [])
-        case "SPAM": return ("inSpam = 1", [])
+        case "SPAM": return (ThreadListQuery.hasSpamSQL, [])
         case "CATEGORY_PROMOTIONS": return ("inPromotions = 1", [])
         case "CATEGORY_SOCIAL": return ("inSocial = 1", [])
         default: return ("labelIds LIKE ?", ["%\(id)%"])

@@ -926,16 +926,18 @@ enum ForwardComposer {
     }
 
     /// Messages safe to include in Forward all — unsent drafts must not leak
-    /// to third parties. Order preserved (call with oldest-first rows).
+    /// to third parties, nor a spam message of a conversation that has others
+    /// (DEC-313). Order preserved (call with oldest-first rows).
     static func forwardableMessages(_ messages: [Message]) -> [Message] {
-        messages.filter { !hasDraftLabel($0.labelIds) }
+        TrashedMessages.withoutSpam(messages).filter { !hasDraftLabel($0.labelIds) }
     }
 
     /// Newest non-draft message in an oldest-first list. Shared by keyboard
     /// reply/forward, command palette, and the reading-pane toolbar so none
-    /// parent a compose on an unsent draft at the end of the thread.
+    /// parent a compose on an unsent draft at the end of the thread, nor on
+    /// a spam message of a conversation that has others (DEC-313).
     static func newestSentMessage(in msgs: [Message]) -> Message? {
-        msgs.last(where: { !hasDraftLabel($0.labelIds) })
+        TrashedMessages.withoutSpam(msgs).last(where: { !hasDraftLabel($0.labelIds) })
     }
 
     /// Newest *live* draft (oldest-first list → last match). Discarded

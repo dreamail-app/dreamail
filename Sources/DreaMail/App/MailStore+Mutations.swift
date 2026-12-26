@@ -173,7 +173,8 @@ extension MailStore {
     }
 
     /// After a sync pass: send now what the pass queued itself (a muted
-    /// conversation's new mail, `MutedThreads`), not one poll later. Only
+    /// conversation's new mail, `MutedThreads`; a blocked sender's,
+    /// `BlockedArrivals`), not one poll later. Only
     /// when the queue grew, so rows kept for a server error are not retried
     /// twice per poll.
     func flushEditsQueuedBySync(before: Int) async {
@@ -831,7 +832,7 @@ extension MailStore {
             if parsed.starred, !t.isStarred, !starStateKeepIds.contains(t.id) {
                 return true
             }
-            return !parsed.includesLocation(inTrash: t.inTrash, inSpam: t.inSpam)
+            return !parsed.includesLocation(inTrash: t.inTrash, inSpam: parsed.location == .spam ? t.hasSpam : t.inSpam)
         }
         if t.inTrash {
             if case .trash = selectedView { return false }
@@ -873,7 +874,7 @@ extension MailStore {
         case .trash:
             return !t.inTrash
         case .spam:
-            return !t.inSpam
+            return !t.hasSpam
         case .important:
             return becameSpam || !t.isImportant
         case .allMail, .sent, .drafts, .labels, .label, .saved:
@@ -977,6 +978,12 @@ extension MailStore {
         }
     }
 
+    /// "Not spam" in place of "Report spam": a spam conversation, and in the
+    /// Spam view also one that is live in the Inbox with a spam message.
+    func offersNotSpam(_ thread: MailThread) -> Bool {
+        thread.inSpam || (selectedView == .spam && thread.hasSpam)
+    }
+
     /// Gmail moves the whole thread to Spam; it leaves the inbox locally
     /// right away and drops out of Promotions/Social (those views exclude
     /// `inSpam`). Matches blocklist's labelIds/denorm update so optimistic
@@ -984,20 +991,15 @@ extension MailStore {
     func markSpam(_ thread: MailThread) {
         guard !refusesPartlyTrashed([thread]) else { return }
         let priorFocus = selectedThreadId
-        let wasInInbox = thread.inInbox
-        let acted = mutateThread(thread, autoAdvanceAction: "spam",
-                                 remote: ThreadUndo.remote(.spam)) {
-            ThreadUndo.apply(.spam, &$0)
-        }
+        let spamIds = loadSpamIds([thread])
+        // Chained, like its undo (see `trash`).
+        let acted = mutateThreads([thread], autoAdvanceAction: "spam",
+                                  remote: ThreadUndo.remote(.spam), alwaysChained: true,
+                                  local: { ThreadUndo.apply(.spam, &$0) }).first ?? thread
         offerUndo("Marked as spam") { [weak self] in
             guard let self else { return }
             self.pinReadStateKeep([thread.id])
-            self.mutateThread(
-                acted, remote: ThreadUndo.undoRemote(.spam, wasInInbox: wasInInbox)
-            ) {
-                ThreadUndo.restore(.spam, wasInInbox: wasInInbox, &$0)
-            }
-            self.restoreSelectionFocus(priorFocus)
+            self.undoSpam(.spam, acted: [acted], originals: [thread], spamIds: spamIds, focus: priorFocus)
         }
     }
 
@@ -1006,37 +1008,69 @@ extension MailStore {
     func markNotSpam(_ thread: MailThread) {
         guard !refusesPartlyTrashed([thread]) else { return }
         let priorFocus = selectedThreadId
-        let wasInInbox = thread.inInbox
-        let acted = mutateThread(thread, autoAdvanceAction: "not-spam",
-                                 remote: ThreadUndo.remote(.notSpam)) {
-            ThreadUndo.apply(.notSpam, &$0)
-        }
+        let spamIds = loadSpamIds([thread])
+        // Chained, like its undo (see `trash`).
+        let acted = mutateThreads([thread], autoAdvanceAction: "not-spam",
+                                  remote: ThreadUndo.remote(.notSpam), alwaysChained: true,
+                                  local: { ThreadUndo.apply(.notSpam, &$0) }).first ?? thread
+        if let offer = unblockOffer(for: [thread]) { showUnblockOffer(offer) }
         offerUndo("Marked as not spam") { [weak self] in
             guard let self else { return }
+            self.withdrawUnblockOffer(for: [thread.id])
             self.pinReadStateKeep([thread.id])
-            self.mutateThread(
-                acted, remote: ThreadUndo.undoRemote(.notSpam, wasInInbox: wasInInbox)
-            ) {
-                ThreadUndo.restore(.notSpam, wasInInbox: wasInInbox, &$0)
+            self.undoSpam(.notSpam, acted: [acted], originals: [thread], spamIds: spamIds, focus: priorFocus)
+        }
+    }
+
+    /// The spam messages of conversations about to be reported or cleared
+    /// (`BlockedArrivals.spamIds`), read like `loadTrashStates`.
+    private func loadSpamIds(_ threads: [MailThread]) -> Task<[String: [String]], Never> {
+        let pool = db
+        return Task {
+            (try? await pool.read { db in try BlockedArrivals.spamIds(db, threads: threads) }) ?? [:]
+        }
+    }
+
+    /// Undo of "Report spam" or "Not spam": exactly the messages that were
+    /// in Spam go back there.
+    private func undoSpam(_ action: ThreadUndo.Action, acted: [MailThread], originals: [MailThread],
+                          spamIds: Task<[String: [String]], Never>, focus: String?) {
+        Task { @MainActor [weak self] in
+            let spamIds = await spamIds.value
+            guard let self else { return }
+            let before = Dictionary(originals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let remotes = before.compactMapValues {
+                ThreadUndo.undoSpamRemote(action, original: $0, spamIds: spamIds[$0.id])
             }
-            self.restoreSelectionFocus(priorFocus)
+            if remotes.count < before.count {
+                self.lastError = "Couldn't undo: the conversation's messages couldn't be read."
+            }
+            self.mutateThreads(
+                acted.filter { remotes[$0.id] != nil }, remote: .modify(), remotes: remotes,
+                alwaysChained: true,
+                local: { thread in
+                    guard let original = before[thread.id] else { return }
+                    ThreadUndo.restoreSpam(action, original: original, &thread)
+                })
+            self.restoreSelectionFocus(focus)
         }
     }
 
     /// Bulk spam: if any checked row is not spam, mark all spam; else not-spam
     /// all (mirrors star/read bulk majority and the single-thread `!` toggle).
     func markSpamChecked() {
-        if deferToAllConversations(actionableCheckedThreads.contains { !$0.inSpam } ? .spam : .notSpam) {
+        if deferToAllConversations(actionableCheckedThreads.contains { !offersNotSpam($0) } ? .spam : .notSpam) {
             return
         }
         guard !refusesPartlyTrashed(checkedThreadsInOrder) else { return }
         let targets = actionableCheckedThreads
         guard !targets.isEmpty else { return }
         let focus = selectedThreadId
-        let markAsSpam = targets.contains { !$0.inSpam }
+        let markAsSpam = targets.contains { !offersNotSpam($0) }
         let action: ThreadUndo.Action = markAsSpam ? .spam : .notSpam
+        let spamIds = loadSpamIds(targets)
         let acted = mutateThreads(targets, autoAdvanceAction: markAsSpam ? "spam" : "not-spam",
-                                  remote: ThreadUndo.remote(action), local: {
+                                  remote: ThreadUndo.remote(action), alwaysChained: true, local: {
             ThreadUndo.apply(action, &$0)
         })
         clearCheckedThreads()
@@ -1045,11 +1079,12 @@ extension MailStore {
         let undoLabel = markAsSpam
             ? (n == 1 ? "Marked as spam" : "Marked \(n) as spam")
             : (n == 1 ? "Marked as not spam" : "Marked \(n) as not spam")
+        if !markAsSpam, let offer = unblockOffer(for: targets) { showUnblockOffer(offer) }
         offerUndo(undoLabel) { [weak self] in
             guard let self else { return }
+            self.withdrawUnblockOffer(for: ids)
             self.pinReadStateKeep(ids)
-            self.undoThreads(action, acted: acted, originals: targets)
-            self.restoreSelectionFocus(focus)
+            self.undoSpam(action, acted: acted, originals: targets, spamIds: spamIds, focus: focus)
         }
     }
 
@@ -1408,7 +1443,7 @@ extension MailStore {
         let action = ThreadUndo.Action.snooze(until: date)
         let wasInInbox = thread.inInbox
         let acted = mutateThread(thread, autoAdvanceAction: "snooze",
-                                 remote: ThreadUndo.remote(action)) {
+                                 remote: ThreadUndo.snoozeRemote(thread)) {
             ThreadUndo.apply(action, &$0)
         }
         snoozeWake?.arm(date)
@@ -1448,7 +1483,9 @@ extension MailStore {
         let focus = selectedThreadId
         let action = ThreadUndo.Action.snooze(until: date)
         let acted = mutateThreads(targets, autoAdvanceAction: "snooze",
-                                  remote: ThreadUndo.remote(action), local: {
+                                  remote: ThreadUndo.remote(action),
+                                  remotes: Dictionary(targets.map { ($0.id, ThreadUndo.snoozeRemote($0)) },
+                                                      uniquingKeysWith: { first, _ in first }), local: {
             ThreadUndo.apply(action, &$0)
         })
         snoozeWake?.arm(date)
@@ -1494,26 +1531,15 @@ extension MailStore {
             let threads = woken.map(\.0)
             var newest: [String: String] = [:]
             for (thread, id) in woken { newest[thread.id] = id }
-            // A blocked sender's goes to Spam instead (`SnoozeWake.blockedRemote`).
-            let blocked = Set(threads.filter {
-                NewMailNotifications.hasBlockedSender(
-                    fromEmail: $0.fromEmail, allFromEmails: $0.allFromEmails,
-                    own: ownAddresses(accountId: $0.accountId), isBlocked: { isBlocked($0) })
-            }.map(\.id))
             // Same picker rule as unsnooze: close it only for these threads.
             if let picked = snoozingThread?.id, threads.contains(where: { $0.id == picked }) {
                 dismissSnoozePicker()
             }
             // One bulk mutation: one transaction, Gmail calls bounded per account.
             mutateThreads(threads, remote: .modify(), remotes: Dictionary(uniqueKeysWithValues: threads.map {
-                ($0.id, blocked.contains($0.id) ? SnoozeWake.blockedRemote
-                    : SnoozeWake.remote(newestMessageId: newest[$0.id]))
+                ($0.id, SnoozeWake.remote(newestMessageId: newest[$0.id]))
             })) {
-                if blocked.contains($0.id) {
-                    SnoozeWake.applyBlocked(&$0)
-                } else {
-                    SnoozeWake.apply(&$0, now: now, markUnread: newest[$0.id] != nil)
-                }
+                SnoozeWake.apply(&$0, now: now, markUnread: newest[$0.id] != nil)
             }
             // As for new mail, under its rules (`NewMailNotifications`).
             await notifyNewMail()

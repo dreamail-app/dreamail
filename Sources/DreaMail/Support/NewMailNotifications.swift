@@ -106,9 +106,9 @@ struct NewMailNotifications {
     /// Silent when: this is the first pass (it becomes the baseline), the
     /// thread is first seen and its mail is backlog (`quietBacklog`), demo
     /// mode, the thread has no inbound message (own sent mail), neither the
-    /// inbound date nor a snooze wake advanced (`newsDate`), a blocked sender wrote in the thread, the
-    /// user's Inbox category hide (`hide`) keeps it out of the Inbox list,
-    /// or the account's "Mail notifications" (`modes`, absent = all) does
+    /// inbound date nor a snooze wake advanced (`newsDate`), a
+    /// blocked sender wrote the newest message, the user's Inbox category
+    /// hide (`hide`) keeps it out of the Inbox list, or the account's "Mail notifications" (`modes`, absent = all) does
     /// not allow it. Silent passes still record what they saw, so
     /// unblocking a sender, leaving the demo, lifting a hide, starring
     /// hidden mail or turning notifications back on does not replay old
@@ -134,9 +134,12 @@ struct NewMailNotifications {
                 continue
             }
             let account = Self.accountId(ofThread: c.id)
-            if demoMode || Self.hasBlockedSender(fromEmail: c.fromEmail, allFromEmails: c.allFromEmails,
-                                                 own: ownAddresses(account), isBlocked: isBlocked)
-                || Self.isHidden(c, hide: hide, categoryRowsOff: categoryRowsOff) { continue }
+            // The writer of the news, not anyone in the conversation: one
+            // taken out of Spam still notifies for the others' replies, and
+            // for its snooze wake. Never an address of the account itself.
+            let from = ThreadRowMenu.normalized(c.fromEmail)
+            let blocked = inbound != c.wokeAt && !ownAddresses(account).contains(from) && isBlocked(from)
+            if demoMode || blocked || Self.isHidden(c, hide: hide, categoryRowsOff: categoryRowsOff) { continue }
             let mode = modes[account] ?? .all
             guard mode.allows(labelIds: c.labelIds) else { continue }
             ids.append(c.id)
@@ -149,17 +152,6 @@ struct NewMailNotifications {
         // first inbound message in the thread should notify.
         guard let inbound = Self.newsDate(c) else { return }
         knownInbound[c.id] = max(knownInbound[c.id] ?? inbound, inbound)
-    }
-
-    /// Any-message match, shared with `MailStore.applyBlocklist`. `own`: the
-    /// thread's account and its aliases, never blocked there: blocking
-    /// another of the user's accounts from one mailbox leaves that account's
-    /// own conversations alone, as Gmail's block is per account.
-    static func hasBlockedSender(fromEmail: String, allFromEmails: String, own: Set<String>,
-                                 isBlocked: (String) -> Bool) -> Bool {
-        func matches(_ e: String) -> Bool { !own.contains(ThreadRowMenu.normalized(e)) && isBlocked(e) }
-        if matches(fromEmail) { return true }
-        return allFromEmails.split(separator: " ").contains { matches(String($0)) }
     }
 
     // MARK: - Read

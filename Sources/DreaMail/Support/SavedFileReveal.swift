@@ -14,5 +14,7 @@ enum SavedFileReveal {
 /// The one button a notice toast may carry.
 struct NoticeAction {
     let title: String
+    /// `UnblockOffer.threadIds`, when the button is "Unblock".
+    var unblockThreadIds: Set<String> = []
     let run: () -> Void
 }

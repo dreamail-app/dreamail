@@ -104,6 +104,14 @@ enum GmailFilterApply {
         /// Not tried: the run stopped (no network, or the account refused).
         var notTried = 0
         var lastError: String?
+        /// The ids counted in `failed`.
+        var failedIds: Set<String> = []
+
+        /// The ones of `ids`, as passed to `apply`, that Gmail took: they are
+        /// handled in order, so neither the failed nor the untried.
+        func appliedIds(of ids: [String]) -> [String] {
+            ids.prefix(applied + failed).filter { !failedIds.contains($0) }
+        }
 
         /// The notice after the run; a partial failure says how many.
         var summary: String {
@@ -144,23 +152,25 @@ enum GmailFilterApply {
         var start = 0
         while start < ids.count {
             let chunk = Array(ids[start..<min(start + maxInFlight, ids.count)])
-            let steps = await withTaskGroup(of: Step.self) { group in
+            let steps = await withTaskGroup(of: (id: String, step: Step).self) { group in
                 for id in chunk {
-                    group.addTask { await send(change, id: id, via: client, sleep: sleep) }
+                    group.addTask { (id, await send(change, id: id, via: client, sleep: sleep)) }
                 }
-                var steps: [Step] = []
+                var steps: [(id: String, step: Step)] = []
                 for await step in group { steps.append(step) }
                 return steps
             }
             var stopped = false
-            for step in steps {
+            for (id, step) in steps {
                 switch step {
                 case .done: outcome.applied += 1
                 case .failed(let message):
                     outcome.failed += 1
+                    outcome.failedIds.insert(id)
                     outcome.lastError = message
                 case .stop(let message):
                     outcome.failed += 1
+                    outcome.failedIds.insert(id)
                     outcome.lastError = message
                     stopped = true
                 }

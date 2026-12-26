@@ -72,15 +72,15 @@ final class PriorityCandidatesTests: XCTestCase {
         mode: PrioritySplit.Mode,
         hide: Set<String> = [],
         newerThan: Date? = nil,
-        maxCount: Int = 0
+        maxCount: Int = 0,
+        exemptVIPs: Set<String> = []
     ) throws -> [MailThread] {
         let req = try XCTUnwrap(PriorityCandidates.request(
             listBase(hide: hide),
             mode: mode,
             hiddenCategories: hide,
-            newerThan: newerThan,
-            maxCount: maxCount))
-        return try req.fetchAll(db)
+            newerThan: newerThan))
+        return try PriorityCandidates.fetch(db, req, maxCount: maxCount, exemptVIPs: exemptVIPs)
     }
 
     // MARK: - Core regression (page window independence)
@@ -187,6 +187,27 @@ final class PriorityCandidatesTests: XCTestCase {
         }
     }
 
+    /// Starred VIP mail newer than the stars leaves them their places, on the
+    /// page or beyond it.
+    func testNewerStarredVIPsLeaveTheStarsTheirPlaces() throws {
+        let db = try makeDB()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        try db.write { db in
+            for i in 0..<6 {
+                var t = makeThread(id: i < 3 ? "s\(i)" : "vip\(i)",
+                                   lastDate: base.addingTimeInterval(TimeInterval(i)), isStarred: true)
+                t.fromEmail = i < 3 ? "x@example.com" : "vip@example.com"
+                try t.insert(db)
+            }
+        }
+        try db.read { db in
+            let got = try fetchCandidates(db, mode: .starred, maxCount: 2, exemptVIPs: ["vip@example.com"])
+            XCTAssertEqual(got.map(\.gmailThreadId), ["vip5", "vip4", "vip3", "s2", "s1"])
+            let counted = try fetchCandidates(db, mode: .starred, maxCount: 2)
+            XCTAssertEqual(counted.map(\.gmailThreadId), ["vip5", "vip4"], "VIPs do not always pin")
+        }
+    }
+
     func testUncappedUsesHardLimitConstant() {
         XCTAssertEqual(PriorityCandidates.fetchLimit(maxCount: 0),
                        PriorityCandidates.uncappedFetchLimit)
@@ -231,7 +252,7 @@ final class PriorityCandidatesTests: XCTestCase {
             let hide: Set = ["CATEGORY_PROMOTIONS"]
             let req = try XCTUnwrap(PriorityCandidates.request(
                 base, mode: .starredImportant,
-                hiddenCategories: hide, maxCount: 10))
+                hiddenCategories: hide))
             let ids = try req.fetchAll(db).map(\.gmailThreadId)
             XCTAssertFalse(ids.contains("imp-promo"),
                            "unstarred IMPORTANT in hidden category excluded")
@@ -261,7 +282,7 @@ final class PriorityCandidatesTests: XCTestCase {
             let hide: Set = ["CATEGORY_UPDATES"]
             let req = try XCTUnwrap(PriorityCandidates.request(
                 base, mode: .starredImportant,
-                hiddenCategories: hide, maxCount: 10))
+                hiddenCategories: hide))
             let ids = try req.fetchAll(db).map(\.gmailThreadId)
             XCTAssertFalse(ids.contains("imp-upd"))
             XCTAssertTrue(ids.contains("star-upd"))

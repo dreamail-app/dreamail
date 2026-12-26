@@ -168,14 +168,17 @@ final class NewMailNotificationsTests: XCTestCase {
         XCTAssertEqual(fresh(&state, mail), [])
     }
 
-    /// Same any-message match as the blocklist sweep: the newest message can
-    /// be from someone else in a thread a blocked sender also wrote in.
-    func testBlockedSenderAnywhereInTheThreadDoesNotNotify() {
+    /// A conversation taken out of Spam: the others' replies and its snooze
+    /// wake notify, the blocked sender's own mail does not.
+    func testRescuedConversationNotifiesForTheOthersAndItsWake() {
         var state = seeded()
-        let mail = [candidate("a:t1", from: "alice@example.com",
-                              allFrom: "alice@example.com spam@example.com",
-                              inbound: nineAM)]
-        XCTAssertEqual(fresh(&state, mail, blocked: ["spam@example.com"]), [])
+        let all = "alice@example.com spam@example.com"
+        XCTAssertEqual(fresh(&state, [candidate("a:t1", from: "alice@example.com", allFrom: all, inbound: nineAM)],
+                             blocked: ["spam@example.com"]), ["a:t1"])
+        var woken = candidate("a:t2", from: "Spam@example.com", allFrom: all, inbound: nineAM)
+        XCTAssertEqual(fresh(&state, [woken], blocked: ["spam@example.com"]), [])
+        woken.wokeAt = nineAM.addingTimeInterval(60)
+        XCTAssertEqual(fresh(&state, [woken], blocked: ["spam@example.com"]), ["a:t2"])
     }
 
     /// Blocking another of the user's accounts (b@) from a@'s mailbox never
@@ -189,17 +192,6 @@ final class NewMailNotificationsTests: XCTestCase {
         XCTAssertEqual(state.fresh(current: mail, now: now, demoMode: false,
                                    isBlocked: { $0 == "b@y.com" },
                                    ownAddresses: { own[$0] ?? [] }), ["b@y.com:t1"])
-        // The sweep's rule, the same function.
-        XCTAssertFalse(NewMailNotifications.hasBlockedSender(
-            fromEmail: "B@y.com", allFromEmails: "b@y.com", own: own["b@y.com"]!,
-            isBlocked: { $0.lowercased() == "b@y.com" }))
-        XCTAssertTrue(NewMailNotifications.hasBlockedSender(
-            fromEmail: "carol@example.com", allFromEmails: "carol@example.com b@y.com",
-            own: own["a@x.com"]!, isBlocked: { $0 == "b@y.com" }))
-        // A spaced address (spoofed `B < b@y.com >`) is still b@'s own.
-        XCTAssertFalse(NewMailNotifications.hasBlockedSender(
-            fromEmail: " b@y.com ", allFromEmails: " b@y.com ", own: own["b@y.com"]!,
-            isBlocked: { $0.trimmingCharacters(in: .whitespaces) == "b@y.com" }))
     }
 
     func testArchivedReadTrashedAndSpamDoNotNotify() {

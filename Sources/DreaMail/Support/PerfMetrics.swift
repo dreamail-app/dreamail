@@ -32,7 +32,7 @@ import os
 /// | `open.remoteCheck` | Remote-image cache check before a body's first paint (`complete=`, `late=`: past the deadline) |
 /// | `sync.flush` | Chunked write transaction |
 /// | `sync.fetchAll` | Full backfill pass wall time |
-/// | `sync.blocklist` | applyBlocklist scan |
+/// | `sync.blocklist` | Block sender: scan for its mail |
 enum PerfMetrics {
     static let subsystem = "io.github.bateman.DreaMail.perf"
 

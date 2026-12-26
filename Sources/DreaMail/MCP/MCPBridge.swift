@@ -154,7 +154,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                 ) { account in
                     try await self.threadsByIds(
                         await store.pullServerSearchMatches(query: q, limit: limit, accountId: account),
-                        limit: limit)
+                        query: q, limit: limit)
                 } local: {
                     try await AppDatabase.shared.dbPool.read { db in
                         try MCPSearch.local(db, query: q, limit: limit, offset: 0, account: plan.account)
@@ -167,7 +167,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
             }
             if MCPTools.shouldPullServerSearch(localCount: threads.count, offset: offset), let store {
                 threads = try await threadsByIds(
-                    await store.pullServerSearchMatches(query: q, limit: limit), limit: limit)
+                    await store.pullServerSearchMatches(query: q, limit: limit), query: q, limit: limit)
             }
         }
 
@@ -182,6 +182,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                 "date": ISO8601DateFormatter().string(from: thread.lastDate),
                 "isUnread": thread.isUnread,
                 "isStarred": thread.isStarred,
+                "inSpam": thread.inSpam,
             ]
             if let summary = summaries[thread.id] {
                 row["summary"] = summary.summary
@@ -192,21 +193,11 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
         return try encodeJSON(payload)
     }
 
-    /// Load threads by id, preserving caller order (Gmail rank). Skips ids
-    /// that never landed in the DB (partial download / deleted). Hides trash
-    /// to match `MCPSearch.local` (server list can still include trashed
-    /// mail when the query didn't use `in:trash`).
-    private func threadsByIds(_ ids: [String], limit: Int) async throws -> [MailThread] {
+    private func threadsByIds(_ ids: [String], query: String, limit: Int) async throws -> [MailThread] {
         guard !ids.isEmpty else { return [] }
-        let capped = Array(ids.prefix(limit))
-        let found: [MailThread] = try await AppDatabase.shared.dbPool.read { db in
-            try MailThread
-                .filter(capped.contains(Column("id")))
-                .filter(Column("inTrash") == false)
-                .fetchAll(db)
+        return try await AppDatabase.shared.dbPool.read { db in
+            try MCPSearch.byIds(db, Array(ids.prefix(limit)), query: query)
         }
-        let byId = Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
-        return capped.compactMap { byId[$0] }
     }
 
     // MARK: - get_thread
@@ -217,12 +208,12 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                 guard let thread = try MailThread.fetchOne(db, key: threadId) else {
                     throw MCPToolError("Thread not found: \(threadId)")
                 }
-                var msgs = TrashedMessages.shown(
+                var msgs = TrashedMessages.withoutSpam(TrashedMessages.shown(
                     try Message
                         .filter(Column("threadId") == threadId)
                         .order(Column("date"))
                         .fetchAll(db),
-                    threadInTrash: thread.inTrash)
+                    threadInTrash: thread.inTrash))
                 let ids = msgs.map(\.id)
                 if !ids.isEmpty {
                     let bodies = try MessageBody
@@ -314,12 +305,12 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                 throw MCPToolError("reply_to_thread_id not found: \(threadId)")
             }
             // Prefer the newest non-draft message as the reply parent.
-            let msgs = TrashedMessages.shown(
+            let msgs = TrashedMessages.withoutSpam(TrashedMessages.shown(
                 try Message
                     .filter(Column("threadId") == threadId)
                     .order(Column("date").desc)
                     .fetchAll(db),
-                threadInTrash: thread.inTrash)
+                threadInTrash: thread.inTrash))
             return msgs.first { msg in
                 let labels = Set(msg.labelIds.split(separator: " ").map(String.init))
                 return !labels.contains("DRAFT")
@@ -716,7 +707,7 @@ extension MailStore {
             recipients: visible, subject: draft.subject, hiddenCount: hiddenAddrs.count,
             from: draft.fromHeader)
 
-        let others = messages(inThread: draft.threadId)
+        let others = TrashedMessages.withoutSpam(messages(inThread: draft.threadId))
             .filter { !ForwardComposer.isLiveDraft($0.labelIds) }
         if !others.isEmpty {
             let threadAddrs = others.flatMap { message -> [String] in

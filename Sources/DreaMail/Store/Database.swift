@@ -83,6 +83,10 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
 
     var labels: [String] { labelIds.split(separator: " ").map(String.init) }
 
+    /// Some message is spam, also in a conversation that is live in the Inbox
+    /// (`inSpam` false). SQL twin: `ThreadListQuery.hasSpamSQL`.
+    var hasSpam: Bool { inSpam || labels.contains("SPAM") }
+
     /// User-label Gmail ids (`Label_*`) from the space-separated `labelIds`.
     var userLabelIds: [String] {
         labels.filter { $0.hasPrefix("Label_") }
@@ -121,12 +125,15 @@ struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, Persistable
     /// safe to recompute from the historical union — discarded drafts).
     mutating func applyLabelMutation(add: Set<String> = [], remove: Set<String> = []) {
         var set = Set(labels)
+        // Live with a spam message in it: stays live, whatever the edit.
+        let liveWithSpam = !inSpam && set.contains("SPAM")
         if isStarred { set.insert("STARRED") } else { set.remove("STARRED") }
         if inInbox { set.insert("INBOX") } else { set.remove("INBOX") }
         set.subtract(remove)
         set.formUnion(add)
         labelIds = set.sorted().joined(separator: " ")
         syncFlagsFromLabelIds()
+        if inInbox || (liveWithSpam && !add.contains("SPAM")) { inSpam = false }
         if add.contains("TRASH") { inTrash = true }
         if remove.contains("TRASH") { inTrash = false }
         if add.contains("DRAFT") { inDrafts = true }
@@ -3406,6 +3413,26 @@ final class AppDatabase: @unchecked Sendable {
             for table in ["localDraft", "encryptedDraft"] {
                 try db.alter(table: table) { t in t.add(column: "missingAttachments", .text) }
             }
+        }
+        // v111: a conversation with a spam message and live mail from others is
+        // no longer in Spam (DEC-313, `BlockedArrivals.placing`). Its read
+        // state, preview and date follow at its next sync. Not one with a
+        // queued edit that names SPAM: it may just have been reported.
+        m.registerMigration("v111") { db in
+            try db.execute(sql: """
+                UPDATE thread SET inSpam = 0 WHERE inSpam = 1 AND inTrash = 0
+                AND EXISTS (SELECT 1 FROM message WHERE message.threadId = thread.id
+                    AND (' ' || labelIds || ' ') LIKE '% SPAM %' AND (' ' || labelIds || ' ') NOT LIKE '% TRASH %')
+                AND EXISTS (SELECT 1 FROM message WHERE message.threadId = thread.id
+                    AND (' ' || labelIds || ' ') NOT LIKE '% SPAM %' AND (' ' || labelIds || ' ') NOT LIKE '% TRASH %'
+                    AND (' ' || labelIds || ' ') NOT LIKE '% DRAFT %'
+                    AND ((' ' || labelIds || ' ') LIKE '% INBOX %'
+                         OR ((' ' || labelIds || ' ') NOT LIKE '% SENT %'
+                             AND instr(lower(fromHeader), lower(message.accountId)) = 0)))
+                AND NOT EXISTS (SELECT 1 FROM pendingThreadOp WHERE pendingThreadOp.accountId = thread.accountId
+                    AND pendingThreadOp.gmailThreadId = thread.gmailThreadId
+                    AND instr(CAST(changeJSON AS TEXT), '"SPAM"') > 0)
+                """)
         }
         return m
     }

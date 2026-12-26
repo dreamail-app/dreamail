@@ -14,7 +14,7 @@ enum ThreadTypeahead {
     /// Sized so a 5-row panel has headroom without scanning every FTS hit.
     static func candidateCap(limit: Int) -> Int { max(limit * 16, 40) }
 
-    /// With an `accountId`, only that account's threads. Newest non-trash threads matching `query` via subject/from FTS.
+    /// With an `accountId`, only that account's threads. Newest threads out of trash and spam matching `query` via subject/from FTS.
     /// Empty when `query` is shorter than `minimumQueryLength` or has no hits.
     /// On an empty strict MATCH, retries once with a typo-tolerant pattern
     /// (`FuzzySearch`) so near-misses like "levis" still surface "Levi's".
@@ -37,6 +37,7 @@ enum ThreadTypeahead {
     /// Inner ORDER BY MAX(message.date) so the candidate cap prefers recent
     /// mail — without it SQLite keeps arbitrary rowid order and the outer
     /// lastDate sort only ranks within that biased set (typeahead miss).
+    /// Spam is left out (DEC-312) in there too, so it takes no candidate.
     private static func fetchMatching(
         db: Database, pattern: FTS5Pattern, cap: Int, limit: Int, accountId: String?
     ) throws -> [MailThread] {
@@ -46,10 +47,11 @@ enum ThreadTypeahead {
                 SELECT message.threadId AS tid, MAX(message.date) AS newest
                 FROM message_fts
                 JOIN message ON message.rowid = message_fts.rowid
-                JOIN thread AS fts_thread ON fts_thread.id = message.threadId
+                JOIN thread ON thread.id = message.threadId
                 WHERE message_fts MATCH ?
-                  AND \(TrashedMessages.shownSQL(thread: "fts_thread"))
-                  AND (? IS NULL OR fts_thread.accountId = ?)
+                  AND \(TrashedMessages.shownSQL())
+                  AND \(ThreadListQuery.outsideSpamSQL)
+                  AND (? IS NULL OR thread.accountId = ?)
                 GROUP BY message.threadId
                 ORDER BY newest DESC
                 LIMIT ?

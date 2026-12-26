@@ -6,7 +6,8 @@ import GRDB
 enum MCPSearch {
 
     /// Local FTS5 (subject/from/…) with LIKE fallback. Does not hit the
-    /// network. `account` nil searches every account.
+    /// network. `account` nil searches every account. Trash and spam are left
+    /// out as in the app's default search (`SearchThreadQuery.locationSQL`).
     static func local(_ db: Database, query: String, limit: Int, offset: Int,
                       account: String?) throws -> [MailThread] {
         if let pattern = FTS5Pattern(matchingAllPrefixesIn: query) {
@@ -17,7 +18,7 @@ enum MCPSearch {
                     JOIN message ON message.rowid = message_fts.rowid
                     JOIN thread ON thread.id = message.threadId
                     WHERE message_fts MATCH ?
-                      AND thread.inTrash = 0
+                      AND thread.inTrash = 0 AND thread.inSpam = 0
                       AND (? IS NULL OR thread.accountId = ?)
                       AND \(TrashedMessages.shownSQL())
                     ORDER BY thread.lastDate DESC
@@ -30,12 +31,24 @@ enum MCPSearch {
         let like = "%\(query)%"
         return try MailThread.fetchAll(db, sql: """
             SELECT * FROM thread
-            WHERE inTrash = 0
+            WHERE inTrash = 0 AND inSpam = 0
               AND (? IS NULL OR accountId = ?)
               AND (subject LIKE ? OR fromDisplay LIKE ?)
             ORDER BY lastDate DESC
             LIMIT ? OFFSET ?
             """, arguments: [account, account, like, like, limit, offset])
+    }
+
+    /// The threads Gmail listed for `query`, in its order (rank). Skips ids
+    /// that never landed in the DB (partial download / deleted). Hides trash
+    /// and spam as `local`, but spam the query asks for (`in:spam`).
+    static func byIds(_ db: Database, _ ids: [String], query: String) throws -> [MailThread] {
+        let parsed = SearchQuery.parse(query)
+        let found = try MailThread.filter(ids.contains(Column("id")))
+            .filter(Column("inTrash") == false).fetchAll(db)
+            .filter { !$0.inSpam || parsed.includesLocation(inTrash: false, inSpam: true) }
+        let byId = Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
+        return ids.compactMap { byId[$0] }
     }
 
     /// The local pass of an MCP search, and the accounts Gmail is asked for:

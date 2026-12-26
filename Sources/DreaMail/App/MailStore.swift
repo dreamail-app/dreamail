@@ -859,6 +859,22 @@ final class MailStore {
         }
     }
 
+    /// The notice after "Not spam" on a blocked sender's mail. `summary`:
+    /// the action's own confirmation, when it is a notice too.
+    func showUnblockOffer(_ offer: UnblockOffer, after summary: String? = nil) {
+        showNotice([summary, offer.text].compactMap { $0 }.joined(separator: " "),
+                   action: NoticeAction(title: "Unblock", unblockThreadIds: offer.threadIds) { [weak self] in
+                       self?.unblockSenders(offer.senders)
+                   })
+    }
+
+    /// "Not spam" was undone: its mail is in Spam again, the offer goes.
+    func withdrawUnblockOffer(for ids: [String]) {
+        guard let offered = noticeAction?.unblockThreadIds, !offered.isDisjoint(with: ids) else { return }
+        notice = nil
+        noticeAction = nil
+    }
+
     // MARK: - On-device AI triage
 
     var aiCategories: [String: String] = [:]   // threadId → category
@@ -1529,69 +1545,50 @@ final class MailStore {
         guard e.contains("@") else { return }
         try? db.write { try BlockedSender(email: e).save($0) }
         loadBlocked()
-        Task { await applyBlocklist() }
+        Task { await moveToSpam(from: e) }
         showNotice("Blocked \(e) — their mail goes to Spam")
     }
 
-    func unblockSender(_ email: String) {
+    func unblockOffer(for threads: [MailThread]) -> UnblockOffer? {
+        guard storageState.allowsWrites, !blockedEmails.isEmpty else { return nil }
+        return UnblockOffer(threads, own: { ownAddresses(accountId: $0) }, isBlocked: { isBlocked($0) })
+    }
+
+    func unblockSender(_ email: String) { unblockSenders([email]) }
+
+    func unblockSenders(_ emails: [String]) {
         guard !demoMode else {
             showNotice("Blocking is disabled in the demo inbox")
             return
         }
         guard cacheAcceptsWrites() else { return }
-        let e = email.trimmingCharacters(in: .whitespaces).lowercased()
-        try? db.write { _ = try BlockedSender.deleteOne($0, key: e) }
+        let normalized = emails.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        try? db.write { _ = try BlockedSender.deleteAll($0, keys: normalized) }
         loadBlocked()
-        showNotice("Unblocked \(e)")
+        showNotice(normalized.count == 1 ? "Unblocked \(normalized[0])" : "Unblocked \(normalized.count) senders")
     }
 
-    /// Moves every inbox thread from a blocked sender to Spam. Quiet (no
-    /// per-thread undo toast — blocking is the undoable act, via Unblock).
-    /// Runs on block and after each sync so new arrivals never linger.
-    /// Matches denorm `fromEmail` / `allFromEmails` in SQL (no full inbox load).
-    ///
-    /// Async: this runs at the end of every sync, and the scan is over the
-    /// whole inbox. On the main actor that was a SQLCipher decrypt burst once
-    /// a minute, landing in the middle of whatever the user was typing.
-    func applyBlocklist() async {
+    /// The mail already here from a sender just blocked goes to Spam, once.
+    /// Quiet (no per-thread undo toast: blocking is the undoable act, via
+    /// Unblock). Later mail is filed as it arrives (`BlockedArrivals`).
+    private func moveToSpam(from email: String) async {
         // `prepareForTermination` sets this on the main actor before its first
         // suspension, so a block performed as the app quits cannot start a new
         // read after the shutdown sequence has begun.
-        guard !isShuttingDown, !blockedEmails.isEmpty else { return }
-        let blocked = Array(blockedEmails)
+        guard !isShuttingDown else { return }
+        // shortcut: a quit right after Block, before these writes, leaves this
+        // mail in the Inbox; store the move with the block if it is reported.
         let pool = db
-        let hits = await PerfMetrics.measureAsync(.syncBlocklist, meta: "blocked=\(blocked.count)") {
-            (try? await pool.read { db -> [MailThread] in
-                // Exact token match — no LIKE (underscore is common in emails
-                // and is a single-char wildcard under LIKE).
-                var parts: [String] = []
-                var args: [String] = []
-                for e in blocked {
-                    parts.append("""
-                        (fromEmail = ?
-                         OR instr(' ' || allFromEmails || ' ', ' ' || ? || ' ') > 0)
-                        """)
-                    args.append(contentsOf: [e, e])
-                }
-                return try MailThread.fetchAll(
-                    db,
-                    sql: """
-                        SELECT * FROM thread
-                        WHERE inInbox = 1 AND inTrash = 0
-                          AND (\(parts.joined(separator: " OR ")))
-                        """,
-                    arguments: StatementArguments(args))
-            }) ?? []
+        let hits = await PerfMetrics.measureAsync(.syncBlocklist) {
+            // Before the read: what gets its row in between, the read finds.
+            try? await pool.write { try BlockedArrivals.fileUnlisted($0, from: email) }
+            return (try? await pool.read { try BlockedArrivals.conversations(from: email).fetchAll($0) }) ?? []
         }
-        // The SQL matches any blocked address; a thread's own account and
-        // aliases never count against it (`hasBlockedSender`).
-        for thread in hits where NewMailNotifications.hasBlockedSender(
-            fromEmail: thread.fromEmail, allFromEmails: thread.allFromEmails,
-            own: ownAddresses(accountId: thread.accountId), isBlocked: { isBlocked($0) }) {
-            mutateThread(thread, remote: .modify(add: ["SPAM"], remove: ["INBOX"])) { t in
-                // Same path as markSpam — preserves tab-category denorm and
-                // keeps labelIds / inSpam / inInbox coherent.
-                t.applyLabelMutation(add: ["SPAM"], remove: ["INBOX"])
+        // Never an account's own address or alias, as Gmail's block is per account.
+        for thread in hits where !isOwnAddress(email, accountId: thread.accountId) {
+            mutateThread(thread, remote: ThreadUndo.remote(.spam)) { t in
+                t.snoozeUntil = nil
+                ThreadUndo.apply(.spam, &t)
             }
         }
     }
@@ -2509,10 +2506,7 @@ struct ComposeRequest: Identifiable {
         sendIdentities = fallbackIdentities()
         reloadSavedViews()
         loadVIPs()
-        // Tiny table, but correctness-critical before any early Sync All:
-        // applyBlocklist with an empty set is a silent no-op. Keep this on
-        // the launch path so a future "defer more" pass does not re-open the
-        // window that put it in runDeferredStartupWork.
+        // Tiny table: the menus and the notifications of an early sync ask it.
         loadBlocked()
         // A crash or force quit leaves the last number on the Dock icon (the
         // system keeps it). Clear it before the first recount can paint:
@@ -3776,6 +3770,7 @@ struct ComposeRequest: Identifiable {
             }
             return UserDefaults.standard.integer(forKey: "priorityMaxCount")
         }()
+        let vipAlwaysPins = UserDefaults.standard.object(forKey: "vipAlwaysPins") as? Bool ?? true
         let priorityHiddenCategories = chips.category.hide
         let liveOpened = currentLiveOpenedFromTrashId()
         let pool = db
@@ -3844,9 +3839,10 @@ struct ComposeRequest: Identifiable {
                        base, mode: priorityMode,
                        hiddenCategories: priorityHiddenCategories,
                        categoryRowsOff: categoryOff,
-                       newerThan: PrioritySplit.cutoff(days: priorityWindowDays),
-                       maxCount: priorityMaxCount) {
-                    let candidates = try candReq.fetchAll(db)
+                       newerThan: PrioritySplit.cutoff(days: priorityWindowDays)) {
+                    let candidates = try PriorityCandidates.fetch(
+                        db, candReq, maxCount: priorityMaxCount,
+                        exemptVIPs: vipAlwaysPins ? activeVIP : [])
                     listPage = PriorityCandidates.merge(
                         page: page, candidates: candidates)
                 }
@@ -5195,7 +5191,7 @@ struct ComposeRequest: Identifiable {
         case .markSpam:
             if !checkedThreadIds.isEmpty { markSpamChecked() }
             else if let t = selectedThread {
-                if t.inSpam { markNotSpam(t) } else { markSpam(t) }
+                if offersNotSpam(t) { markNotSpam(t) } else { markSpam(t) }
             }
         case .next: moveSelection(1)
         case .prev: moveSelection(-1)
