@@ -100,6 +100,63 @@ final class ScheduledSendPolicyTests: XCTestCase {
                 failingSince: now.addingTimeInterval(-ScheduledSendPolicy.retryGiveUp), now: now))
     }
 
+    // MARK: Send pressed on a message tried before (DEC-307)
+
+    func testOnlyAFailureThatMayHaveArrivedIsLookedUp() {
+        for error: Error in [URLError(.timedOut), URLError(.networkConnectionLost),
+                             GmailError.http(500, ""), GmailError.http(503, ""), GmailError.http(408, ""),
+                             SMTPError.outcomeUnknown, SMTPError.protocolError] {
+            XCTAssertTrue(ScheduledSendPolicy.mayHaveArrived(error), "\(error)")
+        }
+        for error: Error in [GmailError.http(400, ""), GmailError.http(429, ""),
+                             GmailError.noRefreshToken("a@example.com"),
+                             SMTPError.temporary(451, ""), SMTPError.rejected(550, ""), SMTPError.unreachable] {
+            XCTAssertFalse(ScheduledSendPolicy.mayHaveArrived(error), "\(error)")
+        }
+    }
+
+    func testAResendGoesOnlyWhenGmailSaysTheEarlierTryIsMissing() {
+        let copy = GMessageList.Ref(id: "m1", threadId: "t1")
+        func outcome(_ check: ScheduledSendPolicy.SentCheck, edited: Bool, smtp: Date? = nil) -> String {
+            switch ScheduledSendPolicy.resend(after: check, edited: edited, lastSMTPAttempt: smtp, now: now) {
+            case .send: return "send"
+            case .alreadySent(let ref): return "already \(ref.id)"
+            case .handBack: return "hand back"
+            case .wait(let error): return error == nil ? "wait" : "wait: no answer"
+            }
+        }
+        XCTAssertEqual(outcome(.sent(copy), edited: false), "already m1")
+        // Neither sent as a second message nor dropped as "already sent".
+        XCTAssertEqual(outcome(.sent(copy), edited: true), "hand back")
+        for edited in [false, true] {
+            XCTAssertEqual(outcome(.notSent, edited: edited), "send")
+            XCTAssertEqual(outcome(.notSent, edited: edited, smtp: now.addingTimeInterval(-5)), "wait")
+            XCTAssertEqual(outcome(.unknown(GmailError.http(400, "")), edited: edited), "wait: no answer")
+        }
+    }
+
+    /// The wiring, read from the source: `MailStore` is app-only.
+    func testEveryResendLooksUpTheEarlierTryFirst() throws {
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
+        func body(_ start: String, _ end: String) throws -> Substring {
+            let from = try XCTUnwrap(store.range(of: start), start)
+            return store[from.upperBound..<(try XCTUnwrap(store.range(of: end, range: from.upperBound..<store.endIndex))).lowerBound]
+        }
+        // Undo window, Send Now, and Send again after a failure all end here.
+        let attempt = try body("private func attemptSend(", "private func finishAlreadySent(")
+        XCTAssertLessThan(try XCTUnwrap(attempt.range(of: "ScheduledSendPolicy.resend(after: await sentCheck(attempt)")).lowerBound,
+                          try XCTUnwrap(attempt.range(of: "try await deliver(p)")).lowerBound)
+        XCTAssertTrue(attempt.contains("if ScheduledSendPolicy.mayHaveArrived(error) { p.attempt = ownAttempt(p) }"))
+        XCTAssertTrue(try body("private func pendingSend(from s: ScheduledSend)", "private func armScheduledSendTimer")
+            .contains("p.attempt = s.attempt ?? (s.sendAt <= Date() ? ownAttempt(p) : nil)"))
+        // The sweep records the edited version before that one goes.
+        let sweep = try body("func fireDueScheduledSends() async {", "func send(from accountId")
+        XCTAssertLessThan(try XCTUnwrap(sweep.range(of: "ScheduledSend.forgetAttempt(db, id: rowId)")).lowerBound,
+                          try XCTUnwrap(sweep.range(of: "try await deliver(p)")).lowerBound)
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertTrue(compose.contains("pending.continueAttempt(of: restored,"))
+    }
+
     func testHoldSkipsTheRestOfTheAccountExceptForARejectedMessage() {
         XCTAssertTrue(ScheduledSendPolicy.Hold.signIn.blocksAccount)
         XCTAssertTrue(ScheduledSendPolicy.Hold.retry.blocksAccount)

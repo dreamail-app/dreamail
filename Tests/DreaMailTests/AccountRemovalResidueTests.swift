@@ -354,6 +354,31 @@ final class AccountRemovalResidueTests: XCTestCase {
         }
     }
 
+    /// A message first tried from the removed account, then edited to go
+    /// from another: the row stays, without the removed address (DEC-307).
+    func testRemovalForgetsATryFromTheRemovedAccount() throws {
+        for purge: (Database) throws -> Void in [
+            { try AccountLifecycle.purgeAccount($0, id: "a@example.com") },
+            { try AccountLifecycle.purgeOrphanRows($0) },
+        ] {
+            let q = try makeDB()
+            try q.write { db in
+                try self.insertAccount(db, "b@example.com")
+                for tried in ["a@example.com", "b@example.com"] {
+                    try ScheduledSend(
+                        id: nil, accountId: "b@example.com", toHeader: "j@example.com",
+                        ccHeader: "", bccHeader: "", subject: tried, body: "b",
+                        sendAt: Date(), replyToMessageId: nil, forward: false, replacingDraftId: nil,
+                        attachmentsJSON: Data("[]".utf8), createdAt: Date(),
+                        attemptedMessageId: "<1@dreamail.local>", attemptedAccountId: tried).insert(db)
+                }
+                try purge(db)
+                XCTAssertEqual(try ScheduledSend.order(Column("id")).fetchAll(db).map(\.attempt?.accountId),
+                               [nil, "b@example.com"])
+            }
+        }
+    }
+
     /// Rows that a late write or an interrupted removal left for an account
     /// that no longer exists go at launch; the live account's stay.
     func testLaunchSweepDeletesRowsOfAccountsThatAreGone() throws {

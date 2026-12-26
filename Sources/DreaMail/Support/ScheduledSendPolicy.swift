@@ -1,5 +1,28 @@
 import Foundation
 
+/// A try to send a message that may have reached Gmail: what to look up,
+/// and in which mailbox, before sending again (DEC-307).
+struct SendAttempt: Equatable {
+    let accountId: String
+    let messageId: String
+}
+
+/// Why an edited message is back in compose instead of sent (DEC-307).
+enum EarlierVersionError: LocalizedError {
+    case sent, unknown
+
+    var errorDescription: String? {
+        switch self {
+        case .sent:
+            return "An earlier version of this message was already sent. "
+                + "Your edited version was not: send it again only if you want both."
+        case .unknown:
+            return "An earlier version of this message may have been sent, and Gmail can’t confirm it. "
+                + "Check Sent before you send your edited version."
+        }
+    }
+}
+
 /// What the due-sweep does with a scheduled send that did not go out.
 /// Pure so the rules are unit-tested; `MailStore.fireDueScheduledSends`
 /// owns the rows.
@@ -97,6 +120,44 @@ enum ScheduledSendPolicy {
         case .permanent: return nil
         case .retryable:
             return gaveUp(failingSince: failingSince, now: now) ? nil : .hold(.retry)
+        }
+    }
+
+    /// Gmail's answer about an earlier try.
+    enum SentCheck {
+        case sent(GMessageList.Ref)
+        case notSent
+        /// The lookup itself failed; whether Gmail has the message is unknown.
+        case unknown(Error)
+    }
+
+    /// Whether a failed send may have reached Gmail all the same: a
+    /// timeout, a 5xx, an answer that could not be read.
+    static func mayHaveArrived(_ error: Error) -> Bool {
+        if let smtp = SMTPError.unwrap(error) { return smtp == .outcomeUnknown || smtp == .protocolError }
+        if case GmailError.http(let code, _) = error { return code == 408 || code >= 500 }
+        let kind = RemoteFailureKind.classify(error)
+        return kind == .offline || kind == .retryable
+    }
+
+    enum Resend {
+        case send
+        case alreadySent(GMessageList.Ref)
+        /// The version before the user's edit arrived: the edited one goes
+        /// back to compose, neither lost nor sent as a second message.
+        case handBack
+        /// No answer yet (the error), or too early after an SMTP try (nil):
+        /// it waits in Scheduled, whose sweep looks again.
+        case wait(Error?)
+    }
+
+    /// Send pressed on a message tried before.
+    static func resend(after check: SentCheck, edited: Bool, lastSMTPAttempt: Date?,
+                       now: Date = Date()) -> Resend {
+        switch check {
+        case .sent(let copy): return edited ? .handBack : .alreadySent(copy)
+        case .notSent: return waitsForSentCopy(lastSMTPAttempt: lastSMTPAttempt, now: now) ? .wait(nil) : .send
+        case .unknown(let error): return .wait(error)
         }
     }
 
