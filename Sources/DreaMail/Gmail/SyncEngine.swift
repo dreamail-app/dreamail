@@ -545,10 +545,13 @@ actor SyncEngine {
     static func labelsToConfirmGone(_ db: Database, accountId: String, listed: [GLabel]) throws -> [LabelRow] {
         guard !listed.isEmpty else { return [] }
         let ids = Set(listed.map(\.id))
-        return try LabelRow.filter(Column("accountId") == accountId).fetchAll(db).filter { row in
-            guard !ids.contains(row.gmailLabelId) else { return false }
-            let views = try LabelRemoval.stored(db, removing: [row])
-            return !views.removed.isEmpty || !views.updated.isEmpty
+        let all = try LabelRow.fetchAll(db)
+        let gone = all.filter { $0.accountId == accountId && $0.type == "user" && !ids.contains($0.gmailLabelId) }
+        guard !gone.isEmpty else { return [] }
+        let views = try SavedView.fetchAll(db)
+        return gone.filter { row in
+            let changes = LabelRemoval.views(views, removing: [row], allLabels: all)
+            return !changes.removed.isEmpty || !changes.updated.isEmpty
         }
     }
 
@@ -615,6 +618,15 @@ actor SyncEngine {
             if row != existing { try row.save(db) }
         }
         guard !labels.isEmpty else { return }
+        // Saved views follow a label renamed on Gmail, as one renamed here.
+        let renames = labels.compactMap { l -> LabelRename.Change? in
+            guard let old = storedById["\(accountId):\(l.id)"], old.type == "user", old.name != l.name else { return nil }
+            return LabelRename.Change(rowId: old.id, gmailLabelId: l.id, from: old.name, to: l.name)
+        }
+        if !renames.isEmpty {
+            for view in LabelRename.views(try SavedView.fetchAll(db), after: renames, accountId: accountId,
+                                          allLabels: try LabelRow.fetchAll(db)) { try view.update(db) }
+        }
         // Compared in memory, not with `NOT IN (…)`: the fetched list can
         // exceed what one statement binds.
         let fetched = Set(labels.map(\.id))

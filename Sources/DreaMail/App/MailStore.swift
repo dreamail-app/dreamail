@@ -3674,7 +3674,8 @@ struct ComposeRequest: Identifiable {
     }
 
     func reloadSavedViews() {
-        savedViews = (try? db.read { try SavedView.order(Column("name")).fetchAll($0) }) ?? []
+        guard let views = try? db.read({ try SavedView.order(Column("name")).fetchAll($0) }) else { return }
+        savedViews = views
         if case .saved(let id, _) = selectedView, !savedViews.contains(where: { $0.id == id }) {
             selectedView = .inbox
         }

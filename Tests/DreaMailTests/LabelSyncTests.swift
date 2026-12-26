@@ -326,6 +326,30 @@ final class LabelSyncTests: XCTestCase {
         XCTAssertEqual(try names(q, account: account), ["INBOX"])
     }
 
+    /// Deleted and made again on Gmail between two syncs: same name, new id.
+    /// A rename there reaches the view too.
+    func testAViewOfEveryAccountFollowsItsLabelsName() throws {
+        let q = try makeDB()
+        let saved = { try q.read { try SavedView.fetchAll($0) } }
+        try q.write { db in
+            try SyncEngine.applyLabels(db, accountId: account, labels: [label("Label_1", "Work")])
+            try SyncEngine.applyLabels(db, accountId: other, labels: [label("Label_1", "Receipts")])
+            var view = SavedView.empty()
+            view.name = "v"
+            view.setLabel(try XCTUnwrap(LabelRow.fetchOne(db, key: "\(account):Label_1")))
+            try view.insert(db)
+            let again = [label("Label_2", "Work")]
+            try SyncEngine.applyLabels(db, accountId: account, labels: again, confirmedGone: ["Label_1"])
+        }
+        XCTAssertEqual(try names(q, account: account), ["Work"])
+        XCTAssertEqual(try saved().count, 1, "Work is still there, under its new id")
+        try q.write { db in
+            try SyncEngine.applyLabels(db, accountId: account, labels: [label("Label_2", "Job")])
+        }
+        XCTAssertEqual(try saved().first?.labelName(in: []), "Job")
+        XCTAssertEqual(try saved().first?.labelId, "Label_2")
+    }
+
     /// More labels than one statement binds: the delete is not an
     /// `id NOT IN (…)` over the fetched list.
     func testManyLabelsSurviveAndOnlyTheMissingOneGoes() throws {

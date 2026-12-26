@@ -214,7 +214,7 @@ extension MailStore {
         let allLabels = labelsByAccount.values.flatMap { $0 }
         if activeAccountId == nil || activeAccountId == accountId {
             let others = allLabels.filter { activeAccountId == nil && $0.accountId != accountId }
-            for c in landed { chips.followRename(c, others: others) }
+            chips.followRename(landed, others: others)
         }
         let updated = LabelRename.views(savedViews, after: landed, accountId: accountId, allLabels: allLabels)
         guard !updated.isEmpty else { return }
@@ -272,8 +272,7 @@ extension MailStore {
                                           savedViewIds: Set(views.removed.compactMap(\.id)))
             self.reloadAccounts()
             self.reloadSavedViews()
-            if let next = LabelSelection.afterRemoval(self.selectedView, removed: report.deleted,
-                                                      views: views.removed) {
+            if let next = LabelSelection.afterRemoval(self.selectedView, removed: report.deleted) {
                 self.goTo(next)
             }
             guard let cause = report.cause else { return }

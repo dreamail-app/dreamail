@@ -482,7 +482,7 @@ final class LabelMenuEditsTests: XCTestCase {
         chips.labelId = "L2"
         chips.labelName = "Bandi/PRIN"
         let changes = try LabelRename.plan(label: rows[0], name: "Calls", parent: nil, rows: rows).get()
-        for c in changes { chips.followRename(c, others: []) }
+        chips.followRename(changes, others: [])
         XCTAssertEqual(chips.labelName, "Calls/PRIN")
         XCTAssertEqual(chips.labelId, "L2")
 
@@ -530,6 +530,20 @@ final class LabelMenuEditsTests: XCTestCase {
         XCTAssertEqual(moved.first?.labelName(in: []), "Calls/PRIN")
     }
 
+    /// A → A/B moves A/B to A/B/B: a filter on A must not follow both.
+    func testAFilterFollowsOneRenameOnly() throws {
+        let labels = [row("L1", "A"), row("L2", "A/B")]
+        let changes = [LabelRename.Change(rowId: id("L1"), gmailLabelId: "L1", from: "A", to: "A/B"),
+                       LabelRename.Change(rowId: id("L2"), gmailLabelId: "L2", from: "A/B", to: "A/B/B")]
+        for order in [changes, changes.reversed()] {
+            var saved = view(1, account: nil, labelId: nil)
+            saved.setLabel(labels[0])
+            let moved = try XCTUnwrap(LabelRename.views([saved], after: order, accountId: a, allLabels: labels).first)
+            XCTAssertEqual(moved.labelName(in: []), "A/B")
+            XCTAssertEqual(moved.labelId, "L1")
+        }
+    }
+
     /// "Save as view…" in one account with a filter picked on another.
     func testAFilterTakesTheAccountsOwnLabelOfItsName() {
         var chips = FilterChips()
@@ -552,12 +566,10 @@ final class LabelMenuEditsTests: XCTestCase {
     func testSelectionAfterRemovalAndRename() {
         let removed = LabelRemoval.order(rows[0], rows: rows)
         let open = MailboxView.label(account: a, labelId: "L3", name: "Bandi/PRIN/2025")
-        XCTAssertEqual(LabelSelection.afterRemoval(open, removed: removed, views: []), .inbox)
+        XCTAssertEqual(LabelSelection.afterRemoval(open, removed: removed), .inbox)
         let otherAccount = MailboxView.label(account: b, labelId: "L1", name: "Bandi/other")
-        XCTAssertNil(LabelSelection.afterRemoval(otherAccount, removed: removed, views: []))
-        XCTAssertNil(LabelSelection.afterRemoval(.starred, removed: removed, views: []))
-        let savedView = view(9, account: a, labelId: "L2")
-        XCTAssertEqual(LabelSelection.afterRemoval(.saved(9, "v9"), removed: removed, views: [savedView]), .inbox)
+        XCTAssertNil(LabelSelection.afterRemoval(otherAccount, removed: removed))
+        XCTAssertNil(LabelSelection.afterRemoval(.starred, removed: removed))
 
         XCTAssertEqual(LabelSelection.afterRename(open, names: [id("L3"): "Calls/PRIN/2025"]),
                        .label(account: a, labelId: "L3", name: "Calls/PRIN/2025"))
