@@ -408,6 +408,13 @@ struct ScheduledSend: Codable, Identifiable, Hashable, FetchableRecord, Persista
     /// Stable RFC 2822 id used to deduplicate a replay after an ambiguous
     /// network timeout. Empty only for rows created before v40.
     var messageId: String = ""
+    /// A try that may have reached Gmail, of this message or of the version
+    /// it was edited from, and the mailbox it went from (v109, DEC-307).
+    /// No Message-ID: none recorded; a row past its time counts as tried
+    /// anyway. No account: it was removed, and the edited version still
+    /// waits for the user's word.
+    var attemptedMessageId: String? = nil
+    var attemptedAccountId: String? = nil
     /// `ComposeSignatureStyle.storageValue` (v68); nil for older rows.
     var signatureStyle: String? = nil
     /// Sent as text/plain only: compose's Plain text mode (v101).
@@ -423,6 +430,25 @@ struct ScheduledSend: Codable, Identifiable, Hashable, FetchableRecord, Persista
     /// Effective From address for MIME (send-as or the mailbox primary).
     var effectiveFromEmail: String {
         fromEmail.isEmpty ? accountId : fromEmail
+    }
+
+    var attempt: SendAttempt? {
+        attemptedMessageId.map { SendAttempt(accountId: attemptedAccountId, messageId: $0) }
+    }
+
+    /// The one way a row is stored: never for a removed account, nor with
+    /// a removed account's address as the one it was tried from.
+    func insertForLiveAccounts(_ db: Database) throws {
+        try AccountLifecycle.requireLiveAccount(db, id: accountId)
+        var row = self
+        if let tried = attemptedAccountId, try !Account.exists(db, key: tried) { row.attemptedAccountId = nil }
+        try row.insert(db)
+    }
+
+    static func forgetAttempt(_ db: Database, id: Int64) throws {
+        try db.execute(sql: """
+            UPDATE scheduledSend SET attemptedMessageId = NULL, attemptedAccountId = NULL WHERE id = ?
+            """, arguments: [id])
     }
 
     var attachments: [MIMEBuilder.Attachment] {
@@ -3361,6 +3387,14 @@ final class AppDatabase: @unchecked Sendable {
         // before keep nil and their old place.
         m.registerMigration("v108") { db in
             try db.alter(table: "thread") { t in t.add(column: "wokeAt", .datetime) }
+        }
+        // v109: the earlier try of a scheduled message to look up in Gmail
+        // before it goes (DEC-307).
+        m.registerMigration("v109") { db in
+            try db.alter(table: "scheduledSend") { t in
+                t.add(column: "attemptedMessageId", .text)
+                t.add(column: "attemptedAccountId", .text)
+            }
         }
         return m
     }

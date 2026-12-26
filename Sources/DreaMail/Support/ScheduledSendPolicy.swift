@@ -100,6 +100,67 @@ enum ScheduledSendPolicy {
         }
     }
 
+    /// Gmail's answer about an earlier try.
+    enum SentCheck {
+        case sent(GMessageList.Ref)
+        case notSent
+        /// The lookup itself failed; whether Gmail has the message is unknown.
+        case unknown(Error)
+        /// The account it was tried from was removed: nobody can answer.
+        case unanswerable
+    }
+
+    /// Whether a failed send may have reached Gmail all the same: a
+    /// timeout, a 5xx, an answer that could not be read.
+    static func mayHaveArrived(_ error: Error) -> Bool {
+        if let smtp = SMTPError.unwrap(error) { return smtp == .outcomeUnknown || smtp == .protocolError }
+        if case GmailError.http(let code, _) = error { return code == 408 || code >= 500 }
+        let kind = RemoteFailureKind.classify(error)
+        return kind == .offline || kind == .retryable
+    }
+
+    enum Resend {
+        case send
+        case alreadySent(GMessageList.Ref)
+        /// The version before the user's edit arrived, or may have: the
+        /// edited one goes back to compose, neither lost nor sent unasked.
+        case handBack(EarlierVersionError)
+        /// No answer yet (the error), or too early after an SMTP try (nil):
+        /// it waits in Scheduled, whose sweep looks again.
+        case wait(Error?)
+    }
+
+    /// Send pressed on a message tried before.
+    static func resend(after check: SentCheck, edited: Bool, lastSMTPAttempt: Date?,
+                       now: Date = Date()) -> Resend {
+        if let earlier = earlierVersion(after: check, edited: edited, gaveUp: false) { return .handBack(earlier) }
+        switch check {
+        case .sent(let copy): return .alreadySent(copy)
+        case .notSent: return waitsForSentCopy(lastSMTPAttempt: lastSMTPAttempt, now: now) ? .wait(nil) : .send
+        case .unknown(let error): return .wait(error)
+        case .unanswerable: return .wait(nil)
+        }
+    }
+
+    /// Why an edited message must not go without the user's word; nil when
+    /// it may. `gaveUp`: the sweep stopped waiting for an answer.
+    static func earlierVersion(after check: SentCheck, edited: Bool, gaveUp: Bool) -> EarlierVersionError? {
+        guard edited else { return nil }
+        switch check {
+        case .sent: return .sent
+        case .notSent: return nil
+        case .unknown: return gaveUp ? .unknown : nil
+        case .unanswerable: return .unknown
+        }
+    }
+
+    /// Send Now on an edited row the sweep already held for its earlier
+    /// version, and which cannot go back to compose (encrypted): the user
+    /// was told and wants both, so nothing is looked up again.
+    static func sendsBothVersions(hold: Hold?, edited: Bool) -> Bool {
+        hold == .rejected && edited
+    }
+
     /// How long after an SMTP attempt a Sent check that finds nothing is
     /// not trusted: Gmail files a message sent over SMTP in Sent by itself,
     /// a little after accepting it.
@@ -147,8 +208,9 @@ enum ScheduledSendPolicy {
     }
 
     /// Scheduled-list status for a row whose time has passed; nil while the
-    /// row is still waiting on the clock.
-    static func waitingStatus(sendAt: Date, hold: Hold?,
+    /// row is still waiting on the clock. `editable`: false for an encrypted
+    /// row, which cannot go back to compose.
+    static func waitingStatus(sendAt: Date, hold: Hold?, editable: Bool = true,
                               now: Date = Date()) -> (text: String, systemImage: String)? {
         guard OfflinePolicy.isWaitingForConnection(sendAt: sendAt, now: now) else { return nil }
         switch hold {
@@ -159,7 +221,7 @@ enum ScheduledSendPolicy {
         case .retry:
             return ("Gmail is busy — retrying", "arrow.clockwise")
         case .rejected:
-            return ("Not sent — edit to fix", "exclamationmark.triangle")
+            return (editable ? "Not sent — edit to fix" : "Not sent — send now or discard", "exclamationmark.triangle")
         case .sendPermission:
             return ("Waiting for permission to send signed or encrypted mail", "lock.trianglebadge.exclamationmark")
         case .password:
