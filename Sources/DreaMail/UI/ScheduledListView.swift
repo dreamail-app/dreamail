@@ -100,7 +100,8 @@ private struct ScheduledRow: View {
                 }
             } else if let status = ScheduledSendPolicy.waitingStatus(
                 sendAt: send.sendAt,
-                hold: send.id.flatMap { store.scheduledSendHolds[$0]?.hold }) {
+                hold: send.id.flatMap { store.scheduledSendHolds[$0]?.hold },
+                editable: !send.holdsEncryptedRaw) {
                 // Due but not sent: the network, a sign-in, or Gmail — not
                 // the clock — is what it waits on.
                 Label(status.text, systemImage: status.systemImage)

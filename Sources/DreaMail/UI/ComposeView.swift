@@ -4273,6 +4273,9 @@ struct ComposeView: View {
             pending.labelIds = sendLabelIds.filter { id in
                 store.userLabels(forAccount: fromAccountId).contains { $0.gmailLabelId == id }
             }
+            if let restored = request.restore {
+                pending.continueAttempt(of: restored, signed: signsOutgoing, encrypted: encryptsOutgoing)
+            }
             return pending
         } catch {
             self.error = error.localizedDescription
