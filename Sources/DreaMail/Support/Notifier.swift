@@ -42,6 +42,7 @@ enum Notifier {
         content.body = request.body
         if let category = request.category { content.categoryIdentifier = category.rawValue }
         if request.sound { content.sound = .default }
+        if let message = request.message { content.userInfo = ["message": message] }
         return content
     }
 
@@ -223,7 +224,9 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         let id = response.notification.request.identifier
         let text = (response as? UNTextInputNotificationResponse)?.userText
         guard let action = NotificationActions.action(
-            identifier: response.actionIdentifier, text: text) else { return }
+            identifier: response.actionIdentifier, text: text,
+            message: response.notification.request.content.userInfo["message"] as? String)
+        else { return }
         await MainActor.run {
             if let handler { handler(action, id) } else { waiting.append((action, id)) }
         }

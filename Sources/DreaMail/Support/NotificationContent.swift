@@ -74,6 +74,8 @@ enum NotificationContent {
         /// DreaMail in System Settings. Only new mail sets it, and only on
         /// the first request of a batch, so a catch-up rings once.
         var sound = false
+        /// The hashed id of the message shown, where Reply is offered.
+        var message: String? = nil
     }
 
     struct MailItem: Equatable {
@@ -88,6 +90,8 @@ enum NotificationContent {
         /// The code is already on the clipboard (DEC-222): the alert says
         /// "Code copied", never the code.
         var codeCopied = false
+        /// The message the alert shows (`NotificationActions.shownMessageIds`).
+        var messageId: String? = nil
     }
 
     static let codeCopiedText = "Code copied"
@@ -128,7 +132,8 @@ enum NotificationContent {
                     title: item.sender,
                     body: item.codeCopied ? codeCopiedText + "\n" + subjectLine(item.subject)
                         : subjectLine(item.subject),
-                    category: .init(detailed: true, hasCode: item.code != nil))
+                    category: .init(detailed: true, hasCode: item.code != nil),
+                    message: item.messageId.map { hashed($0, salt: salt) })
         }
         if items.count > detailedMailLimit {
             let copiedInCount = items.dropFirst(detailedMailLimit).contains(where: \.codeCopied)

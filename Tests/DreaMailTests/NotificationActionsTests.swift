@@ -76,6 +76,8 @@ final class NotificationActionsTests: XCTestCase {
                        .reply("Thanks"))
         XCTAssertEqual(NotificationActions.action(identifier: "mail.trash", text: nil), .trash)
         XCTAssertNil(NotificationActions.action(identifier: "other", text: nil))
+        XCTAssertEqual(NotificationActions.action(identifier: "mail.reply", text: "Ok", message: "k"),
+                       .reply("Ok", message: "k"))
     }
 
     func testTargetIsFoundFromTheHashedIdentifier() {
@@ -97,6 +99,28 @@ final class NotificationActionsTests: XCTestCase {
     }
 
     // MARK: Reply
+
+    /// Alice's alert, then Bob writes: the reply still answers Alice.
+    func testAReplyAnswersTheMessageTheAlertShowed() throws {
+        let alice = original()
+        var bob = original(from: "Bob <bob@example.com>")
+        bob.id = "\(account):m2"
+        bob.date = alice.date.addingTimeInterval(60)
+        var mine = original(from: account)
+        mine.id = "\(account):m3"
+        mine.date = alice.date.addingTimeInterval(120)
+        mine.labelIds = "SENT"
+        XCTAssertEqual(NotificationActions.newestFromOthers([alice, bob, mine], accountId: account)?.id, bob.id)
+        let item = NotificationContent.MailItem(accountId: account, threadId: "\(account):t1",
+                                                sender: "Ann", subject: "Planning", messageId: alice.id)
+        let key = try XCTUnwrap(NotificationContent.newMail([item], detailAccounts: [account]).first?.message)
+        XCTAssertFalse(key.contains(account), "a hash, never the address")
+        XCTAssertEqual(NotificationActions.shownMessage(key, in: [alice, bob])?.id, alice.id)
+        XCTAssertNil(NotificationActions.shownMessage(key, in: [bob]), "gone")
+        XCTAssertNil(NotificationActions.shownMessage(nil, in: [alice, bob]), "unknown")
+        XCTAssertEqual(NotchPill.mail(item, preview: "", detailed: true, accountTitle: "").messageKey,
+                       NotificationContent.hashed(alice.id, salt: NotificationContent.identifierSalt))
+    }
 
     private func original(from: String = "Ann Example <ann@example.com>",
                           replyTo: String? = nil) -> Message {

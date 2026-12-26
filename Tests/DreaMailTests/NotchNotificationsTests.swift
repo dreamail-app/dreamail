@@ -195,6 +195,215 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertEqual(q.replyDraft, "", "no reply on a pill without Reply")
     }
 
+    // MARK: Keep on screen (DEC-301)
+
+    func testPillDurationDefaultsToNormal() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "NotchTests.\(UUID().uuidString)"))
+        XCTAssertEqual(NotchPillDuration.current(defaults), .normal, "nothing stored")
+        defaults.set("untilClosed", forKey: NotchPillDuration.storageKey)
+        XCTAssertEqual(NotchPillDuration.current(defaults), .untilClosed)
+        defaults.set("future", forKey: NotchPillDuration.storageKey)
+        XCTAssertEqual(NotchPillDuration.current(defaults), .normal, "unknown value")
+        XCTAssertEqual(NotchPillDuration.allCases.map(\.seconds), [4, 6, 12, nil])
+        XCTAssertNotNil(SettingsBackup.preferences[NotchPillDuration.storageKey], "travels with the export")
+    }
+
+    /// Each timed value, also after a hold; a send keeps its own times.
+    func testMailStaysForTheChosenTime() {
+        for duration in [NotchPillDuration.short, .normal, .long] {
+            let time = duration.seconds!
+            var q = NotchQueue()
+            q.apply(duration, style: .notch, now: t0)
+            q.push(pill(1), now: t0)
+            q.push(pill(2), now: t0)
+            XCTAssertFalse(q.tick(now: t0.addingTimeInterval(time - 0.1)), "\(duration)")
+            XCTAssertTrue(q.tick(now: t0.addingTimeInterval(time)), "\(duration)")
+            q.hold(true, now: t0.addingTimeInterval(time))
+            q.hold(false, now: t0.addingTimeInterval(100))
+            XCTAssertFalse(q.tick(now: t0.addingTimeInterval(100 + time - 0.1)), "\(duration)")
+            XCTAssertTrue(q.tick(now: t0.addingTimeInterval(100 + time)), "\(duration)")
+            XCTAssertTrue(q.isEmpty)
+        }
+    }
+
+    func testUntilClosedStaysAndTheNextWaits() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push(pill(1), now: t0)
+        q.push(pill(2), now: t0)
+        let later = t0.addingTimeInterval(86_400)
+        XCTAssertFalse(q.tick(now: later))
+        q.hold(true, now: later)
+        q.hold(false, now: later)
+        XCTAssertFalse(q.tick(now: later.addingTimeInterval(86_400)), "letting go starts no timer")
+        XCTAssertEqual(q.moreCount, 1)
+
+        // A send goes in front with its own time, then the mail is back.
+        let send = NotchPill.sending(messageId: "<m@x>", undoId: UUID())
+        q.push(send, now: later, front: true)
+        q.push(NotchPill(id: send.id, kind: .sent, title: "Sent"), now: later)
+        XCTAssertTrue(q.tick(now: later.addingTimeInterval(NotchQueue.sentFor)))
+        XCTAssertEqual(q.current?.id, "p1")
+
+        q.dismiss(now: later)
+        XCTAssertEqual(q.current?.id, "p2", "closing brings the next")
+        XCTAssertFalse(q.tick(now: later.addingTimeInterval(86_400)))
+        q.dismiss(now: later)
+        XCTAssertTrue(q.isEmpty)
+    }
+
+    func testASettingChangeReachesThePillAlreadyUp() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push(pill(1), now: t0)
+        XCTAssertTrue(q.holdsMailUntilClosed)
+        XCTAssertFalse(q.apply(.untilClosed, style: .notch, now: t0), "nothing changed")
+        XCTAssertTrue(q.apply(.normal, style: .notch, now: t0.addingTimeInterval(60)))
+        XCTAssertFalse(q.holdsMailUntilClosed)
+        XCTAssertFalse(q.tick(now: t0.addingTimeInterval(65.9)))
+        XCTAssertTrue(q.tick(now: t0.addingTimeInterval(66)), "6 s from the change")
+        XCTAssertTrue(q.isEmpty)
+    }
+
+    func testWithoutTheNotchStyleTheMailPillsGo() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push(pill(1), now: t0)
+        q.push(pill(2), now: t0)
+        q.push(NotchPill.sending(messageId: "<m@x>", undoId: UUID()), now: t0, front: true)
+        XCTAssertTrue(q.apply(.untilClosed, style: .system, now: t0))
+        XCTAssertEqual(q.current?.id, "send:<m@x>", "the send keeps its Undo")
+        XCTAssertEqual(q.moreCount, 0)
+        XCTAssertFalse(q.apply(.untilClosed, style: .system, now: t0), "no mail pill left")
+    }
+
+    func testAMailPillHidesWhilePresentingAndGetsItsTimeAgain() {
+        var q = NotchQueue()
+        q.push(pill(1), now: t0)
+        q.setPresenting(true, now: t0)
+        XCTAssertTrue(q.quiet)
+        q.apply(.short, style: .notch, now: t0)
+        XCTAssertFalse(q.tick(now: t0.addingTimeInterval(60)), "not expired unseen")
+        XCTAssertTrue(q.quiet, "a new time does not bring it back")
+        q.setPresenting(false, now: t0.addingTimeInterval(60))
+        XCTAssertFalse(q.tick(now: t0.addingTimeInterval(63.9)))
+        XCTAssertTrue(q.tick(now: t0.addingTimeInterval(64)))
+    }
+
+    func testTheSampleAndSendsAreNeverHidden() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push(pill(1), now: t0)
+        var sample = pill(9)
+        sample.isSample = true
+        q.push(sample, now: t0)
+        XCTAssertEqual(q.current?.id, "p9", "shown at once, over a pill that waits")
+        q.setPresenting(true, now: t0)
+        XCTAssertFalse(q.quiet)
+        q.dismiss(now: t0)
+        q.setPresenting(true, now: t0)
+        XCTAssertTrue(q.quiet, "the mail behind it")
+        q.push(NotchPill.sending(messageId: "<m@x>", undoId: UUID()), now: t0, front: true)
+        q.setPresenting(true, now: t0)
+        XCTAssertFalse(q.quiet)
+    }
+
+    func testALaterMessageNeverTakesAReplyBeingWritten() {
+        var q = NotchQueue()
+        var alice = pill(1)
+        alice.canReply = true
+        alice.messageId = "a:alice"
+        var bob = alice
+        bob.messageId = "a:bob"
+        q.push(alice, now: t0)
+        q.setReply("For Alice")
+        q.push(bob, now: t0)
+        XCTAssertEqual(q.current?.messageId, "a:alice")
+        XCTAssertEqual(q.replyDraft, "For Alice")
+        XCTAssertEqual(q.moreCount, 1)
+        q.dismiss(now: t0.addingTimeInterval(5))
+        XCTAssertEqual(q.current?.messageId, "a:bob")
+        XCTAssertEqual(q.replyDraft, "")
+        XCTAssertFalse(q.accepts("p1", now: t0.addingTimeInterval(5.1), armDelay: 0.5), "armed again")
+        q.push(alice, now: t0)
+        XCTAssertEqual(q.current?.messageId, "a:alice", "without a draft it replaces in place")
+    }
+
+    private func replyPill(_ n: Int) -> NotchPill {
+        var p = pill(n)
+        p.canReply = true
+        return p
+    }
+
+    func testWithdrawingMailNeverTakesAReplyBeingWritten() {
+        var q = NotchQueue()
+        q.push(replyPill(1), now: t0)
+        q.push(pill(2), now: t0)
+        q.setReply("Half a reply")
+        q.removeMail(now: t0) { _ in true }
+        XCTAssertEqual(q.current?.id, "p1")
+        XCTAssertEqual(q.replyDraft, "Half a reply")
+        XCTAssertEqual(q.moreCount, 0, "the others go")
+        // Also behind a send.
+        q.push(NotchPill.sending(messageId: "<m@x>", undoId: UUID()), now: t0, front: true)
+        q.removeMail(now: t0) { _ in true }
+        XCTAssertEqual(q.moreCount, 1)
+        q.dismiss(now: t0)
+        q.setReply("")
+        q.removeMail(now: t0) { _ in true }
+        XCTAssertTrue(q.isEmpty, "nothing being written")
+    }
+
+    func testADraftStillHoldsAPillShownAgain() {
+        var q = NotchQueue()
+        q.push(replyPill(1), now: t0)
+        q.setReply("Half a reply")
+        q.hold(true, now: t0)
+        q.holdOnShow(hovering: false, now: t0.addingTimeInterval(1))
+        XCTAssertFalse(q.tick(now: t0.addingTimeInterval(60)))
+        XCTAssertEqual(q.replyDraft, "Half a reply")
+    }
+
+    func testADraftComesBackAfterAPillInFront() {
+        var sample = pill(9)
+        sample.isSample = true
+        for front in [sample, NotchPill.sending(messageId: "<m@x>", undoId: UUID())] {
+            var q = NotchQueue()
+            q.push(replyPill(1), now: t0)
+            q.setReply("Half a reply")
+            q.push(front, now: t0, front: true)
+            XCTAssertEqual(q.replyDraft, "", "not on \(front.id)")
+            // A later message of the conversation waits after the drafted one.
+            var later = replyPill(1)
+            later.messageId = "a:later"
+            q.push(later, now: t0)
+            q.dismiss(now: t0)
+            XCTAssertNil(q.current?.messageId, "\(front.id)")
+            XCTAssertEqual(q.replyDraft, "Half a reply", "\(front.id)")
+            q.dismiss(now: t0)
+            XCTAssertEqual(q.current?.messageId, "a:later")
+            XCTAssertEqual(q.replyDraft, "")
+        }
+    }
+
+    func testACodeLeavesThePillAfterItsWindow() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        var mail = pill(1)
+        mail.code = "482193"
+        mail.detail = "Your code is 482193"
+        q.push(mail, now: t0)
+        q.push(pill(2), now: t0)
+        XCTAssertFalse(q.hasStaleCode(now: t0.addingTimeInterval(MenuBarContent.codeWindow - 1)))
+        let end = t0.addingTimeInterval(MenuBarContent.codeWindow)
+        XCTAssertTrue(q.hasStaleCode(now: end))
+        q.expireCodes(now: end)
+        XCTAssertEqual(q.current?.id, "p1", "the pill stays")
+        XCTAssertNil(q.current?.code)
+        XCTAssertEqual(q.current?.detail, "Your code is ••••")
+        XCTAssertFalse(q.hasStaleCode(now: end))
+    }
+
     // MARK: Privacy text
 
     private let item = NotificationContent.MailItem(
@@ -288,6 +497,20 @@ final class NotchNotificationsTests: XCTestCase {
                                               screenFrame: small, size: CGSize(width: 420, height: 100))
         XCTAssertEqual(clamped.minX, 0)
         XCTAssertEqual(clamped.width, 300)
+    }
+
+    func testASlideshowStaysOneWhenAnotherAppTakesTheFocus() {
+        let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let show = NotchQuiet.Window(pid: 7, layer: 8, bounds: display)
+        let overlay = NotchQuiet.Window(pid: 9, layer: 8, bounds: display)
+        func pid(_ windows: [NotchQuiet.Window], front: pid_t, last: pid_t?) -> pid_t? {
+            NotchQuiet.slideshow(displays: [display], windows: windows, frontmostPid: front, last: last)
+        }
+        XCTAssertEqual(pid([show], front: 7, last: nil), 7)
+        XCTAssertEqual(pid([show], front: 3, last: 7), 7)
+        XCTAssertNil(pid([overlay], front: 3, last: 7), "the slideshow ended; an overlay is not one")
+        XCTAssertTrue(NotchQuiet.presenting(mirrored: false, displays: [display], windows: [show],
+                                            frontmostPid: 3, last: 7, shieldLayer: 2000))
     }
 
     // MARK: Undo-send pill

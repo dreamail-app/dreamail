@@ -62,6 +62,39 @@ enum NotchDisplays: String, CaseIterable, Identifiable {
     }
 }
 
+/// "Keep on screen" under the notch style (DEC-301): how long a new mail's
+/// pill stays. Other pills keep their own times.
+enum NotchPillDuration: String, CaseIterable, Identifiable {
+    case short, normal, long, untilClosed
+
+    static let storageKey = "notchPillDuration"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .short: "4 seconds"
+        case .normal: "6 seconds"
+        case .long: "12 seconds"
+        case .untilClosed: "Until I close it"
+        }
+    }
+
+    /// Nil: no time limit.
+    var seconds: TimeInterval? {
+        switch self {
+        case .short: 4
+        case .normal: 6
+        case .long: 12
+        case .untilClosed: nil
+        }
+    }
+
+    static func current(_ defaults: UserDefaults = .standard) -> NotchPillDuration {
+        NotchPillDuration(rawValue: defaults.string(forKey: storageKey) ?? "") ?? .normal
+    }
+}
+
 /// One pill in the notch: a new mail, or a message waiting out Undo send.
 /// In memory only, never stored.
 struct NotchPill: Equatable, Identifiable {
@@ -84,12 +117,34 @@ struct NotchPill: Equatable, Identifiable {
     var title: String
     var detail = ""
     var code: String? = nil
+    /// When the queue takes the code off the pill; set on its way in.
+    var codeUntil: Date? = nil
+    /// The message the pill shows, which its Reply answers.
+    var messageId: String? = nil
     /// Already on the clipboard (DEC-222): the pill says "Code copied".
     var codeCopied = false
     var canReply = false
     /// "Send test notification" (DEC-228): no mail behind it, so every
     /// action only closes it.
     var isSample = false
+
+    /// What the user is looking at: a later message of a conversation is a
+    /// new pill to them, under the same `id`.
+    var identity: String { "\(id)|\(messageId ?? "")" }
+
+    /// `messageId` as a reply carries it (`NotificationActions.shownMessage`).
+    var messageKey: String? {
+        messageId.map { NotificationContent.hashed($0, salt: NotificationContent.identifierSalt) }
+    }
+
+    /// A code stays as long as the menu bar offers it, also in the preview.
+    mutating func expireCode(now: Date) {
+        guard let code, let codeUntil, now >= codeUntil else { return }
+        detail = detail.replacingOccurrences(of: code, with: "••••")
+        self.code = nil
+        self.codeUntil = nil
+        codeCopied = false
+    }
 
     /// Sender and subject are shown, so the avatar is the sender's; Reply is
     /// offered exactly then (DEC-014).
@@ -107,6 +162,7 @@ struct NotchPill: Equatable, Identifiable {
         guard detailed else {
             return NotchPill(id: id, accountId: item.accountId, accountTitle: accountTitle,
                              threadId: item.threadId, title: "New mail", code: item.code,
+                             messageId: item.messageId,
                              codeCopied: item.codeCopied)
         }
         let subject = item.subject.isEmpty ? "(no subject)" : item.subject
@@ -114,7 +170,8 @@ struct NotchPill: Equatable, Identifiable {
         return NotchPill(id: id, accountId: item.accountId, accountTitle: accountTitle,
                          threadId: item.threadId, title: item.sender,
                          detail: lines.isEmpty ? subject : subject + "\n" + lines,
-                         code: item.code, codeCopied: item.codeCopied, canReply: true)
+                         code: item.code, messageId: item.messageId, codeCopied: item.codeCopied,
+                         canReply: true)
     }
 
     /// The invented mail of "Send test notification" (DEC-228).
@@ -148,30 +205,37 @@ struct NotchPill: Equatable, Identifiable {
 }
 
 /// The pills waiting for the notch, one shown at a time (no stacked
-/// windows): about 6 seconds each, held while the pointer is over it or a
-/// reply is being typed, then the next one. Pure, so timing is tested.
+/// windows): each mail for `mailDuration`, held while the pointer is over it
+/// or a reply is being typed, then the next one. Pure, so timing is tested.
 struct NotchQueue: Equatable {
-    static let showFor: TimeInterval = 6
     /// "Sent" only confirms; it goes sooner.
     static let sentFor: TimeInterval = 2.5
     /// A "Sending…" pill waits for its outcome; this is only a fallback in
     /// case the send never reports back (the undo window is far shorter).
     static let sendingFor: TimeInterval = 60
 
+    /// Set by `apply`. Until closed, the pills behind wait their turn ("+N"),
+    /// oldest first.
+    private(set) var mailDuration = NotchPillDuration.normal
     private(set) var current: NotchPill?
     private(set) var waiting: [NotchPill] = []
     /// When the current pill tucks back; nil while it waits for an update
-    /// (a send in its undo window).
+    /// (a send in its undo window) or to be closed.
     private(set) var deadline: Date?
     private(set) var held = false
     /// The reply being typed in the current pill. Goes with the pill: text
     /// written for one conversation never moves to the next one.
     private(set) var replyDraft = ""
+    /// Drafts of pills another one went in front of, by `identity`.
+    private var drafts: [String: String] = [:]
     /// When the pill before the current one left the screen (`distantPast`
     /// when none did); an update in place keeps it.
     private(set) var shownAt: Date?
 
     var isEmpty: Bool { current == nil }
+
+    /// The current pill is a mail that only the user closes.
+    var holdsMailUntilClosed: Bool { current?.kind == .mail && deadline == nil }
 
     /// Whether a click on pill `id`'s buttons may act now: only the pill on
     /// screen, and only `armDelay` (the double-click interval) after the pill
@@ -188,22 +252,81 @@ struct NotchQueue: Equatable {
     /// Pills after the current one, for the "+N" count.
     var moreCount: Int { waiting.count }
 
-    /// A pill with an id already queued replaces it in place. `front`: shown
-    /// now, the current one goes back to the head of the line (a send).
+    /// A pill with an id already queued replaces it in place, but a later
+    /// message never takes the place of one with a reply being written: it
+    /// waits next. `front`: shown now, the current one goes back to the head
+    /// of the line (a send; the test sample is always shown now).
     mutating func push(_ pill: NotchPill, now: Date, front: Bool = false) {
-        if current?.id == pill.id {
-            current = pill
-            deadline = Self.deadline(for: pill, now: now)
+        var pill = pill
+        if pill.code != nil, pill.codeUntil == nil {
+            pill.codeUntil = now.addingTimeInterval(MenuBarContent.codeWindow)
+        }
+        if let shown = current, shown.id == pill.id {
+            if replyDraft.isEmpty || shown.messageId == pill.messageId {
+                current = pill
+                deadline = deadline(for: pill, now: now)
+            } else {
+                waiting.removeAll { $0.id == pill.id && drafts[$0.identity] == nil }
+                waiting.insert(pill, at: 0)
+            }
             return
         }
-        if let i = waiting.firstIndex(where: { $0.id == pill.id }) {
-            waiting[i] = pill
-            return
+        // A waiting pill with a draft is replaced only by its own message.
+        if let i = waiting.firstIndex(where: {
+            $0.id == pill.id && ($0.identity == pill.identity || drafts[$0.identity] == nil)
+        }) {
+            guard pill.isSample else { return waiting[i] = pill }
+            waiting.remove(at: i)
         }
         guard let shown = current else { return show(pill, now: now) }
-        guard front else { return waiting.append(pill) }
+        guard front || pill.isSample else { return waiting.append(pill) }
+        // Comes back with its pill.
+        if !replyDraft.isEmpty { drafts[shown.identity] = replyDraft }
         waiting.insert(shown, at: 0)
         show(pill, now: now)
+    }
+
+    /// Off screen, not removed, while the user presents (DEC-236).
+    private(set) var quiet = false
+
+    /// The test sample always shows.
+    var hidesWhilePresenting: Bool { current?.kind == .mail && current?.isSample == false }
+
+    mutating func setPresenting(_ on: Bool, now: Date) {
+        let next = on && hidesWhilePresenting
+        guard next != quiet else { return }
+        quiet = next
+        // Back in view: its full time, it was not seen meanwhile.
+        if !next { restart(now: now) }
+    }
+
+    func hasStaleCode(now: Date) -> Bool {
+        (waiting + [current].compactMap { $0 }).contains { $0.codeUntil.map { now >= $0 } == true }
+    }
+
+    mutating func expireCodes(now: Date) {
+        current?.expireCode(now: now)
+        for i in waiting.indices { waiting[i].expireCode(now: now) }
+    }
+
+    /// The settings, also on a pill already up (DEC-301): a new time starts
+    /// now, and without the notch style the mail pills go (#665: none stays
+    /// for good). True when the queue changed.
+    @discardableResult
+    mutating func apply(_ duration: NotchPillDuration, style: NotificationStyle, now: Date) -> Bool {
+        if style != .notch, current?.kind == .mail || waiting.contains(where: { $0.kind == .mail }) {
+            remove(now: now) { $0.kind == .mail }
+            return true
+        }
+        guard duration != mailDuration else { return false }
+        mailDuration = duration
+        if current?.kind == .mail { restart(now: now) }
+        return true
+    }
+
+    /// The current pill's full time again: it was off screen.
+    mutating func restart(now: Date) {
+        if let current { deadline = deadline(for: current, now: now) }
     }
 
     /// Pointer over the pill or a reply being typed. Letting go restarts the
@@ -211,7 +334,13 @@ struct NotchQueue: Equatable {
     mutating func hold(_ on: Bool, now: Date) {
         guard on != held else { return }
         held = on
-        if !on, let current { deadline = Self.deadline(for: current, now: now) }
+        if !on, let current { deadline = deadline(for: current, now: now) }
+    }
+
+    /// A pill just came up: the pointer may still be there, or it may bring
+    /// its draft back. No field has the focus yet.
+    mutating func holdOnShow(hovering: Bool, now: Date) {
+        hold(shouldHold(hovering: hovering, typing: false), now: now)
     }
 
     /// Whether the current pill must stay: pointer, typing or a draft.
@@ -233,7 +362,7 @@ struct NotchQueue: Equatable {
     /// The current pill's time is up. Read-only, so a holder can ask
     /// without publishing a change (`tick` is a mutation even when idle).
     func isDue(now: Date) -> Bool {
-        guard current != nil, !held, let deadline else { return false }
+        guard current != nil, !held, !quiet, let deadline else { return false }
         return now >= deadline
     }
 
@@ -254,8 +383,17 @@ struct NotchQueue: Equatable {
     /// Drops every pill that matches: a withdrawal (DEC-019), or mail read
     /// or deleted elsewhere.
     mutating func remove(now: Date, where match: (NotchPill) -> Bool) {
+        for pill in waiting where match(pill) { drafts[pill.identity] = nil }
         waiting.removeAll(where: match)
         if let current, match(current) { advance(now: now) }
+    }
+
+    /// Takes mail pills off because newer alerts or the settings call for it,
+    /// but never one with a reply being written.
+    mutating func removeMail(now: Date, where match: (NotchPill) -> Bool) {
+        var writing = Set(drafts.keys)
+        if !replyDraft.isEmpty, let current { writing.insert(current.identity) }
+        remove(now: now) { $0.kind == .mail && !$0.isSample && !writing.contains($0.identity) && match($0) }
     }
 
     private mutating func advance(now: Date) {
@@ -279,21 +417,21 @@ struct NotchQueue: Equatable {
     }
 
     private mutating func show(_ pill: NotchPill, now: Date) {
-        if current?.id != pill.id {
-            replyDraft = ""
+        if current?.id != pill.id || current?.messageId != pill.messageId {
+            replyDraft = drafts.removeValue(forKey: pill.identity) ?? ""
             // Armed from when the previous pill left: now when it is
             // replaced, else when the notch emptied (never: at once).
             if current != nil { shownAt = now } else if shownAt == nil { shownAt = .distantPast }
         }
         current = pill
-        deadline = Self.deadline(for: pill, now: now)
+        deadline = deadline(for: pill, now: now)
     }
 
-    private static func deadline(for pill: NotchPill, now: Date) -> Date? {
+    private func deadline(for pill: NotchPill, now: Date) -> Date? {
         switch pill.kind {
-        case .mail: now.addingTimeInterval(showFor)
-        case .sending: now.addingTimeInterval(sendingFor)
-        case .sent: now.addingTimeInterval(sentFor)
+        case .mail: mailDuration.seconds.map { now.addingTimeInterval($0) }
+        case .sending: now.addingTimeInterval(Self.sendingFor)
+        case .sent: now.addingTimeInterval(Self.sentFor)
         }
     }
 }
@@ -362,16 +500,33 @@ enum NotchQuiet {
         var bounds: CGRect
     }
 
+    /// The app whose window above the normal level covers a whole display:
+    /// the frontmost one, or `last`, so a slideshow stays one when another
+    /// app takes the focus.
+    /// shortcut: any such window counts as a slideshow, so an app with a
+    /// permanent full-screen overlay that was frontmost once keeps the notch
+    /// quiet until the overlay goes; telling them apart needs window names
+    /// (Screen Recording).
+    static func slideshow(displays: [CGRect], windows: [Window],
+                          frontmostPid: pid_t?, last: pid_t?) -> pid_t? {
+        windows.first { window in
+            window.layer > 0 && (window.pid == frontmostPid || window.pid == last)
+                && displays.contains { window.bounds.contains($0) }
+        }?.pid
+    }
+
     /// Presenting: a display is mirrored, or a window covers a whole display
-    /// above the normal level and belongs to the frontmost app (a slideshow)
+    /// above the normal level and belongs to a `slideshow` app
     /// or sits at the captured-display shield level. A full-screen app in its
     /// own Space stays at the normal level: macOS still shows banners there.
     /// `frontmostPid` is nil when DreaMail itself is in front.
     static func presenting(mirrored: Bool, displays: [CGRect], windows: [Window],
-                           frontmostPid: pid_t?, shieldLayer: Int) -> Bool {
-        mirrored || windows.contains { window in
-            (window.layer >= shieldLayer || (window.layer > 0 && window.pid == frontmostPid))
-                && displays.contains { window.bounds.contains($0) }
-        }
+                           frontmostPid: pid_t?, last: pid_t? = nil, shieldLayer: Int) -> Bool {
+        mirrored
+            || slideshow(displays: displays, windows: windows,
+                         frontmostPid: frontmostPid, last: last) != nil
+            || windows.contains { window in
+                window.layer >= shieldLayer && displays.contains { window.bounds.contains($0) }
+            }
     }
 }
