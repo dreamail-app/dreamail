@@ -51,6 +51,24 @@ final class ThreadSummaryPolicyTests: XCTestCase {
         XCTAssertFalse(ThreadSummaryPolicy.isWorthSummarizing([message("1"), message("2", labels: "DRAFT")]))
     }
 
+    /// Lengths are UTF-8 bytes: the limits hold exactly for plain text and
+    /// are reached sooner by other scripts, never later.
+    func testLengthLimitsAreBytes() {
+        for (text, long) in [(String(repeating: "x", count: 800), false),
+                             (String(repeating: "x", count: 801), true),
+                             (String(repeating: "è", count: 400), false),
+                             (String(repeating: "è", count: 401), true)] {
+            XCTAssertEqual(ThreadSummaryPolicy.isWorthSummarizing([message("1", body: text)]), long)
+        }
+        let local = LLMProviderConfig(id: UUID(), kind: .ollama, label: "Local",
+                                      baseURL: "http://127.0.0.1:11434", defaultModel: "m", authMode: .apiKey)
+        for (bytes, long) in [(4_000, false), (4_001, true)] {
+            var html = message("1", body: "")
+            html.bodyHTML = String(repeating: "x", count: bytes)
+            XCTAssertEqual(ThreadSummaryPolicy.shouldAutoSummarize(messages: [html], config: local, enabled: true), long)
+        }
+    }
+
     func testAutomaticSummariesRequireOptInLongMailAndLoopbackOllama() {
         let local = LLMProviderConfig(id: UUID(), kind: .ollama, label: "Local",
                                       baseURL: "http://127.0.0.1:11434", defaultModel: "m", authMode: .apiKey)

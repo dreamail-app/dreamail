@@ -23,11 +23,16 @@ enum ThreadSummaryPolicy {
         return SHA256.hash(data: Data(framed.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Long enough to summarize. In UTF-8 bytes: `String.count` walks every
+    /// character, 2 ms per MB of HTML on each open. Accented text reaches the
+    /// limit a little sooner, other scripts at a half to a third of it.
+    private static func isLong(_ message: Message, text: Int, html: Int) -> Bool {
+        message.bodyText.utf8.count > text || (message.bodyHTML?.utf8.count ?? 0) > html
+    }
+
     static func isWorthSummarizing(_ messages: [Message]) -> Bool {
         let sent = sentMessages(messages)
-        return sent.count >= 2 || sent.contains {
-            $0.bodyText.count > 800 || ($0.bodyHTML?.count ?? 0) > 2_000
-        }
+        return sent.count >= 2 || sent.contains { isLong($0, text: 800, html: 2_000) }
     }
 
     /// An opt-in convenience on open, restricted to Ollama on this Mac.
@@ -38,9 +43,7 @@ enum ThreadSummaryPolicy {
               !LLMRemotePolicy.sendsMailOffDevice(config),
               !LLMRemotePolicy.isOllamaCloudModel(model ?? config.defaultModel) else { return false }
         let sent = sentMessages(messages)
-        return sent.count >= 3 || sent.contains {
-            $0.bodyText.count > 1_600 || ($0.bodyHTML?.count ?? 0) > 4_000
-        }
+        return sent.count >= 3 || sent.contains { isLong($0, text: 1_600, html: 4_000) }
     }
 
     static func isCurrent(_ row: ThreadSummaryRow, fingerprint: String) -> Bool {

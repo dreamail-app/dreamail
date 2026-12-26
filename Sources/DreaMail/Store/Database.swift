@@ -962,6 +962,7 @@ final class AppDatabase: @unchecked Sendable {
             dbPool.add(
                 transactionObserver: DeletionObserver { [weak self] in self?.scheduleScrub() },
                 extent: .databaseLifetime)
+            dbPool.add(transactionObserver: WriterCacheTrim(), extent: .databaseLifetime)
             // A crash, a force-quit or a busy quit checkpoint can leave
             // pre-delete page images in the log; nothing else would truncate
             // it before the next deletion, 16 MiB or a clean quit.
@@ -1171,6 +1172,7 @@ final class AppDatabase: @unchecked Sendable {
                 // vacuumed after the mode is set, so order matters here.
                 try db.execute(sql: "PRAGMA auto_vacuum = INCREMENTAL")
                 try db.execute(sql: "VACUUM")
+                WriterCacheTrim.trim(db)
             }
         } catch {
             // Not fatal: a failed vacuum (no disk headroom, busy file, or an
@@ -3442,6 +3444,37 @@ final class DeletionObserver: TransactionObserver {
 
     func databaseDidRollback(_ db: Database) {
         sawDeletion = false
+    }
+}
+
+// MARK: - Page cache
+
+/// Gives the writer's page cache back once it has outgrown `pageCacheKiB`.
+///
+/// This SQLite is built with `ENABLE_MEMORY_MANAGEMENT`, so the connections'
+/// page caches share one budget (the sum of their `cache_size`s), and a
+/// connection at its cap recycles the oldest page of the budget, whoever
+/// holds it. A sync (or a `VACUUM`) after some reading so takes the readers'
+/// idle pages until the writer fills the whole budget; from then on SQLite
+/// drops every page a reader lets go of, and each list query decrypts all
+/// its pages again until the app is next deactivated (`releaseCaches`).
+final class WriterCacheTrim: TransactionObserver {
+    func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool { false }
+    func databaseDidChange(with event: DatabaseEvent) {}
+    func databaseDidRollback(_ db: Database) {}
+    func databaseDidCommit(_ db: Database) { Self.trim(db) }
+
+    static func usedKiB(_ db: Database) -> Int {
+        var used: Int32 = 0, peak: Int32 = 0
+        sqlite3_db_status(db.sqliteConnection, SQLITE_DBSTATUS_CACHE_USED, &used, &peak, 0)
+        return Int(used) / 1024
+    }
+
+    static func trim(_ db: Database) {
+        // A cache that is merely full reads a little over its cap (page
+        // headers) and goes too: one refill for every 32 MB of pages written.
+        guard usedKiB(db) > AppDatabase.pageCacheKiB else { return }
+        sqlite3_db_release_memory(db.sqliteConnection)
     }
 }
 

@@ -235,6 +235,9 @@ enum DemoSeed {
                     let row = ThreadAICategory(threadId: threadId, category: category)
                     try row.insert(database)
                 }
+                #if DEBUG
+                try SwitchBench.seed(database)
+                #endif
             }
             return true
         } catch {

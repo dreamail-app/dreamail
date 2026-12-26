@@ -78,7 +78,7 @@ final class ThreadListIndexTests: XCTestCase {
         try makeDB().read { db in
             let q = withPromoSocialHidden(ThreadListQuery.inbox())
                 .filter(sql: ThreadListPaging.olderThanSQL,
-                        arguments: [Date(), Date(), "a:x"])
+                        arguments: [Date(), "a:x"])
             let p = try plan(db, page(q))
             assertIndexedOrder(p, index: "_sort")
         }
@@ -92,6 +92,47 @@ final class ThreadListIndexTests: XCTestCase {
             assertIndexedOrder(try plan(db, page(scoped)), index: "_sort")
             let account = withPromoSocialHidden(ThreadListQuery.accountInbox("a@example.com"))
             assertIndexedOrder(try plan(db, page(account)), index: "thread_account_inbox_sort")
+        }
+    }
+
+    /// All Mail has no selective filter: the page must come from the date
+    /// order, for every account and for one, "Load older" included. The same
+    /// for the lists built on it: Important and the widened Inbox.
+    func testAllMailWalksDateIndex() throws {
+        let lists = [ThreadListQuery.allMail(), ThreadListQuery.important(),
+                     ThreadListQuery.widenedInbox(archived: true), ThreadListQuery.widenedInbox(archived: false),
+                     ThreadListQuery.savedViewBase(showArchived: true)]
+        try makeDB().read { db in
+            for (n, list) in lists.enumerated() {
+                let one = list.filter(Column("accountId") == "a@example.com")
+                for (q, index, bound) in [(list, "thread_on_lastDate", "(lastDate<?)"),
+                                          (one, "thread_on_accountId_lastDate", "lastDate<?)")] {
+                    assertIndexedOrder(try plan(db, page(q)), index: index)
+                    let older = try plan(db, page(q.filter(sql: ThreadListPaging.olderThanSQL,
+                                                           arguments: [Date(), "a:x"])))
+                    assertIndexedOrder(older, index: index)
+                    // Starts at the cursor, not at the newest row.
+                    XCTAssertTrue(older.contains(bound), "list \(n): \(older)")
+                }
+            }
+        }
+    }
+
+    /// The spam check must not cost these lists their index.
+    func testStarredSentAndDraftsWalkTheirIndexes() throws {
+        try makeDB().read { db in
+            for (q, index) in [(ThreadListQuery.starred(), "thread_on_isStarred_inTrash_lastDate"),
+                               (ThreadListQuery.sent(), "thread_on_inSent_inTrash_lastDate"),
+                               (ThreadListQuery.drafts(), "thread_on_inDrafts_inTrash_lastDate"),
+                               (ThreadListQuery.label(account: "a@example.com",
+                                                      SearchThreadQuery.labelCondition("Label_1")),
+                                "thread_on_accountId_lastDate")] {
+                let p = try plan(db, page(q))
+                assertIndexedOrder(p, index: index)
+                // The spam check looks its messages up by conversation.
+                XCTAssertFalse(p.contains("SCAN message"), p)
+                XCTAssertTrue(p.contains("SEARCH message USING INDEX message_on_threadId"), p)
+            }
         }
     }
 

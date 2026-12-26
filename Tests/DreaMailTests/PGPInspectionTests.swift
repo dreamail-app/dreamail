@@ -257,7 +257,7 @@ final class PGPInspectionTests: XCTestCase {
         }
         XCTAssertEqual(Set(users.keys), [
             "Database.swift", "AccountLifecycle.swift", "GmailClient.swift", "MessageParsing.swift",
-            "ThreadListView.swift",
+            "ThreadListView.swift", "ThreadRowModel.swift",
             "MailStore.swift", "MailStore+Accounts.swift",
             "ThreadDetailView.swift", "SettingsView.swift",
             "PGPMessageViews.swift", "PGPKeySettings.swift",
@@ -276,7 +276,7 @@ final class PGPInspectionTests: XCTestCase {
         XCTAssertTrue(users["ThreadDetailView.swift"]?.contains("PGPFeatures.isEnabled && store.openPGP.isCandidate") ?? false)
         XCTAssertTrue(users["MessageParsing.swift"]?.contains("pgp: Bool = PGPFeatures.isEnabled") ?? false,
                       "the list's padlock is decided only with the switch on")
-        XCTAssertTrue(users["ThreadListView.swift"]?.contains("PGPFeatures.isEnabled && thread.isEncrypted") ?? false)
+        XCTAssertTrue(users["ThreadRowModel.swift"]?.contains("PGPFeatures.isEnabled && thread.isEncrypted") ?? false)
         XCTAssertTrue(users["SyncEngine.swift"]?.contains("if PGPFeatures.isEnabled, !UserDefaults.standard.bool(forKey: pgpKey)") ?? false,
                       "the structural-part repair runs only with the switch on")
         XCTAssertEqual(users["SettingsView.swift"]?.components(separatedBy: "PGPFeatures.isEnabled").count, 3)

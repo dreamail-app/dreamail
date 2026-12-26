@@ -3715,9 +3715,12 @@ struct ComposeRequest: Identifiable {
     }
 
     /// Async thread-list reload. Captures filter inputs on the main actor,
-    /// reads off the critical path (threads + VIP hits + sidebar counts), then
-    /// applies only if this generation is still current. Does not clear
-    /// `threads` while loading (no flicker).
+    /// reads off the critical path (threads + VIP hits), then applies only if
+    /// this generation is still current. Does not clear `threads` while
+    /// loading (no flicker). The sidebar counts follow in a read of their own
+    /// (`recount`): on a large mailbox they cost many times the list, which
+    /// must not wait for them. Until they land the sidebar keeps the old
+    /// numbers, as Gmail does.
     ///
     /// Reuses `listWindowLimit` so load-older pages survive sync/star reloads
     /// (view/search changes call `resetListWindow()` first).
@@ -3755,12 +3758,6 @@ struct ComposeRequest: Identifiable {
             ? max(ThreadListPaging.pageSize, listWindowLimit)
             : ThreadListPaging.searchWindowLimit
         let fetchLimit = ThreadListPaging.probeLimit(pageSize: windowLimit)
-        let badgeAccount = DockBadge.account(for: Self.badgeScope, focused: activeAccount)
-        let badgeTicket = dockBadgeTicket(account: badgeAccount)
-        let accountUnreadEpoch = self.accountUnreadEpoch
-        // Inbox badge tracks the inbox category hide set (empty by default),
-        // so it counts what the Inbox lists.
-        let inboxHideCategories = inboxBadgeHideCategories
         // Priority candidate fetch (inbox only): snapshot settings on MainActor.
         // Defaults match ThreadListView @AppStorage (starred / 7 days / 10).
         let priorityMode: PrioritySplit.Mode = {
@@ -3795,9 +3792,6 @@ struct ComposeRequest: Identifiable {
             struct ReloadPayload {
                 var threads: [MailThread]
                 var vipHits: Set<String>
-                var counts: [String: Int]
-                var badge: Int
-                var accountUnread: [String: Int]
                 var hasMore: Bool
                 /// Cursor from the unmerged page bottom — not the Priority-
                 /// merged list, so Load older cannot skip rows between the
@@ -3869,22 +3863,7 @@ struct ComposeRequest: Identifiable {
                     try MailStore.computeVIPThreadIds(
                         threads: listPage, activeVIP: activeVIP, db: db)
                 }
-                let fetched = try PerfMetrics.measure(.reloadCounts) {
-                    () throws -> (counts: [String: Int], badge: Int, accountUnread: [String: Int]) in
-                    let now = Date()
-                    let perAccount = try SidebarCounts.fetchUnreadByAccount(
-                        db: db, now: now, hideCategories: inboxHideCategories,
-                        categoryRowsOff: categoryOff)
-                    let sidebar = try MailStore.fetchSidebarCounts(
-                        db: db, activeAccount: activeAccount, badgeAccount: badgeAccount, now: now,
-                        hideCategories: inboxHideCategories, categoryRowsOff: categoryOff,
-                        unreadByAccount: perAccount)
-                    return (sidebar.counts, sidebar.badge, perAccount)
-                }
-                let (counts, badge, accountUnread) = fetched
-                return ReloadPayload(threads: listPage, vipHits: vipHits,
-                                     counts: counts, badge: badge,
-                                     accountUnread: accountUnread, hasMore: hasMore,
+                return ReloadPayload(threads: listPage, vipHits: vipHits, hasMore: hasMore,
                                      nextCursor: nextCursor, trashProjected: projected)
             }
             if let payload {
@@ -3951,13 +3930,6 @@ struct ComposeRequest: Identifiable {
                 }
                 if cursor != self.listCursor { self.listCursor = cursor }
                 if payload.vipHits != self.vipThreadIds { self.vipThreadIds = payload.vipHits }
-                // Local sidebar counts only: they use the same denorm filters as
-                // the visible lists (inbox/promotions/social exclude spam, and
-                // category tabs require inInbox). Gmail's CATEGORY_* label
-                // totals include spam + archived and would disagree with the list.
-                if payload.counts != self.unreadCounts { self.unreadCounts = payload.counts }
-                self.applyDockBadgeRecount(payload.badge, ticket: badgeTicket)
-                self.applyAccountUnreadRecount(payload.accountUnread, epoch: accountUnreadEpoch)
                 if self.scrollToTopAfterReload {
                     self.scrollToTopAfterReload = false
                     self.listScrollToTopToken &+= 1
@@ -3966,7 +3938,11 @@ struct ComposeRequest: Identifiable {
             }
             // One-shot, and a pool read of its own — kept outside the
             // MainActor block so it never blocks the list swap.
-            if applied { await self?.loadAICategories() }
+            guard applied else { return }
+            await self?.loadAICategories()
+            // In this task, so a newer reload or a quit cancels it, and
+            // `listLoadInFlight` holds until the counts are in too.
+            await self?.recount()
         }
     }
 
@@ -4077,7 +4053,7 @@ struct ComposeRequest: Identifiable {
                         keepIds: keepIds, starKeepIds: starKeepIds,
                         categoryRowsOff: categoryOff, activeAccount: activeAccount)
                         .filter(sql: ThreadListPaging.olderThanSQL,
-                                 arguments: [cursor.sortDate, cursor.sortDate, cursor.id])
+                                 arguments: [cursor.sortDate, cursor.id])
                     let rows = try q.order(sql: ThreadListQuery.orderSQL)
                         .limit(ThreadListPaging.probeLimit()).fetchAll(db)
                     return ThreadListPaging.splitPage(rows)
@@ -4454,9 +4430,6 @@ struct ComposeRequest: Identifiable {
                                   starKeepIds: [String] = []) -> QueryInterfaceRequest<MailThread> {
         var q = MailThread.all()
         let now = Date()
-        func notSnoozed(_ q: QueryInterfaceRequest<MailThread>) -> QueryInterfaceRequest<MailThread> {
-            ThreadListQuery.notSnoozed(q, now: now)
-        }
         switch view {
         // Inbox-style predicates live in ThreadListQuery so the sort-index
         // test (ThreadListIndexTests) runs the same SQL.
@@ -4468,8 +4441,7 @@ struct ComposeRequest: Identifiable {
         case .social:
             q = ThreadListQuery.social()
         case .starred:
-            q = q.filter((Column("isStarred") == true || starKeepIds.contains(Column("id")))
-                         && Column("inTrash") == false)
+            q = ThreadListQuery.starred(keepIds: starKeepIds)
         case .snoozed:
             q = ThreadListQuery.snoozed(now: now)
         case .important:
@@ -4477,15 +4449,11 @@ struct ComposeRequest: Identifiable {
         case .spam:
             q = ThreadListQuery.spam()
         case .labels:
-            // Any user label via junction (Label_*); system labels never match.
-            q = q.filter(sql: """
-                inTrash = 0 AND EXISTS (
-                    SELECT 1 FROM thread_label WHERE thread_label.threadId = thread.id)
-                """)
+            q = ThreadListQuery.labels()
         case .reminders:
             q = q.filter(Column("reminderAt") != nil)
         case .drafts:
-            q = q.filter(Column("inDrafts") == true && Column("inTrash") == false)
+            q = ThreadListQuery.drafts()
         case .scheduled:
             // Scheduled sends aren't threads; ScheduledListView renders them.
             q = q.none()
@@ -4493,9 +4461,9 @@ struct ComposeRequest: Identifiable {
             // Offline drafts aren't threads; OutboxListView renders them.
             q = q.none()
         case .sent:
-            q = q.filter(Column("inSent") == true && Column("inTrash") == false)
+            q = ThreadListQuery.sent()
         case .allMail:
-            q = q.filter(Column("inTrash") == false)
+            q = ThreadListQuery.allMail()
         case .trash:
             // Also conversations with only some messages trashed (Gmail
             // lists them in both places); their rows come from the trashed
@@ -4504,16 +4472,15 @@ struct ComposeRequest: Identifiable {
         case .account(let a):
             q = ThreadListQuery.accountInbox(a, now: now)
         case .label(let a, let labelId, _):
-            q = q.filter(Column("accountId") == a)
-            q = filterThreads(q, labelId: labelId, starKeepIds: starKeepIds)
+            q = ThreadListQuery.label(account: a, SearchThreadQuery.labelCondition(
+                labelId, starKeepIds: starKeepIds))
         case .saved(let id, _):
             guard let v = savedViews.first(where: { $0.id == id }) else { break }
-            q = q.filter(Column("inTrash") == false)
             // Lossless path: a "Save as view" snapshot carries the full chip
             // set as JSON. Apply the base (inbox unless archived) + account
             // scope, then layer every chip dimension via the shared helper.
             if let chips = v.chipsJSON.flatMap({ try? JSONDecoder().decode(FilterChips.self, from: $0) }) {
-                if !chips.showArchived { q = notSnoozed(q.filter(Column("inInbox") == true)) }
+                q = ThreadListQuery.savedViewBase(showArchived: chips.showArchived, now: now)
                 if let a = v.accountId { q = q.filter(Column("accountId") == a) }
                 if v.starredOnly {
                     q = q.filter(Column("isStarred") == true
@@ -4525,7 +4492,7 @@ struct ComposeRequest: Identifiable {
                 break
             }
             // Legacy path: views built in the ViewEditor form (structured fields).
-            if !v.showArchived { q = notSnoozed(q.filter(Column("inInbox") == true)) }
+            q = ThreadListQuery.savedViewBase(showArchived: v.showArchived, now: now)
             if let a = v.accountId { q = q.filter(Column("accountId") == a) }
             if let label = v.labelId {
                 q = filterThreads(q, labelId: label, starKeepIds: starKeepIds)
@@ -4569,17 +4536,12 @@ struct ComposeRequest: Identifiable {
     nonisolated private static func widen(_ q: QueryInterfaceRequest<MailThread>, for view: MailboxView,
                               archived: Bool, sent: Bool) -> QueryInterfaceRequest<MailThread> {
         // Rebuild without the inbox constraint for views where it applies.
-        // "Show archived" widens to everything not trashed; "Show sent" alone
-        // widens to inbox-or-sent. (Category chips are layered on afterwards.)
-        func widened(_ w: QueryInterfaceRequest<MailThread>) -> QueryInterfaceRequest<MailThread> {
-            if archived { return w }
-            return w.filter(Column("inInbox") == true || Column("inSent") == true)
-        }
+        // (Category chips are layered on afterwards.)
         switch view {
         case .inbox:
-            return widened(MailThread.filter(Column("inTrash") == false))
+            return ThreadListQuery.widenedInbox(archived: archived)
         case .account(let a):
-            return widened(MailThread.filter(Column("accountId") == a && Column("inTrash") == false))
+            return ThreadListQuery.widenedInbox(archived: archived).filter(Column("accountId") == a)
         default:
             return q
         }
@@ -4597,17 +4559,22 @@ struct ComposeRequest: Identifiable {
 
     /// Recompute the sidebar counts and dock badge (e.g. after the badge
     /// scope changes in Settings).
-    func refreshBadge() { refreshCountsAndBadge() }
+    func refreshBadge() { Task { await recount() } }
 
-    private func refreshCountsAndBadge() {
+    /// Reads and publishes the sidebar counts, the Dock badge and the
+    /// per-account badges. Also the second half of every `reloadThreads`.
+    private func recount() async {
+        // Cancelled between the list and here: a newer reload counts instead.
+        guard !Task.isCancelled else { return }
         // Local counts (fallback + reminders, which Gmail doesn't know about).
-        // Single aggregate SQL — same helper used off-main in reloadThreads.
         let activeAccount = activeAccountId
         // The account the badge counts: nil = every account. "Focused"
         // follows the sidebar (unified view = every account).
         let badgeAccount = DockBadge.account(for: Self.badgeScope, focused: activeAccount)
         let badgeTicket = dockBadgeTicket(account: badgeAccount)
         let accountUnreadEpoch = self.accountUnreadEpoch
+        // Inbox badge tracks the inbox category hide set (empty by default),
+        // so it counts what the Inbox lists.
         let hideCategories = inboxBadgeHideCategories
         let categoryOff = categoryRowsOff
         // Off-main: the aggregate is ~8 COUNTs, and on SQLCipher every page
@@ -4616,41 +4583,50 @@ struct ComposeRequest: Identifiable {
         // v21/v22 partial index — see SidebarCountsIndexTests.
         countsRefreshGeneration += 1
         let generation = countsRefreshGeneration
-        // A list reload computes the same counts in its own read and
-        // publishes them; if one starts after this refresh, its numbers are
-        // at least as fresh, so this result must not land over them.
+        // A list reload that starts after this read counts again itself; its
+        // account and view may differ, so this result must not land.
         let reloadGeneration = threadReloadGeneration
         let pool = db
-        Task { [weak self] in
-            guard let read = try? await pool.read({ db in
-                let now = Date()
-                let perAccount = try SidebarCounts.fetchUnreadByAccount(
-                    db: db, now: now, hideCategories: hideCategories, categoryRowsOff: categoryOff)
-                return (try MailStore.fetchSidebarCounts(db: db, activeAccount: activeAccount,
-                                                         badgeAccount: badgeAccount, now: now,
-                                                         hideCategories: hideCategories,
-                                                         categoryRowsOff: categoryOff,
-                                                         unreadByAccount: perAccount),
-                        perAccount)
-            }) else { return }
-            let result = read.0
-            guard let self, !self.isShuttingDown,
-                  generation == self.countsRefreshGeneration,
-                  reloadGeneration == self.threadReloadGeneration else { return }
-            // Local counts only — same denorm filters as the visible lists
-            // (spam excluded; promotions/social require inInbox). Gmail
-            // CATEGORY_* label totals include spam/archived and would disagree
-            // with the list. Guarded: an Observation setter publishes even for
-            // an equal value and would re-render every sidebar badge.
-            if result.counts != self.unreadCounts { self.unreadCounts = result.counts }
-            self.applyDockBadgeRecount(result.badge, ticket: badgeTicket)
-            self.applyAccountUnreadRecount(read.1, epoch: accountUnreadEpoch)
+        let result: (counts: [String: Int], badge: Int)
+        let perAccount: [String: Int]
+        do {
+            (result, perAccount) = try await pool.read { db in
+                try PerfMetrics.measure(.reloadCounts) {
+                    let now = Date()
+                    let perAccount = try SidebarCounts.fetchUnreadByAccount(
+                        db: db, now: now, hideCategories: hideCategories, categoryRowsOff: categoryOff)
+                    return (try MailStore.fetchSidebarCounts(db: db, activeAccount: activeAccount,
+                                                             badgeAccount: badgeAccount, now: now,
+                                                             hideCategories: hideCategories,
+                                                             categoryRowsOff: categoryOff,
+                                                             unreadByAccount: perAccount),
+                            perAccount)
+                }
+            }
+        } catch {
+            if !Task.isCancelled {
+                NSLog("DreaMail: sidebar counts not read (%@)", DiagnosticLog.describe(error))
+            }
+            return
         }
+        guard !isShuttingDown,
+              generation == countsRefreshGeneration,
+              reloadGeneration == threadReloadGeneration else { return }
+        // Local counts only — same denorm filters as the visible lists
+        // (spam excluded; promotions/social require inInbox). Gmail
+        // CATEGORY_* label totals include spam/archived and would disagree
+        // with the list. Guarded: an Observation setter publishes even for
+        // an equal value and would re-render every sidebar badge.
+        if result.counts != unreadCounts { unreadCounts = result.counts }
+        applyDockBadgeRecount(result.badge, ticket: badgeTicket)
+        applyAccountUnreadRecount(perAccount, epoch: accountUnreadEpoch)
     }
 
-    /// Latest `refreshCountsAndBadge` wins: an older read still in flight
+    /// Latest `recount` wins: an older read still in flight
     /// (e.g. two quick badge-scope changes) must not overwrite a newer one.
-    @ObservationIgnored private var countsRefreshGeneration = 0
+    /// A local action bumps it too: a count read before the action would
+    /// undo its number. The action's reconciliation then counts again.
+    @ObservationIgnored var countsRefreshGeneration = 0
 
     /// The account the dock badge counts right now; nil = every account.
     var dockBadgeAccount: String? {

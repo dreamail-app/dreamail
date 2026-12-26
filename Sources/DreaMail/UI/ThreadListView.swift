@@ -193,7 +193,9 @@ struct ThreadListView: View {
         var priorityMaxCount: Int
         var collapsedLabels: Set<String>
         // groups() reads these — without them the cached sections go stale
-        // (aiCategory grouping, Labels view after rename/reorder).
+        // (aiCategory grouping, Labels view after rename/reorder). The AI
+        // categories only while grouping by them: the rows' pills come from
+        // `ThreadListSections`, with no layout pass.
         var aiCategories: [String: String]
         var labelsByAccount: [String: [LabelRow]]
         var suppressedDraftThreadIds: Set<String>
@@ -218,7 +220,7 @@ struct ThreadListView: View {
             priorityWindowDays: priorityWindowDays,
             priorityMaxCount: priorityMaxCount,
             collapsedLabels: collapsedLabels,
-            aiCategories: store.aiCategories,
+            aiCategories: groupBy == .aiCategory ? store.aiCategories : [:],
             labelsByAccount: store.labelsByAccount,
             suppressedDraftThreadIds: store.suppressedDraftThreadIds,
             effectiveCategoryHide: store.effectiveCategoryHide,
@@ -884,9 +886,9 @@ extension EnvironmentValues {
 /// Section headers, rows, and the load-older footer. Equatable (by
 /// conformance only — see `ThreadSelectionList`) on the
 /// layout generation (plus the collapsed set its headers draw), so a focus
-/// move — which re-runs `ThreadSelectionList` — never rebuilds row models,
-/// swipe actions, or context menus. Store properties read here (checks, AI
-/// categories, paging flags, VIPs for the menu) are tracked by Observation
+/// move — which re-runs `ThreadSelectionList` — never rebuilds row models.
+/// Store properties read here (checks, AI categories, paging flags) are
+/// tracked by Observation
 /// on this view directly, so they still invalidate it without going
 /// through `==`.
 private struct ThreadListSections: View, Equatable {
@@ -927,63 +929,20 @@ private struct ThreadListSections: View, Equatable {
     }
 
     var body: some View {
-        // The row menus' checked set, built once per body pass, not per row.
-        let checkedForMenu = store.checkedThreadIds.count > 1 ? store.checkedThreadsInOrder : []
         ForEach(grouped, id: \.0) { title, threads in
             Section {
                 if !isCollapsed(title) {
                 ForEach(threads) { thread in
-                    let checked = store.checkedThreadIds.contains(thread.id)
-                    FocusedThreadRow(
-                        model: ThreadRowModel(
-                            thread: thread,
-                            isFocused: false,
-                            isChecked: checked,
-                            category: store.aiCategories[thread.id],
-                            display: rowDisplay[thread.id]
-                                ?? ThreadRowDisplay(thread: thread, labels: [])),
-                        onToggleCheck: { shift in
-                            store.toggleChecked(thread.id, extendRange: shift)
-                        },
-                        onOpenIfFocused: { store.requestOpenSelected() },
-                        onStar: { store.toggleStar(thread) },
-                        onToggleImportant: { store.setImportantTargets(!thread.isImportant, thread: thread) },
-                        onArchive: {
-                            // Gmail: Archive for Inbox mail, Move to Inbox otherwise.
-                            if InboxMove.offered(for: thread) {
-                                store.moveToInboxTargets(thread)
-                            } else {
-                                store.archive(thread)
-                            }
-                        },
-                        onSnooze: { store.mailboxOverlay = .snoozeThread(thread) },
-                        onTrash: { store.trash(thread) },
-                        onToggleRead: { store.setRead(thread, read: thread.isUnread) }
-                    )
+                    // The tag and id stay here, where `List(selection:)` finds them.
+                    ThreadListRow(store: store, model: ThreadRowModel(
+                        thread: thread,
+                        isFocused: false,
+                        isChecked: store.checkedThreadIds.contains(thread.id),
+                        category: store.aiCategories[thread.id],
+                        display: rowDisplay[thread.id]
+                            ?? ThreadRowDisplay(thread: thread, labels: [])))
                         .tag(thread.id)
                         .id(thread.id)
-                        .accessibilityIdentifier("threadRow.\(thread.id)")
-                        // Read-row wash, checked wash and the focused row's highlight
-                        // are drawn here (`AccentSelectionBackground`).
-                        .listRowBackground(
-                            ThreadRowBackground(
-                                focus: store.listFocus, threadId: thread.id,
-                                checked: checked, unread: thread.isUnread))
-                        .swipeActions(edge: .trailing) {
-                            if InboxMove.offered(for: thread) {
-                                Button { store.moveToInboxTargets(thread) } label: {
-                                    Label(InboxMove.title, systemImage: InboxMove.symbol)
-                                }.tint(.green)
-                            } else {
-                                Button { store.archive(thread) } label: {
-                                    Label("Archive", systemImage: "archivebox")
-                                }.tint(.green)
-                            }
-                            Button(role: .destructive) { store.trash(thread) } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        }
-                        .contextMenu { threadMenu(thread, checked: checkedForMenu) }
                 }
                 }
             } header: {
@@ -1084,12 +1043,80 @@ private struct ThreadListSections: View, Equatable {
         }
         .buttonStyle(.plain)
     }
+}
 
-    @ViewBuilder
-    private func threadMenu(_ thread: MailThread, checked: [MailThread]) -> some View {
+/// One list row: the drawn row, its background, swipe actions and menu.
+/// Equatable, so a reload or a check redraws only the rows whose own data
+/// changed. `==` is the whole model, and the body may read nothing else that
+/// can change: whatever a row must show goes into `ThreadRowModel` (text
+/// size, density, theme and hover are read further down, by views that
+/// follow them on their own). The closures capture the store and the model's
+/// thread, so a skipped row keeps closures equal to the new ones.
+private struct ThreadListRow: View, Equatable {
+    /// One store for the app's life, so not in `==`.
+    let store: MailStore
+    let model: ThreadRowModel
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.model == rhs.model }
+
+    var body: some View {
+        let thread = model.thread
+        FocusedThreadRow(
+            model: model,
+            onToggleCheck: { shift in
+                store.toggleChecked(thread.id, extendRange: shift)
+            },
+            onOpenIfFocused: { store.requestOpenSelected() },
+            onStar: { store.toggleStar(thread) },
+            onToggleImportant: { store.setImportantTargets(!thread.isImportant, thread: thread) },
+            onArchive: {
+                // Gmail: Archive for Inbox mail, Move to Inbox otherwise.
+                if InboxMove.offered(for: thread) {
+                    store.moveToInboxTargets(thread)
+                } else {
+                    store.archive(thread)
+                }
+            },
+            onSnooze: { store.mailboxOverlay = .snoozeThread(thread) },
+            onTrash: { store.trash(thread) },
+            onToggleRead: { store.setRead(thread, read: thread.isUnread) }
+        )
+        .accessibilityIdentifier("threadRow.\(thread.id)")
+        // Read-row wash, checked wash and the focused row's highlight
+        // are drawn here (`AccentSelectionBackground`).
+        .listRowBackground(
+            ThreadRowBackground(
+                focus: store.listFocus, threadId: thread.id,
+                checked: model.isChecked, unread: thread.isUnread))
+        .swipeActions(edge: .trailing) {
+            if InboxMove.offered(for: thread) {
+                Button { store.moveToInboxTargets(thread) } label: {
+                    Label(InboxMove.title, systemImage: InboxMove.symbol)
+                }.tint(.green)
+            } else {
+                Button { store.archive(thread) } label: {
+                    Label("Archive", systemImage: "archivebox")
+                }.tint(.green)
+            }
+            Button(role: .destructive) { store.trash(thread) } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
+        .contextMenu { ThreadRowMenuItems(thread: thread) }
+    }
+}
+
+/// The row's context menu. A view of its own, so it is built when the menu
+/// opens, not for every row, and reads the checked set as it is then.
+private struct ThreadRowMenuItems: View {
+    @Environment(MailStore.self) private var store
+    let thread: MailThread
+
+    var body: some View {
         // One row, or the checked set it belongs to (`ThreadRowMenu.targets`):
         // the view and the menu state read the same answer.
-        let targets = ThreadRowMenu.targets(row: thread, checked: checked)
+        let targets = ThreadRowMenu.targets(
+            row: thread, checked: store.checkedThreadIds.count > 1 ? store.checkedThreadsInOrder : [])
         let bulk = targets.count > 1
         // `inDrafts` (live DRAFT only) — not labels.contains("DRAFT"), which
         // is the historical union and stays true after discarded DRAFT+TRASH
@@ -1113,10 +1140,7 @@ private struct ThreadListSections: View, Equatable {
         // Gmail web's right-click menu, in its groups and order
         // (`ThreadRowMenu`), then the app's own items. On one of several
         // checked rows it acts on the checked set, as Gmail does.
-        // `fromEmail` is the denormalized newest-sender address; the menu
-        // builder runs for every visible row on each body pass, so it must
-        // not query the database per row (the checked set is read only for
-        // a checked row of a multi-selection).
+        // `fromEmail` is the denormalized newest-sender address: no query.
         let address = SenderSearch.strictAddress(thread.fromEmail)
         let vipAction = thread.fromEmail.contains("@")
             ? ParticipantMenuVIP.action(email: thread.fromEmail, vipEmails: store.vipEmails,
@@ -2450,71 +2474,6 @@ struct FaviconView: View {
         let local = email.split(separator: "@").first.map(String.init) ?? email
         return String(local.first ?? "?").uppercased()
     }
-}
-
-/// Pre-resolved label chip so rows don't hit `MailStore` during body eval:
-/// the label's name and its display colors (Gmail's, or the local pick).
-struct ThreadRowLabelChip: Equatable {
-    let name: String
-    let colors: LabelColors
-}
-
-/// Row strings computed once per layout pass (see `recomputeLayout`), not
-/// per row body: HTML-entity decoding of subject/snippet, the sorted label
-/// chips, and the VoiceOver label (which formats the date).
-struct ThreadRowDisplay: Equatable {
-    let subject: String
-    let snippet: String
-    /// Padlock and label: only with the build switch on.
-    let isEncrypted: Bool
-    /// The snippet is the "Encrypted message" stand-in: shown in italics.
-    let snippetIsEncrypted: Bool
-    /// The seal's text ("Latest message body signed by …") when the newest
-    /// message's verified reading is the green "Body signed by …"
-    /// (`PGPCenter.listSeals`); nil otherwise. Never with the padlock.
-    let signedText: String?
-    var isSigned: Bool { signedText != nil }
-    let accessibilityLabel: String
-    let labels: [ThreadRowLabelChip]
-
-    /// `seals`: the messages whose verified reading earns the seal
-    /// (`PGPCenter.listSeals`); the row takes it only for its newest one.
-    init(thread: MailThread, labels: [ThreadRowLabelChip], seals: [PGPCenter.ListSealKey: String] = [:]) {
-        subject = thread.subject.isEmpty ? "(no subject)" : thread.subject.decodingHTMLEntities()
-        snippet = thread.snippet.decodingHTMLEntities()
-        isEncrypted = PGPFeatures.isEnabled && thread.isEncrypted
-        snippetIsEncrypted = isEncrypted && thread.snippet == Message.encryptedSnippet
-        signedText = PGPDisplay.listSealText(for: thread, seals: seals)
-        self.labels = labels
-        let participants = thread.participants.isEmpty ? thread.fromDisplay : thread.participants
-        var parts = [thread.isUnread ? "Unread" : "Read", participants,
-                     thread.subject.isEmpty ? "No subject" : thread.subject]
-        parts.append(thread.messageCount == 1
-            ? "1 message" : "\(thread.messageCount) messages")
-        if thread.hasAttachment { parts.append("Has attachment") }
-        if isEncrypted { parts.append("Encrypted") }
-        if let signedText { parts.append(signedText) }
-        if thread.isStarred { parts.append("Starred") }
-        if thread.isImportant { parts.append("Important") }
-        if thread.reminderAt != nil { parts.append("Reminder set") }
-        // Captures "today" at layout time; the list recomputes on
-        // NSCalendarDayChanged, same as its date sections.
-        parts.append(thread.lastDate.formatted(thread.lastDate.threadListFormat))
-        accessibilityLabel = parts.joined(separator: ", ")
-    }
-}
-
-/// Display + focus snapshot for one list row. Equatable so key-repeat can
-/// skip body rebuilds for rows whose focus/check/content did not change.
-struct ThreadRowModel: Equatable {
-    let thread: MailThread
-    /// Set by `FocusedThreadRow`, the only place that reads list focus.
-    var isFocused: Bool
-    let isChecked: Bool
-    let category: String?
-    let display: ThreadRowDisplay
-
-    var userLabels: [ThreadRowLabelChip] { display.labels }
 }
 
 /// Dense row: one line in a wide list, Gmail's three in a narrow one

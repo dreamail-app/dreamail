@@ -41,7 +41,8 @@ final class ThreadRowHoverActionsUITests: XCTestCase {
             .matching(identifier: "rowAction.\(id)").firstMatch
     }
 
-    /// One launch for the four checks. The two that only look come first;
+    /// One launch for the checks. The two that only look come first; the next
+    /// two put t3 and t4 back as they were;
     /// then the unselected-row check (nothing open yet, t3 still read; it
     /// marks t3 unread and trashes t4); archive last, on t3.
     func testRowActions() {
@@ -50,6 +51,8 @@ final class ThreadRowHoverActionsUITests: XCTestCase {
             ("The star is left of the sender and always there", stepStarIsLeftOfTheSenderAndAlwaysThere),
             ("Hover shows the four actions in order and keeps the row height",
              stepHoverShowsTheFourActionsInOrderAndKeepsTheRowHeight),
+            ("Star and check show at once", stepStarAndCheckShowAtOnce),
+            ("The menu of a checked row acts on every checked row", stepMenuActsOnTheCheckedRows),
             ("Actions on an unselected row leave the reading pane alone",
              stepActionsOnAnUnselectedRowLeaveTheReadingPaneAlone),
             ("Archive removes the row", stepArchiveRemovesTheRow),
@@ -79,6 +82,41 @@ final class ThreadRowHoverActionsUITests: XCTestCase {
             .matching(identifier: "rowStar").firstMatch
         XCTAssertTrue(star.appears(timeout: 5), "the star shows without hovering")
         XCTAssertLessThan(star.frame.maxX, row.frame.minX + row.frame.width / 2)
+    }
+
+    /// A row redraws only when its own data changed (`ThreadListRow`).
+    private func stepStarAndCheckShowAtOnce(_ app: XCUIApplication) {
+        let row = row(app)
+        let star = row.descendants(matching: .button).matching(identifier: "rowStar").firstMatch
+        XCTAssertEqual(star.label, "Star", "t3 starts unstarred")
+        star.click()
+        XCTAssertTrue(UITestWait.until { star.label == "Unstar" && row.label.contains("Starred") },
+                      "the row shows its new star: \(row.label)")
+        star.click()
+        XCTAssertTrue(UITestWait.until { star.label == "Star" }, "and its removal")
+    }
+
+    /// The menu reads the checked set when it opens, also on a row that was
+    /// not redrawn since the other one was checked.
+    private func stepMenuActsOnTheCheckedRows(_ app: XCUIApplication) {
+        let rows = [row(app, "t3"), row(app, "t4")]
+        for row in rows {
+            XCTAssertTrue(row.label.hasPrefix("Read"), row.label)
+            row.descendants(matching: .button).matching(identifier: "rowCheck").firstMatch.click()
+        }
+        let count = app.staticTexts.matching(identifier: "selectionBar.count").firstMatch
+        XCTAssertTrue(UITestWait.until { count.exists && (count.value as? String ?? count.label).hasPrefix("2 ") },
+                      "two rows are checked")
+        for (item, state) in [("markUnread", "Unread"), ("markRead", "Read")] {
+            rows[0].rightClick()
+            let menuItem = app.menuItems.matching(identifier: "rowMenu.\(item)").firstMatch
+            XCTAssertTrue(menuItem.appears(timeout: 5), "the menu offers \(item)")
+            menuItem.click()
+            XCTAssertTrue(UITestWait.until { rows.allSatisfy { $0.label.hasPrefix(state) } },
+                          "\(item) applied to both: \(rows.map(\.label))")
+        }
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(count.waitForNonExistence(timeout: 5), "Escape clears the checks")
     }
 
     private func stepArchiveRemovesTheRow(_ app: XCUIApplication) {
