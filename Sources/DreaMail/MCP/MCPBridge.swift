@@ -182,6 +182,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                 "date": ISO8601DateFormatter().string(from: thread.lastDate),
                 "isUnread": thread.isUnread,
                 "isStarred": thread.isStarred,
+                "inSpam": thread.inSpam,
             ]
             if let summary = summaries[thread.id] {
                 row["summary"] = summary.summary
