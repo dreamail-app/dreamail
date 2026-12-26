@@ -230,7 +230,7 @@ final class DraftRecoveryTests: XCTestCase {
         XCTAssertEqual(guarded.components(separatedBy: "gmail.createDraft(").count - 1, 2)
         XCTAssertEqual(save.components(separatedBy: "gmail.createDraft(").count - 1, 2)
         let persist = try section(store, from: "func persistDraft(", to: "// MARK: - Recovery copies")
-        let offline = try XCTUnwrap(persist.range(of: "if !isOffline {"))
+        let offline = try XCTUnwrap(persist.range(of: "if DraftSavePolicy.uploads(isOffline: isOffline, missing: missingAttachments) {"))
         let handed = try XCTUnwrap(persist.range(of: "recoveryCopy: row) else { return .failed }"))
         XCTAssertLessThan(offline.lowerBound, handed.lowerBound)
         XCTAssertTrue(persist.contains("if let composingRequestId { try DraftRecovery.delete(db, id: composingRequestId) }\n                return saved"))

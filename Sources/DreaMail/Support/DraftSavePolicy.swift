@@ -4,6 +4,12 @@ import Foundation
 /// Pure so the rule is unit-tested; `OfflinePolicy` owns the connectivity
 /// side, this type adds the close-path rule on top of it.
 enum DraftSavePolicy {
+    /// Whether a save may go to Gmail at all: it replaces the Gmail draft,
+    /// so not while files of the draft are missing (DEC-310).
+    static func uploads(isOffline: Bool, missing: [MissingAttachment]?) -> Bool {
+        !isOffline && (missing ?? []).isEmpty
+    }
+
     /// Whether the draft must be written to the Outbox (`LocalDraft`).
     ///
     /// - Connectivity failure: always (autosave and close) — the offline path.

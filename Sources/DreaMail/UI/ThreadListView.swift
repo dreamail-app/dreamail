@@ -1451,7 +1451,7 @@ struct FilterBar: View {
                             queuedSends: store.scheduledSends.filter {
                                 OfflinePolicy.isWaitingForConnection(sendAt: $0.sendAt)
                             }.count,
-                            localDrafts: store.localDrafts.count,
+                            localDrafts: store.uploadableLocalDrafts.count,
                             pendingEdits: store.pendingThreadOpCount))
                             .accessibilityIdentifier("syncStatusOffline")
                     } else if store.syncStatus.isEmpty {
