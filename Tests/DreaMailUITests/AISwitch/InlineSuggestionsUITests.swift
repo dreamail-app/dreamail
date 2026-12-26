@@ -98,6 +98,19 @@ final class InlineSuggestionsUITests: XCTestCase {
         XCTAssertTrue(marker(app).waitForNonExistence(timeout: 2), "typing hides the suggestion")
         screenshot(app, "suggestion hidden by typing")
         XCTAssertFalse((body.value as? String ?? "").contains("Best" + suggestion))
+
+        // Typing the suggestion's own words keeps the rest; Tab takes it.
+        app.typeText(" Hello")
+        XCTAssertTrue(marker(app).appears(timeout: 5))
+        app.typeText(" and I")
+        let rest = String(suggestion.dropFirst(" and I".count))
+        XCTAssertTrue(UITestWait.until(2) { self.marker(app).value as? String == rest },
+                      "the rest stays: \(marker(app).value as? String ?? "none")")
+        screenshot(app, "suggestion typed in part")
+        app.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(UITestWait.until(5) {
+            (body.value as? String ?? "").contains("Hello" + self.suggestion)
+        }, "Tab inserts what is left: \(body.value as? String ?? "")")
     }
 
     func testNothingAppearsWithTheSettingOff() {
