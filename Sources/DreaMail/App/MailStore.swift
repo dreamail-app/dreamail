@@ -814,13 +814,11 @@ final class MailStore {
     /// The toast's one button ("Show in Finder" after a download), if any.
     private(set) var noticeAction: NoticeAction? {
         didSet {
-            // The offer to unblock is gone: the sweep takes what it held.
-            if let held = oldValue?.heldFromBlocklist,
-               !held.isSubset(of: noticeAction?.heldFromBlocklist ?? []) {
-                Task { await applyBlocklist() }
-            }
+            // The last offer to unblock is gone: the sweep goes on.
+            if oldValue?.offersUnblock == true, !offersUnblock { Task { await applyBlocklist() } }
         }
     }
+    private var offersUnblock: Bool { noticeAction?.offersUnblock ?? false }
     @ObservationIgnored
     private var uiTestDownloadsReset = false
     @ObservationIgnored
@@ -874,14 +872,14 @@ final class MailStore {
     /// the action's own confirmation, when it is a notice too.
     func showUnblockOffer(_ offer: UnblockOffer, after summary: String? = nil) {
         showNotice([summary, offer.text].compactMap { $0 }.joined(separator: " "),
-                   action: NoticeAction(title: "Unblock", heldFromBlocklist: offer.threadIds) { [weak self] in
+                   action: NoticeAction(title: "Unblock", unblockThreadIds: offer.threadIds) { [weak self] in
                        self?.unblockSenders(offer.senders)
                    })
     }
 
     /// "Not spam" was undone: its mail is in Spam again, the offer goes.
     func withdrawUnblockOffer(for ids: [String]) {
-        guard let held = noticeAction?.heldFromBlocklist, !held.isDisjoint(with: ids) else { return }
+        guard let offered = noticeAction?.unblockThreadIds, !offered.isDisjoint(with: ids) else { return }
         notice = nil
         noticeAction = nil
     }
@@ -1617,13 +1615,13 @@ final class MailStore {
                     arguments: StatementArguments(args))
             }) ?? []
         }
-        // Checked after the read: a run may have started during it.
-        guard !allConversationsHoldsBlocklist else { return }
+        // Checked after the read: a run may have started during it. While a
+        // notice offers "Unblock" all mail waits, not only its own: a second
+        // "Not spam" on the same sender replaces the first one's notice.
+        guard !allConversationsHoldsBlocklist, !offersUnblock else { return }
         // The SQL matches any blocked address; a thread's own account and
-        // aliases never count against it (`hasBlockedSender`). Mail just
-        // marked "Not spam" waits while its notice offers "Unblock".
-        for thread in hits where noticeAction?.heldFromBlocklist.contains(thread.id) != true
-            && NewMailNotifications.hasBlockedSender(
+        // aliases never count against it (`hasBlockedSender`).
+        for thread in hits where NewMailNotifications.hasBlockedSender(
             fromEmail: thread.fromEmail, allFromEmails: thread.allFromEmails,
             own: ownAddresses(accountId: thread.accountId), isBlocked: { isBlocked($0) }) {
             mutateThread(thread, remote: .modify(add: ["SPAM"], remove: ["INBOX"])) { t in

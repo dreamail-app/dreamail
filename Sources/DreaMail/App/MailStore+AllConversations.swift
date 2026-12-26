@@ -257,7 +257,7 @@ extension MailStore {
     /// The offer over the conversations stored on this Mac: the senders of
     /// the others are not known here.
     private func unblockOffer(ids: [String]) async -> UnblockOffer? {
-        guard !blockedEmails.isEmpty else { return nil }
+        guard !isShuttingDown, !blockedEmails.isEmpty else { return nil }
         let pool = db
         let rows = (try? await pool.read { db in
             try stride(from: 0, to: ids.count, by: 500).flatMap {

@@ -7,8 +7,8 @@ import Foundation
 struct UnblockOffer: Equatable {
     /// Blocked addresses, each once.
     let senders: [String]
-    /// Their conversations: the sweep leaves them alone while the notice is
-    /// up, so "Unblock" always finds them in the Inbox.
+    /// Their conversations: Undo on one of them withdraws the offer. The
+    /// sweep waits while the notice is up, so "Unblock" finds them in the Inbox.
     let threadIds: Set<String>
 
     init?(_ threads: [MailThread], own: (_ accountId: String) -> Set<String>,
