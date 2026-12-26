@@ -260,6 +260,7 @@ extension MailStore {
             self.clients[id] = nil
             self.accountsNeedingReauth.remove(id)
             self.reloadAccounts()
+            self.reloadSavedViews()
             self.sendIdentities.removeAll { $0.accountId == id }
             self.reloadThreads()
             // The Scheduled, Outbox and encrypted draft lists held rows

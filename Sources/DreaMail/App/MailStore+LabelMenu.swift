@@ -52,11 +52,6 @@ extension MailStore {
                            allLabels: labelsByAccount.values.flatMap { $0 }).removed
     }
 
-    /// The filter chips in use apply to `accountId`'s labels.
-    private func chipsCover(_ accountId: String) -> Bool {
-        activeAccountId == nil || activeAccountId == accountId
-    }
-
     /// Gmail's label list for one account, read again (not a mail sync).
     private func refreshLabels(_ accountId: String) async {
         guard !demoMode, !isShuttingDown, isKnownAccount(accountId) else { return }
@@ -216,10 +211,12 @@ extension MailStore {
         let landed = changes.filter { names[$0.rowId] == $0.to }
         guard let first = landed.first else { return }
         let accountId = String(first.rowId.prefix { ch in ch != ":" })
-        if chipsCover(accountId) {
-            for c in landed { chips.followRename(labelId: c.gmailLabelId, from: c.from, to: c.to) }
+        let allLabels = labelsByAccount.values.flatMap { $0 }
+        if activeAccountId == nil || activeAccountId == accountId {
+            let others = allLabels.filter { activeAccountId == nil && $0.accountId != accountId }
+            chips.followRename(landed, others: others)
         }
-        let updated = LabelRename.views(savedViews, after: landed, accountId: accountId)
+        let updated = LabelRename.views(savedViews, after: landed, accountId: accountId, allLabels: allLabels)
         guard !updated.isEmpty else { return }
         do {
             try db.write { db in for view in updated { try view.update(db) } }
@@ -270,16 +267,12 @@ extension MailStore {
                     + "(\(error.localizedDescription)). They go at the next sync."
             }
             LabelRemoval.forgetDefaults(report.deleted)
-            if self.chipsCover(accountId) {
-                for row in report.deleted { self.chips.dropLabel(row) }
-            }
             self.endLabelEdit(ids)
             self.sidebarSelections.forget(labels: report.deleted,
                                           savedViewIds: Set(views.removed.compactMap(\.id)))
             self.reloadAccounts()
             self.reloadSavedViews()
-            if let next = LabelSelection.afterRemoval(self.selectedView, removed: report.deleted,
-                                                      views: views.removed) {
+            if let next = LabelSelection.afterRemoval(self.selectedView, removed: report.deleted) {
                 self.goTo(next)
             }
             guard let cause = report.cause else { return }
