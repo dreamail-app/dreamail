@@ -364,6 +364,25 @@ final class PrioritySplitTests: XCTestCase {
         XCTAssertEqual(rest.map(\.gmailThreadId), ["s3"])
     }
 
+    /// VIP mail newer than the stars, starred or not, takes none of their places.
+    func testNewerVIPsDoNotUseUpTheCap() {
+        let threads = [
+            thread("vip1", lastDate: Date(timeIntervalSince1970: 6)),
+            thread("vip2", starred: true, lastDate: Date(timeIntervalSince1970: 5)),
+            thread("s1", starred: true, lastDate: Date(timeIntervalSince1970: 4)),
+            thread("s2", starred: true, lastDate: Date(timeIntervalSince1970: 3)),
+            thread("s3", starred: true, lastDate: Date(timeIntervalSince1970: 2)),
+        ]
+        func pinned(vipAlwaysPins: Bool) -> [String] {
+            PrioritySplit.partition(threads, mode: .starred,
+                                    vipThreadIds: ["a@x.com:vip1", "a@x.com:vip2"],
+                                    vipAlwaysPins: vipAlwaysPins, maxCount: 2)
+                .priority.map(\.gmailThreadId)
+        }
+        XCTAssertEqual(pinned(vipAlwaysPins: true), ["vip1", "vip2", "s1", "s2"])
+        XCTAssertEqual(pinned(vipAlwaysPins: false), ["vip2", "s1"], "an ordinary star")
+    }
+
     func testCapComposesWithNewerThan() {
         // Old starred threads are outside the window — they don't consume slots.
         let cutoff = Date(timeIntervalSince1970: 10_000)

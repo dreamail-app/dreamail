@@ -1836,6 +1836,10 @@ struct AppearanceSettings: View {
                     Text("What pins to the top of the Inbox. Only the newest pin; the rest stay in the date list.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                // Mail to pin can lie beyond the loaded rows (`PriorityCandidates`).
+                .onChange(of: [priorityModeRaw, "\(vipAlwaysPins)", "\(priorityWindowDays)", "\(priorityMaxCount)"]) {
+                    store.reloadThreads()
+                }
 
                 Section {
                     HStack {

@@ -19,14 +19,14 @@ final class ThreadTypeaheadTests: XCTestCase {
     /// Seed a thread + message. `rowid` order follows insert order; `date`
     /// is independent so we can prove ORDER BY MAX(date) beats rowid bias.
     private func seed(_ db: Database, gmailId: String, subject: String,
-                      date: Date, trash: Bool = false) throws {
+                      date: Date, trash: Bool = false, spam: Bool = false) throws {
         let threadId = "\(account):\(gmailId)"
-        let labels = trash ? "TRASH" : "INBOX"
+        let labels = trash ? "TRASH" : spam ? "SPAM" : "INBOX"
         var t = MailThread(
             id: threadId, accountId: account, gmailThreadId: gmailId,
             subject: subject, snippet: "sn", fromDisplay: "F",
             lastDate: date, isUnread: false, isStarred: false,
-            inInbox: !trash, inTrash: trash,
+            inInbox: !trash && !spam, inTrash: trash,
             labelIds: labels, snoozeUntil: nil, participants: "F",
             messageCount: 1, hasAttachment: false, reminderAt: nil)
         t.syncFlagsFromLabelIds()
@@ -167,5 +167,32 @@ final class ThreadTypeaheadTests: XCTestCase {
         let mine = try q.read { try ThreadTypeahead.fetch(db: $0, query: "Invoice", accountId: self.account) }
         XCTAssertEqual(Set(all.map(\.accountId)), [account, "w@x.com"])
         XCTAssertEqual(mine.map(\.accountId), [account])
+    }
+
+    /// Spam stays in Spam (DEC-312), and newer spam does not use up the
+    /// candidates. A conversation with a live message too is suggested.
+    func testSpamIsNotSuggested() throws {
+        let q = try makeDB()
+        let day = Date(timeIntervalSince1970: 1_700_000_000)
+        try q.write { db in
+            try self.seed(db, gmailId: "live", subject: "Invoice", date: day)
+            for i in 1...(ThreadTypeahead.candidateCap(limit: 5) + 1) {
+                try self.seed(db, gmailId: "spam\(i)", subject: "Invoice",
+                              date: day.addingTimeInterval(Double(i)), spam: true)
+            }
+        }
+        func hits() throws -> [String] {
+            try q.read { try ThreadTypeahead.fetch(db: $0, query: "Invoice", limit: 5) }.map(\.gmailThreadId)
+        }
+        XCTAssertEqual(try hits(), ["live"])
+
+        try q.write { db in
+            var reply = try XCTUnwrap(Message.fetchOne(db, key: "\(self.account):spam1:m1"))
+            reply.id = "\(self.account):spam1:m2"
+            reply.gmailId = "spam1m2"
+            reply.labelIds = "SENT"
+            try reply.insert(db)
+        }
+        XCTAssertEqual(try hits(), ["spam1", "live"], "partly spam")
     }
 }

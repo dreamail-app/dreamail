@@ -151,6 +151,7 @@ final class GmailFilterApplyTests: XCTestCase {
         XCTAssertEqual(Set(sent), Set(ids))
         XCTAssertEqual(progress, [4, 8, 10], "\(GmailFilterApply.maxInFlight) at a time")
         XCTAssertEqual(outcome.summary, "Filter applied to 10 conversations.")
+        XCTAssertEqual(outcome.appliedIds(of: ids), ids)
     }
 
     func testRateLimitBacksOffThenSucceeds() async {
@@ -174,8 +175,22 @@ final class GmailFilterApplyTests: XCTestCase {
         XCTAssertEqual(outcome.applied, 2, "a conversation already gone needs nothing")
         XCTAssertEqual(outcome.failed, 2)
         XCTAssertEqual(outcome.notTried, 0)
+        XCTAssertEqual(outcome.appliedIds(of: ["1", "2", "3", "4"]), ["3", "4"])
         XCTAssertTrue(outcome.summary.hasPrefix("Filter applied to 2 of 4 conversations; 2 couldn't be changed"),
                       outcome.summary)
+    }
+
+    func testCancelLeavesTheUntriedOut() async {
+        let stub = FilterApplyStub()
+        let ids = (1...9).map(String.init)
+        let run = Task {
+            await GmailFilterApply.apply(.modify(add: ["INBOX"], remove: ["SPAM"]), to: ids, via: stub,
+                                         sleep: { _ in },
+                                         progress: { _ in withUnsafeCurrentTask { $0?.cancel() } })
+        }
+        let outcome = await run.value
+        XCTAssertEqual(outcome.notTried, 5)
+        XCTAssertEqual(outcome.appliedIds(of: ids), ["1", "2", "3", "4"])
     }
 
     func testNoNetworkStopsTheRun() async {
@@ -185,6 +200,7 @@ final class GmailFilterApplyTests: XCTestCase {
         XCTAssertEqual(outcome.applied, 3)
         XCTAssertEqual(outcome.failed, 1)
         XCTAssertEqual(outcome.notTried, 5)
+        XCTAssertEqual(outcome.appliedIds(of: ids), ["2", "3", "4"], "neither the failed nor the untried")
         let trashed = await stub.trashed
         XCTAssertEqual(Set(trashed), ["2", "3", "4"], "Delete it sends threads.trash, never a delete")
     }

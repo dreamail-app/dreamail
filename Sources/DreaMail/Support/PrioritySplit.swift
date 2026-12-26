@@ -87,6 +87,7 @@ enum PrioritySplit {
         guard mode != .off else { return ([], threads) }
         let limit = cap(maxCount ?? 0)
         var priority: [MailThread] = []
+        var capped = 0
         var rest: [MailThread] = []
         for thread in threads {
             if qualifies(thread, mode: mode, vipThreadIds: vipThreadIds,
@@ -95,9 +96,10 @@ enum PrioritySplit {
                          categoryRowsOff: categoryRowsOff,
                          newerThan: newerThan) {
                 let isVIPExempt = vipAlwaysPins && vipThreadIds.contains(thread.id)
-                let underCap = limit.map { priority.count < $0 } ?? true
+                let underCap = limit.map { capped < $0 } ?? true
                 if underCap || isVIPExempt {
                     priority.append(thread)
+                    if !isVIPExempt { capped += 1 }
                 } else {
                     rest.append(thread)
                 }

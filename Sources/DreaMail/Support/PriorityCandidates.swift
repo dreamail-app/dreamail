@@ -6,8 +6,8 @@ import GRDB
 /// The inbox list page is a date-desc window (`ThreadListPaging.pageSize`).
 /// `PrioritySplit` only sees that page, so hiding a category (which shrinks
 /// the unstarred set) used to pull older stars into the page and hoist them.
-/// Fetching candidates with their own capped query keeps the Priority set
-/// stable across category-hide toggles.
+/// Fetching candidates with their own query, capped in `fetch`, keeps the
+/// Priority set stable across category-hide toggles.
 ///
 /// Hostless (no AppKit) — same pattern as `CategoryHide` / `SidebarCounts`.
 enum PriorityCandidates {
@@ -19,9 +19,32 @@ enum PriorityCandidates {
         PrioritySplit.cap(maxCount) ?? uncappedFetchLimit
     }
 
+    /// The newest `request` rows: up to `maxCount` (`fetchLimit`), VIPs not
+    /// counted, as in `PrioritySplit.partition`. `exemptVIPs`: the active VIP
+    /// addresses, empty when VIPs do not always pin. The cursor stops at the
+    /// cap; past `uncappedFetchLimit` VIPs are skipped, not the stars.
+    static func fetch(_ db: Database, _ request: QueryInterfaceRequest<MailThread>,
+                      maxCount: Int, exemptVIPs: Set<String>) throws -> [MailThread] {
+        let limit = fetchLimit(maxCount: maxCount)
+        var out: [MailThread] = []
+        var capped = 0
+        var vips = 0
+        let rows = try request.fetchCursor(db)
+        while capped < limit, let thread = try rows.next() {
+            if VIPMembership.threadIds(in: [thread], activeVIP: exemptVIPs).isEmpty {
+                capped += 1
+            } else {
+                vips += 1
+                if vips > uncappedFetchLimit { continue }
+            }
+            out.append(thread)
+        }
+        return out
+    }
+
     /// Priority candidates for `mode` on an already-filtered list request
-    /// (base + widen + chips + account). Returns `nil` for modes that do not
-    /// need a separate candidate query (`.off`, `.vips` — VIP pins stay on
+    /// (base + widen + chips + account), newest first, for `fetch`.
+    /// Returns `nil` for modes that do not need a separate candidate query (`.off`, `.vips` — VIP pins stay on
     /// the page + `vipThreadIds`).
     ///
     /// - `.starred`: starred only; `lastDate >= newerThan` when set.
@@ -34,8 +57,7 @@ enum PriorityCandidates {
         mode: PrioritySplit.Mode,
         hiddenCategories: Set<String> = [],
         categoryRowsOff: Set<String> = [],
-        newerThan: Date? = nil,
-        maxCount: Int = 0
+        newerThan: Date? = nil
     ) -> QueryInterfaceRequest<MailThread>? {
         var q: QueryInterfaceRequest<MailThread>
         switch mode {
@@ -51,7 +73,6 @@ enum PriorityCandidates {
             q = q.filter(Column("lastDate") >= newerThan)
         }
         return q.order(sql: ThreadListQuery.orderSQL)
-            .limit(fetchLimit(maxCount: maxCount))
     }
 
     /// Union `candidates` into `page` by thread id. Page rows win on conflict.

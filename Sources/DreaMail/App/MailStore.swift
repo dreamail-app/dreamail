@@ -248,6 +248,9 @@ final class MailStore {
     /// The run's progress line in the banner; nil when none runs.
     var allConversationsProgress: String?
     @ObservationIgnored var allConversationsTask: Task<Void, Never>?
+    /// Set for the whole of a "Not spam" run: `applyBlocklist` waits for its
+    /// end, when "Unblock" is offered.
+    @ObservationIgnored var allConversationsHoldsBlocklist = false
     /// The app menu's enabled states (`currentMenuFacts`); written only
     /// when a value flips.
     var menuFacts = MenuFacts()
@@ -809,7 +812,13 @@ final class MailStore {
     var unreadCounts: [String: Int] = [:]   // sidebar badges
     var notice: String?                      // transient confirmation toast
     /// The toast's one button ("Show in Finder" after a download), if any.
-    private(set) var noticeAction: NoticeAction?
+    private(set) var noticeAction: NoticeAction? {
+        didSet {
+            // The last offer to unblock is gone: the sweep goes on.
+            if oldValue?.offersUnblock == true, !offersUnblock { Task { await applyBlocklist() } }
+        }
+    }
+    private var offersUnblock: Bool { noticeAction?.offersUnblock ?? false }
     @ObservationIgnored
     private var uiTestDownloadsReset = false
     @ObservationIgnored
@@ -857,6 +866,22 @@ final class MailStore {
                 self.noticeTimer = nil
             }
         }
+    }
+
+    /// The notice after "Not spam" on a blocked sender's mail. `summary`:
+    /// the action's own confirmation, when it is a notice too.
+    func showUnblockOffer(_ offer: UnblockOffer, after summary: String? = nil) {
+        showNotice([summary, offer.text].compactMap { $0 }.joined(separator: " "),
+                   action: NoticeAction(title: "Unblock", unblockThreadIds: offer.threadIds) { [weak self] in
+                       self?.unblockSenders(offer.senders)
+                   })
+    }
+
+    /// "Not spam" was undone: its mail is in Spam again, the offer goes.
+    func withdrawUnblockOffer(for ids: [String]) {
+        guard let offered = noticeAction?.unblockThreadIds, !offered.isDisjoint(with: ids) else { return }
+        notice = nil
+        noticeAction = nil
     }
 
     // MARK: - On-device AI triage
@@ -1533,16 +1558,23 @@ final class MailStore {
         showNotice("Blocked \(e) — their mail goes to Spam")
     }
 
-    func unblockSender(_ email: String) {
+    func unblockOffer(for threads: [MailThread]) -> UnblockOffer? {
+        guard storageState.allowsWrites, !blockedEmails.isEmpty else { return nil }
+        return UnblockOffer(threads, own: { ownAddresses(accountId: $0) }, isBlocked: { isBlocked($0) })
+    }
+
+    func unblockSender(_ email: String) { unblockSenders([email]) }
+
+    func unblockSenders(_ emails: [String]) {
         guard !demoMode else {
             showNotice("Blocking is disabled in the demo inbox")
             return
         }
         guard cacheAcceptsWrites() else { return }
-        let e = email.trimmingCharacters(in: .whitespaces).lowercased()
-        try? db.write { _ = try BlockedSender.deleteOne($0, key: e) }
+        let normalized = emails.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        try? db.write { _ = try BlockedSender.deleteAll($0, keys: normalized) }
         loadBlocked()
-        showNotice("Unblocked \(e)")
+        showNotice(normalized.count == 1 ? "Unblocked \(normalized[0])" : "Unblocked \(normalized.count) senders")
     }
 
     /// Moves every inbox thread from a blocked sender to Spam. Quiet (no
@@ -1583,6 +1615,10 @@ final class MailStore {
                     arguments: StatementArguments(args))
             }) ?? []
         }
+        // Checked after the read: a run may have started during it. While a
+        // notice offers "Unblock" all mail waits, not only its own: a second
+        // "Not spam" on the same sender replaces the first one's notice.
+        guard !allConversationsHoldsBlocklist, !offersUnblock else { return }
         // The SQL matches any blocked address; a thread's own account and
         // aliases never count against it (`hasBlockedSender`).
         for thread in hits where NewMailNotifications.hasBlockedSender(
@@ -3776,6 +3812,7 @@ struct ComposeRequest: Identifiable {
             }
             return UserDefaults.standard.integer(forKey: "priorityMaxCount")
         }()
+        let vipAlwaysPins = UserDefaults.standard.object(forKey: "vipAlwaysPins") as? Bool ?? true
         let priorityHiddenCategories = chips.category.hide
         let liveOpened = currentLiveOpenedFromTrashId()
         let pool = db
@@ -3844,9 +3881,10 @@ struct ComposeRequest: Identifiable {
                        base, mode: priorityMode,
                        hiddenCategories: priorityHiddenCategories,
                        categoryRowsOff: categoryOff,
-                       newerThan: PrioritySplit.cutoff(days: priorityWindowDays),
-                       maxCount: priorityMaxCount) {
-                    let candidates = try candReq.fetchAll(db)
+                       newerThan: PrioritySplit.cutoff(days: priorityWindowDays)) {
+                    let candidates = try PriorityCandidates.fetch(
+                        db, candReq, maxCount: priorityMaxCount,
+                        exemptVIPs: vipAlwaysPins ? activeVIP : [])
                     listPage = PriorityCandidates.merge(
                         page: page, candidates: candidates)
                 }

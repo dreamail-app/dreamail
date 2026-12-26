@@ -170,10 +170,15 @@ extension MailStore {
         }
         let accounts = allConversationsAccounts(spec).filter { account == nil || $0 == account }
         allConversationsProgress = "\(action.doing): listing the conversations…"
+        allConversationsHoldsBlocklist = action == .notSpam
         allConversationsTask = Task {
             defer {
                 allConversationsTask = nil
                 allConversationsProgress = nil
+                if allConversationsHoldsBlocklist {
+                    allConversationsHoldsBlocklist = false
+                    Task { await applyBlocklist() }
+                }
             }
             var listed: [(account: String, ids: [String])] = []
             do {
@@ -198,6 +203,7 @@ extension MailStore {
             let live = loaded.compactMap { liveThread($0.id) }
             applyToLoaded(live, action)
             var outcome = GmailFilterApply.Outcome(applied: live.count)
+            var appliedIds = live.map(\.id)
             let total = live.count + listed.reduce(0) { sum, item in
                 sum + AllConversations.remaining(listed: item.ids, loaded: loadedIds(live, item.account)).count
             }
@@ -213,6 +219,8 @@ extension MailStore {
                             action, done: before + done, of: total)
                     }
                 })
+                appliedIds += SyncEngine.localThreadIds(accountId: item.account,
+                                                        gmailThreadIds: part.appliedIds(of: ids))
                 outcome.applied += part.applied
                 outcome.failed += part.failed
                 outcome.notTried += part.notTried
@@ -223,15 +231,40 @@ extension MailStore {
                 outcome.notTried = total - outcome.applied - outcome.failed
             }
             let text = AllConversations.summary(action, outcome, stopped: stopped)
-            if !stopped, outcome.failed + outcome.notTried > 0 { lastError = text } else { showNotice(text) }
+            // In a task of its own: after Cancel, its read would fail as cancelled.
+            let offer = action == .notSpam
+                ? await Task { [appliedIds] in await unblockOffer(ids: appliedIds) }.value : nil
+            if !stopped, outcome.failed + outcome.notTried > 0 {
+                lastError = text
+                if let offer { showUnblockOffer(offer) }
+            } else if let offer {
+                showUnblockOffer(offer, after: text)
+            } else {
+                showNotice(text)
+            }
             // Not in this task: after Cancel, its requests would fail as
             // cancelled and read as a sync failure.
             Task {
                 for account in accounts where self.isKnownAccount(account) {
                     await self.sync(accountId: account)
                 }
+                // Blocked mail the sync just stored as back in the Inbox.
+                if action == .notSpam { await self.applyBlocklist() }
             }
         }
+    }
+
+    /// The offer over the conversations stored on this Mac: the senders of
+    /// the others are not known here.
+    private func unblockOffer(ids: [String]) async -> UnblockOffer? {
+        guard !isShuttingDown, !blockedEmails.isEmpty else { return nil }
+        let pool = db
+        let rows = (try? await pool.read { db in
+            try stride(from: 0, to: ids.count, by: 500).flatMap {
+                try MailThread.fetchAll(db, keys: ids[$0..<min($0 + 500, ids.count)])
+            }
+        }) ?? []
+        return unblockOffer(for: rows)
     }
 
     /// The banner's Cancel while a run goes: what was sent stays.
