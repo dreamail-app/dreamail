@@ -246,10 +246,34 @@ final class NotchNotificationsTests: XCTestCase {
         XCTAssertEqual(q.current?.id, "p1")
 
         q.dismiss(now: later)
-        XCTAssertEqual(q.current?.id, "p2", "closing brings the next")
+        XCTAssertEqual(q.current?.id, "p2", "an action brings the next")
         XCTAssertFalse(q.tick(now: later.addingTimeInterval(86_400)))
         q.dismiss(now: later)
         XCTAssertTrue(q.isEmpty)
+    }
+
+    /// DEC-303: X and Esc take the whole queue only without a time limit.
+    func testClosingTakesTheWholeQueueOnlyUntilClosed() {
+        for (duration, left) in [(NotchPillDuration.untilClosed, nil), (.normal, "p2")] {
+            var q = NotchQueue()
+            q.apply(duration, style: .notch, now: t0)
+            for n in 1...3 { q.push(pill(n), now: t0) }
+            q.close(now: t0)
+            XCTAssertEqual(q.current?.id, left, duration.rawValue)
+        }
+    }
+
+    func testTheSampleClosesAlone() {
+        var q = NotchQueue()
+        q.apply(.untilClosed, style: .notch, now: t0)
+        q.push(pill(1), now: t0)
+        q.push(pill(2), now: t0)
+        var sample = pill(9)
+        sample.isSample = true
+        q.push(sample, now: t0)
+        q.close(now: t0)
+        XCTAssertEqual(q.current?.id, "p1", "the real mail stays behind the sample")
+        XCTAssertEqual(q.moreCount, 1)
     }
 
     func testASettingChangeReachesThePillAlreadyUp() {

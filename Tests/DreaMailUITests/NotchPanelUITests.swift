@@ -202,15 +202,18 @@ final class NotchPanelUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { !open.exists }, "Esc closes the pill")
     }
 
-    /// DEC-301: "Until I close it" outlasts the default 6 s and its X closes it.
+    /// DEC-301: "Until I close it" outlasts the default 6 s; its X closes the
+    /// waiting pill too (DEC-303).
     func testPillStaysUntilClosed() {
-        let app = launch(notch: "t1", arguments: ["-notchPillDuration", "untilClosed"])
+        let app = launch(notch: "t1,t2", arguments: ["-notchPillDuration", "untilClosed"])
         let open = element(app, "notch.pill.open")
         XCTAssertTrue(open.appears(timeout: 10), "the pill shows")
         RunLoop.current.run(until: Date().addingTimeInterval(8))
         XCTAssertTrue(open.exists, "still there after more than 6 s")
         element(app, "notch.close").click()
-        XCTAssertTrue(UITestWait.until(5) { !open.exists }, "Close closes it")
+        XCTAssertTrue(UITestWait.until(5) { !open.exists }, "Close closes the queue")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertFalse(open.exists, "the second mail does not come up")
     }
 
     /// "All displays": a pill on the simulated notch and one on the second

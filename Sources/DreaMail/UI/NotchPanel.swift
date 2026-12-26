@@ -183,8 +183,9 @@ final class NotchCenter {
         remove { $0.kind == .mail && $0.threadId == threadId }
     }
 
-    func dismiss() {
-        queue.dismiss(now: Date())
+    /// X or Esc (`NotchQueue.close`).
+    func close() {
+        queue.close(now: Date())
         refresh()
     }
 
@@ -278,13 +279,14 @@ final class NotchCenter {
         // The sample has no mail behind it (DEC-228).
         if !pill.isSample { store?.handleNotification(action, requestId: pill.id) }
         typing = false
-        dismiss()
+        queue.dismiss(now: Date())
+        refresh()
     }
 
     /// The Close button: as Esc, for its own pill only.
     func close(pillId: String) {
         guard accepts(pillId) else { return }
-        dismiss()
+        close()
     }
 
     /// The pill's Undo: the toast's own undo of the same send window. A
@@ -404,7 +406,7 @@ final class NotchCenter {
     }
 
     private func makePanel(_ id: Int) -> NotchPanel {
-        NotchPanel(content: NotchPillView(center: self, displayId: id)) { [weak self] in self?.dismiss() }
+        NotchPanel(content: NotchPillView(center: self, displayId: id)) { [weak self] in self?.close() }
     }
 }
 

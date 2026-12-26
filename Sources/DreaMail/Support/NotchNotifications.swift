@@ -214,8 +214,8 @@ struct NotchQueue: Equatable {
     /// case the send never reports back (the undo window is far shorter).
     static let sendingFor: TimeInterval = 60
 
-    /// Set by `apply`. Until closed, the pills behind wait their turn ("+N"),
-    /// oldest first.
+    /// Set by `apply`. Until closed, the pills behind wait ("+N"), oldest first;
+    /// closing takes them too (`close`).
     private(set) var mailDuration = NotchPillDuration.normal
     private(set) var current: NotchPill?
     private(set) var waiting: [NotchPill] = []
@@ -374,10 +374,19 @@ struct NotchQueue: Equatable {
         return true
     }
 
-    /// Closes the current pill (Esc, an action done).
+    /// Closes the current pill (an action done).
     mutating func dismiss(now: Date) {
         guard current != nil else { return }
         advance(now: now)
+    }
+
+    /// The user closes the pill (X or Esc). With "Until I close it" the mail
+    /// waiting behind goes too (DEC-303). The test sample closes only itself.
+    mutating func close(now: Date) {
+        if holdsMailUntilClosed, current?.isSample == false {
+            waiting.removeAll { $0.kind == .mail }
+        }
+        dismiss(now: now)
     }
 
     /// Drops every pill that matches: a withdrawal (DEC-019), or mail read
