@@ -198,6 +198,19 @@ final class MissingMessagesRetryTests: XCTestCase {
         XCTAssertTrue(row.isUnread)
     }
 
+    /// Missed without history: new mail is told by the last sync of then, not
+    /// by a later one, and the first miss counts (`BlockedArrivals`).
+    func testAMessageMissedWithoutHistoryIsStillNewLater() throws {
+        var missing = MissingMessages()
+        missing.noteMissed(["m2"], notFound: false, now: now, syncedAt: now.addingTimeInterval(-600))
+        missing.noteMissed(["m2"], notFound: false, now: now, syncedAt: now)
+        let entry = try XCTUnwrap(missing.entries["m2"])
+        XCTAssertEqual(entry.arrived(now.addingTimeInterval(-60)), true)
+        XCTAssertEqual(entry.arrived(now.addingTimeInterval(-3600)), false)
+        missing.noteMissed(["m3"], notFound: false, now: now)
+        XCTAssertNil(try XCTUnwrap(missing.entries["m3"]).arrived(now))
+    }
+
     func testANotFoundWithinTheGraceIsKeptAndNothingIsWritten() async throws {
         let q = try makeDB()
         var missing = MissingMessages()

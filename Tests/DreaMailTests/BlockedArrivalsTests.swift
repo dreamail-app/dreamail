@@ -169,6 +169,30 @@ final class BlockedArrivalsTests: XCTestCase {
         let refreshed = try store(q, "m1", thread: "t1")
         XCTAssertTrue(refreshed.inSpam)
         XCTAssertFalse(refreshed.inInbox)
+        // The message row too: images, Unsubscribe and Ask AI read it.
+        func assertFiled(_ moment: String) throws {
+            let message = try q.read { try XCTUnwrap(Message.fetchOne($0, key: "\(self.me):m1")) }
+            XCTAssertEqual(message.labelIds, "SPAM UNREAD", moment)
+            XCTAssertFalse(RemoteImagePolicy.autoLoads(message: message, threadInSpam: false, policy: .always,
+                                                       vipEmails: []), moment)
+            var good = message
+            good.labelIds = "INBOX"
+            XCTAssertEqual(TrashedMessages.withoutSpam([good, message]), [good], moment)
+        }
+        try assertFiled("read again in full")
+        try q.write { [me] db in
+            var again = try XCTUnwrap(Message.fetchOne(db, key: "\(me):m1"))
+            again.labelIds = "INBOX UNREAD"
+            try SyncEngine.upsertPending(db, items: [.init(message: again, attachments: [], headersOnly: true)])
+        }
+        try assertFiled("labels refreshed")
+        try q.write { [me] db in
+            let row = try XCTUnwrap(Message.fetchOne(db, key: "\(me):m1"))
+            let changed = try SystemLabelReconcile.apply(db, accountId: me, changes: [.init(
+                id: row.id, threadId: row.threadId, oldLabelIds: row.labelIds, newLabelIds: "INBOX UNREAD")])
+            XCTAssertEqual(changed, [])
+        }
+        try assertFiled("listings reconciled")
         try q.write { [me] db in
             let row = try XCTUnwrap(PendingThreadOp.fetchOne(db))
             try row.delete(db)
@@ -220,5 +244,71 @@ final class BlockedArrivalsTests: XCTestCase {
         try store(q, "m1", thread: "t1", from: me, labels: "SENT")
         try q.write { try $0.execute(sql: "UPDATE thread SET snoozeUntil = ?", arguments: [Date.distantFuture]) }
         XCTAssertNil(try store(q, "m2", thread: "t1", from: "ok@example.com", labels: "SPAM", at: -60).snoozeUntil)
+    }
+
+    /// Reply, Forward and the card open on arrival take the newest message
+    /// that is not the blocked one; participants leave them out.
+    func testTheBlockedMessageIsNotTheOneAnsweredNorListed() throws {
+        let q = try makeDB()
+        try store(q, "m1", thread: "t1", from: "Ann <ok@example.com>", labels: "INBOX")
+        let row = try store(q, "m2", thread: "t1", at: 60)
+        XCTAssertEqual(row.participants, "Ann")
+        let messages = try q.read { try Message.order(Column("date")).fetchAll($0) }
+        XCTAssertEqual(ForwardComposer.newestSentMessage(in: messages)?.gmailId, "m1")
+        XCTAssertEqual(ThreadMessageRoles(messages: messages).openExpandedIds, ["\(me):m1"])
+        var draft = messages[0]
+        draft.labelIds = "DRAFT"
+        XCTAssertEqual(ComposeDrafts.replyParent(forDraft: draft, inThread: messages + [draft])?.gmailId, "m1")
+    }
+
+    /// "Not spam" and its undo, both still queued, then refused: the blocked
+    /// message was in Spam on Gmail all along and its row still says so.
+    func testARefusedUndoOfNotSpamLeavesTheMessageInSpam() throws {
+        let q = try makeDB()
+        try store(q, "m1", thread: "t1", from: "ok@example.com", labels: "INBOX")
+        let row = try store(q, "m2", thread: "t1", labels: "SPAM", at: 60)
+        try q.write { [me] db in
+            let ids = try BlockedArrivals.spamIds(db, threads: [row])[row.id]
+            XCTAssertEqual(ids, ["m2"])
+            let change = ThreadUndo.remote(.notSpam)
+                .merged(with: ThreadUndo.undoSpamRemote(.notSpam, original: row, spamIds: ids))
+            try TrashedMessages.revertStoredRestores(db, accountId: me, change: change)
+            XCTAssertEqual(try Message.fetchOne(db, key: "\(me):m2")?.labelIds, "SPAM")
+        }
+    }
+
+    /// v111: rows stored before DEC-313 take the new `inSpam`, by the rule
+    /// a derive applies.
+    func testMigrationClearsTheFlagOfLiveConversationsOnly() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v110")
+        let conversations: [(id: String, from: String, labels: String, queued: Bool)] = [
+            ("inbox", "ok@example.com", "INBOX", false), ("archived", "ok@example.com", "", false),
+            ("own", "Me <Me@example.com>", "SENT", false), ("trashed", "ok@example.com", "INBOX TRASH", false),
+            ("queued", "ok@example.com", "INBOX", true),
+        ]
+        try q.write { db in
+            try Account(id: self.me, displayName: "A", historyId: nil, lastSyncAt: nil, senderName: "").save(db)
+            for c in conversations {
+                for (id, from, labels) in [("\(c.id)-b", "bad@example.com", "SPAM"), ("\(c.id)-g", c.from, c.labels)] {
+                    try Message(
+                        id: "\(self.me):\(id)", accountId: self.me, gmailId: id, threadId: "\(self.me):\(c.id)",
+                        fromHeader: from, toHeader: self.me, ccHeader: "", bccHeader: "", subject: "S",
+                        date: self.t0, snippet: "", bodyText: "", bodyHTML: nil, messageIdHeader: "",
+                        referencesHeader: "", labelIds: labels, isUnread: false, hasAttachment: false).save(db)
+                }
+                try SyncEngine.deriveThreads(db, for: ["\(self.me):\(c.id)"], accountId: self.me)
+                if c.queued {
+                    try PendingThreadOp.enqueue(db, accountId: self.me, gmailThreadId: c.id, change: .modify(add: ["SPAM"]))
+                }
+            }
+        }
+        func live() throws -> Set<String> {
+            try q.read { Set(try String.fetchAll($0, sql: "SELECT gmailThreadId FROM thread WHERE inSpam = 0")) }
+        }
+        XCTAssertEqual(try live(), ["inbox", "archived", "queued"])
+        try q.write { try $0.execute(sql: "UPDATE thread SET inSpam = 1") }
+        try AppDatabase.migrator.migrate(q)
+        XCTAssertEqual(try live(), ["inbox", "archived"])
     }
 }

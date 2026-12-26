@@ -66,6 +66,13 @@ enum ThreadUndo {
         }
     }
 
+    /// A snooze's Gmail side: nothing for a conversation not in the Inbox.
+    /// Queued offline, the removal would cancel out with the INBOX its wake
+    /// adds (`RemoteThreadChange.merged`), and Gmail would never get that.
+    static func snoozeRemote(_ t: MailThread) -> RemoteThreadChange {
+        .modify(remove: t.inInbox ? ["INBOX"] : [])
+    }
+
     // MARK: - Undo
 
     /// Local undo. `t` must be the post-action copy; `wasInInbox` comes from
@@ -122,6 +129,36 @@ enum ThreadUndo {
         case .spam: return .modify(add: inbox, remove: ["SPAM"])
         case .notSpam: return .modify(add: ["SPAM"], remove: ["INBOX"])
         }
+    }
+
+    /// Gmail side of the undo of "Report spam" and "Not spam": the messages
+    /// that were spam before go back to Spam, the others stay out of it.
+    /// `spamIds`: `BlockedArrivals.spamIds`; nil is a conversation all in
+    /// Spam, or a read that failed.
+    /// shortcut: a spam message Gmail has and this Mac does not comes out of
+    /// Spam with the others; list the thread's ids from Gmail if it is seen.
+    static func undoSpamRemote(_ action: Action, original: MailThread,
+                               spamIds: [String]?) -> RemoteThreadChange {
+        let inbox = original.inInbox ? ["INBOX"] : []
+        let base: RemoteThreadChange
+        if spamIds == nil, original.inSpam {
+            // Reported when it was all spam already: nothing to undo.
+            return action == .spam ? .modify() : undoRemote(action, wasInInbox: original.inInbox)
+        } else if action == .spam {
+            base = undoRemote(action, wasInInbox: original.inInbox)
+        } else {
+            base = .modify(remove: original.inInbox ? [] : ["INBOX"])
+        }
+        return .ordered([base, .modifyMessages(ids: spamIds ?? [], add: ["SPAM"],
+                                               remove: action == .spam ? inbox : ["INBOX"])])
+    }
+
+    /// Its local side; `t` is the post-action copy.
+    static func restoreSpam(_ action: Action, original: MailThread, _ t: inout MailThread) {
+        restore(action, wasInInbox: original.inInbox, &t)
+        t.applyLabelMutation(add: Set((original.inInbox ? ["INBOX"] : []) + (original.hasSpam ? ["SPAM"] : [])),
+                             remove: original.hasSpam ? [] : ["SPAM"])
+        t.inSpam = original.inSpam
     }
 
     /// Bulk undo: one group per pre-action inbox state, because one bulk

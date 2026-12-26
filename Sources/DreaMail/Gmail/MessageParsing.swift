@@ -933,9 +933,10 @@ enum ForwardComposer {
 
     /// Newest non-draft message in an oldest-first list. Shared by keyboard
     /// reply/forward, command palette, and the reading-pane toolbar so none
-    /// parent a compose on an unsent draft at the end of the thread.
+    /// parent a compose on an unsent draft at the end of the thread, nor on
+    /// a spam message of a conversation that has others (DEC-313).
     static func newestSentMessage(in msgs: [Message]) -> Message? {
-        msgs.last(where: { !hasDraftLabel($0.labelIds) })
+        TrashedMessages.withoutSpam(msgs).last(where: { !hasDraftLabel($0.labelIds) })
     }
 
     /// Newest *live* draft (oldest-first list → last match). Discarded

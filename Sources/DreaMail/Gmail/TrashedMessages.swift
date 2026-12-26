@@ -163,10 +163,7 @@ enum TrashedMessages {
         let messages = try Message.filter(Column("threadId") == thread.id).fetchAll(db)
         let visible = Self.shown(messages, threadInTrash: thread.inTrash)
         for (label, flag) in [("UNREAD", thread.isUnread), ("STARRED", thread.isStarred),
-                              ("INBOX", thread.inInbox),
-                              // Just reported: no message says SPAM yet.
-                              // Partly spam: one does, the rest stay live.
-                              ("SPAM", thread.hasSpam)] {
+                              ("INBOX", thread.inInbox)] {
             let holders = visible.filter { SyncEngine.labelIdsContain($0.labelIds, label) }
             if !flag, !holders.isEmpty {
                 try relabel(db, accountId: thread.accountId, ids: holders.map(\.gmailId),
@@ -175,6 +172,16 @@ enum TrashedMessages {
                 try relabel(db, accountId: thread.accountId, ids: visible.map(\.gmailId),
                             add: [label], remove: [])
             }
+        }
+        // "Not spam" reaches the trashed messages too. SPAM is added only to a
+        // conversation just reported (its messages still say live): one that
+        // is spam in part keeps the others out of it.
+        if !thread.hasSpam {
+            let spam = messages.filter { SyncEngine.labelIdsContain($0.labelIds, "SPAM") }
+            try relabel(db, accountId: thread.accountId, ids: spam.map(\.gmailId), add: [], remove: ["SPAM"])
+        } else if thread.inSpam, BlockedArrivals.isLive(visible)
+                    || !visible.contains(where: { SyncEngine.labelIdsContain($0.labelIds, "SPAM") }) {
+            try relabel(db, accountId: thread.accountId, ids: visible.map(\.gmailId), add: ["SPAM"], remove: [])
         }
         // A user label added or removed from the list is also on the thread
         // row only: without this the derive below took it off (or put it
@@ -200,7 +207,9 @@ enum TrashedMessages {
     /// open conversation (star, delete, mark unread, and their undo). These
     /// are its `modifyMessages` steps, except the re-trash step of a trash
     /// undo (`ThreadUndo.undoTrashRemote`): it adds TRASH right after the
-    /// thread-level un-trash and only ever reached the thread row.
+    /// thread-level un-trash and only ever reached the thread row. So does
+    /// the re-spam step of a "Not spam" or "Report spam" undo
+    /// (`ThreadUndo.undoSpamRemote`), after a thread-level SPAM removal.
     /// shortcut: a message delete queued offline right after the undo of a
     /// conversation trash has the same shape, so a refusal of that delete
     /// leaves the message trashed locally until the next sync of its labels.
@@ -215,6 +224,9 @@ enum TrashedMessages {
             case .modifyMessages(let ids, let add, let remove):
                 if add.contains("TRASH"), index > 0,
                    case .modify(_, let before) = steps[index - 1], before.contains("TRASH") {
+                    continue
+                }
+                if add.contains("SPAM"), steps[..<index].contains(where: { $0.removeLabels.contains("SPAM") }) {
                     continue
                 }
                 out.append((ids: ids, add: add, remove: remove))
@@ -245,6 +257,18 @@ enum TrashedMessages {
             try relabel(db, accountId: accountId, ids: r.ids, add: r.remove, remove: r.add)
         }
         return !restores.isEmpty
+    }
+
+    /// `message` as just read from Gmail, with the edits stored on its row
+    /// (`storedRestores`) that still wait in the queue. Call inside the write.
+    static func layingStoredEdits(_ db: Database, on message: Message) throws -> Message {
+        let gmailThreadId = String(message.threadId.dropFirst(message.accountId.count + 1))
+        guard let change = try PendingThreadOp
+            .filter(Column("accountId") == message.accountId && Column("gmailThreadId") == gmailThreadId)
+            .fetchOne(db)?.change else { return message }
+        return storedRestores(in: change).reduce(message) {
+            SyncEngine.applyingLocalEdit(.modifyMessages(ids: $1.ids, add: $1.add, remove: $1.remove), to: $0)
+        }
     }
 
     private static func relabel(_ db: Database, accountId: String, ids: [String],

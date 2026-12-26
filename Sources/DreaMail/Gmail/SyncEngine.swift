@@ -773,12 +773,13 @@ actor SyncEngine {
     /// Records ids a catch-up could not download (see `MissingMessages`).
     /// `arrived`: as `PendingUpsert.arrived`, for the retry.
     private func noteMissedMessages(notFound: [String], skipped: [String],
+                                    syncedAt: Date? = nil,
                                     arrived: (String) -> Bool? = { _ in nil }) {
         guard !notFound.isEmpty || !skipped.isEmpty else { return }
         var missing = MissingMessages.load(accountId: accountId)
         let now = Date()
-        missing.noteMissed(notFound, notFound: true, now: now, arrived: arrived)
-        missing.noteMissed(skipped, notFound: false, now: now, arrived: arrived)
+        missing.noteMissed(notFound, notFound: true, now: now, syncedAt: syncedAt, arrived: arrived)
+        missing.noteMissed(skipped, notFound: false, now: now, syncedAt: syncedAt, arrived: arrived)
         missing.save(accountId: accountId)
     }
 
@@ -835,7 +836,7 @@ actor SyncEngine {
                 report.messages, accountId: accountId)
             let items = parsed.map {
                 PendingUpsert(message: $0.0, attachments: $0.1, headersOnly: false,
-                              arrived: missing.entries[$0.0.gmailId]?.arrived)
+                              arrived: missing.entries[$0.0.gmailId]?.arrived($0.0.date))
             }
             if !items.isEmpty {
                 touched = try await db.write { db in
@@ -1435,7 +1436,13 @@ actor SyncEngine {
                 cap.record(listed: listedIds.count, missing: missingGmailIds.count)
                 // Batch HTTP when enabled; retry-exhausted ids retry next window pass.
                 let report = try await client.getMessages(ids: missingGmailIds)
-                noteMissedMessages(notFound: report.notFoundIds, skipped: report.skippedIds)
+                if !report.notFoundIds.isEmpty || !report.skippedIds.isEmpty {
+                    let synced = try await db.read { [accountId] db in
+                        try Account.fetchOne(db, key: accountId)?.lastSyncAt
+                    }
+                    noteMissedMessages(notFound: report.notFoundIds, skipped: report.skippedIds,
+                                       syncedAt: synced ?? .distantPast)
+                }
                 // Parse off this actor, in parallel, one slice at a time; the
                 // loop then only buffers and flushes, in fetch order. Slicing
                 // bounds how many parsed bodies (HTML plus inlined CID images)
@@ -2150,6 +2157,9 @@ actor SyncEngine {
         for item in items {
             var msg = item.message
             let existing = try Message.fetchOne(db, key: msg.id)
+            // Read again before a queued edit of it reached Gmail (a blocked
+            // sender's move to Spam): Gmail's labels must not undo it.
+            if existing != nil { msg = try TrashedMessages.layingStoredEdits(db, on: msg) }
             if item.headersOnly {
                 // Preserve body + attachments; keep hasAttachment if metadata
                 // reported none (empty payload always looks attachment-free).
@@ -2436,7 +2446,7 @@ actor SyncEngine {
         // state, date and snippet, as in Gmail (DEC-165), but is not one of
         // its messages (DEC-133): subject, participants and count skip it.
         let shown = EmailReaction.split(messages).shown
-        let placing = BlockedArrivals.placing(messages, snoozed: existing?.snoozeUntil != nil)
+        let placing = BlockedArrivals.placing(messages)
         guard !shown.isEmpty, let newest = placing.first else { return nil }
         let unionLabels = Set(every.flatMap { $0.labelIds.split(separator: " ").map(String.init) })
         let allLabels = Set(messages.flatMap { $0.labelIds.split(separator: " ").map(String.init) })
@@ -2449,7 +2459,8 @@ actor SyncEngine {
         // Participants in chronological order, deduped, own account as "me".
         var seen = Set<String>()
         var participants: [String] = []
-        for m in shown.reversed() {
+        let writers = EmailReaction.split(placing).shown
+        for m in (writers.isEmpty ? shown : writers).reversed() {
             let sender = MessageParser.emailAddress(m.fromHeader)
             let name = sender == accountId ? "me" : MessageParser.displayName(fromHeader: m.fromHeader)
             let short = name.split(separator: " ").first.map(String.init) ?? name

@@ -1111,7 +1111,8 @@ final class AskAIController {
         for id in ids {
             // Headers first (ids only), bodies once via `messagesWithBodies`.
             // `messages(inThread:)` here hydrated every body twice.
-            let headers = TrashedMessages.withoutSpam(store.messageHeaders(inThread: id))
+            let headers = TrashedMessages.withoutSpam(TrashedMessages.shown(
+                store.messageHeaders(inThread: id), threadInTrash: store.thread(withId: id)?.inTrash ?? false))
             let hydrated = store.messagesWithBodies(ids: headers.map(\.id))
             let bodies = hydrated.isEmpty ? headers : hydrated
             guard !bodies.isEmpty else {

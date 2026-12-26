@@ -31,7 +31,7 @@ enum ComposeDrafts {
             }
         }
         // Chronological last non-draft (msgs is oldest-first from messages(inThread:)).
-        return nonDrafts.last
+        return ForwardComposer.newestSentMessage(in: msgs)
     }
 }
 

@@ -3414,6 +3414,25 @@ final class AppDatabase: @unchecked Sendable {
                 try db.alter(table: table) { t in t.add(column: "missingAttachments", .text) }
             }
         }
+        // v111: a conversation with a spam message and live mail from others is
+        // no longer in Spam (DEC-313, `BlockedArrivals.placing`). Its read
+        // state, preview and date follow at its next sync. Not one with a
+        // queued edit: it may just have been reported.
+        m.registerMigration("v111") { db in
+            try db.execute(sql: """
+                UPDATE thread SET inSpam = 0 WHERE inSpam = 1 AND inTrash = 0
+                AND EXISTS (SELECT 1 FROM message WHERE message.threadId = thread.id
+                    AND (' ' || labelIds || ' ') LIKE '% SPAM %' AND (' ' || labelIds || ' ') NOT LIKE '% TRASH %')
+                AND EXISTS (SELECT 1 FROM message WHERE message.threadId = thread.id
+                    AND (' ' || labelIds || ' ') NOT LIKE '% SPAM %' AND (' ' || labelIds || ' ') NOT LIKE '% TRASH %'
+                    AND (' ' || labelIds || ' ') NOT LIKE '% DRAFT %'
+                    AND ((' ' || labelIds || ' ') LIKE '% INBOX %'
+                         OR ((' ' || labelIds || ' ') NOT LIKE '% SENT %'
+                             AND instr(lower(fromHeader), lower(message.accountId)) = 0)))
+                AND NOT EXISTS (SELECT 1 FROM pendingThreadOp WHERE pendingThreadOp.accountId = thread.accountId
+                    AND pendingThreadOp.gmailThreadId = thread.gmailThreadId)
+                """)
+        }
         return m
     }
 }

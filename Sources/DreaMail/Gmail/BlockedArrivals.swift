@@ -65,18 +65,37 @@ enum BlockedArrivals {
     }
 
     /// The messages that place a conversation in the list: a spam message in
-    /// one that stays in the Inbox (or snoozed) does not make it unread, move
-    /// it up, show as its preview or notify. `messages` for any other.
-    static func placing(_ messages: [Message], snoozed: Bool) -> [Message] {
+    /// a live one does not make it unread, move it up, show as its preview or
+    /// notify. Live: another message is in the Inbox or came from someone
+    /// else, so an archived or snoozed conversation stays out of Spam. The
+    /// user's own replies alone do not count. `messages` for any other.
+    static func placing(_ messages: [Message]) -> [Message] {
         let live = messages.filter { !SyncEngine.labelIdsContain($0.labelIds, "SPAM") }
-        guard live.count < messages.count, !live.isEmpty,
-              live.contains(where: {
-                  // Snoozed: no INBOX. The user's own replies alone do not
-                  // count, or spam reported on Gmail would wake.
-                  SyncEngine.labelIdsContain($0.labelIds, "INBOX")
-                      || (snoozed && !SyncEngine.isOwnOutbound($0, accountEmail: $0.accountId.lowercased()))
-              })
-        else { return messages }
+        guard live.contains(where: {
+            !SyncEngine.isOwnOutbound($0, accountEmail: $0.accountId.lowercased())
+        }) else { return messages }
         return live
+    }
+
+    /// `messages` (`TrashedMessages.shown`) hold spam in a live conversation.
+    static func isLive(_ messages: [Message]) -> Bool {
+        placing(messages).count < messages.count
+    }
+
+    /// Per conversation that is spam in part, the Gmail ids of its spam
+    /// messages, for the exact undo (`ThreadUndo.undoSpamRemote`); drafts
+    /// left out, as in `TrashedMessages.liveIds`. One all in Spam, or just
+    /// reported and not synced yet, is not in the result.
+    static func spamIds(_ db: Database, threads: [MailThread]) throws -> [String: [String]] {
+        var out: [String: [String]] = [:]
+        for thread in threads where thread.hasSpam {
+            let messages = try Message.filter(Column("threadId") == thread.id)
+                .order(Column("date").desc).fetchAll(db)
+            let spam = messages.filter { SyncEngine.labelIdsContain($0.labelIds, "SPAM") && !TrashedMessages.isDraft($0) }
+            guard !spam.isEmpty, spam.count < messages.count,
+                  !thread.inSpam || !isLive(TrashedMessages.shown(messages, threadInTrash: thread.inTrash)) else { continue }
+            out[thread.id] = spam.map(\.gmailId)
+        }
+        return out
     }
 }

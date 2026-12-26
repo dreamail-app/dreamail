@@ -991,20 +991,15 @@ extension MailStore {
     func markSpam(_ thread: MailThread) {
         guard !refusesPartlyTrashed([thread]) else { return }
         let priorFocus = selectedThreadId
-        let wasInInbox = thread.inInbox
-        let acted = mutateThread(thread, autoAdvanceAction: "spam",
-                                 remote: ThreadUndo.remote(.spam)) {
-            ThreadUndo.apply(.spam, &$0)
-        }
+        let spamIds = loadSpamIds([thread])
+        // Chained, like its undo (see `trash`).
+        let acted = mutateThreads([thread], autoAdvanceAction: "spam",
+                                  remote: ThreadUndo.remote(.spam), alwaysChained: true,
+                                  local: { ThreadUndo.apply(.spam, &$0) }).first ?? thread
         offerUndo("Marked as spam") { [weak self] in
             guard let self else { return }
             self.pinReadStateKeep([thread.id])
-            self.mutateThread(
-                acted, remote: ThreadUndo.undoRemote(.spam, wasInInbox: wasInInbox)
-            ) {
-                ThreadUndo.restore(.spam, wasInInbox: wasInInbox, &$0)
-            }
-            self.restoreSelectionFocus(priorFocus)
+            self.undoSpam(.spam, acted: [acted], originals: [thread], spamIds: spamIds, focus: priorFocus)
         }
     }
 
@@ -1013,22 +1008,48 @@ extension MailStore {
     func markNotSpam(_ thread: MailThread) {
         guard !refusesPartlyTrashed([thread]) else { return }
         let priorFocus = selectedThreadId
-        let wasInInbox = thread.inInbox
-        let acted = mutateThread(thread, autoAdvanceAction: "not-spam",
-                                 remote: ThreadUndo.remote(.notSpam)) {
-            ThreadUndo.apply(.notSpam, &$0)
-        }
+        let spamIds = loadSpamIds([thread])
+        // Chained, like its undo (see `trash`).
+        let acted = mutateThreads([thread], autoAdvanceAction: "not-spam",
+                                  remote: ThreadUndo.remote(.notSpam), alwaysChained: true,
+                                  local: { ThreadUndo.apply(.notSpam, &$0) }).first ?? thread
         if let offer = unblockOffer(for: [thread]) { showUnblockOffer(offer) }
         offerUndo("Marked as not spam") { [weak self] in
             guard let self else { return }
             self.withdrawUnblockOffer(for: [thread.id])
             self.pinReadStateKeep([thread.id])
-            self.mutateThread(
-                acted, remote: ThreadUndo.undoRemote(.notSpam, wasInInbox: wasInInbox)
-            ) {
-                ThreadUndo.restore(.notSpam, wasInInbox: wasInInbox, &$0)
-            }
-            self.restoreSelectionFocus(priorFocus)
+            self.undoSpam(.notSpam, acted: [acted], originals: [thread], spamIds: spamIds, focus: priorFocus)
+        }
+    }
+
+    /// The spam messages of conversations about to be reported or cleared
+    /// (`BlockedArrivals.spamIds`), read like `loadTrashStates`.
+    private func loadSpamIds(_ threads: [MailThread]) -> Task<[String: [String]], Never> {
+        let pool = db
+        return Task {
+            (try? await pool.read { db in try BlockedArrivals.spamIds(db, threads: threads) }) ?? [:]
+        }
+    }
+
+    /// Undo of "Report spam" or "Not spam": exactly the messages that were
+    /// in Spam go back there.
+    private func undoSpam(_ action: ThreadUndo.Action, acted: [MailThread], originals: [MailThread],
+                          spamIds: Task<[String: [String]], Never>, focus: String?) {
+        Task { @MainActor [weak self] in
+            let spamIds = await spamIds.value
+            guard let self else { return }
+            let before = Dictionary(originals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            self.mutateThreads(
+                acted, remote: .modify(),
+                remotes: before.mapValues {
+                    ThreadUndo.undoSpamRemote(action, original: $0, spamIds: spamIds[$0.id])
+                },
+                alwaysChained: true,
+                local: { thread in
+                    guard let original = before[thread.id] else { return }
+                    ThreadUndo.restoreSpam(action, original: original, &thread)
+                })
+            self.restoreSelectionFocus(focus)
         }
     }
 
@@ -1044,8 +1065,9 @@ extension MailStore {
         let focus = selectedThreadId
         let markAsSpam = targets.contains { !offersNotSpam($0) }
         let action: ThreadUndo.Action = markAsSpam ? .spam : .notSpam
+        let spamIds = loadSpamIds(targets)
         let acted = mutateThreads(targets, autoAdvanceAction: markAsSpam ? "spam" : "not-spam",
-                                  remote: ThreadUndo.remote(action), local: {
+                                  remote: ThreadUndo.remote(action), alwaysChained: true, local: {
             ThreadUndo.apply(action, &$0)
         })
         clearCheckedThreads()
@@ -1059,8 +1081,7 @@ extension MailStore {
             guard let self else { return }
             self.withdrawUnblockOffer(for: ids)
             self.pinReadStateKeep(ids)
-            self.undoThreads(action, acted: acted, originals: targets)
-            self.restoreSelectionFocus(focus)
+            self.undoSpam(action, acted: acted, originals: targets, spamIds: spamIds, focus: focus)
         }
     }
 
@@ -1419,7 +1440,7 @@ extension MailStore {
         let action = ThreadUndo.Action.snooze(until: date)
         let wasInInbox = thread.inInbox
         let acted = mutateThread(thread, autoAdvanceAction: "snooze",
-                                 remote: ThreadUndo.remote(action)) {
+                                 remote: ThreadUndo.snoozeRemote(thread)) {
             ThreadUndo.apply(action, &$0)
         }
         snoozeWake?.arm(date)
@@ -1459,7 +1480,9 @@ extension MailStore {
         let focus = selectedThreadId
         let action = ThreadUndo.Action.snooze(until: date)
         let acted = mutateThreads(targets, autoAdvanceAction: "snooze",
-                                  remote: ThreadUndo.remote(action), local: {
+                                  remote: ThreadUndo.remote(action),
+                                  remotes: Dictionary(targets.map { ($0.id, ThreadUndo.snoozeRemote($0)) },
+                                                      uniquingKeysWith: { first, _ in first }), local: {
             ThreadUndo.apply(action, &$0)
         })
         snoozeWake?.arm(date)
