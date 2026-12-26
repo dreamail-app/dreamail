@@ -219,6 +219,8 @@ struct NotchQueue: Equatable {
     private(set) var mailDuration = NotchPillDuration.normal
     private(set) var current: NotchPill?
     private(set) var waiting: [NotchPill] = []
+    /// Mail the user moved past with the arrows (DEC-306), nearest last.
+    private(set) var passed: [NotchPill] = []
     /// When the current pill tucks back; nil while it waits for an update
     /// (a send in its undo window) or to be closed.
     private(set) var deadline: Date?
@@ -252,8 +254,28 @@ struct NotchQueue: Equatable {
         guard clickCount <= 1, current?.id == id, let shownAt else { return false }
         return now.timeIntervalSince(shownAt) >= armDelay
     }
-    /// Pills after the current one, for the "+N" count.
-    var moreCount: Int { waiting.count }
+    /// The other pills, for the "+N" count.
+    var moreCount: Int { passed.count + waiting.count }
+
+    var canGoBack: Bool { !passed.isEmpty }
+    /// Not onto a send: it has no arrows to come back.
+    var canGoForward: Bool { waiting.first?.kind == .mail }
+
+    /// "1 of 3" between the arrows.
+    var positionText: String { "\(passed.count + 1) of \(moreCount + 1)" }
+
+    /// The arrows: the mail left stays in the queue, with its draft.
+    mutating func browse(forward: Bool, now: Date) {
+        guard let shown = current, shown.kind == .mail, forward ? canGoForward : canGoBack else { return }
+        if !replyDraft.isEmpty { drafts[shown.identity] = replyDraft }
+        if forward {
+            passed.append(shown)
+            show(waiting.removeFirst(), now: now)
+        } else {
+            waiting.insert(shown, at: 0)
+            show(passed.removeLast(), now: now)
+        }
+    }
 
     /// New mail, newest first as it is posted: the codes go in from the
     /// oldest, so the newest one ends up on screen.
@@ -283,10 +305,13 @@ struct NotchQueue: Equatable {
             }
             return
         }
-        // A waiting pill with a draft is replaced only by its own message.
-        if let i = waiting.firstIndex(where: {
-            $0.id == pill.id && ($0.identity == pill.identity || drafts[$0.identity] == nil)
-        }) {
+        // A queued pill with a draft is replaced only by its own message.
+        let replaces = { [drafts] (old: NotchPill) in
+            old.id == pill.id && (old.identity == pill.identity || drafts[old.identity] == nil)
+        }
+        // A later message of a mail moved past is new again.
+        passed.removeAll(where: replaces)
+        if let i = waiting.firstIndex(where: replaces) {
             guard pill.isSample || pill.code != nil else { return waiting[i] = pill }
             waiting.remove(at: i)
         }
@@ -336,12 +361,13 @@ struct NotchQueue: Equatable {
     }
 
     func hasStaleCode(now: Date) -> Bool {
-        (waiting + [current].compactMap { $0 }).contains { $0.codeUntil.map { now >= $0 } == true }
+        (passed + waiting + [current].compactMap { $0 }).contains { $0.codeUntil.map { now >= $0 } == true }
     }
 
     mutating func expireCodes(now: Date) {
         current?.expireCode(now: now)
         for i in waiting.indices { waiting[i].expireCode(now: now) }
+        for i in passed.indices { passed[i].expireCode(now: now) }
     }
 
     /// The settings, also on a pill already up (DEC-301): a new time starts
@@ -349,7 +375,7 @@ struct NotchQueue: Equatable {
     /// for good). True when the queue changed.
     @discardableResult
     mutating func apply(_ duration: NotchPillDuration, style: NotificationStyle, now: Date) -> Bool {
-        if style != .notch, current?.kind == .mail || waiting.contains(where: { $0.kind == .mail }) {
+        if style != .notch, current?.kind == .mail || (passed + waiting).contains(where: { $0.kind == .mail }) {
             remove(now: now) { $0.kind == .mail }
             return true
         }
@@ -405,6 +431,8 @@ struct NotchQueue: Equatable {
     @discardableResult
     mutating func tick(now: Date) -> Bool {
         guard isDue(now: now) else { return false }
+        // The mail moved past was seen: it goes with the last one.
+        if waiting.isEmpty, current?.kind == .mail { passed.removeAll { drafts[$0.identity] == nil } }
         advance(now: now)
         return true
     }
@@ -422,6 +450,7 @@ struct NotchQueue: Equatable {
     mutating func close(now: Date) {
         if holdsMailUntilClosed, current?.isSample == false {
             waiting = waiting.filter { $0.kind != .mail || drafts[$0.identity] != nil || isHeldCode($0) }
+            passed.removeAll { drafts[$0.identity] == nil }
         }
         dismiss(now: now)
     }
@@ -429,7 +458,8 @@ struct NotchQueue: Equatable {
     /// Drops every pill that matches: a withdrawal (DEC-019), or mail read
     /// or deleted elsewhere.
     mutating func remove(now: Date, where match: (NotchPill) -> Bool) {
-        for pill in waiting where match(pill) { drafts[pill.identity] = nil }
+        for pill in passed + waiting where match(pill) { drafts[pill.identity] = nil }
+        passed.removeAll(where: match)
         waiting.removeAll(where: match)
         if let current, match(current) { advance(now: now) }
     }
@@ -446,6 +476,7 @@ struct NotchQueue: Equatable {
         held = false
         replyDraft = ""
         guard !waiting.isEmpty else {
+            if let last = passed.popLast() { return show(last, now: now) }
             current = nil
             deadline = nil
             // The notch emptied now: a pill arriving within `armDelay`
