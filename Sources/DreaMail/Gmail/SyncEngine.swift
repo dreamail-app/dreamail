@@ -468,8 +468,21 @@ actor SyncEngine {
         }
         let labels = completed
         let fullReads = readInFull
+        // A saved view cannot come back: before one goes with its label,
+        // Gmail is asked for that label by id.
+        let unsure = try await db.read { [accountId] db in
+            try Self.labelsToConfirmGone(db, accountId: accountId, listed: labels)
+        }
+        var gone: Set<String> = []
+        for row in unsure {
+            do { _ = try await client.label(row.gmailLabelId) }
+            catch where SendThreading.isNotFound(error) { gone.insert(row.gmailLabelId) }
+            catch {}  // not confirmed: the label stays until a later sync
+        }
+        let confirmed = gone
         try await db.write { [accountId] db in
-            try Self.applyLabels(db, accountId: accountId, labels: labels, readInFull: fullReads)
+            try Self.applyLabels(db, accountId: accountId, labels: labels, readInFull: fullReads,
+                                 confirmedGone: confirmed)
         }
         labelsSyncedAt = now
     }
@@ -527,12 +540,26 @@ actor SyncEngine {
         return (merged, Set(full.keys))
     }
 
+    /// The stored user labels missing from Gmail's list that a saved view
+    /// would go with.
+    static func labelsToConfirmGone(_ db: Database, accountId: String, listed: [GLabel]) throws -> [LabelRow] {
+        guard !listed.isEmpty else { return [] }
+        let ids = Set(listed.map(\.id))
+        return try LabelRow.filter(Column("accountId") == accountId).fetchAll(db).filter { row in
+            guard !ids.contains(row.gmailLabelId) else { return false }
+            let views = try LabelRemoval.stored(db, removing: [row])
+            return !views.removed.isEmpty || !views.updated.isEmpty
+        }
+    }
+
     /// Makes this account's label rows match Gmail's label list: inserts
     /// new labels, updates changed ones, and deletes rows whose label Gmail
     /// no longer lists (deleted in Gmail). Other accounts are not touched.
     ///
     /// An empty list deletes nothing: every mailbox has system labels, so
-    /// an empty answer is a bad response, not "all labels deleted".
+    /// an empty answer is a bad response, not "all labels deleted". For the
+    /// same reason a label a saved view would go with is deleted, with the
+    /// view, only when it is in `confirmedGone`.
     /// Exercised directly by the test suite.
     ///
     /// A Gmail color the app has just written (`PendingLabelColorEdits`)
@@ -546,6 +573,7 @@ actor SyncEngine {
     /// the list's.
     static func applyLabels(_ db: Database, accountId: String, labels: [GLabel],
                             readInFull: Set<String> = [],
+                            confirmedGone: Set<String> = [],
                             pendingColors: PendingLabelColorEdits = .shared,
                             defaults: UserDefaults = .standard,
                             now: Date = Date()) throws {
@@ -590,7 +618,10 @@ actor SyncEngine {
         // Compared in memory, not with `NOT IN (…)`: the fetched list can
         // exceed what one statement binds.
         let fetched = Set(labels.map(\.id))
-        let goneRows = stored.filter { !fetched.contains($0.gmailLabelId) }
+        let unsure = Set(try labelsToConfirmGone(db, accountId: accountId, listed: labels)
+            .map(\.gmailLabelId)).subtracting(confirmedGone)
+        let goneRows = stored.filter { !fetched.contains($0.gmailLabelId) && !unsure.contains($0.gmailLabelId) }
+        try LabelRemoval.forgetViews(db, on: goneRows)
         for chunk in sqlChunks(goneRows.map(\.id)) {
             try db.execute(
                 sql: "DELETE FROM label WHERE accountId = ? AND id IN (\(placeholders(chunk.count)))",

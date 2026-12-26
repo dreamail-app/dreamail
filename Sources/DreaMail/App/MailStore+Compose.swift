@@ -1453,20 +1453,27 @@ extension MailStore {
             let local = row.local
             let replyTo = local.replyToMessageId.flatMap { messageBody(id: $0) }
             let draft = local.replacingDraftId.flatMap { messageBody(id: $0) }
-            guard try await saveDraft(
-                from: local.accountId, fromEmail: local.fromEmail, to: local.toHeader,
-                cc: local.ccHeader, bcc: local.bccHeader, subject: local.subject,
-                body: local.body, replyTo: replyTo, forward: local.forward,
-                attachments: local.attachments, replacing: draft, silent: true,
-                syncAfter: false,
-                signatureStyle: local.signatureStyle.map(ComposeSignatureStyle.init(storageValue:))) != nil
-            else { return false }
+            do {
+                guard try await saveDraft(
+                    from: local.accountId, fromEmail: local.fromEmail, to: local.toHeader,
+                    cc: local.ccHeader, bcc: local.bccHeader, subject: local.subject,
+                    body: local.body, replyTo: replyTo, forward: local.forward,
+                    attachments: local.attachments, replacing: draft, silent: true,
+                    syncAfter: false,
+                    signatureStyle: local.signatureStyle.map(ComposeSignatureStyle.init(storageValue:))) != nil
+                else { return false }
+            } catch where AccountLifecycle.isReauthRequired(error) {
+                // Now, not after the run: a sign-in completed while the
+                // other drafts upload must not be asked for again.
+                requireReauthorization(for: row.account)
+                throw error
+            }
             isOffline = false
             deleteLocalDraft(local, silent: true)
             return true
         }
         if report.wentOffline { isOffline = true }
-        for account in report.needingSignIn.sorted() {
+        for account in report.needingSignIn.sorted() where accountsNeedingReauth.contains(account) {
             requireReauthorization(for: account, interactive: interactive)
         }
         // Reported once per draft and edit: the next flush retries it quietly.

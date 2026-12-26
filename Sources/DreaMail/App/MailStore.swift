@@ -3649,7 +3649,15 @@ struct ComposeRequest: Identifiable {
             firstSyncPendingAccountIds = nextFirstSync
         }
         if nextLabels != labelsByAccount {
+            func inScope(_ labels: [String: [LabelRow]]) -> [LabelRow] {
+                labels.values.flatMap { $0 }.filter { activeAccountId == nil || $0.accountId == activeAccountId }
+            }
+            var nextChips = chips
+            nextChips.dropLostLabel(from: inScope(labelsByAccount), to: inScope(nextLabels))
             labelsByAccount = nextLabels
+            if nextChips != chips { chips = nextChips }
+            // A label gone elsewhere takes its saved views with it.
+            reloadSavedViews()
         }
         // Its own database read: `snapshot` may be the empty fallback of a
         // failed read, which would make every account look removed.
@@ -3667,6 +3675,9 @@ struct ComposeRequest: Identifiable {
 
     func reloadSavedViews() {
         savedViews = (try? db.read { try SavedView.order(Column("name")).fetchAll($0) }) ?? []
+        if case .saved(let id, _) = selectedView, !savedViews.contains(where: { $0.id == id }) {
+            selectedView = .inbox
+        }
     }
 
     /// Chip toggles arrive in bursts (typing a sender, flipping several

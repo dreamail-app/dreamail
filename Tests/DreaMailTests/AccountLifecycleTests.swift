@@ -124,6 +124,41 @@ final class AccountLifecycleTests: XCTestCase {
         }
     }
 
+    /// A view of every account goes with an account's label only when no
+    /// other account has one of that name; an exclusion loses the filter.
+    func testPurgeAccountForgetsViewsOfEveryAccountOnItsLabels() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try self.seed(db, account: "a@x.com")
+            try self.seed(db, account: "b@x.com")
+            try db.execute(sql: "DELETE FROM savedView")
+            func label(_ account: String, _ id: String, _ name: String) throws -> LabelRow {
+                let row = LabelRow(id: "\(account):\(id)", accountId: account, gmailLabelId: id,
+                                   name: name, type: "user")
+                try row.insert(db)
+                return row
+            }
+            let secret = try label("a@x.com", "Label_1", "Secret")
+            let work = try label("a@x.com", "Label_2", "Work")
+            _ = try label("b@x.com", "Label_1", "Receipts")
+            _ = try label("b@x.com", "Label_7", "Work")
+            for (name, row, exclude) in [("secret", secret, false), ("not secret", secret, true), ("work", work, false)] {
+                var view = SavedView.empty()
+                view.name = name
+                var chips = FilterChips()
+                chips.labelExclude = exclude
+                view.chipsJSON = try JSONEncoder().encode(chips)
+                view.setLabel(row)
+                try view.insert(db)
+            }
+            try AccountLifecycle.purgeAccount(db, id: "a@x.com")
+        }
+        let left = try q.read { try SavedView.order(Column("name")).fetchAll($0) }
+        XCTAssertEqual(left.map(\.name), ["not secret", "work"])
+        let json = left.compactMap(\.chipsJSON).map { String(decoding: $0, as: UTF8.self) }.joined()
+        XCTAssertFalse(json.contains("Secret"), json)
+    }
+
     /// `_` is a single-character wildcard in SQL LIKE. A prefix match on the
     /// thread id must not reach an account whose address differs only there.
     func testPurgeAccountTreatsUnderscoreInAddressLiterally() throws {

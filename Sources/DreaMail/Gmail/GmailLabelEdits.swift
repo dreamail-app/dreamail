@@ -322,18 +322,24 @@ enum LabelRename {
         return out
     }
 
-    /// Saved views of the renamed labels' account (or of every account)
-    /// whose filter chips name a renamed label, with the stored display name
-    /// updated (the id stays).
-    static func views(_ views: [SavedView], after changes: [Change], accountId: String) -> [SavedView] {
-        views.compactMap { view in
+    /// Saved views of the renamed labels' account whose filter chips name a
+    /// renamed label, with the stored name updated. One of every account
+    /// stands for the name: it follows only when no other account in
+    /// `allLabels` still has the old one.
+    static func views(_ views: [SavedView], after changes: [Change], accountId: String,
+                      allLabels: [LabelRow]) -> [SavedView] {
+        let others = allLabels.filter { $0.accountId != accountId }
+        return views.compactMap { view in
             guard view.accountId == nil || view.accountId == accountId,
                   let data = view.chipsJSON,
                   var chips = try? JSONDecoder().decode(FilterChips.self, from: data) else { return nil }
             let before = chips
-            for c in changes { chips.followRename(labelId: c.gmailLabelId, from: c.from, to: c.to) }
+            for c in changes where view.accountId == nil || chips.labelId == c.gmailLabelId {
+                chips.followRename(c, others: view.accountId == nil ? others : [])
+            }
             guard chips != before, let encoded = try? JSONEncoder().encode(chips) else { return nil }
             var updated = view
+            if view.labelId != nil { updated.labelId = chips.labelId }
             updated.chipsJSON = encoded
             return updated
         }
@@ -417,29 +423,29 @@ enum LabelRemoval {
     }
 
     /// A view of every account stands for the label of its name on each of
-    /// them (`SearchThreadQuery.labelCondition`), or for the id when it has
-    /// no name: it is touched only when no other account still has one.
+    /// them, or for the id when it has no name or no label has it
+    /// (`SearchThreadQuery.labelCondition`): it is touched only when no
+    /// other account still has one. `allLabels` still holds `removed`.
     static func views(_ views: [SavedView], removing removed: [LabelRow],
                       allLabels: [LabelRow]) -> ViewChanges {
         var out = ViewChanges()
         guard let account = removed.first?.accountId else { return out }
-        let ids = Set(removed.map(\.gmailLabelId))
         for view in views {
             let chips = view.chipsJSON.flatMap { try? JSONDecoder().decode(FilterChips.self, from: $0) }
+            // The list reads the chips when there are some, not the column.
+            let id = chips.map(\.labelId) ?? view.labelId
+            guard let id else { continue }
             let name = view.accountId == nil ? chips?.labelName : nil
+            let byName = name.map { name in allLabels.contains { $0.isNamed(name) } } ?? false
             func shows(_ row: LabelRow) -> Bool {
-                name.map(row.isNamed) ?? [view.labelId, chips?.labelId].contains(row.gmailLabelId)
+                byName ? row.isNamed(name ?? "") : row.gmailLabelId == id
             }
             guard removed.contains(where: shows) else { continue }
             guard view.accountId == account
                     || (view.accountId == nil
                         && !allLabels.contains { $0.accountId != account && shows($0) }) else { continue }
-            let columnShows = view.labelId.map(ids.contains) ?? false
-            if !columnShows, var excluding = chips, excluding.labelExclude {
-                // The account already matched: drop the filter by id.
-                excluding.labelId = nil
-                excluding.labelName = nil
-                excluding.labelExclude = false
+            if var excluding = chips, excluding.labelExclude {
+                excluding.dropLabel()
                 var kept = view
                 kept.labelId = nil  // the editor's save would bring the filter back
                 kept.chipsJSON = try? JSONEncoder().encode(excluding)
@@ -472,6 +478,24 @@ enum LabelRemoval {
             }
             try db.execute(sql: "DELETE FROM label WHERE id = ?", arguments: [row.id])
         }
+        try apply(views, db)
+    }
+
+    /// The saved views once user labels are gone other than by Remove label
+    /// (deleted on Gmail, or with their account). Call before the rows go.
+    static func forgetViews(_ db: Database, on gone: [LabelRow]) throws {
+        try apply(stored(db, removing: gone), db)
+    }
+
+    /// `views` on the database as it is; `removed` are of one account.
+    static func stored(_ db: Database, removing removed: [LabelRow]) throws -> ViewChanges {
+        let removed = removed.filter { $0.type == "user" }
+        guard !removed.isEmpty else { return ViewChanges() }
+        return views(try SavedView.fetchAll(db), removing: removed,
+                     allLabels: try LabelRow.filter(Column("type") == "user").fetchAll(db))
+    }
+
+    private static func apply(_ views: ViewChanges, _ db: Database) throws {
         for view in views.removed {
             if let id = view.id { _ = try SavedView.deleteOne(db, key: id) }
         }
@@ -752,15 +776,34 @@ extension SavedView {
 }
 
 extension FilterChips {
-    /// After a rename: the stored display name follows the label (the id
-    /// stays). Matched on id and old name, as ids repeat across accounts.
-    mutating func followRename(labelId gmailLabelId: String, from: String, to: String) {
-        if labelId == gmailLabelId, labelName == from { labelName = to }
+    /// After a rename: the filter follows the name it stands for, unless
+    /// one of the `others` (the other accounts' labels) still has it.
+    mutating func followRename(_ change: LabelRename.Change, others: [LabelRow]) {
+        guard let labelName, labelName.caseInsensitiveCompare(change.from) == .orderedSame,
+              !others.contains(where: { $0.isNamed(labelName) }) else { return }
+        labelId = change.gmailLabelId
+        self.labelName = change.to
     }
 
-    /// After a removal: the filter on that label goes.
-    mutating func dropLabel(_ row: LabelRow) {
-        guard labelId == row.gmailLabelId, labelName == nil || labelName == row.name else { return }
+    /// When the labels of the accounts on screen change: the filter goes with
+    /// the last label of its name. One renamed on Gmail is still there by id.
+    mutating func dropLostLabel(from old: [LabelRow], to new: [LabelRow]) {
+        guard let labelName else { return }
+        let had = Set(old.filter { $0.isNamed(labelName) }.map(\.id))
+        guard !had.isEmpty, !new.contains(where: { $0.isNamed(labelName) || had.contains($0.id) }) else { return }
+        dropLabel()
+    }
+
+    /// For a view of one account, whose label's id must be that account's:
+    /// the filter's name looked up in `rows`. No such label: no filter.
+    mutating func resolveLabel(in rows: [LabelRow]) {
+        guard let labelName, labelId?.hasPrefix("Label_") ?? false else { return }
+        guard let row = rows.first(where: { $0.isNamed(labelName) }) else { return dropLabel() }
+        labelId = row.gmailLabelId
+        self.labelName = row.name
+    }
+
+    mutating func dropLabel() {
         labelId = nil
         labelName = nil
         labelExclude = false

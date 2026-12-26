@@ -28,7 +28,8 @@ struct ViewEditor: View {
                     ForEach(store.accounts) { Text($0.id).tag(String?.some($0.id)) }
                 }
 
-                Picker("Label", selection: $labelName) {
+                Picker("Label", selection: Binding(get: { pickedLabel?.name ?? labelName },
+                                                   set: { labelName = $0 })) {
                     Text("Any").tag(String?.none)
                     // A view saved from Sent holds the SENT system label,
                     // which is not a user label; keep a row for the selection.
@@ -101,6 +102,6 @@ struct ViewEditor: View {
     }
 
     private var pickedLabel: LabelRow? {
-        labelName.flatMap { name in allLabels.first { $0.name == name } }
+        labelName.flatMap { name in allLabels.first { $0.isNamed(name) } }
     }
 }

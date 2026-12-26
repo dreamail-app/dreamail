@@ -296,6 +296,36 @@ final class LabelSyncTests: XCTestCase {
         XCTAssertEqual(try names(q, account: account), ["Old project"])
     }
 
+    /// A label missing from a list may be a partial answer: a saved view goes
+    /// with it only once Gmail said the label is gone.
+    func testASavedViewGoesOnlyWithALabelConfirmedGone() throws {
+        let q = try makeDB()
+        func views() throws -> Int { try q.read { try SavedView.fetchCount($0) } }
+        try q.write { db in
+            try SyncEngine.applyLabels(db, accountId: account, labels: [
+                label("Label_1", "Work"), label("Label_2", "Unused"), label("INBOX", "INBOX", type: "system"),
+            ])
+            try SyncEngine.applyLabels(db, accountId: other, labels: [label("Label_1", "Receipts")])
+            var view = SavedView.empty()
+            view.name = "v"
+            view.setLabel(try XCTUnwrap(LabelRow.fetchOne(db, key: "\(account):Label_1")))
+            try view.insert(db)
+        }
+        let partial = [label("INBOX", "INBOX", type: "system")]
+        try q.write { db in
+            XCTAssertEqual(try SyncEngine.labelsToConfirmGone(db, accountId: account, listed: partial)
+                .map(\.gmailLabelId), ["Label_1"])
+            try SyncEngine.applyLabels(db, accountId: account, labels: partial)
+        }
+        XCTAssertEqual(try views(), 1)
+        XCTAssertEqual(try names(q, account: account), ["Work", "INBOX"], "kept, to be asked again")
+        try q.write { db in
+            try SyncEngine.applyLabels(db, accountId: account, labels: partial, confirmedGone: ["Label_1"])
+        }
+        XCTAssertEqual(try views(), 0, "not left on the other account's Label_1")
+        XCTAssertEqual(try names(q, account: account), ["INBOX"])
+    }
+
     /// More labels than one statement binds: the delete is not an
     /// `id NOT IN (…)` over the fetched list.
     func testManyLabelsSurviveAndOnlyTheMissingOneGoes() throws {

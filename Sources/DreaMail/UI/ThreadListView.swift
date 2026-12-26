@@ -1980,7 +1980,9 @@ struct FilterBar: View {
             }
 
             if field == .label {
-                Picker("", selection: bound.chips.labelName) {
+                Picker("", selection: Binding(
+                    get: { allLabels.first(where: isPicked)?.name },
+                    set: { store.chips.labelName = $0 })) {
                     Text("Any").tag(String?.none)
                     ForEach(allLabels) { label in
                         Text(label.name).tag(String?.some(label.name))
@@ -1988,7 +1990,7 @@ struct FilterBar: View {
                 }
                 .labelsHidden()
                 .onChange(of: store.chips.labelName) {
-                    store.chips.labelId = allLabels.first { $0.name == store.chips.labelName }?.gmailLabelId
+                    store.chips.labelId = allLabels.first(where: isPicked)?.gmailLabelId
                     store.chips.labelExclude = fieldExclude
                 }
             } else {
@@ -2114,6 +2116,11 @@ struct FilterBar: View {
         chips.labelExclude = base.labelExclude
         chips.showArchived = base.showArchived
         chips.category.show = base.categoryShow
+        // A label chip may have been picked on another account; the label
+        // of a label view is already its account's own.
+        if let account = base.accountId, store.chips.labelId != nil {
+            chips.resolveLabel(in: store.userLabels(forAccount: account))
+        }
         var v = SavedView.empty()
         v.name = store.selectedView.title + " (filtered)"
         v.accountId = base.accountId
@@ -2159,6 +2166,10 @@ struct FilterBar: View {
         // Oldest last-sync across accounts (nil when none have synced).
         // Timestamps live on lastSyncByAccount, not on published Account rows.
         store.lastSyncByAccount.values.min()
+    }
+
+    private func isPicked(_ label: LabelRow) -> Bool {
+        store.chips.labelName.map(label.isNamed) ?? false
     }
 
     private var allLabels: [LabelRow] {
@@ -2242,7 +2253,7 @@ struct FilterBar: View {
     /// One selectable label row: a colored dot, the name, and a check when it's
     /// the active filter.
     private func labelFilterRow(_ label: LabelRow) -> some View {
-        let selected = store.chips.labelName == label.name
+        let selected = isPicked(label)
         let colors = store.labelColors(label.name, account: label.accountId)
         return Button {
             store.chips.labelId = label.gmailLabelId
