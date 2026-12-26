@@ -265,6 +265,33 @@ final class DatabaseMigrationTests: XCTestCase {
         XCTAssertEqual(row?.labelIds, "")
     }
 
+    /// v109: rows from before have no recorded try; one is kept, then
+    /// forgotten when the edited version goes (DEC-307).
+    func testUpgradeToV109KeepsScheduledRowsAndStoresATry() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v108")
+        try q.write { db in
+            try db.execute(sql: """
+                INSERT INTO scheduledSend (accountId, toHeader, ccHeader, bccHeader, subject, body,
+                    sendAt, forward, attachmentsJSON, createdAt)
+                VALUES ('a@example.com', 'jane@example.com', '', '', 'Later', 'hi', ?, 0, ?, ?)
+                """, arguments: [Date(), Data("[]".utf8), Date()])
+        }
+        try AppDatabase.migrator.migrate(q)
+        try q.write { db in
+            var row = try XCTUnwrap(try ScheduledSend.fetchOne(db))
+            XCTAssertEqual(row.subject, "Later")
+            XCTAssertNil(row.attempt)
+            row.attemptedMessageId = "<first@dreamail.local>"
+            row.attemptedAccountId = "b@example.com"
+            try row.update(db)
+            let stored = try XCTUnwrap(try ScheduledSend.fetchOne(db))
+            XCTAssertEqual(stored.attempt, SendAttempt(accountId: "b@example.com", messageId: "<first@dreamail.local>"))
+            try ScheduledSend.forgetAttempt(db, id: try XCTUnwrap(stored.id))
+            XCTAssertNil(try ScheduledSend.fetchOne(db)?.attempt)
+        }
+    }
+
     /// v103: a one-click header stored without the DKIM check is dropped,
     /// the List-Unsubscribe itself stays (DEC-199).
     func testUpgradeToV103DropsUncheckedOneClick() throws {
