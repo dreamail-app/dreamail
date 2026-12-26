@@ -7,6 +7,60 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-26
+
+- **Reply answers the message you were shown.** A reply typed in the notch
+  pill or in a notification goes to that message's sender, even if someone
+  else wrote in the conversation meanwhile.
+- **Choose how long the notch pill stays.** Settings → General → "Keep on
+  screen": 4, 6 (default) or 12 seconds, or until you close it. It applies to
+  new mail only. A sign-in code leaves the pill after 10 minutes.
+- **One click clears the notch.** With "Keep on screen" set to "Until I
+  close it", the pill's X (or Esc) also closes the new mail waiting behind
+  it.
+- **Arrows in the notch.** With more than one new mail waiting, "‹ 1 of 3 ›"
+  at the top of the pill moves between them. A reply you started stays with
+  its mail.
+- **Sign-in codes come first in the notch.** A new mail with a code shows at
+  once instead of waiting behind older mail, which comes back after it. It
+  waits only while you point at the pill, write a reply in it, or a send is
+  on screen.
+- **Hosted AI models no longer see the codes and passwords DreaMail finds.**
+  Before text goes to the model, DreaMail replaces sign-in codes, passwords
+  written next to the word "password", payment card numbers, and sign-in or
+  password-reset links with placeholders, and puts the real values back in
+  what you see. This covers Ask AI, Help me write, summaries, reply and
+  writing suggestions, and sorting. It is always on. Not hidden: a
+  password that is a plain word inside a sentence, a password of several
+  words (only the first is hidden), API keys, bank details, links that
+  confirm an account or accept an invitation, a 4-digit PIN that looks like a
+  year, and codes written in unusual ways.
+- **Ask AI says when an Ollama cloud model gets your mail.** The notice was
+  missing because such a model is reached through Ollama on your Mac. A
+  server on your Mac that may forward your mail gets a notice too.
+- **Auto-sort treats alike mail alike.** Alerts you subscribe to, such as new
+  articles and citations, go to Newsletter instead of sometimes FYI. Mail
+  already sorted keeps its category.
+- **One refused mail no longer stops auto-sort.** Apple's on-device model
+  declines some mail, such as password notices. It now goes to Other and the
+  rest is sorted.
+- **Auto-sort points to Apple's model too.** With Ollama off, Settings → AI
+  suggested only Ollama for auto-sort. It now suggests Apple's on-device
+  model when this Mac has it, and the note follows your Triage choice at once.
+- **Writing suggestions stay while you type them.** Type the words of the
+  grey suggestion and the rest of it stays, ready for Tab or →. When you
+  keep ignoring suggestions, DreaMail waits a little longer before the next
+  one, up to one second; accepting one brings back the short pause.
+- **Local MCP server closed to web pages.** A request that carries an
+  `Origin` header, as every POST from a web page does, now gets 403 even
+  with the right token. Clients that do not send it, such as Claude Code,
+  work as before.
+- **MCP search covers every account.** `search_threads` now asks Gmail for
+  older mail in every linked account that has no match on this Mac. Before,
+  it asked only the account shown in the window, and only when no account had
+  a match. A client can pass `account` to search just one, and Gmail is
+  then asked whenever its matches on this Mac do not fill the page.
+
 ## [0.14.1] - 2026-12-22
 
 - **Check for new mail less often.** Settings ▸ General ▸ "Check for new
