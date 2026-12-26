@@ -1,0 +1,86 @@
+name: MishMail upstream review
+
+# Once a month: what changed in MishMail (the project DreaMail was forked
+# from) since the last review, and what is worth applying here, as one issue.
+# No new commit, no issue. It only reports: no code, branch or pull request.
+#
+# The comparison is made with the Claude API (secret ANTHROPIC_API_KEY, paid
+# per use). The step that runs the model has no GitHub token, and the steps
+# with the token do not run the model (.github/scripts/upstream-review.py).
+#
+# By hand: `since` reviews from another commit, `dry_run` writes the text to
+# the run's summary and opens no issue.
+on:
+  schedule:
+    - cron: "37 5 26 * *"
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "Review the commits after this one (empty: after the last review)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Trial: write the text to the summary, open no issue"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-review
+  cancel-in-progress: false
+
+jobs:
+  review:
+    name: Review MishMail's new commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write  # open the issue
+    env:
+      GH_REPO: ${{ github.repository }}
+      MISHMAIL: ${{ github.workspace }}/../mishmail
+      WORK: ${{ github.workspace }}/../upstream-review
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get MishMail
+        run: |
+          mkdir -p "$WORK"
+          # No working tree: MishMail's .gitattributes could hide files from
+          # `git show` and `git grep`.
+          git clone --quiet --no-checkout https://github.com/ronboger/mishmail "$MISHMAIL"
+
+      - name: Find the new commits
+        id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SINCE: ${{ inputs.since }}
+        run: python3 .github/scripts/upstream-review.py start --upstream "$MISHMAIL" --work "$WORK"
+
+      - name: Install the Claude SDK
+        if: steps.start.outputs.news == 'true'
+        run: |
+          python3 -m venv "$WORK/venv"
+          "$WORK/venv/bin/pip" install --quiet --require-hashes --only-binary :all: \
+            -r .github/scripts/upstream-review-requirements.txt
+
+      - name: Compare with DreaMail
+        if: steps.start.outputs.news == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODEL: claude-opus-5-6
+        run: |
+          "$WORK/venv/bin/python" .github/scripts/upstream-review.py review \
+            --upstream "$MISHMAIL" --work "$WORK"
+
+      - name: Open the issue
+        if: steps.start.outputs.news == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: python3 .github/scripts/upstream-review.py publish --upstream "$MISHMAIL" --work "$WORK"
