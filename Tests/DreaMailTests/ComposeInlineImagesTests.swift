@@ -426,6 +426,7 @@ final class ComposeInlineImagesTests: XCTestCase {
         // for it: the Gmail draft keeps its images until the user edits.
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
         XCTAssertTrue(compose.contains("keepingSavedState { setBody(fixed.body, caretUTF16: fixed.caret) }"))
+        XCTAssertTrue(compose.contains("change()\n        if wasSaved { lastSavedFingerprint = contentFingerprint }"))
         // A save while the files still load keeps every image as it was.
         XCTAssertEqual(ComposeInlineImages.split([a, bad], order: [a.contentId!, "ii_bad"],
                                                  showable: { _ in true }).images.count, 2)

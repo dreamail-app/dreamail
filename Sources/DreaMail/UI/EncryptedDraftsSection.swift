@@ -37,7 +37,8 @@ struct EncryptedDraftsSection: View {
                 Spacer()
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 4)
-            .help(EncryptedDraft.savedExplanation)
+            .help(store.visibleEncryptedDrafts.contains(where: \.keepsGmailDraft)
+                  ? MissingAttachment.gmailDraftKept : EncryptedDraft.savedExplanation)
             if store.visibleEncryptedDrafts.count <= rowsShownWhole {
                 rows
             } else {
@@ -68,6 +69,13 @@ private struct EncryptedDraftRow: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 16)
                 .accessibilityLabel("Encrypted")
+            if draft.keepsGmailDraft {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .help(MissingAttachment.gmailDraftKept)
+                    .accessibilityLabel(MissingAttachment.gmailDraftKept)
+            }
 
             Text(recipients.isEmpty ? "(no recipients)" : recipients)
                 .font(.system(size: 13, weight: .semibold))
@@ -90,7 +98,7 @@ private struct EncryptedDraftRow: View {
                         store.editEncryptedDraft(draft)
                     }
                     rowButton("trash", help: "Discard") {
-                        store.deleteEncryptedDraft(draft)
+                        store.discardEncryptedDraft(draft)
                     }
                 }
             } else {
@@ -110,7 +118,7 @@ private struct EncryptedDraftRow: View {
         .contextMenu {
             Button("Edit in Compose") { store.editEncryptedDraft(draft) }
             Divider()
-            Button("Discard", role: .destructive) { store.deleteEncryptedDraft(draft) }
+            Button("Discard", role: .destructive) { store.discardEncryptedDraft(draft) }
         }
     }
 

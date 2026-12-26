@@ -450,9 +450,9 @@ final class PGPReplyForwardTests: XCTestCase {
     func testDecryptedContentNeverReachesAGmailDraftOrTheOutbox() throws {
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
         // Every load for a save, a reopened draft or Retry: decrypted files
-        // count as missing while Encrypt is off (DEC-310).
-        let loading = try section(compose, from: "private func loadFiles(of sources: [MissingAttachment])", to: "return files")
-        XCTAssertTrue(loading.contains("guard encryptsOutgoing || !files.contains(where: { $0.fromEncryptedOriginal == true })\n            else { throw MissingAttachment.NeedsEncrypt() }"))
+        // are withheld while Encrypt is off (DEC-310, `MissingAttachmentTests`).
+        let saving = try section(compose, from: "private func withMissingAttachments(", to: "private func loadFiles(")
+        XCTAssertTrue(saving.contains("var load = await loadFiles(of: missing)\n            if !encryptsOutgoing { load.withholdDecrypted(wanted: missing) }"))
         let forward = try section(compose, from: "private func prefillForward(from sources: [Message]) {",
                                   to: "private func setPrefilledQuote(from sources: [Message], texts: [String: String]) {")
         XCTAssertTrue(forward.contains("let kept = keepsDecrypted ? collected : collected.filter { $0.fromEncryptedOriginal != true }"))
@@ -462,12 +462,14 @@ final class PGPReplyForwardTests: XCTestCase {
         // files come in only while Encrypt is on.
         let draftFiles = try section(compose, from: "private func loadMissingAttachments() {",
                                      to: "private func keepingSavedState(")
-        XCTAssertTrue(draftFiles.contains("let kept = encryptsOutgoing ? load.files : load.files.filter { $0.fromEncryptedOriginal != true }"))
-        // Its files and its body images (DEC-276) both come from `kept`.
-        XCTAssertTrue(draftFiles.contains("let split = ComposeInlineImages.split(kept, order: draftImageOrder)"))
+        // Withheld after the last wait, before its files and its body
+        // images (DEC-276) are taken.
+        let withheld = try XCTUnwrap(draftFiles.range(of: "if !encryptsOutgoing { load.withholdDecrypted(wanted: missingAttachments) }"))
+        let taken = try XCTUnwrap(draftFiles.range(of: "let split = ComposeInlineImages.split(load.files, order: draftImageOrder)"))
+        XCTAssertLessThan(withheld.lowerBound, taken.lowerBound)
+        XCTAssertFalse(draftFiles[withheld.lowerBound...].contains("await "))
         XCTAssertTrue(draftFiles.contains("restoredAttachments.append(contentsOf: split.files)"))
         XCTAssertFalse(draftFiles.contains("restoredAttachments.append(contentsOf: load.files)"))
-        XCTAssertFalse(draftFiles.contains("split(load.files"))
         // Kept with the draft on this Mac and with an undone send.
         let persist = try section(compose, from: "private func performEncryptedPersist(silent: Bool) async {",
                                   to: "private func retireEncryptedDraft() {")

@@ -811,7 +811,8 @@ struct ComposeView: View {
         -> (files: [MIMEBuilder.Attachment], body: String, missing: [MissingAttachment]) {
         var (atts, missing) = (attachments, missingAttachments)
         if closing, !missing.isEmpty, !store.isOffline {
-            let load = await loadFiles(of: missing)
+            var load = await loadFiles(of: missing)
+            if !encryptsOutgoing { load.withholdDecrypted(wanted: missing) }
             // A draft's images go back in after the files, in body order,
             // all of them: this save cannot take a place out of the text.
             let split = ComposeInlineImages.split(load.files, order: draftImageOrder, showable: { _ in true })
@@ -833,8 +834,6 @@ struct ComposeView: View {
             }
             let files = try await store.loadAttachments(for: message, keepingContentIds: true)
             guard !files.isEmpty || store.openPGP.isEncryptedOriginal(message) else { throw MissingAttachment.Gone() }
-            guard encryptsOutgoing || !files.contains(where: { $0.fromEncryptedOriginal == true })
-            else { throw MissingAttachment.NeedsEncrypt() }
             return files
         }
     }
@@ -1650,7 +1649,8 @@ struct ComposeView: View {
                     .font(.system(size: ComposeDraftStatusLayout.fontSize))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .help(EncryptedDraft.savedExplanation)
+                    .help(encryptedDraft?.keepsGmailDraft == true
+                          ? MissingAttachment.gmailDraftKept : EncryptedDraft.savedExplanation)
                     .accessibilityIdentifier("draftStatusSavedOnThisMac")
             }
         }
@@ -3028,10 +3028,11 @@ struct ComposeView: View {
         }
         let quoteKnown = sources.allSatisfy { !center.isEncryptedOriginal($0) || texts[$0.id] != nil }
         if quoteKnown { setPrefilledQuote(from: sources, texts: texts) }
-        let loading = sources.filter { !store.attachments(for: $0.id).isEmpty || center.isEncryptedOriginal($0) }
+        let files = missingFiles(of: sources)
+        let loading = sources.filter { source in files.contains { $0.messageId == source.id } }
         guard !loading.isEmpty else { return }
         loadingAttachments = true
-        missingAttachments = missingFiles(of: loading)
+        missingAttachments = files
         decryptingQuote = !quoteKnown
         let known = texts
         Task { @MainActor in
@@ -3362,8 +3363,9 @@ struct ComposeView: View {
     /// The messages of `messages` that have files, as not loaded yet.
     private func missingFiles(of messages: [Message]) -> [MissingAttachment] {
         messages.compactMap { message in
-            let names = store.attachments(for: message.id).map(\.filename)
-            guard !names.isEmpty || store.openPGP.isEncryptedOriginal(message) else { return nil }
+            let names = store.attachments(for: message.id).map { SafeFilename.make($0.filename) }
+            // `hasAttachment` without rows: the rows were lost, not the files.
+            guard !names.isEmpty || message.hasAttachment || store.openPGP.isEncryptedOriginal(message) else { return nil }
             return MissingAttachment(messageId: message.id,
                                      name: names.isEmpty ? "Attachments" : names.joined(separator: ", "))
         }
@@ -3385,7 +3387,7 @@ struct ComposeView: View {
             }
         }
         Task { @MainActor in
-            let load = await loadFiles(of: missingAttachments)
+            var load = await loadFiles(of: missingAttachments)
             // The draft images' copies for the editor, made off the main
             // actor (a forwarded original's become files).
             let order = Set(draftImageOrder)
@@ -3393,12 +3395,13 @@ struct ComposeView: View {
             await Task.detached { ComposeInlineImages.warm(images) }.value
             // A Gmail draft encrypted by another client is decrypted by
             // `MailStore.loadAttachments`: its files come in only while
-            // Encrypt is on, never into a save to Gmail.
-            let kept = encryptsOutgoing ? load.files : load.files.filter { $0.fromEncryptedOriginal != true }
+            // Encrypt is on, never into a save to Gmail. Asked here, after
+            // the last wait: Encrypt may have gone off meanwhile.
+            if !encryptsOutgoing { load.withholdDecrypted(wanted: missingAttachments) }
             // The draft's images go back in its body (DEC-276); one
             // the body cannot show, kept out (decrypted) or not loaded
             // comes back as a file or not at all, and its place goes.
-            let split = ComposeInlineImages.split(kept, order: draftImageOrder)
+            let split = ComposeInlineImages.split(load.files, order: draftImageOrder)
             inlineImages += split.images
             restoredAttachments.append(contentsOf: split.files)
             if !split.dropped.isEmpty {

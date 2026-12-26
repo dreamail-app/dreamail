@@ -1382,6 +1382,11 @@ extension MailStore {
         }) ?? []
     }
 
+    /// The Outbox drafts an upload can take: not those with missing files.
+    var uploadableLocalDrafts: [LocalDraft] {
+        localDrafts.filter { DraftSavePolicy.uploads(isOffline: false, missing: $0.missingAttachments) }
+    }
+
     /// Reopen an Outbox draft in compose. The row stays until the editor
     /// uploads or discards it; autosave keeps updating it while offline.
     func editLocalDraft(_ local: LocalDraft) {
@@ -1528,7 +1533,7 @@ extension MailStore {
         // makes a new draft instead of updating the one being deleted. The
         // record retries a delete that fails.
         if let deletion = saved.deletion { Task { await self.retireServerDraft(deletion) } }
-        if !silent { showNotice(EncryptedDraft.savedNotice) }
+        if !silent { showNotice(saved.draft.keepsGmailDraft ? MissingAttachment.gmailDraftKept : EncryptedDraft.savedNotice) }
         return saved.draft
     }
 
@@ -1546,14 +1551,27 @@ extension MailStore {
                                   replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
                                   attachments: row.attachments,
                                   // Not retired yet: it has the missing files (DEC-310).
-                                  replacingDraft: row.missingAttachments?.lazy
-                                      .compactMap { self.messageBody(id: $0.messageId) }
-                                      .first { ForwardComposer.isLiveDraft($0.labelIds) },
+                                  replacingDraft: gmailDraftKept(for: row),
                                   signatureStyle: row.signatureStyle.map(ComposeSignatureStyle.init(storageValue:)))
         var request = ComposeRequest(replyTo: replyTo, forward: row.forward, forwardAll: row.forwardAll,
                                      restore: restore)
         request.encryptedDraft = row
         openCompose(request)
+    }
+
+    /// The Gmail draft an encrypted draft still needs for its missing files.
+    private func gmailDraftKept(for row: EncryptedDraft) -> Message? {
+        row.missingAttachments?.lazy
+            .compactMap { self.messageBody(id: $0.messageId) }
+            .first { ForwardComposer.isLiveDraft($0.labelIds) }
+    }
+
+    /// Discard in Drafts: the Gmail draft it still has goes too, as with
+    /// Discard in compose.
+    func discardEncryptedDraft(_ row: EncryptedDraft) {
+        let gmailDraft = gmailDraftKept(for: row)
+        deleteEncryptedDraft(row, silent: gmailDraft != nil)
+        if let gmailDraft { Task { await deleteUnderlyingDraft(gmailDraft) } }
     }
 
     /// Delete an encrypted draft (Discard, or its message was sent or

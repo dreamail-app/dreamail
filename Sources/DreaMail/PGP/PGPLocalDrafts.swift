@@ -37,6 +37,11 @@ struct EncryptedDraft: Codable, Identifiable, Hashable, FetchableRecord, Persist
     var decryptedQuote: String? = nil
     /// Files of the message not in `attachmentsJSON` (v110, DEC-310).
     var missingAttachments: [MissingAttachment]? = nil
+    /// The missing files are those of a Gmail draft, not deleted until they
+    /// load or are removed. A forward's are in the original instead.
+    var keepsGmailDraft: Bool {
+        !forward && (missingAttachments ?? []).contains { !$0.asMessage }
+    }
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 
     var effectiveFromEmail: String {

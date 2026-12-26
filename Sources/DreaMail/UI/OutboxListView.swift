@@ -38,13 +38,15 @@ struct OutboxListView: View {
                 Text("Outbox")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary.opacity(0.7))
-                Text(store.isOffline
+                Text(store.uploadableLocalDrafts.isEmpty && !store.localDrafts.isEmpty
+                     ? "· open the draft to load its attachments"
+                     : store.isOffline
                      ? "· uploads to Drafts when you're back online"
                      : "· uploading to Drafts")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
                 Spacer()
-                if !store.isOffline && !store.localDrafts.isEmpty {
+                if !store.isOffline && !store.uploadableLocalDrafts.isEmpty {
                     Button("Upload now") {
                         Task { await store.flushLocalDrafts() }
                     }

@@ -25,9 +25,22 @@ struct MissingAttachment: Codable, Hashable {
     }
 
     struct Load {
-        var files: [MIMEBuilder.Attachment] = []
+        var loaded: [(source: MissingAttachment, files: [MIMEBuilder.Attachment])] = []
         var missing: [MissingAttachment] = []
         var error: String?
+        var files: [MIMEBuilder.Attachment] { loaded.flatMap(\.files) }
+
+        /// Encrypt is off: a source with decrypted files gives none, and is
+        /// still missing unless it left `wanted` meanwhile (removed by the
+        /// user, or when Encrypt was turned off on purpose).
+        mutating func withholdDecrypted(wanted: [MissingAttachment]) {
+            let withheld = loaded.filter { $0.files.contains { $0.fromEncryptedOriginal == true } }.map(\.source)
+            loaded.removeAll { withheld.contains($0.source) }
+            let kept = withheld.filter(wanted.contains)
+            guard !kept.isEmpty else { return }
+            missing += kept
+            error = NeedsEncrypt().localizedDescription
+        }
     }
 
     /// Loads each of `sources`; one that fails gives no file and stays
@@ -38,7 +51,7 @@ struct MissingAttachment: Codable, Hashable {
         var load = Load()
         for source in sources {
             do {
-                load.files += try await fetch(source)
+                load.loaded.append((source, try await fetch(source)))
             } catch {
                 load.missing.append(source)
                 load.error = error.localizedDescription
@@ -56,6 +69,9 @@ struct MissingAttachment: Codable, Hashable {
         LLMTaskRunner.withFullStop("Couldn’t load the attachments: \(reason)") + " Retry, or remove them."
     }
 
+    /// Encrypt is on, and the draft Gmail had before has the missing files.
+    static let gmailDraftKept = "Some attachments didn’t load. The draft in Gmail, without this encryption, "
+        + "stays there until you retry or remove them."
     static let keptNotice = "Attachments not loaded — draft kept in the Outbox"
     static let keptExplanation = "Some attachments didn’t load, so this draft is saved on this Mac only. "
         + "Open it to retry or remove them. A draft already in Gmail is unchanged."

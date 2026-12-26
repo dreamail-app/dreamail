@@ -6059,7 +6059,9 @@ struct ComposeRequest: Identifiable {
         // An attached message (a PEC `postacert.eml`) is listed with its own
         // files: the forward takes the .eml only, which holds them. Which
         // rows are inside it comes from Gmail's tree, read again here.
-        if !demoMode, rows.contains(where: { $0.mimeType == "message/rfc822" }) {
+        // So are the rows of a message that has files but lost its rows.
+        if !demoMode, rows.contains(where: { $0.mimeType == "message/rfc822" })
+            || (rows.isEmpty && message.hasAttachment) {
             let g = try await client(for: message.accountId)
                 .getMessage(id: message.gmailId, format: "full")
             let accountId = message.accountId
