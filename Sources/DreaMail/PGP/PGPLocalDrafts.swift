@@ -166,6 +166,13 @@ enum PGPLocalDrafts {
         return row
     }
 
+    /// Deletes the encrypted draft `id` and records its Gmail draft as to be
+    /// deleted, in the caller's transaction: both or neither.
+    static func discard(_ db: Database, id: Int64, retiring gmailDraft: Message) throws -> PendingDraftDeletion {
+        _ = try EncryptedDraft.deleteOne(db, key: id)
+        return try recordDeletion(db, accountId: gmailDraft.accountId, gmailMessageId: gmailDraft.gmailId)
+    }
+
     static func pendingDeletions(_ db: Database) throws -> [PendingDraftDeletion] {
         try PendingDraftDeletion.order(Column("createdAt")).fetchAll(db)
     }
@@ -252,6 +259,9 @@ extension EncryptedDraft {
         + "never to Gmail, so they don’t appear on your other devices."
     static let savedNotice = "Draft saved on this Mac only"
     static let discardedNotice = "Draft discarded"
+    var discardLabel: String {
+        keepsGmailDraft ? "Discard (also deletes the draft in Gmail)" : "Discard"
+    }
     /// The heading of the encrypted drafts in Drafts.
     static let sectionTitle = "On this Mac only"
 }

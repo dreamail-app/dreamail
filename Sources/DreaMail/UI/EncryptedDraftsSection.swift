@@ -97,7 +97,7 @@ private struct EncryptedDraftRow: View {
                     rowButton("pencil", help: "Edit (back to compose)") {
                         store.editEncryptedDraft(draft)
                     }
-                    rowButton("trash", help: "Discard") {
+                    rowButton("trash", help: draft.discardLabel) {
                         store.discardEncryptedDraft(draft)
                     }
                 }
@@ -118,7 +118,7 @@ private struct EncryptedDraftRow: View {
         .contextMenu {
             Button("Edit in Compose") { store.editEncryptedDraft(draft) }
             Divider()
-            Button("Discard", role: .destructive) { store.discardEncryptedDraft(draft) }
+            Button(draft.discardLabel, role: .destructive) { store.discardEncryptedDraft(draft) }
         }
     }
 

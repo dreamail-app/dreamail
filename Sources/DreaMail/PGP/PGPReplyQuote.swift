@@ -20,8 +20,15 @@ struct PGPQuotedOriginal: Sendable {
 /// The message to reply to or forward could not be decrypted now.
 enum PGPReplyQuoteError: Error, Equatable, LocalizedError {
     case notDecrypted
+    /// This many files inside it could not be read (DEC-310).
+    case filesOmitted(Int)
 
-    var errorDescription: String? { "the encrypted message couldn’t be decrypted" }
+    var errorDescription: String? {
+        switch self {
+        case .notDecrypted: return "the encrypted message couldn’t be decrypted"
+        case .filesOmitted(let count): return "\(count) inside the encrypted message couldn’t be read"
+        }
+    }
 }
 
 enum PGPReplyQuote {

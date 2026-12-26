@@ -6052,6 +6052,9 @@ struct ComposeRequest: Identifiable {
                 message, withAttachments: true, fetchRaw: { try await client.getRawMessage(id: $0) }) else {
                 throw PGPReplyQuoteError.notDecrypted
             }
+            guard decrypted.omittedAttachments == 0 else {
+                throw PGPReplyQuoteError.filesOmitted(decrypted.omittedAttachments)
+            }
             return decrypted.attachments
         }
         var rows = attachments(for: message.id)

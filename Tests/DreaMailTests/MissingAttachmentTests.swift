@@ -100,7 +100,7 @@ final class MissingAttachmentTests: XCTestCase {
         XCTAssertTrue(compose.contains("missingAttachments = request.localDraft?.missingAttachments\n                ?? request.encryptedDraft?.missingAttachments ?? []\n            loadMissingAttachments()"))
         // Discard in Drafts takes the kept Gmail draft along.
         let discard = try XCTUnwrap(store.range(of: "func discardEncryptedDraft("))
-        XCTAssertTrue(store[discard.upperBound...].prefix(300).contains("await deleteUnderlyingDraft(gmailDraft)"))
+        XCTAssertTrue(store[discard.upperBound...].prefix(700).contains("try PGPLocalDrafts.discard(db, id: id, retiring: gmailDraft)"))
         let drafts = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/EncryptedDraftsSection.swift")
         XCTAssertFalse(drafts.contains("deleteEncryptedDraft("))
         XCTAssertFalse(compose.contains("try? await store.loadAttachments("), "a failed load is never ignored")

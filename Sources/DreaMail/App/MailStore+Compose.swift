@@ -1567,11 +1567,23 @@ extension MailStore {
     }
 
     /// Discard in Drafts: the Gmail draft it still has goes too, as with
-    /// Discard in compose.
+    /// Discard in compose; recorded with the deletion, so it is tried again
+    /// until Gmail no longer has it.
     func discardEncryptedDraft(_ row: EncryptedDraft) {
-        let gmailDraft = gmailDraftKept(for: row)
-        deleteEncryptedDraft(row, silent: gmailDraft != nil)
-        if let gmailDraft { Task { await deleteUnderlyingDraft(gmailDraft) } }
+        guard row.keepsGmailDraft, let id = row.id, let gmailDraft = gmailDraftKept(for: row) else {
+            return deleteEncryptedDraft(row)
+        }
+        do {
+            let deletion = try db.write { db in
+                try PGPLocalDrafts.discard(db, id: id, retiring: gmailDraft)
+            }
+            composingEncryptedDrafts[id] = nil
+            reloadEncryptedDrafts()
+            showNotice(EncryptedDraft.discardedNotice)
+            Task { await retireServerDraft(deletion) }
+        } catch {
+            lastError = "Draft not discarded: \(error.localizedDescription)"
+        }
     }
 
     /// Delete an encrypted draft (Discard, or its message was sent or

@@ -149,6 +149,36 @@ final class PGPLocalDraftsTests: XCTestCase {
         XCTAssertEqual(again.count, 1)
     }
 
+    /// Discard in Drafts while its Gmail draft is kept (DEC-310): offline,
+    /// the record outlives the row; if it can't be written, the row stays.
+    func testDiscardRecordsTheKeptGmailDraftWithTheDeletion() async throws {
+        let q = try makeDB()
+        let saved = try await PGPLocalDrafts.save(draft(), retiring: nil, in: q)
+        let id = try XCTUnwrap(saved.draft.id)
+        func message(_ account: String) -> Message {
+            Message(id: "\(account):g42", accountId: account, gmailId: "g42", threadId: "\(account):t",
+                    fromHeader: "", toHeader: "", ccHeader: "", bccHeader: "", subject: "", date: Date(),
+                    snippet: "", bodyText: "", bodyHTML: nil, messageIdHeader: "", referencesHeader: "",
+                    labelIds: "DRAFT", isUnread: false, hasAttachment: true)
+        }
+        let (kept, unknown) = (message(account), message("gone@example.com"))
+        do {
+            _ = try await q.write { try PGPLocalDrafts.discard($0, id: id, retiring: unknown) }
+            XCTFail("no such account: the record is refused")
+        } catch {}
+        let still = try await q.read { try EncryptedDraft.fetchCount($0) }
+        XCTAssertEqual(still, 1, "nothing was discarded")
+
+        let deletion = try await q.write { try PGPLocalDrafts.discard($0, id: id, retiring: kept) }
+        let offline = self.offline
+        let outcome = await PGPLocalDrafts.retire(deletion, in: q) { _, _ in throw offline }
+        XCTAssertEqual(outcome, .offline)
+        let left = try await q.read { try EncryptedDraft.fetchCount($0) }
+        XCTAssertEqual(left, 0)
+        let waiting = try await pending(q)
+        XCTAssertEqual(waiting.map(\.gmailMessageId), ["g42"], "tried again when the network is back")
+    }
+
     func testAFailedLocalSaveRecordsNoDeletion() async throws {
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q)   // no account row: the save is refused

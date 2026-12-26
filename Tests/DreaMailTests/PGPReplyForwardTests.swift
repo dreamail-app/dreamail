@@ -213,7 +213,8 @@ final class PGPReplyForwardTests: XCTestCase {
                                to: "var out: [MIMEBuilder.Attachment] = []")
         XCTAssertTrue(load.contains("if openPGP.isEncryptedOriginal(message) {"))
         XCTAssertTrue(load.contains("throw PGPReplyQuoteError.notDecrypted"))
-        XCTAssertTrue(load.contains("return decrypted.attachments"))
+        // A file that could not be read is not "loaded" (DEC-310).
+        XCTAssertTrue(load.contains("throw PGPReplyQuoteError.filesOmitted(decrypted.omittedAttachments)\n            }\n            return decrypted.attachments"))
     }
 
     /// A message synced before its structure was recorded (v72), or with
