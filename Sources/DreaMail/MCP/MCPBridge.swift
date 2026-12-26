@@ -10,8 +10,14 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
     /// Weak so the server does not extend the store past quit.
     private weak var store: MailStore?
 
-    init(store: MailStore) {
+    /// True for the MCP server: `search_threads` covers every account, or the
+    /// one the call names. False for Ask AI: its Gmail pass follows the account
+    /// shown in the window, and its tool has no `account`.
+    private let searchesAllAccounts: Bool
+
+    init(store: MailStore, searchesAllAccounts: Bool) {
         self.store = store
+        self.searchesAllAccounts = searchesAllAccounts
     }
 
     // MARK: - list_accounts
@@ -123,25 +129,46 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
 
     // MARK: - search_threads
 
-    func searchThreads(query: String, limit: Int, offset: Int) async throws -> String {
+    func searchThreads(query: String, limit: Int, offset: Int, account: String?) async throws -> String {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else {
             throw MCPToolError("query must not be empty")
         }
 
-        var threads = try await localSearchThreads(query: q, limit: limit, offset: offset)
-
         // Local index only covers the sync window. Same as the UI's
         // "Search all of Gmail" button: pull matching older mail from the
-        // server when the first page is empty, then surface those hits.
-        if MCPTools.shouldPullServerSearch(localCount: threads.count, offset: offset),
-           let store {
-            let serverIds = await store.pullServerSearchMatches(query: q, limit: limit)
-            if !serverIds.isEmpty {
-                threads = try await threadsByIds(serverIds, limit: limit)
+        // server when `MCPSearch.plan` (for Ask AI, an empty first page) calls
+        // for it, then surface those hits.
+        // If Gmail listed nothing (or download failed), keep the local
+        // result — agents see [] rather than a confusing error for "no mail".
+        var threads: [MailThread]
+        if searchesAllAccounts {
+            let plan = try await AppDatabase.shared.dbPool.read { db in
+                try MCPSearch.plan(db, query: q, limit: limit, offset: offset, named: account)
             }
-            // If Gmail listed nothing (or download failed), keep the empty local
-            // result — agents see [] rather than a confusing error for "no mail".
+            threads = plan.local
+            if !plan.askGmail.isEmpty, let store {
+                let linked = await store.accounts.map(\.id)
+                threads = try await MCPSearch.firstPage(
+                    asking: plan.askGmail.filter(linked.contains), limit: limit
+                ) { account in
+                    try await self.threadsByIds(
+                        await store.pullServerSearchMatches(query: q, limit: limit, accountId: account),
+                        limit: limit)
+                } local: {
+                    try await AppDatabase.shared.dbPool.read { db in
+                        try MCPSearch.local(db, query: q, limit: limit, offset: 0, account: plan.account)
+                    }
+                }
+            }
+        } else {
+            threads = try await AppDatabase.shared.dbPool.read { db in
+                try MCPSearch.local(db, query: q, limit: limit, offset: offset, account: nil)
+            }
+            if MCPTools.shouldPullServerSearch(localCount: threads.count, offset: offset), let store {
+                threads = try await threadsByIds(
+                    await store.pullServerSearchMatches(query: q, limit: limit), limit: limit)
+            }
         }
 
         let summaries = try await loadSummaries(for: threads.map(\.id))
@@ -165,40 +192,9 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
         return try encodeJSON(payload)
     }
 
-    /// Local FTS5 (subject/from/…) with LIKE fallback. Does not hit the network.
-    private func localSearchThreads(query: String, limit: Int, offset: Int) async throws -> [MailThread] {
-        try await AppDatabase.shared.dbPool.read { db in
-            if let pattern = FTS5Pattern(matchingAllPrefixesIn: query) {
-                do {
-                    return try MailThread.fetchAll(db, sql: """
-                        SELECT DISTINCT thread.*
-                        FROM message_fts
-                        JOIN message ON message.rowid = message_fts.rowid
-                        JOIN thread ON thread.id = message.threadId
-                        WHERE message_fts MATCH ?
-                          AND thread.inTrash = 0
-                          AND \(TrashedMessages.shownSQL())
-                        ORDER BY thread.lastDate DESC
-                        LIMIT ? OFFSET ?
-                        """, arguments: [pattern, limit, offset])
-                } catch {
-                    // FTS query syntax error → LIKE fallback below.
-                }
-            }
-            let like = "%\(query)%"
-            return try MailThread.fetchAll(db, sql: """
-                SELECT * FROM thread
-                WHERE inTrash = 0
-                  AND (subject LIKE ? OR fromDisplay LIKE ?)
-                ORDER BY lastDate DESC
-                LIMIT ? OFFSET ?
-                """, arguments: [like, like, limit, offset])
-        }
-    }
-
     /// Load threads by id, preserving caller order (Gmail rank). Skips ids
     /// that never landed in the DB (partial download / deleted). Hides trash
-    /// to match `localSearchThreads` (server list can still include trashed
+    /// to match `MCPSearch.local` (server list can still include trashed
     /// mail when the query didn't use `in:trash`).
     private func threadsByIds(_ ids: [String], limit: Int) async throws -> [MailThread] {
         guard !ids.isEmpty else { return [] }

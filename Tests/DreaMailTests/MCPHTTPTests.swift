@@ -67,4 +67,60 @@ final class MCPHTTPTests: XCTestCase {
         XCTAssertNil(MCPHTTP.bearerToken(from: [:]))
         XCTAssertNil(MCPHTTP.bearerToken(from: ["authorization": "Bearer "]))
     }
+
+    // MARK: - Who may call (DEC-302)
+
+    /// Status line code of the refusal, nil when the request may run.
+    private func refusal(_ requestLine: String = "POST /mcp", headers: [String],
+                         token: String = "secret") throws -> String? {
+        let raw = (["\(requestLine) HTTP/1.1"] + headers).joined(separator: "\r\n") + "\r\n\r\n"
+        let request = try XCTUnwrap(MCPHTTP.parse(Data(raw.utf8)))
+        return MCPHTTP.refusal(of: request, token: token)
+            .flatMap { String(data: $0, encoding: .utf8) }?
+            .components(separatedBy: " ")[1]
+    }
+
+    private let bearer = "Authorization: Bearer secret"
+
+    func testNativeClientWithoutOriginMayRun() throws {
+        XCTAssertNil(try refusal(headers: [bearer]))
+        // What Node's fetch sends: a Fetch-metadata header is no Origin.
+        XCTAssertNil(try refusal(headers: [bearer, "Host: localhost:8765", "Sec-Fetch-Mode: cors"]))
+    }
+
+    func testAnyOriginIsForbiddenEvenWithTheToken() throws {
+        let origins = [
+            "Origin: https://evil.example.com",
+            "Origin: http://127.0.0.1:8765",
+            "Origin: http://localhost:6274",
+            "Origin: http://[::1]:3000",
+            "Origin: null",
+            "Origin: NULL",
+            "Origin:",
+            "Origin: not a url",
+            "Origin: http://127.0.0.1, https://evil.example.com",
+            "ORIGIN: https://evil.example.com",
+            "origin : https://evil.example.com",
+        ]
+        for origin in origins {
+            XCTAssertEqual(try refusal(headers: [bearer, origin]), "403", origin)
+        }
+        XCTAssertEqual(try refusal(headers: [bearer, "Origin: https://evil.example.com", "Origin:"]), "403",
+                       "several Origin headers")
+    }
+
+    func testOriginIsCheckedBeforePathMethodAndToken() throws {
+        let origin = "Origin: https://evil.example.com"
+        XCTAssertEqual(try refusal("GET /other", headers: [origin]), "403")
+        XCTAssertEqual(try refusal("OPTIONS /mcp", headers: [origin]), "403")
+        XCTAssertEqual(try refusal(headers: [origin]), "403")
+    }
+
+    func testOtherGatesStillHold() throws {
+        XCTAssertEqual(try refusal("POST /other", headers: [bearer]), "404")
+        XCTAssertEqual(try refusal("GET /mcp", headers: [bearer]), "405")
+        XCTAssertEqual(try refusal(headers: []), "401")
+        XCTAssertEqual(try refusal(headers: ["Authorization: Bearer wrong"]), "401")
+        XCTAssertEqual(try refusal(headers: [bearer], token: ""), "401")
+    }
 }

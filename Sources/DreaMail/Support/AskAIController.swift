@@ -143,7 +143,7 @@ final class AskAIController {
 
     init(store: MailStore) {
         self.store = store
-        self.bridge = MCPBridge(store: store)
+        self.bridge = MCPBridge(store: store, searchesAllAccounts: false)
         let assignment = LLMProviderStore.assignment(for: .askAI)
         self.providerID = assignment.providerID
         self.modelID = assignment.model

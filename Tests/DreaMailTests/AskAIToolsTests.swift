@@ -335,6 +335,18 @@ final class AskAIToolsTests: XCTestCase {
         XCTAssertEqual(text, "searched:acme")
     }
 
+    /// Ask AI keeps its scope (DEC-302): its search tool takes no account and
+    /// promises none, and its bridge follows the window.
+    func testSearchToolKeepsTheWindowScopeInAskAI() throws {
+        let spec = try XCTUnwrap(AskAITools.llmToolSpecs().first { $0.name == "search_threads" })
+        XCTAssertFalse(spec.inputSchemaJSON.contains("account"))
+        XCTAssertFalse(spec.description.contains("every linked account"))
+        XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/Support/AskAIController.swift")
+            .contains("MCPBridge(store: store, searchesAllAccounts: false)"))
+        XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
+            .contains("MCPBridge(store: self, searchesAllAccounts: true)"))
+    }
+
     func testDispatchRejectsUnknownTool() async {
         do {
             _ = try await MCPRouter.dispatch(name: "nope", args: [:], tools: StubToolProvider())
@@ -354,7 +366,7 @@ private struct StubToolProvider: MCPToolProvider {
     func listAccounts() async throws -> String { "[]" }
     func listThreads(mailbox: String, unreadOnly: Bool?, limit: Int, offset: Int,
                      account: String?) async throws -> String { "[]" }
-    func searchThreads(query: String, limit: Int, offset: Int) async throws -> String {
+    func searchThreads(query: String, limit: Int, offset: Int, account: String?) async throws -> String {
         "searched:\(query)"
     }
     func getThread(threadId: String) async throws -> String { "" }
