@@ -92,7 +92,7 @@ struct BlockTarget: Equatable {
 }
 
 /// Which items the row's menu shows, in which groups (a divider between
-/// groups), and which are disabled. Pure; `ThreadListView.threadMenu`
+/// groups), and which are disabled. Pure; `ThreadRowMenuItems`
 /// builds the menu from it. A live draft's Edit / Delete Draft group stays
 /// on top, as before.
 ///
