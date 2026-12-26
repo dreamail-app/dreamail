@@ -3308,9 +3308,6 @@ struct ComposeRequest: Identifiable {
 
         // Flush while the pool is still open (may write / send).
         await finishRunningSendsForQuit()
-        if pendingSend != nil {
-            await flushPendingSend()
-        }
         // UI-first mutations persist on a serial tail. Do not close SQLCipher
         // while the last optimistic action is still being committed.
         _ = await threadMutationPersistenceTask?.value

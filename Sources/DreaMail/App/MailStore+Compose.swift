@@ -236,8 +236,8 @@ extension MailStore {
 
     /// Quitting: a message still being looked up goes to Scheduled at once,
     /// and the next launch looks again; its task then does nothing more. A
-    /// message already on its way to a server is waited for, as the undo
-    /// window's is.
+    /// message already on its way to a server is waited for, and so is the
+    /// one in the undo window, sent now.
     func finishRunningSendsForQuit() async {
         for (id, send) in runningSends {
             guard let p = send.lookingUp else { continue }
@@ -246,7 +246,9 @@ extension MailStore {
             runningSends[id] = nil
             send.task.cancel()
         }
-        for send in runningSends.values { await send.task.value }
+        await flushPendingSend()
+        // One started meanwhile too; each task removes its own entry.
+        while let send = runningSends.values.first { await send.task.value }
     }
 
     private func takePendingSend() -> PendingSend? {
@@ -616,7 +618,7 @@ extension MailStore {
         guard takeScheduledSend(s) else { return }
         var p = pendingSend(from: s)
         guard reopensInCompose(p) else {
-            if ScheduledSendPolicy.sendsBothVersions(hold: hold, edited: p.isEdited, reopensInCompose: false) {
+            if ScheduledSendPolicy.sendsBothVersions(hold: hold, edited: p.isEdited) {
                 p.attempt = nil
             }
             showNotice("Sending…")
@@ -813,7 +815,7 @@ extension MailStore {
                     action = ScheduledSendPolicy.action(
                         // Held in Scheduled, as with an open card, when it
                         // cannot come back into compose.
-                        afterSendFailure: error, composeIsOpen: composeRequest != nil || !reopensInCompose(p),
+                        afterSendFailure: error, composeIsOpen: composeRequest != nil || !reopensInCompose(p) || isShuttingDown,
                         failingSince: previous?.since, now: now)
                 }
             }

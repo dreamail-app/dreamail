@@ -189,12 +189,11 @@ final class ScheduledSendPolicyTests: XCTestCase {
     /// An edited, encrypted row cannot go back to compose: Send Now after
     /// the warning is the user's choice, or it would wait forever.
     func testSendNowAfterTheWarningSendsAnEncryptedEditedRow() {
-        XCTAssertTrue(ScheduledSendPolicy.sendsBothVersions(hold: .rejected, edited: true, reopensInCompose: false))
-        // Not warned yet (also right after a relaunch), not edited, or compose can take it.
-        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: nil, edited: true, reopensInCompose: false))
-        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: .retry, edited: true, reopensInCompose: false))
-        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: .rejected, edited: false, reopensInCompose: false))
-        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: .rejected, edited: true, reopensInCompose: true))
+        XCTAssertTrue(ScheduledSendPolicy.sendsBothVersions(hold: .rejected, edited: true))
+        // Not warned yet (also right after a relaunch), or not edited.
+        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: nil, edited: true))
+        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: .retry, edited: true))
+        XCTAssertFalse(ScheduledSendPolicy.sendsBothVersions(hold: .rejected, edited: false))
     }
 
     func testAnyChangedFieldMakesAnotherMessage() {
@@ -293,6 +292,9 @@ final class ScheduledSendPolicyTests: XCTestCase {
         XCTAssertEqual(
             ScheduledSendPolicy.waitingStatus(sendAt: past, hold: .retry, now: now)?.text,
             "Gmail is busy — retrying")
+        XCTAssertEqual(
+            ScheduledSendPolicy.waitingStatus(sendAt: past, hold: .rejected, editable: false, now: now)?.text,
+            "Not sent — send now or discard")
         XCTAssertEqual(
             ScheduledSendPolicy.waitingStatus(sendAt: past, hold: .rejected, now: now)?.text,
             "Not sent — edit to fix")

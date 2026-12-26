@@ -157,8 +157,8 @@ enum ScheduledSendPolicy {
     /// Send Now on an edited row the sweep already held for its earlier
     /// version, and which cannot go back to compose (encrypted): the user
     /// was told and wants both, so nothing is looked up again.
-    static func sendsBothVersions(hold: Hold?, edited: Bool, reopensInCompose: Bool) -> Bool {
-        hold == .rejected && edited && !reopensInCompose
+    static func sendsBothVersions(hold: Hold?, edited: Bool) -> Bool {
+        hold == .rejected && edited
     }
 
     /// How long after an SMTP attempt a Sent check that finds nothing is
@@ -208,8 +208,9 @@ enum ScheduledSendPolicy {
     }
 
     /// Scheduled-list status for a row whose time has passed; nil while the
-    /// row is still waiting on the clock.
-    static func waitingStatus(sendAt: Date, hold: Hold?,
+    /// row is still waiting on the clock. `editable`: false for an encrypted
+    /// row, which cannot go back to compose.
+    static func waitingStatus(sendAt: Date, hold: Hold?, editable: Bool = true,
                               now: Date = Date()) -> (text: String, systemImage: String)? {
         guard OfflinePolicy.isWaitingForConnection(sendAt: sendAt, now: now) else { return nil }
         switch hold {
@@ -220,7 +221,7 @@ enum ScheduledSendPolicy {
         case .retry:
             return ("Gmail is busy — retrying", "arrow.clockwise")
         case .rejected:
-            return ("Not sent — edit to fix", "exclamationmark.triangle")
+            return (editable ? "Not sent — edit to fix" : "Not sent — send now or discard", "exclamationmark.triangle")
         case .sendPermission:
             return ("Waiting for permission to send signed or encrypted mail", "lock.trianglebadge.exclamationmark")
         case .password:
