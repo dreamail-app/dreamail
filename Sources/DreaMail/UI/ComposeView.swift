@@ -70,6 +70,7 @@ struct ComposeView: View {
     /// Plain text mode asked while the body has formatting: Gmail's warning.
     @State private var confirmPlainText = false
     /// "⋮" → Label: Gmail label ids put on the message once sent.
+    /// `LabelRow.id`s: Gmail's own ids repeat across accounts.
     @State private var sendLabelIds: [String] = []
     /// "⋮" → Help me schedule (DEC-188): the card in the body, kept out
     /// of the editor's text and added to what is saved and sent.
@@ -2509,10 +2510,10 @@ struct ComposeView: View {
             if labels.isEmpty { Text("No labels") }
             ForEach(labels) { label in
                 Toggle(label.name, isOn: Binding(
-                    get: { sendLabelIds.contains(label.gmailLabelId) },
+                    get: { sendLabelIds.contains(label.id) },
                     set: { on in
-                        sendLabelIds.removeAll { $0 == label.gmailLabelId }
-                        if on { sendLabelIds.append(label.gmailLabelId) }
+                        sendLabelIds.removeAll { $0 == label.id }
+                        if on { sendLabelIds.append(label.id) }
                     }))
             }
         } label: { Label("Label", systemImage: "tag") }
@@ -2798,7 +2799,7 @@ struct ComposeView: View {
             missingAttachments = request.localDraft?.missingAttachments
                 ?? request.encryptedDraft?.missingAttachments ?? []
             loadMissingAttachments()
-            sendLabelIds = r.labelIds
+            sendLabelIds = r.labelIds.map { "\(r.accountId):\($0)" }
             // As it was sent or scheduled (the mode is kept for the next ones too).
             plainTextMode = r.plainText
             // A signed or encrypted message brought back is protected the
@@ -4332,9 +4333,8 @@ struct ComposeView: View {
                 decryptedQuote: decryptedQuote)
             pending.plainText = plainTextMode
             // Labels of the From account only (From may have changed).
-            pending.labelIds = sendLabelIds.filter { id in
-                store.userLabels(forAccount: fromAccountId).contains { $0.gmailLabelId == id }
-            }
+            let labels = store.userLabels(forAccount: fromAccountId)
+            pending.labelIds = sendLabelIds.compactMap { id in labels.first { $0.id == id }?.gmailLabelId }
             if let restored = request.restore {
                 pending.continueAttempt(of: restored, signed: signsOutgoing, encrypted: encryptsOutgoing)
             }

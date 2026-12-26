@@ -57,6 +57,7 @@ extension MailStore {
     /// The demo's rows for the list: its whole mailbox is on this Mac.
     private func demoListRequest() -> QueryInterfaceRequest<MailThread> {
         MailStore.listRequest(view: selectedView, savedViews: savedViews, chips: chips,
+                              labels: labelsByAccount.values.flatMap { $0 },
                               keepIds: [], starKeepIds: [], categoryRowsOff: categoryRowsOff,
                               activeAccount: activeAccountId)
     }

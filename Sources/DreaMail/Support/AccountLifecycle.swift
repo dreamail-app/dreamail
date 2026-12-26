@@ -82,7 +82,8 @@ enum AccountLifecycle {
     ///
     /// Removal deletes everything that belongs to the account (F-04), with
     /// no "keep" option:
-    /// - saved views scoped to it (their filters can name its senders);
+    /// - saved views scoped to it (their filters can name its senders), and
+    ///   those of every account on a label only it had (DEC-309);
     /// - its entry in a snippet's account scope, and the snippet itself when
     ///   that account was its only scope (emptying the scope would make it
     ///   available on every account instead);
@@ -94,6 +95,7 @@ enum AccountLifecycle {
             try db.execute(sql: "DELETE FROM \(table) WHERE accountId = ?",
                            arguments: [id])
         }
+        try LabelRemoval.forgetViews(db, on: LabelRow.filter(Column("accountId") == id).fetchAll(db))
         // Another account's scheduled message, first tried from this one:
         // the address goes, the mark that it was tried stays (DEC-307).
         try db.execute(sql: "UPDATE scheduledSend SET attemptedAccountId = NULL WHERE attemptedAccountId = ?",

@@ -547,6 +547,47 @@ final class SearchThreadQueryTests: XCTestCase {
         }
     }
 
+    /// Gmail's label ids repeat across accounts: `Label_1` is "Work" on one
+    /// account and "Receipts" on the other, which has its own "work".
+    private func twoAccountsSharingALabelId() throws -> (DatabaseQueue, [LabelRow]) {
+        let q = try makeDB()
+        try q.write { db in
+            try seed(db, "work", userLabels: ["Label_1"])
+            try seed(db, "receipts", account: Self.otherAccount, userLabels: ["Label_1"])
+            try seed(db, "work", account: Self.otherAccount, userLabels: ["Label_2"])
+            try seed(db, "none")
+        }
+        return (q, [label("Work", "Label_1"),
+                    label("Receipts", "Label_1", account: Self.otherAccount),
+                    label("work", "Label_2", account: Self.otherAccount)])
+    }
+
+    func testLabelSearchKeepsAccountsSharingAnIdApart() throws {
+        let (q, labels) = try twoAccountsSharingALabelId()
+        try q.read { db in
+            XCTAssertEqual(try ids(db, "label:work", .init(labels: labels)).sorted(), ["a:work", "b:work"])
+            XCTAssertEqual(try ids(db, "label:receipts", .init(labels: labels)), ["b:receipts"])
+            XCTAssertEqual(try ids(db, "-label:receipts", .init(labels: labels)).sorted(),
+                           ["a:none", "a:work", "b:work"])
+        }
+    }
+
+    /// The Labels chip and saved views hold an id and a name, no account.
+    func testLabelFilterFollowsTheNameOnEachAccount() throws {
+        let (q, labels) = try twoAccountsSharingALabelId()
+        try q.read { db in
+            func matches(_ name: String?, _ labels: [LabelRow]) throws -> [String] {
+                let (sql, arguments) = SearchThreadQuery.labelCondition("Label_1", name: name, labels: labels)
+                return try MailThread.filter(sql: "(\(sql))", arguments: arguments).fetchAll(db).map(\.id).sorted()
+            }
+            XCTAssertEqual(try matches("Work", labels), ["a:work", "b:work"])
+            XCTAssertEqual(try matches("Receipts", labels), ["b:receipts"])
+            // Renamed on Gmail, or stored without a name: the id alone.
+            XCTAssertEqual(try matches("Old name", labels), ["a:work", "b:receipts"])
+            XCTAssertEqual(try matches(nil, labels), ["a:work", "b:receipts"])
+        }
+    }
+
     func testSuggestedNestedLabelSpellingFindsItsMail() throws {
         let q = try makeDB()
         try q.write { db in

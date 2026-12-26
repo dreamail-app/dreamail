@@ -439,7 +439,7 @@ final class PGPLocalDraftsTests: XCTestCase {
             XCTAssertFalse(save.contains(writer), writer)
         }
         // The Outbox upload reads the Outbox table only.
-        let flush = try section(store, from: "func flushLocalDrafts() async {", to: "// MARK: - Encrypted drafts")
+        let flush = try section(store, from: "func flushLocalDrafts(interactive: Bool = false) async {", to: "// MARK: - Encrypted drafts")
         XCTAssertFalse(flush.contains("EncryptedDraft"))
         XCTAssertFalse(flush.contains("encryptedDraft"))
         let lib = try ForkIdentityTests.repoFile("Sources/DreaMail/PGP/PGPLocalDrafts.swift")
