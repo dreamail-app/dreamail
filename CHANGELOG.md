@@ -7,6 +7,42 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.14.3] - 2026-12-26
+
+- **No double send after an uncertain failure.** When a send fails without a
+  clear answer, DreaMail now looks for the message in Gmail before any new
+  try: "Send Now", "Edit in Compose", Undo and Send again included. If it had
+  arrived, it is not sent twice. If you edited it meanwhile, your version
+  comes back to compose and you choose whether to send it too.
+- **Draft attachments are never lost to a failed download.** When the files of
+  a reopened draft or of a forward can't be loaded, compose shows them with
+  Retry and ×, and Send waits for your choice. Meanwhile your text is saved
+  on this Mac and the draft in Gmail keeps its files.
+- **One signed-out account no longer holds back the others' offline drafts.**
+  Drafts written offline upload for every account that is signed in. Those of
+  an account that needs a new sign-in wait in the Outbox, and "Upload now"
+  asks for it.
+- **Faster switching between mailboxes and accounts.** With a lot of mail,
+  the new list appears without waiting for the sidebar's unread counts, which
+  follow a moment later. All Mail gains the most.
+- **Spam stays in Spam.** All Mail, Starred, Sent, Drafts, Snoozed, labels,
+  saved views and the Inbox with "Show archived" no longer list
+  conversations marked as spam, and the sidebar counts leave them out. A
+  conversation that also has messages outside spam stays where it was. A
+  label no longer lists conversations in the Trash either.
+- **Labels of different accounts no longer mix.** With several accounts, the
+  Labels filter, a saved view or a `label:` search could also show mail with
+  an unrelated label of another account. They now follow the label's name on
+  each account, as Gmail's search does. A saved view of all accounts made in
+  the view editor before this version has no name stored: open it, check the
+  label and save it once.
+- **A saved view that only leaves out a label survives its removal.** It loses
+  that filter instead of being deleted. A saved view of all accounts goes only
+  when no account has its label any more, also when the label is deleted in
+  Gmail or its account is removed.
+- **Labels set while writing stay with their account.** Changing From no
+  longer turns a picked label into another one of the new account.
+
 ## [0.14.2] - 2026-12-26
 
 - **Reply answers the message you were shown.** A reply typed in the notch
