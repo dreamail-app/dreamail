@@ -78,6 +78,8 @@ final class ThreadListSpamTests: XCTestCase {
             ("rest-trashed", ["SENT TRASH", "SPAM"], false),
             // "Report spam", not synced yet: the messages still look live.
             ("just-reported", ["SENT STARRED Label_1", "UNREAD"], false),
+            // Spam deleted earlier is no sign that the report has synced.
+            ("just-reported, old spam in trash", ["SENT Label_1", "SPAM TRASH"], false),
             // A label that only contains the word is not SPAM.
             ("other-label", ["Label_SPAM", "Label_1"], false),
         ]

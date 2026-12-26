@@ -455,7 +455,7 @@ extension MailStore {
         let hide = inboxBadgeHideCategories
         if let activeAccountId, old.accountId != activeAccountId { return }
         countsRefreshGeneration += 1
-        let partlySpam = old.inSpam && !listShowsSpam
+        let partlySpam = !listShowsSpam && liveThread(old.id)?.inSpam == true
         let before = SidebarCounts.memberships(of: old, now: now, hideCategories: hide,
                                                categoryRowsOff: categoryRowsOff, partlySpam: partlySpam)
         let after = SidebarCounts.memberships(of: updated, now: now, hideCategories: hide,
@@ -814,7 +814,8 @@ extension MailStore {
     }
 
     /// Whether the list can hold conversations that are only spam. In any
-    /// other list a spam row has live messages too (`outsideSpamSQL`).
+    /// other list a spam row has live messages too (`outsideSpamSQL`), but
+    /// Reminders, the app's own list, which keeps every conversation.
     private var listShowsSpam: Bool { selectedView == .spam || isSearchActive }
 
     /// Best-effort visibility check for the common leave-list mutations.

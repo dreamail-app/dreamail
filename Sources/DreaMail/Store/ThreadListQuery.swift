@@ -42,7 +42,8 @@ enum ThreadListQuery {
     static let outsideSpamSQL = """
         (+inSpam = 0 OR inInbox = 1 OR (
             EXISTS (SELECT 1 FROM message WHERE message.threadId = thread.id
-                    AND (' ' || message.labelIds || ' ') LIKE '% SPAM %')
+                    AND (' ' || message.labelIds || ' ') LIKE '% SPAM %'
+                    AND (' ' || message.labelIds || ' ') NOT LIKE '% TRASH %')
             AND EXISTS (SELECT 1 FROM message WHERE message.threadId = thread.id
                     AND (' ' || message.labelIds || ' ') NOT LIKE '% SPAM %'
                     AND (' ' || message.labelIds || ' ') NOT LIKE '% TRASH %')))

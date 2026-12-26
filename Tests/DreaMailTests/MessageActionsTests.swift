@@ -422,6 +422,45 @@ final class MessageActionsTests: XCTestCase {
         XCTAssertEqual(try labels(q, "a"), "INBOX Label_2")
     }
 
+    /// A thread edit on the row only, as the list makes it, then one
+    /// message's edit before the next sync.
+    private func editBeforeSync(_ q: DatabaseQueue, _ action: ThreadUndo.Action?,
+                                add: [String]) throws -> MailThread {
+        let stored = try thread(q)
+        var row = stored
+        if let action { ThreadUndo.apply(action, &row) }
+        try q.write { db in
+            try OptimisticThreadWrite.updateChangedColumns(db, from: stored, to: row)
+            try TrashedMessages.applyMessageEdit(db, thread: row, ids: ["b"], add: add, remove: [])
+        }
+        return try thread(q)
+    }
+
+    func testAnEditKeepsAJustReportedConversationSpam() throws {
+        for add in ["STARRED", "TRASH"] {
+            let q = try makeDB([msg("a", minutesAgo: 60, labels: "INBOX"),
+                                msg("b", minutesAgo: 10, labels: "INBOX")])
+            let after = try editBeforeSync(q, .spam, add: [add])
+            XCTAssertTrue(after.inSpam, add)
+            XCTAssertFalse(after.inInbox, add)
+            XCTAssertEqual(try labels(q, "a"), "SPAM", add)
+        }
+    }
+
+    func testAnEditLeavesAPartlySpamConversationPartlySpam() throws {
+        let q = try makeDB([msg("a", minutesAgo: 60, labels: "SENT"), msg("b", minutesAgo: 10, labels: "SPAM")])
+        XCTAssertTrue(try editBeforeSync(q, nil, add: ["STARRED"]).inSpam)
+        XCTAssertEqual(try labels(q, "a"), "SENT", "the live message stays out of spam")
+    }
+
+    func testAnEditAfterNotSpamDoesNotSendItBack() throws {
+        let q = try makeDB([msg("a", minutesAgo: 60, labels: "SPAM"), msg("b", minutesAgo: 10, labels: "SPAM")])
+        let after = try editBeforeSync(q, .notSpam, add: ["STARRED"])
+        XCTAssertFalse(after.inSpam)
+        XCTAssertTrue(after.inInbox)
+        XCTAssertEqual(try labels(q, "a"), "INBOX")
+    }
+
     func testMarkUnreadFromHereMarksTheConversationUnread() throws {
         let q = try makeDB([msg("a", minutesAgo: 60, labels: "INBOX"),
                             msg("b", minutesAgo: 10, labels: "INBOX")])

@@ -154,7 +154,10 @@ enum TrashedMessages {
         let messages = try Message.filter(Column("threadId") == thread.id).fetchAll(db)
         let visible = Self.shown(messages, threadInTrash: thread.inTrash)
         for (label, flag) in [("UNREAD", thread.isUnread), ("STARRED", thread.isStarred),
-                              ("INBOX", thread.inInbox)] {
+                              ("INBOX", thread.inInbox),
+                              // Just reported: no message says SPAM yet.
+                              // Partly spam: one does, the rest stay live.
+                              ("SPAM", thread.inSpam)] {
             let holders = visible.filter { SyncEngine.labelIdsContain($0.labelIds, label) }
             if !flag, !holders.isEmpty {
                 try relabel(db, accountId: thread.accountId, ids: holders.map(\.gmailId),
