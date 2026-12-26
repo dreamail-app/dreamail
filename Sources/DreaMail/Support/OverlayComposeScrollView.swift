@@ -18,6 +18,10 @@ final class OverlayComposeScrollView: NSScrollView {
         set { super.scrollerStyle = .overlay }
     }
 
+    /// Overriding `scrollWheel` turns responsive scrolling off; this override
+    /// only adds the scroller and forwards the event, so it is safe to keep.
+    override class var isCompatibleWithResponsiveScrolling: Bool { true }
+
     override func scrollWheel(with event: NSEvent) {
         if !hasVerticalScroller { hasVerticalScroller = true }
         super.scrollWheel(with: event)
