@@ -248,6 +248,9 @@ final class MailStore {
     /// The run's progress line in the banner; nil when none runs.
     var allConversationsProgress: String?
     @ObservationIgnored var allConversationsTask: Task<Void, Never>?
+    /// Set for the whole of a "Not spam" run: `applyBlocklist` waits for its
+    /// end, when "Unblock" is offered.
+    @ObservationIgnored var allConversationsHoldsBlocklist = false
     /// The app menu's enabled states (`currentMenuFacts`); written only
     /// when a value flips.
     var menuFacts = MenuFacts()
@@ -809,7 +812,15 @@ final class MailStore {
     var unreadCounts: [String: Int] = [:]   // sidebar badges
     var notice: String?                      // transient confirmation toast
     /// The toast's one button ("Show in Finder" after a download), if any.
-    private(set) var noticeAction: NoticeAction?
+    private(set) var noticeAction: NoticeAction? {
+        didSet {
+            // The offer to unblock is gone: the sweep takes what it held.
+            if let held = oldValue?.heldFromBlocklist,
+               !held.isSubset(of: noticeAction?.heldFromBlocklist ?? []) {
+                Task { await applyBlocklist() }
+            }
+        }
+    }
     @ObservationIgnored
     private var uiTestDownloadsReset = false
     @ObservationIgnored
@@ -1606,6 +1617,8 @@ final class MailStore {
                     arguments: StatementArguments(args))
             }) ?? []
         }
+        // Checked after the read: a run may have started during it.
+        guard !allConversationsHoldsBlocklist else { return }
         // The SQL matches any blocked address; a thread's own account and
         // aliases never count against it (`hasBlockedSender`). Mail just
         // marked "Not spam" waits while its notice offers "Unblock".
