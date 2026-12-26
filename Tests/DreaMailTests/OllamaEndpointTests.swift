@@ -36,6 +36,61 @@ final class OllamaEndpointTests: XCTestCase {
         }
     }
 
+    /// The first request asks Ollama where the model runs, once for all.
+    func testTheOriginOfAModelIsReadOnceBeforeItIsUsed() async {
+        Ollama.baseURL = "http://127.0.0.1:59001" // reads are kept per server
+        let config = LLMProviderConfig(id: UUID(), kind: .ollama, label: "Local", baseURL: Ollama.baseURL,
+                                       defaultModel: "m", authMode: .apiKey)
+        let network = LLMRecordingTransport()
+        network.dataBody = Data(#"{"models":[{"name":"here:1b"},{"name":"copy:1b","remote_host":"https://ollama.com"}]}"#.utf8)
+        XCTAssertTrue(LLMRemotePolicy.hidesSensitiveValues(config, model: "here:1b"))
+        async let first = Ollama.knowsOrigin(config, model: "here:1b", transport: network.transport)
+        async let second = Ollama.knowsOrigin(config, model: "copy:1b", transport: network.transport)
+        let known = await [first, second]
+        XCTAssertEqual(known, [true, true])
+        XCTAssertFalse(LLMRemotePolicy.hidesSensitiveValues(config, model: "here:1b"))
+        XCTAssertTrue(LLMRemotePolicy.isOllamaCloudModel("copy:1b"))
+        let other = await Ollama.knowsOrigin(config, model: "other:1b", transport: network.transport)
+        XCTAssertFalse(other)
+        XCTAssertEqual(network.requests.map(\.url?.path), ["/api/tags"])
+    }
+
+    func testAModelReadIsTriedAgainAfterAMinute() async {
+        let origins = Ollama.ModelOrigins(), start = Date(), network = LLMRecordingTransport()
+        for seconds in [0.0, 30, 61] {
+            await origins.readOnce(now: start + seconds) {
+                _ = try? await network.transport.data(URLRequest(url: URL(string: "http://127.0.0.1/")!))
+            }
+        }
+        XCTAssertEqual(network.requests.count, 2)
+    }
+
+    /// `stream` itself asks, before it chooses what to hide.
+    func testARequestToAnUnreadModelReadsItsOriginFirst() async {
+        Ollama.baseURL = "http://127.0.0.1:59002"
+        let config = LLMProviderConfig(id: UUID(), kind: .ollama, label: "Local", baseURL: Ollama.baseURL,
+                                       defaultModel: "m", authMode: .apiKey)
+        let network = LLMRecordingTransport()
+        network.dataBody = Data(#"{"models":[{"name":"here:2b"}]}"#.utf8)
+        let client = LLMClient(enabled: true, transport: network.transport)
+        let stream = await client.stream(messages: [LLMMessage(role: .user, text: "Your code is 482915")], tools: [],
+                                         config: config, model: "here:2b", task: .summaries)
+        do { for try await _ in stream {} } catch {}
+        XCTAssertEqual(network.requests.map(\.url?.path), ["/api/tags", "/api/chat"])
+        let body = String(decoding: network.requests.last?.httpBody ?? Data(), as: UTF8.self)
+        XCTAssertTrue(body.contains("482915"), body)
+    }
+
+    func testAnErrorSaysNothingOfWhereAModelRuns() async {
+        Ollama.baseURL = "http://127.0.0.1:59003"
+        Ollama.origins.record(model: "copy:3b", remote: true)
+        let network = LLMRecordingTransport()
+        network.dataBody = Data(#"{"error":"model not found"}"#.utf8)
+        _ = await Ollama.supportsThinking(model: "copy:3b", transport: network.transport)
+        XCTAssertEqual(network.requests.count, 1)
+        XCTAssertEqual(Ollama.origins.isRemote("copy:3b"), true)
+    }
+
     func testLoopbackAlwaysAllowed() throws {
         Ollama.baseURL = "http://127.0.0.1:11434"
         Ollama.allowRemoteEndpoint = false

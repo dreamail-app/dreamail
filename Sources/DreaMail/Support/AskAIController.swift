@@ -126,6 +126,9 @@ final class AskAIController {
     /// The e-mail that went with the latest question, nil when none did. In
     /// memory only: a chat reopened from history is general (DEC-274).
     @ObservationIgnored private var chatThreadID: String?
+    /// The values hidden from hosted models in this chat (DEC-300). One per
+    /// chat, so a value keeps its placeholder; in memory only.
+    @ObservationIgnored private var mask = SensitiveMask()
     /// Revisions and transient snapshots already in history. A reply arriving
     /// during a chat refreshes its context on the next turn.
     @ObservationIgnored private var injectedThreadRevisions: [String: ThreadContentRevision] = [:]
@@ -298,6 +301,7 @@ final class AskAIController {
         bubbles = []
         history = []
         lastRequest = nil
+        mask = SensitiveMask()
         chatThreadID = nil
         injectedThreadRevisions = [:]
         injectedThreadContexts = [:]
@@ -368,6 +372,8 @@ final class AskAIController {
         // Its thinking was made with context that is not stored: the next
         // request drops it (DEC-271).
         lastRequest = nil
+        mask = SensitiveMask()
+        mask.learn(answers: history.filter { $0.role == .assistant }.map(\.text))
         chatThreadID = nil
         injectedThreadRevisions = [:]
         injectedThreadContexts = [:]
@@ -457,7 +463,7 @@ final class AskAIController {
             if let prompt = row.promptTokens, let completion = row.completionTokens {
                 label = LLMTokens.label(LLMUsage(promptTokens: prompt, completionTokens: completion))
             }
-            let traces = AskAITrace.traces(calls: calls, results: results)
+            let traces = AskAITrace.traces(calls: calls, results: results, redact: mask.redacted)
             bubbles.append(Bubble(
                 id: UUID(uuidString: row.id) ?? UUID(),
                 role: role, text: row.text, toolCalls: calls,
@@ -547,7 +553,7 @@ final class AskAIController {
                         thinkingBlocks.append(block)
                     case .toolCall(let call):
                         calls.append(call)
-                        appendTrace(bubbleID, AskAITrace.running(call))
+                        appendTrace(bubbleID, AskAITrace.running(call, redact: mask.redacted))
                     case .done(let stopReason, let reported):
                         usage = reported
                         mergeUsage(reported, into: &turnUsage)
@@ -564,6 +570,7 @@ final class AskAIController {
                 // tool_use without results makes the whole turn unusable.
                 flushBufferedBubble()
                 markInterrupted(bubbleID)
+                mask.showed(streamedText)
                 await recordAskAIUsage(turnUsage, config: config, model: wireModel)
                 let kept = AskAIContext.keptOnStop(thinking: thinkingBlocks, order: blockOrder)
                 await persistTurn(assistantText: streamedText, calls: [],
@@ -586,6 +593,7 @@ final class AskAIController {
             if let stopNotice { appendStopNotice(bubbleID, stopNotice) }
             if Task.isCancelled {
                 markInterrupted(bubbleID)
+                mask.showed(streamedText)
                 let kept = AskAIContext.keptOnStop(thinking: thinkingBlocks, order: blockOrder)
                 await persistTurn(assistantText: streamedText, calls: [],
                                   results: nil, usage: usage,
@@ -802,7 +810,8 @@ final class AskAIController {
             }
         }
         return await LLMClient.shared.stream(messages: messages, tools: tools, config: config, model: model,
-                                             task: activeTask, toolChoiceNone: toolChoiceNone)
+                                             task: activeTask, toolChoiceNone: toolChoiceNone,
+                                             mask: mask)
     }
 
     /// Runs one tool call, gating writes behind the confirm card.
@@ -1040,20 +1049,17 @@ final class AskAIController {
     }
 
     /// Hosted models send mail text off this Mac. The panel shows a one-time
-    /// notice per provider until the user dismisses it.
-    var showsHostedNotice: Bool {
+    /// notice until the user dismisses it.
+    var hostedNotice: String? {
         guard let config = currentProviderConfig(),
-              LLMRemotePolicy.sendsMailOffDevice(config) else { return false }
-        return !UserDefaults.standard.bool(forKey: Self.hostedAckKey(config.id))
+              !UserDefaults.standard.bool(forKey: LLMRemotePolicy.hostedNoticeKey(config, model: modelID))
+        else { return nil }
+        return LLMRemotePolicy.hostedNotice(config, model: modelID)
     }
 
     func acknowledgeHostedNotice() {
         guard let config = currentProviderConfig() else { return }
-        UserDefaults.standard.set(true, forKey: Self.hostedAckKey(config.id))
-    }
-
-    private static func hostedAckKey(_ id: UUID) -> String {
-        "askAI.hostedAck.\(id.uuidString)"
+        UserDefaults.standard.set(true, forKey: LLMRemotePolicy.hostedNoticeKey(config, model: modelID))
     }
 
     private func systemMessage(calendarNote: String) -> LLMMessage {
@@ -1232,7 +1238,7 @@ final class AskAIController {
               let existing = bubbles[index].toolTraces.firstIndex(where: { $0.id == callID })
         else { return }
         bubbles[index].toolTraces[existing] = AskAITrace.finished(
-            from: bubbles[index].toolTraces[existing], result: result)
+            from: bubbles[index].toolTraces[existing], result: result, redact: mask.redacted)
         bubbles[index].auditLine = AskAITrace.auditLine(tools: bubbles[index].toolTraces)
     }
 

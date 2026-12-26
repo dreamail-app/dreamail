@@ -171,22 +171,33 @@ actor LLMClient {
     /// `task` selects the stored thinking effort (every provider) and, for
     /// local models, the output cap. `toolChoiceNone` keeps `tools` on the
     /// wire (history may hold tool blocks) but asks for a plain answer.
+    ///
+    /// Every request passes here, so this is where sensitive values are
+    /// replaced and put back (DEC-300). `mask` holds them: a chat passes its
+    /// own, a one-shot request gets a new one.
     func stream(messages: [LLMMessage], tools: [LLMToolSpec],
                 config: LLMProviderConfig, model: String,
                 task: LLMTask, maxOutputTokens: Int? = nil,
-                toolChoiceNone: Bool = false) -> AsyncThrowingStream<LLMEvent, Error> {
+                toolChoiceNone: Bool = false,
+                mask: SensitiveMask = SensitiveMask()) -> AsyncThrowingStream<LLMEvent, Error> {
         AsyncThrowingStream { continuation in
             let streamTask = Task {
+                if self.enabled { _ = await Ollama.knowsOrigin(config, model: model, transport: self.transport) }
+                let mask = LLMRemotePolicy.hidesSensitiveValues(config, model: model) ? mask : nil
                 do {
-                    try await self.run(messages: messages, tools: tools, config: config,
+                    let sent = mask?.masked(messages) ?? messages
+                    let restorer = mask.map(MaskRestorer.init)
+                    try await self.run(messages: sent, tools: tools, config: config,
                                        model: model, task: task,
                                        maxOutputTokens: maxOutputTokens,
                                        toolChoiceNone: toolChoiceNone) { event in
-                        continuation.yield(event)
+                        for event in restorer?.events(for: event) ?? [event] {
+                            continuation.yield(event)
+                        }
                     }
                     continuation.finish()
                 } catch {
-                    continuation.finish(throwing: error)
+                    continuation.finish(throwing: mask?.withoutTokens(error) ?? error)
                 }
             }
             continuation.onTermination = { _ in streamTask.cancel() }
