@@ -39,13 +39,13 @@ final class MCPServerGateTests: XCTestCase {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("//") }
         XCTAssertEqual(lines.first, "guard AIFeatures.isEnabled else { return }",
-                       "the gate must come before the token read, the bind and mcp.json")
+                       "the gate must come before the keys are read, the bind and mcp.json")
     }
 
     func testTheServerIsCreatedAndAdvertisedOnlyInStartMCPServer() throws {
         let store = try source(Self.mailStorePath)
         let start = try body(of: "startMCPServer", in: store).joined(separator: "\n")
-        for needle in ["MCPServer(tools:", ".start(token:", "writeMCPDiscovery(port:"] {
+        for needle in ["MCPServer(tools:", ".start(agents:", "writeMCPDiscovery(port:"] {
             XCTAssertEqual(store.components(separatedBy: needle).count - 1,
                            needle == "writeMCPDiscovery(port:" ? 2 : 1,
                            "\(needle) outside startMCPServer") // 2 = call + definition
@@ -73,7 +73,7 @@ final class MCPServerGateTests: XCTestCase {
                     MCPSwitchedOff.cleanUp(defaults: .standard, discoveryURL: mcpDiscoveryURL)
                 } else if isMCPEnabled, !isShuttingDown {
                     startMCPServer()
-                }
+                } else if
         """))
         XCTAssertTrue(store.contains("""
                     guard AIFeatures.isEnabled else {

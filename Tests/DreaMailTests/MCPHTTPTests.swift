@@ -72,12 +72,17 @@ final class MCPHTTPTests: XCTestCase {
 
     /// Status line code of the refusal, nil when the request may run.
     private func refusal(_ requestLine: String = "POST /mcp", headers: [String],
-                         token: String = "secret") throws -> String? {
+                         agents: [MCPAgent] = [MCPAgent(name: "Other", keyHash: MCPAgent.hash("other")),
+                                               MCPAgent(name: "Mine", keyHash: MCPAgent.hash("secret"))]) throws -> String? {
         let raw = (["\(requestLine) HTTP/1.1"] + headers).joined(separator: "\r\n") + "\r\n\r\n"
         let request = try XCTUnwrap(MCPHTTP.parse(Data(raw.utf8)))
-        return MCPHTTP.refusal(of: request, token: token)
-            .flatMap { String(data: $0, encoding: .utf8) }?
-            .components(separatedBy: " ")[1]
+        switch MCPHTTP.admit(request, agents: agents) {
+        case .refused(let response):
+            return String(decoding: response, as: UTF8.self).components(separatedBy: " ")[1]
+        case .agent(let agent):
+            XCTAssertEqual(agent.name, "Mine")
+            return nil
+        }
     }
 
     private let bearer = "Authorization: Bearer secret"
@@ -121,6 +126,6 @@ final class MCPHTTPTests: XCTestCase {
         XCTAssertEqual(try refusal("GET /mcp", headers: [bearer]), "405")
         XCTAssertEqual(try refusal(headers: []), "401")
         XCTAssertEqual(try refusal(headers: ["Authorization: Bearer wrong"]), "401")
-        XCTAssertEqual(try refusal(headers: [bearer], token: ""), "401")
+        XCTAssertEqual(try refusal(headers: [bearer], agents: []), "401")
     }
 }

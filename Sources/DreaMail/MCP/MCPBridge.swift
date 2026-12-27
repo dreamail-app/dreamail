@@ -15,9 +15,13 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
     /// shown in the window, and its tool has no `account`.
     private let searchesAllAccounts: Bool
 
-    init(store: MailStore, searchesAllAccounts: Bool) {
+    /// The MCP agent whose changes are logged (`MCPActivity`). Nil: Ask AI.
+    private let agent: String?
+
+    init(store: MailStore?, searchesAllAccounts: Bool, agent: String? = nil) {
         self.store = store
         self.searchesAllAccounts = searchesAllAccounts
+        self.agent = agent
     }
 
     // MARK: - list_accounts
@@ -348,6 +352,17 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
         guard let draft else {
             throw MCPToolError("Failed to create draft (demo mode or API error)")
         }
+        if let agent {
+            // The draft exists whatever happens here: no error for the agent.
+            do {
+                try await AppDatabase.shared.dbPool.write { db in
+                    try MCPActivity.record(db, agent: agent, .createDraft,
+                                           accountId: draft.accountId, threadId: draft.threadId)
+                }
+            } catch {
+                NSLog("DreaMail: agent activity not recorded: %@", DiagnosticLog.describe(error))
+            }
+        }
         let payload: [String: Any] = [
             "id": draft.id,
             "threadId": draft.threadId,
@@ -367,12 +382,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
         let modelName = model.trimmingCharacters(in: .whitespaces)
         guard !modelName.isEmpty else { throw MCPToolError("model is required") }
 
-        let exists = try await AppDatabase.shared.dbPool.read { db in
-            try MailThread.fetchOne(db, key: tid) != nil
-        }
-        guard exists else {
-            throw MCPToolError("Thread not found: \(tid)")
-        }
+        let agent = self.agent
         try await AppDatabase.shared.dbPool.write { db in
             let row = ThreadSummaryRow(
                 threadId: tid,
@@ -380,7 +390,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                 model: modelName,
                 updatedAt: Date()
             )
-            try row.save(db)
+            try MCPActivity.saveSummary(db, row, agent: agent)
         }
         return try encodeJSON([
             "threadId": tid,
@@ -392,8 +402,9 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
     func clearThreadSummary(threadId: String) async throws -> String {
         let tid = threadId.trimmingCharacters(in: .whitespaces)
         guard !tid.isEmpty else { throw MCPToolError("thread_id is required") }
+        let agent = self.agent
         let deleted = try await AppDatabase.shared.dbPool.write { db in
-            try ThreadSummaryRow.deleteOne(db, key: tid)
+            try MCPActivity.clearSummary(db, threadId: tid, agent: agent)
         }
         return try encodeJSON(["threadId": tid, "cleared": deleted] as [String: Any])
     }
@@ -407,7 +418,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                  try VIPSenderGroup.fetchAll(db),
                  try VIPGroupRow.fetchAll(db))
             }
-        let enabledByName = Dictionary(uniqueKeysWithValues: groups.map { ($0.name, $0.enabled) })
+        let enabledByName = VIPGroupRow.enabledByName(groups)
         var tagsByEmail: [String: [String]] = [:]
         for tag in tags {
             tagsByEmail[tag.email.lowercased(), default: []].append(tag.groupName)
@@ -455,7 +466,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
             throw MCPToolError("VIP changes are disabled in the demo inbox")
         }
         let finalGroups = await MainActor.run { () -> [String] in
-            store.addVIP(e, groups: explicit, defaultGroupsForNew: ["Suggested"])
+            store.addVIP(e, groups: explicit, defaultGroupsForNew: ["Suggested"], agent: agent)
             return store.vipGroups[e] ?? (explicit.isEmpty ? ["Suggested"] : explicit)
         }
         return try encodeJSON(Self.vipResultJSON(email: e, groups: finalGroups))
@@ -488,7 +499,8 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
             let bulk = store.addVIPsDetailed(
                 normalized,
                 groups: explicit,
-                defaultGroupsForNew: ["Suggested"])
+                defaultGroupsForNew: ["Suggested"],
+                agent: agent)
             let rows: [[String: Any]] = normalized.map { e in
                 var row = Self.vipResultJSON(email: e, groups: store.vipGroups[e] ?? [])
                 // created = was not VIP before this call (skipped existing stay false).
@@ -524,7 +536,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
             throw MCPToolError("Not a VIP: \(e). Use add_vip / add_vips first.")
         }
         await MainActor.run {
-            store.setVIPGroups(e, groups: names)
+            store.setVIPGroups(e, groups: names, agent: agent)
         }
         return try encodeJSON(Self.vipResultJSON(email: e, groups: names))
     }
@@ -549,7 +561,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
             throw MCPToolError("VIP changes are disabled in the demo inbox")
         }
         await MainActor.run {
-            store.removeVIP(e)
+            store.removeVIP(e, agent: agent)
         }
         return try encodeJSON(["email": e, "removed": true] as [String: Any])
     }

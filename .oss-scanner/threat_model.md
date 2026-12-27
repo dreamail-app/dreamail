@@ -17,7 +17,8 @@ renders mail on the device. Untrusted input enters at these points:
 - Attachments saved to disk or opened through QuickLook, and files dropped
   into the compose window.
 - The local MCP server (`Sources/DreaMail/MCP`). It is an HTTP listener on
-  127.0.0.1 only, gated by a bearer token compared in constant time
+  127.0.0.1 only, gated by one bearer key per agent, stored as a hash and compared in
+  constant time
   (`Sources/DreaMail/Support/MCPServerSecurity.swift`). Any local process
   — or a web page making local requests — can reach the port.
 - The OAuth loopback listener during sign-in

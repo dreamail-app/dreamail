@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Backfill AI summaries into DreaMail via its MCP server.
 
-Reads the discovery file (mcp.json) for port + token, lists threads, skips
+Reads the port from the discovery file (mcp.json), lists threads, skips
 ones that already have a summary, fetches each thread as Markdown, asks a
 model for a 1-2 sentence summary, and writes it back with set_thread_summary.
 

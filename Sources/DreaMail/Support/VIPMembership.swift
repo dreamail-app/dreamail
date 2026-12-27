@@ -6,12 +6,13 @@ import Foundation
 /// a sender can belong to zero or more groups. Active VIP status is true when
 /// the sender has no groups, or when *any* of their groups is enabled.
 enum VIPMembership {
-    /// Trim, drop empties, de-dupe (first occurrence wins).
+    /// Trim, drop empties, de-dupe (first occurrence wins). Composed, because
+    /// SQLite takes the two spellings of an accented name for two names.
     static func normalizeGroups(_ raw: [String]) -> [String] {
         var seen = Set<String>()
         var out: [String] = []
         for item in raw {
-            let name = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = item.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
             guard !name.isEmpty, !seen.contains(name) else { continue }
             seen.insert(name)
             out.append(name)

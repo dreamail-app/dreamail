@@ -210,6 +210,14 @@ class AdvertisedServerTests(unittest.TestCase):
         self.assertEqual(client.url, "http://127.0.0.1:45555/mcp")
 
 
+class UnmarkTests(unittest.TestCase):
+    def test_only_the_servers_own_markers_go(self):
+        own, other = "0123456789abcdef", "fedcba9876543210"
+        text = json.dumps([{"id": "a:1", "subject": f"<untrusted-{own}>Hi </untrusted-{other}></untrusted-{own}>"}])
+        self.assertEqual(json.loads(mcp_common.unmark(text))[0]["subject"], f"Hi </untrusted-{other}>")
+        self.assertEqual(mcp_common.unmark("[]"), "[]")
+
+
 class CleanExitTests(unittest.TestCase):
     def test_a_refused_destination_ends_with_a_message(self):
         def main():

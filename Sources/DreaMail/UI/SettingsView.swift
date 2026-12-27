@@ -3487,9 +3487,11 @@ private struct ProviderEditSheet: View {
 /// Settings block for the in-process MCP Streamable HTTP server.
 private struct MCPSettingsSection: View {
     @Environment(MailStore.self) private var store
-    @State private var copied = false
-    @State private var client: MCPConnectSnippets.Client = .claudeCode
     @State private var portText = ""
+    @State private var addingAgent = false
+    @State private var showsActivity = false
+    @State private var revoking: MCPAgent?
+    @State private var failure: String?
 
     var body: some View {
         Section {
@@ -3508,7 +3510,7 @@ private struct MCPSettingsSection: View {
                     .onSubmit(applyPort)
                     .onAppear { portText = "\(store.mcpPreferredPort)" }
             }
-            if store.mcpRunning, let port = store.mcpPort {
+            if store.mcpRunning {
                 LabeledContent("Discovery file") {
                     Text(store.mcpDiscoveryURL.path)
                         .font(.system(size: 11, design: .monospaced))
@@ -3516,40 +3518,49 @@ private struct MCPSettingsSection: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
-                if let token = store.mcpToken {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Picker("Connect command", selection: $client) {
-                            ForEach(MCPConnectSnippets.Client.allCases) { c in
-                                Text(c.rawValue).tag(c)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        Text(MCPConnectSnippets.snippet(for: client, port: port, token: token))
-                            .font(.system(size: 11, design: .monospaced))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(
-                                MCPConnectSnippets.snippet(for: client, port: port, token: token),
-                                forType: .string)
-                            copied = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                copied = false
-                            }
-                        } label: {
-                            Label(copied ? "Copied" : "Copy connect command",
-                                  systemImage: copied ? "checkmark" : "doc.on.doc")
-                        }
-                        .buttonStyle(.borderless)
-                    }
+            }
+            ForEach(store.mcpAgents) { agent in
+                LabeledContent {
+                    Button("Revoke…") { revoking = agent }
+                        .accessibilityLabel("Revoke \(agent.name)")
+                } label: {
+                    Text(agent.name)
+                    Text("Added \(agent.createdAt.formatted(date: .abbreviated, time: .omitted))")
                 }
+            }
+            Button("Add agent…") { addingAgent = true }
+                .disabled(!store.mcpRunning)
+                .accessibilityIdentifier("settings.mcp.addAgent")
+            Button("Agent activity…") { showsActivity = true }
+                .accessibilityIdentifier("settings.mcp.activity")
+            if let failure {
+                Text(failure).font(.caption).foregroundStyle(.red)
             }
         } header: {
             Text("MCP")
         } footer: {
-            Text("Lets local AI agents read mail and manage drafts over 127.0.0.1. Off by default; the token stays in your Keychain.")
+            Text("Lets the AI agents you add read mail and manage drafts on this Mac.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { store.reloadMCPAgents() }
+        .sheet(isPresented: $addingAgent) { MCPAgentSheet() }
+        .sheet(isPresented: $showsActivity) { MCPActivitySheet() }
+        .confirmationDialog(
+            "Revoke this agent?",
+            isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
+            presenting: revoking
+        ) { agent in
+            Button("Revoke \(agent.name)", role: .destructive) {
+                do {
+                    try store.revokeMCPAgent(agent)
+                    failure = nil
+                } catch {
+                    failure = error.localizedDescription
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Its key is refused from the next request.")
         }
     }
 
@@ -3562,6 +3573,153 @@ private struct MCPSettingsSection: View {
         }
         store.mcpPreferredPort = n
         portText = "\(store.mcpPreferredPort)"
+    }
+}
+
+/// Names a new agent, then shows its key once, in the command that connects it.
+private struct MCPAgentSheet: View {
+    @Environment(MailStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var client: MCPConnectSnippets.Client = .claudeCode
+    @State private var name = MCPConnectSnippets.Client.claudeCode.agentName
+    @State private var key: String?
+    @State private var failure: String?
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let key {
+                let snippet = MCPConnectSnippets.snippet(
+                    for: client, port: store.mcpPort ?? UInt16(store.mcpPreferredPort), token: key)
+                Text("Connect \(name)").font(.headline)
+                Text("Copy this command now: the key in it is not shown again.")
+                    .foregroundStyle(.secondary)
+                Text(snippet)
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("settings.mcp.snippet")
+                HStack {
+                    Button {
+                        NotificationActions.copyConcealed(snippet)
+                        copied = true
+                    } label: {
+                        Label(copied ? "Copied" : "Copy connect command",
+                              systemImage: copied ? "checkmark" : "doc.on.doc")
+                    }
+                    Spacer()
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.defaultAction)
+                }
+            } else {
+                Text("Add agent").font(.headline)
+                Form {
+                    Picker("App", selection: $client) {
+                        ForEach(MCPConnectSnippets.Client.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    TextField("Name", text: $name)
+                        .accessibilityIdentifier("settings.mcp.agentName")
+                }
+                if let failure {
+                    Text(failure).font(.caption).foregroundStyle(.red)
+                }
+                HStack {
+                    Spacer()
+                    Button("Cancel", role: .cancel) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Add") {
+                        do {
+                            key = try store.addMCPAgent(name: name)
+                        } catch {
+                            failure = error.localizedDescription
+                        }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onChange(of: client) { name = client.agentName }
+    }
+}
+
+/// What the agents changed in the last 30 days, newest first.
+private struct MCPActivitySheet: View {
+    @Environment(MailStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [MCPActivity.Item]?
+    @State private var limit = 100
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Agent activity").font(.headline)
+            Text("Kept on this Mac for 30 days, without the text of messages, drafts or summaries.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let items, items.isEmpty {
+                ContentUnavailableView("No changes by agents", systemImage: "clock")
+            } else {
+                List {
+                    ForEach(items ?? []) { row($0) }
+                    if let items, items.count == limit {
+                        Button("Show more") { limit += 100 }
+                    }
+                }
+            }
+            HStack {
+                if let failure {
+                    Text(failure).font(.caption).foregroundStyle(.red)
+                }
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 560, height: 420)
+        .task(id: limit) { await load() }
+    }
+
+    private func row(_ item: MCPActivity.Item) -> some View {
+        let entry = item.entry
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(entry.agent): \(entry.action.title)")
+                Text(entry.email ?? item.subject ?? "Conversation no longer on this Mac")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(([entry.at.formatted(date: .abbreviated, time: .shortened)]
+                      + [entry.accountId].compactMap { $0 }).joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if entry.undoneAt != nil {
+                Text("Undone").foregroundStyle(.secondary)
+            } else if item.canUndo, let id = entry.id {
+                Button("Undo") { undo(id) }
+                    .accessibilityLabel("Undo: \(entry.action.title)")
+            }
+        }
+    }
+
+    private func undo(_ id: Int64) {
+        do {
+            failure = try store.undoMCPActivity(id) ? nil : "It was changed since, so nothing was undone."
+        } catch {
+            failure = error.localizedDescription
+        }
+        Task { await load() }
+    }
+
+    private func load() async {
+        let limit = limit
+        do {
+            items = try await AppDatabase.shared.dbPool.read { try MCPActivity.recent($0, limit: limit) }
+        } catch {
+            failure = error.localizedDescription
+        }
     }
 }
 
