@@ -469,6 +469,7 @@ struct CalendarEventEditor: View {
         // rule it had until Done.
         .id(repeatMenuRevision)
         .modifier(RepeatWidth(panel: layout == .panel))
+        .accentTextTint()
         .disabled(!permissions.editFields)
         .help(series ? "A new rule applies to all events of the series." : "Repeat")
         .accessibilityIdentifier("calendarEditorRepeat")
@@ -725,6 +726,7 @@ struct CalendarEventEditor: View {
             }
         }
         .font(.system(size: 13))
+        .accentTextTint()
     }
 
     // MARK: Notifications, Busy / Free, visibility (DEC-131)
@@ -804,6 +806,7 @@ struct CalendarEventEditor: View {
                     .labelsHidden()
                     .fixedSize()
                     .accessibilityIdentifier("calendarEditorNotificationUnit.\(index)")
+                    .accentTextTint()
                     Text(reminder.method == CalendarReminder.email ? "before, by email" : "before")
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -825,6 +828,7 @@ struct CalendarEventEditor: View {
             if reminderRows.count < CalendarReminder.maxCount {
                 Button("Add notification") { editReminders { $0.append(.added) } }
                     .buttonStyle(.borderless)
+                    .accentTextTint()
                     .accessibilityIdentifier("calendarEditorAddNotification")
             }
     }
@@ -852,6 +856,7 @@ struct CalendarEventEditor: View {
             }
         }
         .font(.system(size: 13))
+        .accentTextTint()
         .disabled(!permissions.editFields)
     }
 
@@ -883,6 +888,7 @@ struct CalendarEventEditor: View {
             Spacer()
             Button("Cancel", role: .cancel, action: requestCancel)
                 .keyboardShortcut(.cancelAction)
+                .accentTextTint()
                 .accessibilityIdentifier("calendarEditorCancel")
             Button("Save") { onSave(committed) }
                 .buttonStyle(.borderedProminent)
@@ -945,6 +951,7 @@ struct CalendarZoneDialog: View {
                     ForEach(suggestions, id: \.self) { id in
                         Button(id) { text = id }
                             .buttonStyle(.borderless)
+                            .accentTextTint()
                             .accessibilityIdentifier("calendarZoneDialogSuggestion.\(id)")
                     }
                 }
@@ -953,11 +960,13 @@ struct CalendarZoneDialog: View {
             HStack {
                 Button("Use current time zone") { text = current }
                     .buttonStyle(.borderless)
+                    .accentTextTint()
                     .help(current)
                     .accessibilityIdentifier("calendarZoneDialogCurrent")
                 Spacer()
                 Button("Cancel", role: .cancel) { onDone(nil) }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                     .accessibilityIdentifier("calendarZoneDialogCancel")
                 Button("OK") { onDone(text) }
                     .keyboardShortcut(.defaultAction)

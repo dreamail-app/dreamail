@@ -48,7 +48,11 @@ enum AccentPreference {
 /// - `control`: what system controls are tinted with (`.tint`): they draw
 ///   their own white label on it (bordered-prominent buttons), so it is the
 ///   accent darkened, same hue, until white reaches 4.5:1 on it.
-/// - `selectionBorder`: the fill is below 1.3:1 against a row or sidebar
+/// - `selection`, `onSelection`: a selected row's band and its ink. Light:
+///   `fill` and `onFill`. Dark: the accent darkened, same hue, until white
+///   reaches 10:1 on it, with white ink: a dark band with light text, as
+///   Gmail's dark theme has it (DEC-318), never a light block.
+/// - `selectionBorder`: the band is below 1.3:1 against a row or sidebar
 ///   surface (white on white, black on dark): the painted selection then
 ///   gets a `foreground` outline so it never vanishes.
 ///
@@ -63,12 +67,16 @@ struct AccentPalette: Equatable, Sendable {
     let foreground: LabelRGB
     let text: LabelRGB
     let control: LabelRGB
+    let selection: LabelRGB
+    let onSelection: LabelRGB
     let selectionBorder: Bool
 
     static let minimumOnFillContrast = 4.5
     static let minimumForegroundContrast = 3.0
     static let minimumTextContrast = 4.5
     static let minimumSelectionContrast = 1.3
+    /// White ink on the dark theme's selection band.
+    static let darkSelectionInkContrast = 10.0
     /// Opacity of the accent chip wash (filter chips) that accent text sits on.
     static let chipWashOpacity = 0.22
     /// Below this chroma (max - min channel) a pick is treated as a grey.
@@ -99,6 +107,7 @@ struct AccentPalette: Equatable, Sendable {
         let accent = accent ?? AccentPreference.defaultAccent
         let darken = appearance == .light
         let rows = surfaces(appearance)
+        let selection = selection(accent, appearance)
         return AccentPalette(
             fill: accent,
             onFill: onFill(accent),
@@ -106,7 +115,15 @@ struct AccentPalette: Equatable, Sendable {
             text: adjusted(accent, on: textSurfaces(accent, appearance),
                            minimum: minimumTextContrast, darken: darken),
             control: adjusted(accent, on: [.white], minimum: minimumOnFillContrast, darken: true),
-            selectionBorder: rows.contains { accent.contrast(with: $0) < minimumSelectionContrast })
+            selection: selection,
+            onSelection: darken ? onFill(accent) : .white,
+            selectionBorder: rows.contains { selection.contrast(with: $0) < minimumSelectionContrast })
+    }
+
+    /// The selected row's band for `accent`.
+    static func selection(_ accent: LabelRGB, _ appearance: Appearance) -> LabelRGB {
+        appearance == .light ? accent
+            : adjusted(accent, on: [.white], minimum: darkSelectionInkContrast, darken: true)
     }
 
     /// White or black, whichever the rule picks for text on `fill`.
@@ -136,11 +153,11 @@ struct AccentPalette: Equatable, Sendable {
     }
 
     /// The opacity for selection ink drawn at a reduced `emphasis` (a
-    /// secondary line, a date): the requested one when the blend of `onFill`
-    /// over the fill still reaches 4.5:1, else full strength.
+    /// secondary line, a date): the requested one when the blend of
+    /// `onSelection` over the band still reaches 4.5:1, else full strength.
     func inkOpacity(_ emphasis: Double) -> Double {
-        let blended = fill.composited(under: onFill, alpha: emphasis)
-        return blended.contrast(with: fill) >= Self.minimumOnFillContrast ? emphasis : 1
+        let blended = selection.composited(under: onSelection, alpha: emphasis)
+        return blended.contrast(with: selection) >= Self.minimumOnFillContrast ? emphasis : 1
     }
 }
 
@@ -220,6 +237,8 @@ struct MailAccent: Equatable, Sendable {
     let foreground: Color
     let text: Color
     let control: Color
+    let selection: Color
+    let onSelection: Color
 
     init(custom: LabelRGB?) {
         self.custom = custom
@@ -235,6 +254,8 @@ struct MailAccent: Equatable, Sendable {
         foreground = color(\.foreground)
         text = color(\.text)
         control = color(\.control)
+        selection = color(\.selection)
+        onSelection = color(\.onSelection)
     }
 
     static let `default` = MailAccent(custom: nil)
@@ -320,7 +341,8 @@ extension ShapeStyle where Self == MailAccentStyle {
 /// (bordered-prominent buttons, toggles, pickers, progress) in the palette's
 /// `control` role, where their own white labels stay readable. `.tint` is
 /// never used as a text or glyph colour: those take `.accentText` or
-/// `.accentForeground`.
+/// `.accentForeground`. System buttons and menus that draw their title in
+/// the tint take `.accentTextTint()`.
 private struct MailAccentRoot: ViewModifier {
     @AppStorage(AccentPreference.storageKey) private var raw = ""
     func body(content: Content) -> some View {
@@ -336,6 +358,21 @@ extension View {
     /// Provide the accent to everything under a window root.
     func mailAccentRoot() -> some View {
         modifier(MailAccentRoot())
+    }
+
+    /// For borderless and bordered buttons and menus, which write their title
+    /// in the tint: `control` is below 4.5:1 as text on the dark surfaces, so
+    /// there the title takes the accent's `text`. Light keeps `control`.
+    func accentTextTint() -> some View {
+        modifier(AccentTextTint())
+    }
+}
+
+private struct AccentTextTint: ViewModifier {
+    @Environment(\.mailAccent) private var accent
+    @Environment(\.colorScheme) private var colorScheme
+    func body(content: Content) -> some View {
+        content.tint(colorScheme == .dark ? accent.text : accent.control)
     }
 }
 
@@ -353,7 +390,8 @@ extension View {
 /// says "this is open". The band is a plain rectangle, as wide as the row
 /// background (the sidebar column, edge to edge) and as tall as the row, so
 /// it also covers AppKit's own rounded capsule, and nothing moves when the
-/// focus changes. The fill is the accent. `List(selection:)`, keyboard
+/// focus changes. The fill is the accent (`AccentPalette.selection`: darkened
+/// in the dark theme). `List(selection:)`, keyboard
 /// navigation, VoiceOver and drag and drop are untouched: only the paint
 /// changes. A fill that would vanish into the surface (`AccentPalette.selectionBorder`) gets an outline.
 struct AccentSelectionBackground: View {
@@ -365,7 +403,7 @@ struct AccentSelectionBackground: View {
     var body: some View {
         if selected {
             Rectangle()
-                .fill(accent.fill)
+                .fill(accent.selection)
                 .overlay {
                     if accent.palette(scheme: colorScheme).selectionBorder {
                         Rectangle().strokeBorder(accent.foreground, lineWidth: 1)
@@ -380,13 +418,13 @@ struct AccentSelectionBackground: View {
 
 /// Ink for a selected row's text and glyphs (`AccentSelectionBackground`),
 /// in every state, focused or not, so the row looks the same whatever has
-/// the focus: the rule's `onFill` (white or black). Nil for an unselected
+/// the focus: the rule's `onSelection` (white or black). Nil for an unselected
 /// row, which draws its usual colours. `prominence` is not needed any more.
 enum SelectionInk {
     static func color(selected: Bool, prominence: BackgroundProminence,
                       accent: MailAccent) -> Color? {
         guard selected else { return nil }
-        return accent.onFill
+        return accent.onSelection
     }
 }
 

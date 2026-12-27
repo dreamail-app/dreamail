@@ -296,6 +296,25 @@ final class AccentColorTests: XCTestCase {
         }
     }
 
+    /// Light: the accent itself. Dark: a dark band of the same hue with
+    /// white text, for the default and any pick (DEC-318).
+    func testSelectionBandIsDarkWithWhiteInkInTheDarkTheme() {
+        for (name, hex) in spread + [("orange", 0xE8710A)] {
+            let accent = LabelRGB(hex: hex)
+            let light = AccentPalette.resolve(accent, appearance: .light)
+            XCTAssertEqual(light.selection, light.fill, name)
+            XCTAssertEqual(light.onSelection, light.onFill, name)
+            let dark = AccentPalette.resolve(accent, appearance: .dark)
+            XCTAssertEqual(dark.onSelection, .white, name)
+            XCTAssertGreaterThanOrEqual(LabelRGB.white.contrast(with: dark.selection), 9.99, name)
+            // It never vanishes into a row or the sidebar without its outline.
+            let worst = AccentPalette.surfaces(.dark).map { dark.selection.contrast(with: $0) }.min() ?? 0
+            XCTAssertTrue(worst >= AccentPalette.minimumSelectionContrast || dark.selectionBorder, name)
+        }
+        let band = HSL(AccentPalette.default(.dark).selection)
+        XCTAssertEqual(band.h, HSL(AccentPreference.defaultAccent).h, accuracy: 0.01)
+    }
+
     func testDimmedInkStaysReadableOrGoesFullStrength() {
         // White ink on a deep red keeps 4.5:1 at 80%: the emphasis is kept.
         let red = AccentPalette.resolve(LabelRGB(hex: 0x8B0000), appearance: .light)
@@ -342,10 +361,10 @@ final class AccentColorTests: XCTestCase {
         let red = LabelRGB(hex: 0xD0201A)
         for appearance in LabelPillStyle.Appearance.allCases {
             let custom = LabelPillStyle.surfaceColors(.selection, appearance, selectionFill: red)
-            XCTAssertEqual(custom, [red])
+            XCTAssertEqual(custom, [AccentPalette.resolve(red, appearance: appearance).selection])
             // Default: the default accent.
             XCTAssertEqual(LabelPillStyle.surfaceColors(.selection, appearance),
-                           [AccentPreference.defaultAccent])
+                           [AccentPalette.default(appearance).selection])
         }
         // A black label chip on a near-black selection needs its outline;
         // on the default accent it does not.
@@ -385,8 +404,7 @@ final class AccentColorTests: XCTestCase {
     }
 
     func testSelectionTextFollowsTheRuleForEveryAccent() {
-        // Selected rows draw text and glyphs in `onFill`; inactive ones in
-        // the label colour on grey (not the rule's business).
+        // Text and glyphs on the accent itself are `onFill`.
         for (name, hex) in spread {
             let fill = LabelRGB(hex: hex)
             let on = AccentPalette.onFill(fill)
@@ -400,12 +418,12 @@ final class AccentColorTests: XCTestCase {
         // (emphasized), unfocused and in an inactive window (standard).
         for prominence in [BackgroundProminence.increased, .standard] {
             XCTAssertEqual(SelectionInk.color(selected: true, prominence: prominence, accent: red),
-                           red.onFill)
+                           red.onSelection)
         }
         // Default: the same rule, on Gmail's light blue.
         for prominence in [BackgroundProminence.increased, .standard] {
             XCTAssertEqual(SelectionInk.color(selected: true, prominence: prominence, accent: .default),
-                           MailAccent.default.onFill)
+                           MailAccent.default.onSelection)
         }
         // An unselected row never takes the selection ink.
         for accent in [red, MailAccent.default] {

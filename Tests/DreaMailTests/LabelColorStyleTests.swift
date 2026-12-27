@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import GRDB
 
@@ -262,25 +263,21 @@ final class LabelColorStyleTests: XCTestCase {
                                               appearance: .light, shape: .dot).needsBorder)
     }
 
-    /// Which Gmail colors still get an outline on the list's light rows:
-    /// only the near-white greys.
-    func testOnlyNearWhiteGreysGetAnOutlineOnLightRows() {
-        func outlined(_ surface: LabelPillStyle.Surface) -> Set<String> {
+    /// Which Gmail colors still get an outline on the list's rows: the
+    /// near-white greys in light, black on a dark read row.
+    func testOnlyColorsCloseToTheRowGetAnOutline() {
+        func outlined(_ surface: LabelPillStyle.Surface,
+                      _ appearance: LabelPillStyle.Appearance = .light) -> Set<String> {
             Set(Self.gmailPalette.filter {
                 LabelPillStyle.resolve(LabelColors(background: $0, text: nil),
-                                       appearance: .light, surface: surface).needsBorder
+                                       appearance: appearance, surface: surface).needsBorder
             })
         }
         XCTAssertEqual(outlined(.content), ["#ffffff", "#f3f3f3"])
         XCTAssertEqual(outlined(.readRow), ["#ffffff", "#f3f3f3", "#efefef", "#e7e7e7"])
-        // Dark rows: every Gmail color stands out, black included.
-        for surface in [LabelPillStyle.Surface.content, .readRow] {
-            for bg in Self.gmailPalette {
-                XCTAssertFalse(LabelPillStyle.resolve(LabelColors(background: bg, text: nil),
-                                                      appearance: .dark, surface: surface).needsBorder,
-                               "\(bg) dark \(surface)")
-            }
-        }
+        // Dark rows: every Gmail color stands out, but black on the darker read row.
+        XCTAssertEqual(outlined(.content, .dark), [])
+        XCTAssertEqual(outlined(.readRow, .dark), ["#000000"])
     }
 
     /// A pale yellow as light as the read-row wash: the WCAG ratio sees
@@ -299,28 +296,30 @@ final class LabelColorStyleTests: XCTestCase {
         XCTAssertEqual(LabelPillStyle.surfaceColors(.selection, .light).count, 1)
         XCTAssertEqual(LabelPillStyle.surfaceColors(.selection, .dark).count, 1)
         let lightBlue = Self.blueSelection(.light), darkBlue0 = Self.blueSelection(.dark)
+        let darkBand = LabelPillStyle.surfaceColor(.selection, .dark, selectionFill: darkBlue0)
         // Blues close to the highlight: far apart in CIE76, but the
         // same lightness and hue.
         let blue = LabelPillStyle.resolve(LabelColors(background: "#3c78d8", text: "#ffffff"),
                                           appearance: .light, surface: .selection, selectionFill: lightBlue)
         XCTAssertTrue(blue.needsBorder)
-        let darkBlue = LabelPillStyle.resolve(LabelColors(background: "#285bac", text: nil),
+        let darkBlue = LabelPillStyle.resolve(LabelColors(background: "#1c4587", text: nil),
                                               appearance: .dark, surface: .selection, selectionFill: darkBlue0)
         XCTAssertTrue(darkBlue.needsBorder)
         // The outline reaches 3:1 on the band.
         XCTAssertGreaterThanOrEqual(blue.border.contrast(with: lightBlue), 3)
-        XCTAssertGreaterThanOrEqual(darkBlue.border.contrast(with: darkBlue0), 3)
-        // The default accent (a pale blue): a pale blue pill needs an outline too.
+        XCTAssertGreaterThanOrEqual(darkBlue.border.contrast(with: darkBand), 3)
+        // The default accent, a pale blue in light: a pale blue pill needs an
+        // outline there, not on the dark theme's dark band.
         for appearance in LabelPillStyle.Appearance.allCases {
             let pale = LabelPillStyle.resolve(LabelColors(background: "#c9daf8", text: nil),
                                               appearance: appearance, surface: .selection)
-            XCTAssertTrue(pale.needsBorder, "\(appearance)")
+            XCTAssertEqual(pale.needsBorder, appearance == .light, "\(appearance)")
         }
     }
 
     // MARK: - Read (dimmed) rows
 
-    /// Read rows sit on a 5% primary wash and their sender and subject are
+    /// Read rows sit on the read-row wash and their sender and subject are
     /// dimmed; the pill is not dimmed with them. The wash is the surface
     /// the outline rule is checked against, and the pill's own colors are
     /// the same as on an unread row.
@@ -343,6 +342,25 @@ final class LabelColorStyleTests: XCTestCase {
         // #f3f3f3 is almost exactly the light wash: it gets an outline there.
         XCTAssertTrue(LabelPillStyle.resolve(LabelColors(background: "#f3f3f3", text: nil),
                                              appearance: .light, surface: .readRow).needsBorder)
+    }
+
+    /// Read rows are a step darker than unread ones in both themes, as in
+    /// Gmail web (DEC-318), on the painted colour too.
+    func testReadRowWashIsDarkerThanUnreadInBothThemes() {
+        XCTAssertEqual(LabelPillStyle.surfaceColor(.readRow, .light), LabelRGB(hex: 0xFFFFFF)
+            .composited(under: .black, alpha: 0.05))
+        for appearance in LabelPillStyle.Appearance.allCases {
+            let unread = LabelPillStyle.surfaceColor(.content, appearance)
+            let read = LabelPillStyle.surfaceColor(.readRow, appearance)
+            XCTAssertLessThan(read.r + read.g + read.b, unread.r + unread.g + unread.b, "\(appearance)")
+        }
+        // The painted wash: black in dark, the label colour in light.
+        let dark = AppearanceColorSupport.resolve(NSColor(Color.readRowWash), in: .darkAqua)
+        XCTAssertEqual(dark?.redComponent ?? 1, 0, accuracy: 0.001)
+        XCTAssertEqual(dark?.alphaComponent ?? 0, 0.5, accuracy: 0.001)
+        let light = AppearanceColorSupport.resolve(NSColor(Color.readRowWash), in: .aqua)
+        XCTAssertEqual(light?.redComponent ?? 1, 0, accuracy: 0.001)
+        XCTAssertEqual(light?.alphaComponent ?? 0, 0.05, accuracy: 0.01)
     }
 
     // MARK: - From Gmail's response to the pill

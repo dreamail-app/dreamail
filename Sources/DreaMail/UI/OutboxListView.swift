@@ -51,6 +51,7 @@ struct OutboxListView: View {
                         Task { await store.flushLocalDrafts(interactive: true) }
                     }
                     .buttonStyle(.borderless)
+                    .accentTextTint()
                     .font(.system(size: 11))
                 }
             }

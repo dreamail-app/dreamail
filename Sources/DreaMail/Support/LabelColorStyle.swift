@@ -118,7 +118,7 @@ struct LabelPillStyle: Equatable, Sendable {
     enum Surface: Sendable, CaseIterable {
         /// Plain content background (unread rows, reading pane, popovers).
         case content
-        /// A read row: the list draws a 5% primary-color wash behind it.
+        /// A read row: the list draws the read-row wash behind it (`readRowWashOpacity`).
         case readRow
         /// The focused row, painted in the accent.
         case selection
@@ -143,7 +143,8 @@ struct LabelPillStyle: Equatable, Sendable {
     /// near-white greys get an outline on light rows: #ffffff (0) and
     /// #f3f3f3 (4.2) on white; on the wash also #efefef (1.1) and #e7e7e7
     /// (3.9). Every other Gmail color is at least 5.5 away on white and 9.1
-    /// on the wash; on dark rows the closest is black (8.8).
+    /// on the wash; on dark rows only black gets one, on the
+    /// wash (3.6; 8.8 on unread rows).
     static let minimumEdgeDifference = 5.0
     /// The same for dots (filter list, picker, organizer): an 8-9 pt pale
     /// swatch needs its outline. 25 keeps it for Gmail's pastel row
@@ -151,7 +152,7 @@ struct LabelPillStyle: Equatable, Sendable {
     static let minimumDotEdgeDifference = 25.0
     /// On the selection highlight a chip also needs this WCAG ratio:
     /// CIE76 overstates differences between saturated blues (#285bac on the
-    /// dark highlight #0058D0 is 23.8 apart but 1.04:1, same lightness and
+    /// vivid blue #0058D0 is 23.8 apart but 1.04:1, same lightness and
     /// hue). `LabelPill` draws no outline on the selected row (DEC-244).
     static let minimumSelectionContrast = 1.5
 
@@ -169,7 +170,7 @@ struct LabelPillStyle: Equatable, Sendable {
 
     /// Neutral fill for labels without a color: Gmail's light grey chip,
     /// and a matching dark grey. #dddddd is 11.9 from white and 7.5 from the
-    /// light read-row wash; #3c3c3c is 16.6 from the dark content and 10.9
+    /// light read-row wash; #3c3c3c is 16.6 from the dark content and 21.7
     /// from the dark wash: no outline on any row except the selection.
     static func neutralFill(_ appearance: Appearance) -> LabelRGB {
         appearance == .light ? LabelRGB(hex: 0xDDDDDD) : LabelRGB(hex: 0x3C3C3C)
@@ -182,7 +183,7 @@ struct LabelPillStyle: Equatable, Sendable {
     }
 
     /// Approximate opaque color behind a pill. Content backgrounds match
-    /// `Color.mailContent`; read rows add the list's 5% primary wash; the
+    /// `Color.mailContent`; read rows add the list's wash (`readRowWashOpacity`); the
     /// selection is the list highlight: the accent (`selectionFill`, else the
     /// default accent).
     static func surfaceColor(_ surface: Surface, _ appearance: Appearance,
@@ -200,15 +201,19 @@ struct LabelPillStyle: Equatable, Sendable {
         case .content:
             return [content]
         case .readRow:
-            let primary = appearance == .light ? LabelRGB.black : LabelRGB.white
-            return [content.composited(under: primary, alpha: readRowWashOpacity)]
+            return [content.composited(under: .black, alpha: readRowWashOpacity(appearance))]
         case .selection:
-            return [selectionFill ?? AccentPreference.defaultAccent]
+            return [AccentPalette.selection(selectionFill ?? AccentPreference.defaultAccent, appearance)]
         }
     }
 
-    /// Opacity of the read-row wash (`ThreadListView` listRowBackground).
-    static let readRowWashOpacity = 0.05
+    /// Opacity of the black read-row wash (`Color.readRowWash`), the one place that picks it:
+    /// read rows a step darker than unread ones in both themes, as in Gmail
+    /// web (DEC-318). Light: black at 5% (#F2F2F2 on white). Dark: black at
+    /// 50% (#0D0D0D on #191919), the share Gmail takes off.
+    static func readRowWashOpacity(_ appearance: Appearance) -> Double {
+        appearance == .light ? 0.05 : 0.50
+    }
 
     /// The style for a label's colors on a surface.
     ///

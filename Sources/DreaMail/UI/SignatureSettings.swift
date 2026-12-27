@@ -519,6 +519,7 @@ private struct SignatureEditor: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Save") {
                     // Closes only once the signature is stored.
                     do {

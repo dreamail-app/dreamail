@@ -12,6 +12,7 @@ struct HelpMeScheduleView: View {
     let onPropose: (MeetingProposal) -> Void
     let onCancel: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var draft: MeetingProposal
     /// What a cleared title goes back to.
     private let fallbackTitle: String
@@ -74,16 +75,18 @@ struct HelpMeScheduleView: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                     .accessibilityIdentifier("helpMeSchedule.close")
             }
             HStack(spacing: 8) {
                 durationMenu
                 zoneButton
             }
+            .accentTextTint()
             HStack(alignment: .top, spacing: 16) {
                 week
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.black.opacity(0.08)))
+                    .background(Color.mailContent, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(gridInk.opacity(0.08)))
                 sidebar
                     .frame(width: 260)
             }
@@ -236,6 +239,9 @@ struct HelpMeScheduleView: View {
         }
     }
 
+    /// The week's border and grid lines.
+    private var gridInk: Color { colorScheme == .dark ? .white : .black }
+
     private var weekHeader: some View {
         HStack(spacing: 8) {
             Button("Today") { weekStart = calendar.dateInterval(of: .weekOfYear, for: Date())?.start ?? weekStart }
@@ -260,6 +266,7 @@ struct HelpMeScheduleView: View {
             }
             Spacer()
         }
+        .accentTextTint()
     }
 
     private var monthTitle: String {
@@ -369,11 +376,11 @@ struct HelpMeScheduleView: View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 ForEach(0..<24, id: \.self) { hour in
-                    Rectangle().fill(Color.black.opacity(0.07))
+                    Rectangle().fill(gridInk.opacity(0.07))
                         .frame(height: 1)
                         .offset(y: CGFloat(hour) * Self.hourHeight)
                 }
-                Rectangle().fill(Color.black.opacity(0.07)).frame(width: 1)
+                Rectangle().fill(gridInk.opacity(0.07)).frame(width: 1)
                 // Click (or drag) on the grid: a time of the chosen length
                 // from the quarter hour under the pointer.
                 Color.clear
@@ -469,7 +476,7 @@ struct HelpMeScheduleView: View {
                 Label(title, systemImage: systemImage)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(tab == value ? Color.accentColor : Color.primary)
-                Rectangle().fill(tab == value ? Color.accentColor : Color.black.opacity(0.08))
+                Rectangle().fill(tab == value ? Color.accentColor : gridInk.opacity(0.08))
                     .frame(height: tab == value ? 3 : 1)
             }
             .frame(maxWidth: .infinity)

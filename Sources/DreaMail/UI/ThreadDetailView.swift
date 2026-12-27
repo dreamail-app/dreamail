@@ -2855,6 +2855,7 @@ struct MessageCard: View {
                     loadRemoteImages = true
                 }
                 .menuStyle(.borderlessButton)
+                .accentTextTint()
                 .fixedSize()
                 .help("Remote images can track opens. Click for this message; menu for the whole conversation (Spam messages still need their own click). The image policy is in Settings → General.")
             }
@@ -3577,6 +3578,7 @@ struct MessageCard: View {
                 .buttonStyle(.bordered)
                 .help("Forward (\(store.keyBindings.displayKey(for: .forward))) · starts a new conversation")
             }
+            .accentTextTint()
             .padding(.top, 4)
 
             // Which of your Gmail filters match this message — collapsed
@@ -3609,6 +3611,7 @@ struct MessageCard: View {
                 approvedOversizedHTML = true
             }
             .buttonStyle(.bordered)
+            .accentTextTint()
         }
         .padding(16)
         .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))

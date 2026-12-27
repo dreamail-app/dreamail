@@ -1233,6 +1233,7 @@ private struct SnippetEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Save") { save() }
                     // ⌘↩ — plain Return inserts a newline in the body editor
                     // (NSTextView), same contract as compose Send.
@@ -2463,6 +2464,7 @@ struct AISettings: View {
                         }
                         Button("Refresh installed models") { Task { await loadOllamaModels() } }
                         .buttonStyle(.borderless)
+                        .accentTextTint()
                     }
                 } header: {
                     Text("Local AI drafting (Ollama)")
@@ -2496,6 +2498,7 @@ struct AISettings: View {
                             Task { await Ollama.unloadAllLoadedByDreaMail() }
                         }
                         .buttonStyle(.borderless)
+                        .accentTextTint()
                     } header: {
                         Text("Local model memory")
                     } footer: {
@@ -2546,6 +2549,7 @@ struct AISettings: View {
                             if provider.id != LLMProviderStore.builtInOllamaID {
                                 Button("Edit") { providerEditor = .edit(provider) }
                                     .buttonStyle(.borderless)
+                                    .accentTextTint()
                                 Button(role: .destructive) { providerToRemove = provider } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundStyle(.secondary)
@@ -2560,6 +2564,7 @@ struct AISettings: View {
                         Label("Add provider", systemImage: "plus")
                     }
                     .buttonStyle(.borderless)
+                    .accentTextTint()
                 } header: {
                     Text("Model providers")
                 } footer: {
@@ -2742,6 +2747,7 @@ struct AISettings: View {
                     }
                 }
                 .buttonStyle(.borderless)
+                .accentTextTint()
                 .accessibilityIdentifier("settings.appleAIOpenSettings")
             }
         }
@@ -3336,6 +3342,7 @@ private struct ProviderEditSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Save") { Task { await save() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(saveDisabled)

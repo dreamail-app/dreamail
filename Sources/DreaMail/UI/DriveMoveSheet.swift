@@ -198,6 +198,7 @@ struct DriveMoveSheet: View {
             Spacer(minLength: 8)
             Button("Cancel") { dismiss() }
                 .keyboardShortcut(.cancelAction)
+                .accentTextTint()
             Button("Move") { move() }
                 .keyboardShortcut(.defaultAction)
                 .disabled(selected == nil || moving)

@@ -1604,6 +1604,7 @@ private struct ChatScheduledList: View {
                 .accessibilityIdentifier("chatPanel.scheduled.cancel")
         }
         .buttonStyle(.borderless)
+        .accentTextTint()
         .font(.callout)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Scheduled: \(ChatText.line(row.draft)), \(when)")

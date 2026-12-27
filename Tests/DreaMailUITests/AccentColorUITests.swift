@@ -8,7 +8,8 @@ import XCTest
 /// window), as Gmail's open conversation and current mailbox are, with
 /// glyph and title in white or black as the contrast rule picks
 /// (`AccentPalette.onFill`): white on red, black on yellow. Default is
-/// the same drawing in Gmail's light blue (#d3e3fd).
+/// the same drawing in Gmail's light blue (#d3e3fd). The dark theme
+/// darkens the accent and always uses white ink.
 /// No bar in that ink shows at the leading edge of either list's selected
 /// row, in any state (there used to be a 3 pt one on the focused list).
 ///
@@ -35,6 +36,19 @@ final class AccentColorUITests: XCTestCase {
 
     func testYellowAccentPaintsSelectionsWithBlackInk() throws {
         try checkSelections(Self.yellow)
+    }
+
+    /// Dark theme, Default: the band is the accent darkened, with white ink
+    /// (DEC-318), on both lists, focused or not.
+    func testDarkThemePaintsSelectionsAsADarkBandWithWhiteInk() throws {
+        let band = Self.darkDefaultBand
+        let (app, main) = launch(accentArgument: "", theme: "dark")
+        let inbox = try revealAndFocusInbox(app: app, main: main)
+        let strip = { Self.sidebarStrip(row: inbox, window: main) }
+        try assertRow(strip, in: main, is: .accent(band), "sidebar, dark theme")
+        let selected = try focusThreadList(app: app, window: main, accent: band)
+        try assertRow(selected, in: main, is: .accent(band), "thread list, dark theme")
+        try assertRow(strip, in: main, is: .accent(band), "sidebar, dark theme, unfocused")
     }
 
     /// The real feature path: pick a swatch in Settings → Appearance, and
@@ -73,11 +87,12 @@ final class AccentColorUITests: XCTestCase {
 
     /// Default: Gmail's light blue, black ink by the rule.
     private static let defaultAccent = Accent(hex: "#d3e3fd", rgb: (211, 227, 253), ink: (0, 0, 0))
+    private static let darkDefaultBand = Accent(hex: "#073d94", rgb: (7, 61, 148), ink: (255, 255, 255))
     private static let redSwatch = Accent(hex: "#eb5757", rgb: (235, 87, 87), ink: (0, 0, 0))
 
     // MARK: - Scenario
 
-    private func launch(accentArgument: String?) -> (XCUIApplication, XCUIElement) {
+    private func launch(accentArgument: String?, theme: String = "light") -> (XCUIApplication, XCUIElement) {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -89,7 +104,9 @@ final class AccentColorUITests: XCTestCase {
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
         // The reading pane hidden: moving the selection in the list only
         // highlights (the list stays on screen in a narrow window).
+        // The theme is pinned: the band's colour depends on it.
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-appTheme", theme,
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
                                 "-readingPaneHidden", "YES"]

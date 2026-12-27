@@ -81,9 +81,9 @@ struct DatePickSheet: View {
                         }
                         .buttonStyle(.plain)
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(i == highlight ? accent.fill : .clear,
+                        .background(i == highlight ? accent.selection : .clear,
                                     in: RoundedRectangle(cornerRadius: 5))
-                        .foregroundStyle(i == highlight ? accent.onFill : Color.primary)
+                        .foregroundStyle(i == highlight ? accent.onSelection : Color.primary)
                         .onHover { if $0 { highlight = i } }
                     }
                 }
