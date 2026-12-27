@@ -118,10 +118,9 @@ final class SidebarSelectionPerAccountUITests: XCTestCase {
         XCTAssertEqual(text(), opened, "the same one")
     }
 
-    /// No reading pane: a row that is only highlighted stays closed when its
-    /// account comes back (the list stays on screen); an open conversation
-    /// comes back open; one left with "Exit Focus" comes back on the list.
-    func testAHighlightedThreadStaysClosedWithoutAPane() {
+    /// All accounts → the empty account → back, with the top row highlighted
+    /// by the app itself at launch.
+    private func launchOnAllAccounts(paneHidden: Bool) -> (app: XCUIApplication, leaveAndComeBack: () -> Void) {
         let app = XCUIApplication()
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
@@ -129,7 +128,7 @@ final class SidebarSelectionPerAccountUITests: XCTestCase {
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
                                 "-NSQuitAlwaysKeepsWindows", "NO",
                                 "-threadOpenStyle", "readingPane",
-                                "-readingPaneHidden", "YES",
+                                "-readingPaneHidden", paneHidden ? "YES" : "NO",
                                 "-showUnifiedInbox", "YES"]
         app.terminate()
         app.launch()
@@ -139,15 +138,32 @@ final class SidebarSelectionPerAccountUITests: XCTestCase {
 
         let all = element(app, "accountRail.all")
         let b = element(app, "accountRail.account.zoe@example.com")
-        let subject = app.staticTexts.matching(identifier: "threadSubject").firstMatch
+        let subject = element(app, "threadSubject")
         let row = element(app, "threadRow.you@example.com:t2")
-        func leaveAndComeBack() {
+        XCTAssertTrue(row.appears(timeout: 10) && b.exists)
+        return (app, {
             b.click()
             XCTAssertTrue(UITestWait.until(5) { b.isSelected && !row.exists && !subject.exists })
             all.click()
             XCTAssertTrue(UITestWait.until(5) { all.isSelected })
-        }
-        XCTAssertTrue(row.appears(timeout: 10) && b.exists)
+        })
+    }
+
+    /// A row that is only highlighted stays closed when its account comes
+    /// back, with a reading pane too.
+    func testAHighlightedThreadStaysClosedWithAPane() {
+        let (app, leaveAndComeBack) = launchOnAllAccounts(paneHidden: false)
+        leaveAndComeBack()
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t2").appears(timeout: 5))
+        XCTAssertFalse(element(app, "threadSubject").exists, "nothing was open")
+    }
+
+    /// No reading pane: the list stays on screen; an open conversation comes
+    /// back open; one left with "Exit Focus" comes back on the list.
+    func testAHighlightedThreadStaysClosedWithoutAPane() {
+        let (app, leaveAndComeBack) = launchOnAllAccounts(paneHidden: true)
+        let subject = element(app, "threadSubject")
+        let row = element(app, "threadRow.you@example.com:t2")
 
         leaveAndComeBack()
         XCTAssertTrue(row.appears(timeout: 5), "the list, not the highlighted conversation")
