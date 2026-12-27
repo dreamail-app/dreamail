@@ -166,6 +166,9 @@ final class MailStore {
     private(set) var labelTrees: [String: [SidebarLabelNode]] = [:]
 
     var threads: [MailThread] = []
+    /// `threads` can hold several accounts (`UnifiedInbox.listMixesAccounts`).
+    /// Set with the rows, so an account switch takes one layout pass.
+    private(set) var threadsMixAccounts = false
     var savedViews: [SavedView] = []
     var selectedView: MailboxView = .inbox {
         didSet {
@@ -3755,6 +3758,8 @@ struct ComposeRequest: Identifiable {
         let serverIds = serverSearchMatches?.query == search ? serverSearchMatches?.ids ?? [] : []
         let chips = chips
         let activeAccount = activeAccountId
+        let mixesAccounts = UnifiedInbox.listMixesAccounts(
+            scope: activeAccount, view: view, searching: !search.isEmpty, savedViews: savedViews)
         let categoryOff = categoryRowsOff
         if !readStateFilterActive { readStateKeepIds.removeAll() }
         if !starStateFilterActive { starStateKeepIds.removeAll() }
@@ -3918,6 +3923,7 @@ struct ComposeRequest: Identifiable {
                 // poll that changed nothing would otherwise re-run the list's
                 // layout pass, the sidebar badges and the paging footer.
                 if list != self.threads { self.threads = list }
+                if mixesAccounts != self.threadsMixAccounts { self.threadsMixAccounts = mixesAccounts }
                 self.applyPendingThreadRestore(in: list)
                 if payload.trashProjected != self.trashViewProjectedIds {
                     self.trashViewProjectedIds = payload.trashProjected

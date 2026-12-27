@@ -28,7 +28,8 @@ enum DemoSeed {
 
     static let account = "you@example.com"
     /// A second, empty account for UI tests of the multi-account rail
-    /// (`DREAMAIL_UI_TEST=1` with `DREAMAIL_DEMO_SECOND_ACCOUNT=1`).
+    /// (`DREAMAIL_UI_TEST=1` with `DREAMAIL_DEMO_SECOND_ACCOUNT=1`; `=mail`
+    /// gives it copies of t3, t5 and t6, the last from a long sender name).
     static let secondAccount = "zoe@example.com"
 
     static func owns(_ id: String) -> Bool { id == account || id == secondAccount }
@@ -183,7 +184,8 @@ enum DemoSeed {
                                    historyId: nil, lastSyncAt: Date(), senderName: "Alex Rivera")
                 try acct.insert(database)
                 let env = ProcessInfo.processInfo.environment
-                if env["DREAMAIL_UI_TEST"] == "1", env["DREAMAIL_DEMO_SECOND_ACCOUNT"] == "1" {
+                if env["DREAMAIL_UI_TEST"] == "1",
+                   ["1", "mail"].contains(env["DREAMAIL_DEMO_SECOND_ACCOUNT"]) {
                     try Account(id: secondAccount, displayName: "Zoe",
                                 historyId: nil, lastSyncAt: Date(),
                                 senderName: "Zoe Example").insert(database)
@@ -230,6 +232,9 @@ enum DemoSeed {
                 // Same body-split path as live sync (v24 message_body).
                 _ = try SyncEngine.upsertPending(database, items: pending)
                 try SyncEngine.deriveThreads(database, for: touched, accountId: account)
+                if env["DREAMAIL_UI_TEST"] == "1", env["DREAMAIL_DEMO_SECOND_ACCOUNT"] == "mail" {
+                    try seedSecondAccountMail(database)
+                }
 
                 for (threadId, category) in aiCategories {
                     let row = ThreadAICategory(threadId: threadId, category: category)
@@ -244,6 +249,26 @@ enum DemoSeed {
             NSLog("DreaMail: demo seed failed — %@", DiagnosticLog.describe(error))
             return false
         }
+    }
+
+    /// The same senders writing to the second account too.
+    private static func seedSecondAccountMail(_ database: GRDB.Database) throws {
+        let copied = ["t3", "t5", "t6"].map { "\(account):\($0)" }
+        let copies = messages().filter { copied.contains($0.threadId) }.map { original in
+            var m = original
+            m.accountId = secondAccount
+            m.toHeader = "Zoe Example <\(secondAccount)>"
+            m.id = m.id.replacingOccurrences(of: account, with: secondAccount)
+            m.threadId = m.threadId.replacingOccurrences(of: account, with: secondAccount)
+            m.date = m.date.addingTimeInterval(-600)
+            // Fills the sender's space: the account mark is the dot alone.
+            if m.threadId.hasSuffix(":t6") { m.fromHeader = "Appointments-and-Reminders <calendar@example.com>" }
+            m.hasAttachment = false
+            return m
+        }
+        let keys = try SyncEngine.upsertPending(
+            database, items: copies.map { .init(message: $0, attachments: []) })
+        try SyncEngine.deriveThreads(database, for: keys, accountId: secondAccount)
     }
 
     private static func clearDemoData(_ db: DatabasePool) -> Bool {

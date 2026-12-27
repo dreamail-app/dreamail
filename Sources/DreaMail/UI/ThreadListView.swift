@@ -203,8 +203,10 @@ struct ThreadListView: View {
         // even when threads identity is unchanged (star pin-through).
         var effectiveCategoryHide: Set<String>
         var categoryRowsOff: Set<String>
-        // labelSections orders its sections by the accounts list.
+        // labelSections orders its sections by the accounts list; the rows'
+        // account marks take their name and color from it.
         var accounts: [Account]
+        var threadsMixAccounts: Bool
         // The list's OpenPGP seal, from readings already made.
         var pgpListSeals: [PGPCenter.ListSealKey: String]
     }
@@ -226,6 +228,7 @@ struct ThreadListView: View {
             effectiveCategoryHide: store.effectiveCategoryHide,
             categoryRowsOff: store.categoryRowsOff,
             accounts: store.accounts,
+            threadsMixAccounts: store.threadsMixAccounts,
             pgpListSeals: store.openPGP.listSeals)
     }
 
@@ -241,13 +244,15 @@ struct ThreadListView: View {
             display.reserveCapacity(visibleThreads.count)
             let seals = store.openPGP.listSeals
             let projected = store.trashViewProjectedIds
+            let accountMarks = store.threadsMixAccounts ? ThreadRowAccountMark.marks(store.accounts) : [:]
             for thread in visibleThreads {
                 let rowChips = thread.labels
                     .compactMap { store.labelChip($0, account: thread.accountId) }
                     .sorted { $0.name < $1.name }
                 // A projected Trash row opens cards with no badge: no seal.
                 display[thread.id] = ThreadRowDisplay(thread: thread, labels: rowChips,
-                                                      seals: projected.contains(thread.id) ? [:] : seals)
+                                                      seals: projected.contains(thread.id) ? [:] : seals,
+                                                      account: accountMarks[thread.accountId])
             }
             rowDisplay = display
             let mode = PrioritySplit.Mode(rawValue: priorityModeRaw) ?? .starred
@@ -2574,7 +2579,7 @@ struct ThreadRow: View, Equatable {
     }
 
     /// Wide list, one line:
-    /// [check] [star] [dot] sender [pgp]  subject  snippet…  [ai] [labels] [clip] date|actions
+    /// [check] [star] [dot] sender [pgp] [account]  subject  snippet…  [ai] [labels] [clip] date|actions
     private var singleLineRow: some View {
         HStack(alignment: .center, spacing: 8) {
             checkButton
@@ -2625,7 +2630,7 @@ struct ThreadRow: View, Equatable {
     }
 
     /// Narrow list, Gmail's three lines:
-    /// [check] [marker] [dot] sender [pgp]        [clip] date|actions
+    /// [check] [marker] [dot] sender [pgp] [account] [clip] date|actions
     ///                        subject…                  [star]
     ///                        snippet…        [ai] [labels]
     /// The marker leads the sender line, as in Gmail; the star sits in the
@@ -2753,7 +2758,7 @@ struct ThreadRow: View, Equatable {
             .frame(width: 7, height: 7)
     }
 
-    /// Participants and the message count.
+    /// Participants, the message count and, where accounts mix, the account.
     private var sender: some View {
         // Spacing 0 and explicit padding: a gap between children belongs to
         // no overlay, so a click there would do nothing on the selected row.
@@ -2774,9 +2779,13 @@ struct ThreadRow: View, Equatable {
             // Outside the open overlay: it would swallow the tooltip.
             pgpIcons
             // Lowest priority, so the name keeps the width up to the icon.
-            Color.clear.frame(maxWidth: .infinity, minHeight: 1)
+            Color.clear.frame(minWidth: model.display.account == nil ? nil : 8,
+                              maxWidth: .infinity, minHeight: 1)
                 .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
                 .layoutPriority(-1)
+            // The sender's name takes the width it needs first. In this
+            // column the mark never takes width from the subject or the date.
+            accountMark.layoutPriority(-0.5)
         }
     }
 
@@ -2847,6 +2856,33 @@ struct ThreadRow: View, Equatable {
                 .help(signedText)
                 .accessibilityLabel(signedText)
                 .accessibilityIdentifier("threadRowSigned")
+        }
+    }
+
+    /// The account's dot and name, in a list that mixes accounts; the dot
+    /// alone where the name does not fit. Smaller than the text beside it, so
+    /// it never sets the row's height.
+    @ViewBuilder private var accountMark: some View {
+        if let mark = model.display.account {
+            let dot = LabelDot(colors: LabelColors(background: mark.hex, text: nil), size: 8 * fontScale)
+                // The selection can have the account's own color.
+                .overlay { if let ink { Circle().strokeBorder(ink, lineWidth: 1) } }
+            DotAndName(maxWidth: 90 * fontScale) {
+                dot
+                Text(mark.name)
+                    .font(.system(size: 11 * fontScale))
+                    .foregroundStyle(inked(.secondary, emphasis: 0.8))
+                    .lineLimit(1)
+                    // Two addresses can differ only at the end.
+                    .truncationMode(.middle)
+            }
+            .clipped()
+            .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
+            // Outside the open overlay: it would swallow the tooltip.
+            .help(mark.name)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(mark.name)
+            .accessibilityIdentifier("rowAccount")
         }
     }
 
@@ -2980,6 +3016,37 @@ struct ThreadRow: View, Equatable {
 
     private var relativeFormat: Date.FormatStyle {
         thread.lastDate.threadListFormat
+    }
+}
+
+/// A dot and a name of at most `maxWidth` together; the dot alone when they do
+/// not fit, with the name zero wide at the edge (the caller clips).
+/// `ViewThatFits` does the same but made a switch to a full list 20 ms slower.
+private struct DotAndName: Layout {
+    let maxWidth: CGFloat
+    private static let spacing: CGFloat = 4
+
+    /// The ideal sizes of the dot and the name, measured once.
+    func makeCache(subviews: Subviews) -> [CGSize] { subviews.map { $0.sizeThatFits(.unspecified) } }
+
+    private func fullWidth(_ sizes: [CGSize]) -> CGFloat {
+        min(maxWidth, sizes[0].width + Self.spacing + sizes[1].width)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
+        let full = fullWidth(cache)
+        return CGSize(width: (proposal.width ?? full) >= full ? full : cache[0].width,
+                      height: max(cache[0].height, cache[1].height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
+        let nameX = cache[0].width + Self.spacing
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        // Compared with the dot, not the full width: the bounds may be rounded.
+        let fits = bounds.width > nameX
+        subviews[1].place(at: CGPoint(x: fits ? bounds.minX + nameX : bounds.maxX, y: bounds.midY),
+                          anchor: .leading,
+                          proposal: ProposedViewSize(width: fits ? fullWidth(cache) - nameX : 0, height: nil))
     }
 }
 
