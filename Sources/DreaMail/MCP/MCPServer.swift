@@ -14,7 +14,8 @@ final class MCPServer: @unchecked Sendable {
     /// Keep a slow or abusive client burst from consuming unbounded resources.
     static let maxConcurrentConnections = 16
 
-    private let tools: any MCPToolProvider
+    /// The tools as the calling agent uses them, so its changes carry its name.
+    private let tools: @Sendable (MCPAgent) -> any MCPToolProvider
     private let serverVersion: String
     private var listener: NWListener?
     private var agents: [MCPAgent] = []
@@ -22,7 +23,8 @@ final class MCPServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.bateman.DreaMail.mcp", qos: .userInitiated)
     private let lock = NSLock()
 
-    init(tools: any MCPToolProvider, serverVersion: String = MCPRouter.defaultServerVersion) {
+    init(tools: @escaping @Sendable (MCPAgent) -> any MCPToolProvider,
+         serverVersion: String = MCPRouter.defaultServerVersion) {
         self.tools = tools
         self.serverVersion = serverVersion
     }
@@ -176,12 +178,16 @@ final class MCPServer: @unchecked Sendable {
         lock.lock()
         let agents = self.agents
         lock.unlock()
-        if case .refused(let refusal) = MCPHTTP.admit(request, agents: agents) {
+        let agent: MCPAgent
+        switch MCPHTTP.admit(request, agents: agents) {
+        case .refused(let refusal):
             reply(refusal, on: conn, state: state)
             return
+        case .agent(let caller):
+            agent = caller
         }
 
-        let tools = self.tools
+        let tools = self.tools(agent)
         let version = self.serverVersion
         Task {
             let (status, json) = await MCPRouter.handle(

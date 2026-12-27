@@ -344,7 +344,7 @@ final class AskAIToolsTests: XCTestCase {
         XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/Support/AskAIController.swift")
             .contains("MCPBridge(store: store, searchesAllAccounts: false)"))
         XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
-            .contains("MCPBridge(store: self, searchesAllAccounts: true)"))
+            .contains("MCPBridge(store: self, searchesAllAccounts: true, agent: agent.name)"))
     }
 
     func testDispatchRejectsUnknownTool() async {

@@ -3482,6 +3482,7 @@ private struct MCPSettingsSection: View {
     @Environment(MailStore.self) private var store
     @State private var portText = ""
     @State private var addingAgent = false
+    @State private var showsActivity = false
     @State private var revoking: MCPAgent?
     @State private var failure: String?
 
@@ -3523,6 +3524,8 @@ private struct MCPSettingsSection: View {
             Button("Add agent…") { addingAgent = true }
                 .disabled(!store.mcpRunning)
                 .accessibilityIdentifier("settings.mcp.addAgent")
+            Button("Agent activity…") { showsActivity = true }
+                .accessibilityIdentifier("settings.mcp.activity")
             if let failure {
                 Text(failure).font(.caption).foregroundStyle(.red)
             }
@@ -3534,6 +3537,7 @@ private struct MCPSettingsSection: View {
         }
         .onAppear { store.reloadMCPAgents() }
         .sheet(isPresented: $addingAgent) { MCPAgentSheet() }
+        .sheet(isPresented: $showsActivity) { MCPActivitySheet() }
         .confirmationDialog(
             "Revoke this agent?",
             isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
@@ -3631,6 +3635,84 @@ private struct MCPAgentSheet: View {
         .padding(20)
         .frame(width: 460)
         .onChange(of: client) { name = client.agentName }
+    }
+}
+
+/// What the agents changed in the last 30 days, newest first.
+private struct MCPActivitySheet: View {
+    @Environment(MailStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [MCPActivity.Item]?
+    @State private var limit = 100
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Agent activity").font(.headline)
+            Text("Kept on this Mac for 30 days, without the text of messages, drafts or summaries.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let items, items.isEmpty {
+                ContentUnavailableView("No changes by agents", systemImage: "clock")
+            } else {
+                List {
+                    ForEach(items ?? []) { row($0) }
+                    if let items, items.count == limit {
+                        Button("Show more") { limit += 100 }
+                    }
+                }
+            }
+            HStack {
+                if let failure {
+                    Text(failure).font(.caption).foregroundStyle(.red)
+                }
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 560, height: 420)
+        .task(id: limit) { await load() }
+    }
+
+    private func row(_ item: MCPActivity.Item) -> some View {
+        let entry = item.entry
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(entry.agent): \(entry.action.title)")
+                Text(entry.email ?? item.subject ?? "Conversation no longer on this Mac")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(([entry.at.formatted(date: .abbreviated, time: .shortened)]
+                      + [entry.accountId].compactMap { $0 }).joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if entry.undoneAt != nil {
+                Text("Undone").foregroundStyle(.secondary)
+            } else if item.canUndo, let id = entry.id {
+                Button("Undo") { undo(id) }
+                    .accessibilityLabel("Undo: \(entry.action.title)")
+            }
+        }
+    }
+
+    private func undo(_ id: Int64) {
+        do {
+            failure = try store.undoMCPActivity(id) ? nil : "It was changed since, so nothing was undone."
+        } catch {
+            failure = error.localizedDescription
+        }
+        Task { await load() }
+    }
+
+    private func load() async {
+        let limit = limit
+        do {
+            items = try await AppDatabase.shared.dbPool.read { try MCPActivity.recent($0, limit: limit) }
+        } catch {
+            failure = error.localizedDescription
+        }
     }
 }
 

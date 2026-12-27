@@ -734,6 +734,31 @@ struct VIPSender: Codable, Identifiable, Hashable, FetchableRecord, PersistableR
     var id: String { email }
 }
 
+extension VIPSender {
+    /// The groups of a VIP, the primary one first; nil when `email` is no VIP.
+    static func groups(_ db: Database, of email: String) throws -> [String]? {
+        guard let sender = try fetchOne(db, key: email) else { return nil }
+        let tags = try VIPSenderGroup.filter(Column("email") == email).fetchAll(db).map(\.groupName)
+        return VIPMembership.normalizeGroups([sender.groupName ?? ""] + tags.sorted())
+    }
+
+    /// Replace membership tags for an existing or new VIP row. Dual-writes
+    /// `vipSender.groupName` as the first tag for pre-v34 readers. Group
+    /// definitions persist in their own table, so a group survives losing its
+    /// last member.
+    static func write(_ db: Database, email: String, groups: [String]) throws {
+        let names = VIPMembership.normalizeGroups(groups)
+        for name in names where try VIPGroupRow.fetchOne(db, key: name) == nil {
+            try VIPGroupRow(name: name).insert(db)
+        }
+        try VIPSender(email: email, groupName: names.first).save(db)
+        try VIPSenderGroup.filter(Column("email") == email).deleteAll(db)
+        for name in names {
+            try VIPSenderGroup(email: email, groupName: name).insert(db)
+        }
+    }
+}
+
 /// Many-to-many VIP group tags (v34). Cascade-deletes with the sender.
 struct VIPSenderGroup: Codable, Hashable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "vipSenderGroup"
@@ -3435,13 +3460,24 @@ final class AppDatabase: @unchecked Sendable {
                 """)
         }
         // v112: the apps allowed on the MCP server, each with the hash of its
-        // key (DEC-316).
+        // key (DEC-316), and what they changed (DEC-317).
         m.registerMigration("v112") { db in
             try db.create(table: "mcpAgent") { t in
                 t.primaryKey("id", .text)
                 t.column("name", .text).notNull()
                 t.column("keyHash", .text).notNull().unique()
                 t.column("createdAt", .datetime).notNull()
+            }
+            try db.create(table: "mcpActivity") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("at", .datetime).notNull().indexed()
+                t.column("agent", .text).notNull()
+                t.column("action", .text).notNull()
+                t.column("accountId", .text).references("account", onDelete: .cascade)
+                t.column("threadId", .text)
+                t.column("email", .text)
+                t.column("undo", .text)
+                t.column("undoneAt", .datetime)
             }
         }
         return m

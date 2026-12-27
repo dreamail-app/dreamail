@@ -953,33 +953,6 @@ final class MailStore {
         vipGroupEnabled = Dictionary(uniqueKeysWithValues: groupRows.map { ($0.name, $0.enabled) })
     }
 
-    /// Group definitions persist in their own table so a group survives losing
-    /// its last member; tag values still count for rows created before v14.
-    private func ensureVIPGroup(_ name: String?, in db: GRDB.Database) throws {
-        guard let name, !name.isEmpty else { return }
-        if try VIPGroupRow.fetchOne(db, key: name) == nil {
-            try VIPGroupRow(name: name).insert(db)
-        }
-    }
-
-    private func ensureVIPGroups(_ names: [String], in db: GRDB.Database) throws {
-        for name in names { try ensureVIPGroup(name, in: db) }
-    }
-
-    /// Replace membership tags for an existing or new VIP row. Dual-writes
-    /// `vipSender.groupName` as the first tag for pre-v34 readers.
-    private func writeVIPMembership(
-        email: String, groups: [String], in db: GRDB.Database
-    ) throws {
-        let names = VIPMembership.normalizeGroups(groups)
-        try ensureVIPGroups(names, in: db)
-        try VIPSender(email: email, groupName: names.first).save(db)
-        try VIPSenderGroup.filter(Column("email") == email).deleteAll(db)
-        for name in names {
-            try VIPSenderGroup(email: email, groupName: name).insert(db)
-        }
-    }
-
     func addVIP(_ email: String, group: String? = nil) {
         addVIP(email, groups: VIPMembership.resolveGroups(group: group, groups: nil))
     }
@@ -988,10 +961,12 @@ final class MailStore {
     /// their membership and gain any new tags (union). Empty `groups` on an
     /// already-VIP sender is a no-op; brand-new senders use
     /// `defaultGroupsForNew` when `groups` is empty (MCP seeds "Suggested").
+    /// `agent`, here and below: the MCP agent that asks, for its log.
     func addVIP(
         _ email: String,
         groups: [String],
-        defaultGroupsForNew: [String] = []
+        defaultGroupsForNew: [String] = [],
+        agent: String? = nil
     ) {
         guard !demoMode else {
             showNotice("VIP changes are disabled in the demo inbox")
@@ -1005,21 +980,23 @@ final class MailStore {
         var wasNew = false
         var changed = false
         try? db.write { db in
-            let existing = try VIPSender.fetchOne(db, key: e) != nil
-            if existing {
-                guard !adding.isEmpty else { return } // leave existing tags alone
-                let current = try VIPSenderGroup
-                    .filter(Column("email") == e)
-                    .fetchAll(db)
-                    .map(\.groupName)
-                let merged = VIPMembership.union(existing: current, adding: adding)
-                try writeVIPMembership(email: e, groups: merged, in: db)
-                changed = true
-            } else {
-                let tags = adding.isEmpty ? seed : adding
-                try writeVIPMembership(email: e, groups: tags, in: db)
-                wasNew = true
-                changed = true
+            try MCPActivity.recordingVIPs(db, agent: agent, emails: [e]) {
+                let existing = try VIPSender.fetchOne(db, key: e) != nil
+                if existing {
+                    guard !adding.isEmpty else { return } // leave existing tags alone
+                    let current = try VIPSenderGroup
+                        .filter(Column("email") == e)
+                        .fetchAll(db)
+                        .map(\.groupName)
+                    let merged = VIPMembership.union(existing: current, adding: adding)
+                    try VIPSender.write(db, email: e, groups: merged)
+                    changed = true
+                } else {
+                    let tags = adding.isEmpty ? seed : adding
+                    try VIPSender.write(db, email: e, groups: tags)
+                    wasNew = true
+                    changed = true
+                }
             }
         }
         guard changed else { return }
@@ -1065,7 +1042,8 @@ final class MailStore {
     func addVIPsDetailed(
         _ emails: [String],
         groups: [String],
-        defaultGroupsForNew: [String] = []
+        defaultGroupsForNew: [String] = [],
+        agent: String? = nil
     ) -> VIPBulkResult {
         guard !demoMode else {
             showNotice("VIP changes are disabled in the demo inbox")
@@ -1083,22 +1061,24 @@ final class MailStore {
         var firstNew: String?
         var updatedCount = 0
         try? db.write { db in
-            for e in normalized {
-                let existing = try VIPSender.fetchOne(db, key: e) != nil
-                if existing {
-                    guard !wanted.isEmpty else { continue }
-                    let current = try VIPSenderGroup
-                        .filter(Column("email") == e)
-                        .fetchAll(db)
-                        .map(\.groupName)
-                    let merged = VIPMembership.union(existing: current, adding: wanted)
-                    try writeVIPMembership(email: e, groups: merged, in: db)
-                    updatedCount += 1
-                } else {
-                    let tags = wanted.isEmpty ? seed : wanted
-                    try writeVIPMembership(email: e, groups: tags, in: db)
-                    newCount += 1
-                    if firstNew == nil { firstNew = e }
+            try MCPActivity.recordingVIPs(db, agent: agent, emails: normalized) {
+                for e in normalized {
+                    let existing = try VIPSender.fetchOne(db, key: e) != nil
+                    if existing {
+                        guard !wanted.isEmpty else { continue }
+                        let current = try VIPSenderGroup
+                            .filter(Column("email") == e)
+                            .fetchAll(db)
+                            .map(\.groupName)
+                        let merged = VIPMembership.union(existing: current, adding: wanted)
+                        try VIPSender.write(db, email: e, groups: merged)
+                        updatedCount += 1
+                    } else {
+                        let tags = wanted.isEmpty ? seed : wanted
+                        try VIPSender.write(db, email: e, groups: tags)
+                        newCount += 1
+                        if firstNew == nil { firstNew = e }
+                    }
                 }
             }
         }
@@ -1119,14 +1099,18 @@ final class MailStore {
         return VIPBulkResult(added: newCount, updated: updatedCount)
     }
 
-    func removeVIP(_ email: String) {
+    func removeVIP(_ email: String, agent: String? = nil) {
         guard !demoMode else {
             showNotice("VIP changes are disabled in the demo inbox")
             return
         }
         guard cacheAcceptsWrites() else { return }
         let e = email.trimmingCharacters(in: .whitespaces).lowercased()
-        try? db.write { _ = try VIPSender.deleteOne($0, key: e) }
+        try? db.write { db in
+            try MCPActivity.recordingVIPs(db, agent: agent, emails: [e]) {
+                try VIPSender.deleteOne(db, key: e)
+            }
+        }
         loadVIPs()
         reloadThreads()
     }
@@ -1139,7 +1123,7 @@ final class MailStore {
     }
 
     /// Replace all group tags for a VIP (must already exist).
-    func setVIPGroups(_ email: String, groups: [String]) {
+    func setVIPGroups(_ email: String, groups: [String], agent: String? = nil) {
         guard !demoMode else {
             showNotice("VIP changes are disabled in the demo inbox")
             return
@@ -1148,7 +1132,9 @@ final class MailStore {
         guard vipEmails.contains(e) else { return }
         let names = VIPMembership.normalizeGroups(groups)
         try? db.write { db in
-            try writeVIPMembership(email: e, groups: names, in: db)
+            try MCPActivity.recordingVIPs(db, agent: agent, emails: [e]) {
+                try VIPSender.write(db, email: e, groups: names)
+            }
         }
         loadVIPs()
         reloadThreads()
@@ -2607,6 +2593,14 @@ struct ComposeRequest: Identifiable {
         reloadMCPAgents()
     }
 
+    /// False when what the agent changed is no longer as it left it.
+    func undoMCPActivity(_ id: Int64) throws -> Bool {
+        let undone = try db.write { try MCPActivity.undo($0, id: id) }
+        loadVIPs()
+        reloadThreads()
+        return undone
+    }
+
     /// Brings an earlier build's single key among the agents, as a hash, and
     /// deletes the readable one; or revokes every key, if a build without AI
     /// features asked for it. The stored agents are the source of truth after.
@@ -2650,8 +2644,9 @@ struct ComposeRequest: Identifiable {
         do {
             try settleMCPKeys()
             mcpAgents = try db.read(MCPAgent.all)
-            let bridge = MCPBridge(store: self, searchesAllAccounts: true)
-            let server = MCPServer(tools: bridge)
+            let server = MCPServer(tools: { [weak self] agent in
+                MCPBridge(store: self, searchesAllAccounts: true, agent: agent.name)
+            })
             let port = try server.start(agents: mcpAgents, preferredPort: UInt16(mcpPreferredPort))
             mcpListener = (server, port)
             writeMCPDiscovery(port: port)
@@ -2712,6 +2707,7 @@ struct ComposeRequest: Identifiable {
         reloadLocalDrafts()
         reloadEncryptedDrafts()
         await reloadPendingThreadOpCount()
+        try? await db.write { try MCPActivity.prune($0) }
         // MCP is opt-in (UserDefaults). It lived at the end of init, which
         // ran its Keychain read (a securityd round trip) and listener bind
         // before the first frame despite the intent. Here it is past the
