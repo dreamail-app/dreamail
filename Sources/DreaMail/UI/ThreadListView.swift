@@ -2865,18 +2865,14 @@ struct ThreadRow: View, Equatable {
             let dot = LabelDot(colors: LabelColors(background: mark.hex, text: nil), size: 8 * fontScale)
                 // The selection can have the account's own color.
                 .overlay { if let ink { Circle().strokeBorder(ink, lineWidth: 1) } }
-            ViewThatFits(in: .horizontal) {
-                CappedWidth(maxWidth: 90 * fontScale) {
-                    HStack(spacing: 4) {
-                        dot
-                        Text(mark.name)
-                            .font(.system(size: 11 * fontScale))
-                            .foregroundStyle(inked(.secondary, emphasis: 0.8))
-                            .lineLimit(1)
-                    }
-                }
+            DotAndName(maxWidth: 90 * fontScale) {
                 dot
+                Text(mark.name)
+                    .font(.system(size: 11 * fontScale))
+                    .foregroundStyle(inked(.secondary, emphasis: 0.8))
+                    .lineLimit(1)
             }
+            .clipped()
             .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
             // Outside the open overlay: it would swallow the tooltip.
             .help(mark.name)
@@ -3016,6 +3012,35 @@ struct ThreadRow: View, Equatable {
 
     private var relativeFormat: Date.FormatStyle {
         thread.lastDate.threadListFormat
+    }
+}
+
+/// A dot and a name of at most `maxWidth` together; the dot alone when they do
+/// not fit, with the name placed outside the bounds (the caller clips).
+/// `ViewThatFits` does the same but made a switch to a full list 20 ms slower.
+private struct DotAndName: Layout {
+    let maxWidth: CGFloat
+    private static let spacing: CGFloat = 4
+
+    private func fullWidth(_ subviews: Subviews) -> CGFloat {
+        min(maxWidth, subviews[0].sizeThatFits(.unspecified).width + Self.spacing
+            + subviews[1].sizeThatFits(.unspecified).width)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let dot = subviews[0].sizeThatFits(.unspecified), full = fullWidth(subviews)
+        return CGSize(width: (proposal.width ?? full) >= full ? full : dot.width,
+                      height: max(dot.height, subviews[1].sizeThatFits(.unspecified).height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let dot = subviews[0].sizeThatFits(.unspecified).width
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        let room = fullWidth(subviews) - dot - Self.spacing
+        // Compared with the dot, not the full width: the bounds may be rounded.
+        let x = bounds.width > dot + Self.spacing ? bounds.minX + dot + Self.spacing : bounds.maxX + 1
+        subviews[1].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: room, height: nil))
     }
 }
 
