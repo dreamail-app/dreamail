@@ -46,7 +46,11 @@ enum MCPRouter {
 
         case "tools/list":
             let toolsList = ToolsListResult(tools: MCPTools.catalog.map {
-                ToolsListItem(name: $0.name, description: $0.description, inputSchema: $0.inputSchema)
+                ToolsListItem(
+                    name: $0.name,
+                    description: $0.description
+                        + (MCPUntrusted.fields[$0.name] == nil ? "" : MCPUntrusted.descriptionNote),
+                    inputSchema: $0.inputSchema)
             })
             return (200, successResponse(id: id, result: toolsList))
 
@@ -86,7 +90,7 @@ enum MCPRouter {
         do {
             let text = try await dispatch(name: name, args: args, tools: tools)
             let result = ToolCallResult(
-                content: [ToolContent(type: "text", text: text)],
+                content: MCPUntrusted.mark(text, tool: name).map { ToolContent(type: "text", text: $0) },
                 isError: false
             )
             return (200, successResponse(id: id, result: result))

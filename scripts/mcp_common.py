@@ -3,6 +3,7 @@
 import ipaddress
 import json
 import os
+import re
 import sys
 import threading
 import urllib.error
@@ -138,6 +139,17 @@ def advertised_server(discovery=DISCOVERY):
     return cfg
 
 
+def unmark(text):
+    """A tool result without the <untrusted-ID> markers the server puts around
+    mail. These scripts use the values as data and need them clean. The first
+    marker is the server's own (nothing a third party wrote comes before it),
+    so mail that carries another ID keeps it."""
+    first = re.search(r"<untrusted-([0-9a-f]{16})>", text)
+    if not first:
+        return text
+    return text.replace(first[0], "").replace(f"</untrusted-{first[1]}>", "")
+
+
 def run(main):
     """Runs a script's main(); a refused destination (also one reached by a
     redirect) ends it with a message instead of a traceback."""
@@ -189,4 +201,4 @@ class MCP:
         text = result["content"][0]["text"]
         if result.get("isError"):
             raise RuntimeError(f"{tool}: {text}")
-        return text
+        return unmark(text)
