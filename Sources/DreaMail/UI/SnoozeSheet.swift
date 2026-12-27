@@ -75,7 +75,7 @@ struct DatePickSheet: View {
                                 Spacer()
                                 Text(option.detail)
                                     .font(.system(size: 12))
-                                    .foregroundStyle(i == highlight ? accent.onSelection.opacity(0.85) : Color.secondary)
+                                    .foregroundStyle(i == highlight ? accent.onSelection : Color.secondary)
                             }
                             .contentShape(Rectangle())
                         }
