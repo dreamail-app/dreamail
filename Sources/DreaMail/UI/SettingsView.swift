@@ -3522,6 +3522,7 @@ private struct MCPSettingsSection: View {
             ForEach(store.mcpAgents) { agent in
                 LabeledContent {
                     Button("Revoke…") { revoking = agent }
+                        .accentTextTint()
                         .accessibilityLabel("Revoke \(agent.name)")
                 } label: {
                     Text(agent.name)
@@ -3529,9 +3530,11 @@ private struct MCPSettingsSection: View {
                 }
             }
             Button("Add agent…") { addingAgent = true }
+                .accentTextTint()
                 .disabled(!store.mcpRunning)
                 .accessibilityIdentifier("settings.mcp.addAgent")
             Button("Agent activity…") { showsActivity = true }
+                .accentTextTint()
                 .accessibilityIdentifier("settings.mcp.activity")
             if let failure {
                 Text(failure).font(.caption).foregroundStyle(.red)
@@ -3608,6 +3611,7 @@ private struct MCPAgentSheet: View {
                         Label(copied ? "Copied" : "Copy connect command",
                               systemImage: copied ? "checkmark" : "doc.on.doc")
                     }
+                    .accentTextTint()
                     Spacer()
                     Button("Done") { dismiss() }
                         .keyboardShortcut(.defaultAction)
@@ -3627,6 +3631,7 @@ private struct MCPAgentSheet: View {
                 HStack {
                     Spacer()
                     Button("Cancel", role: .cancel) { dismiss() }
+                        .accentTextTint()
                         .keyboardShortcut(.cancelAction)
                     Button("Add") {
                         do {
@@ -3665,6 +3670,7 @@ private struct MCPActivitySheet: View {
                     ForEach(items ?? []) { row($0) }
                     if let items, items.count == limit {
                         Button("Show more") { limit += 100 }
+                            .accentTextTint()
                     }
                 }
             }
@@ -3699,6 +3705,7 @@ private struct MCPActivitySheet: View {
                 Text("Undone").foregroundStyle(.secondary)
             } else if item.canUndo, let id = entry.id {
                 Button("Undo") { undo(id) }
+                    .accentTextTint()
                     .accessibilityLabel("Undo: \(entry.action.title)")
             }
         }

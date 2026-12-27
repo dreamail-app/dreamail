@@ -16,6 +16,14 @@ final class SnippetImportTests: XCTestCase {
         XCTAssertEqual(items[2].accountIds, ["a@x.com"])
     }
 
+    func testAKeyWrittenInTwoCasesDoesNotCrash() throws {
+        let both = try SnippetImport.decode(Data(#"[{"Name": "A", "name": "b", "BODY": "x"}]"#.utf8))
+        XCTAssertEqual(both.map(\.name), ["b"], "the exact key wins")
+        XCTAssertEqual(both.map(\.body), ["x"])
+        let neither = try SnippetImport.decode(Data(#"[{"Name": "A", "NAME": "B", "body": "x"}]"#.utf8))
+        XCTAssertEqual(neither.map(\.name), ["B"])
+    }
+
     func testPlanSkipsExistingNamesCaseInsensitively() {
         let items = [
             SnippetImport.Item(name: "Follow Up", body: "x", movesToBcc: nil),
