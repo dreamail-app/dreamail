@@ -418,7 +418,7 @@ final class MCPBridge: MCPToolProvider, @unchecked Sendable {
                  try VIPSenderGroup.fetchAll(db),
                  try VIPGroupRow.fetchAll(db))
             }
-        let enabledByName = Dictionary(uniqueKeysWithValues: groups.map { ($0.name, $0.enabled) })
+        let enabledByName = VIPGroupRow.enabledByName(groups)
         var tagsByEmail: [String: [String]] = [:]
         for tag in tags {
             tagsByEmail[tag.email.lowercased(), default: []].append(tag.groupName)

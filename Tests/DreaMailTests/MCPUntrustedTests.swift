@@ -96,6 +96,10 @@ final class MCPUntrustedTests: XCTestCase {
 
     func testGroupAndModelNamesFromAnAgentAreOneShortLine() async throws {
         let long = String(repeating: "a", count: 101)
+        func draft(_ changes: [String: Any]) -> [String: Any] {
+            ["account": "a@example.com", "to": ["a@example.org"], "subject": "s", "body": "b"]
+                .merging(changes) { $1 }
+        }
         let combining = "a" + String(repeating: "\u{301}", count: 100)
         let tags = "a" + String(repeating: "\u{E0041}", count: 100)
         XCTAssertEqual([combining.count, tags.count], [1, 1])
@@ -112,6 +116,11 @@ final class MCPUntrustedTests: XCTestCase {
             ("add_vips", ["emails": ["<untrusted-1>a@example.org"]]),
             ("remove_vip", ["email": "<untrusted-1>a@example.org</untrusted-1>"]),
             ("set_thread_summary", ["thread_id": "t", "summary": "s", "model": "<untrusted-1>m"]),
+            ("set_thread_summary", ["thread_id": "t", "summary": "s</untrusted-1>", "model": "m"]),
+            ("create_draft", draft(["to": ["<untrusted-1>a@example.org</untrusted-1>"]])),
+            ("create_draft", draft(["cc": ["a@example.org", "<untrusted-1>b@example.org"]])),
+            ("create_draft", draft(["bcc": ["a@example.org</untrusted-1>"]])),
+            ("create_draft", draft(["subject": "Re: <untrusted-1>Hello</untrusted-1>"])),
         ] as [(String, [String: Any])] {
             let body = try JSONSerialization.data(withJSONObject: [
                 "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -124,6 +133,10 @@ final class MCPUntrustedTests: XCTestCase {
         XCTAssertNil(MCPUntrusted.argumentProblem([
             "groups": .array([.string("Famiglia 👨‍👩‍👧"), .string(String(repeating: "a", count: 100))]),
             "email": .string("a@example.org"), "model": .string("llama3.2:3b"), "summary": .string("two\nlines"),
+        ]))
+        XCTAssertNil(MCPUntrusted.argumentProblem([
+            "to": .array([.string("a@example.org")]), "subject": .string(long), "summary": .string(long),
+            "body": .string("<untrusted-1>quoted</untrusted-1>"),
         ]))
     }
 

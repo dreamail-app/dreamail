@@ -748,7 +748,9 @@ extension VIPSender {
     /// last member.
     static func write(_ db: Database, email: String, groups: [String]) throws {
         let names = VIPMembership.normalizeGroups(groups)
-        for name in names where try VIPGroupRow.fetchOne(db, key: name) == nil {
+        // Compared in Swift: an older row may hold the decomposed spelling.
+        let stored = try Set(VIPGroupRow.fetchAll(db).map(\.name))
+        for name in names where !stored.contains(name) {
             try VIPGroupRow(name: name).insert(db)
         }
         try VIPSender(email: email, groupName: names.first).save(db)
@@ -773,6 +775,23 @@ struct VIPGroupRow: Codable, Identifiable, Hashable, FetchableRecord, Persistabl
     var name: String
     var enabled: Bool = true
     var id: String { name }
+
+    /// Older databases can hold the composed and the decomposed spelling of
+    /// one name, equal in Swift. The group is then paused if either is: only
+    /// the user pauses a group, while a second row starts enabled.
+    static func enabledByName(_ rows: [VIPGroupRow]) -> [String: Bool] {
+        Dictionary(rows.map { ($0.name, $0.enabled) }, uniquingKeysWith: { $0 && $1 })
+    }
+
+    /// Pauses or resumes a group, in every spelling stored.
+    static func setEnabled(_ db: Database, name: String, _ enabled: Bool) throws {
+        let stored = try fetchAll(db).filter { $0.name == name }
+        let new = VIPMembership.normalizeGroups([name]).map { VIPGroupRow(name: $0) }
+        for var row in stored.isEmpty ? new : stored {
+            row.enabled = enabled
+            try row.save(db)
+        }
+    }
 }
 
 /// A blocked sender: their threads are moved to Spam on sight

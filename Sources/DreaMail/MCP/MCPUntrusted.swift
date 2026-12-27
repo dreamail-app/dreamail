@@ -64,9 +64,10 @@ enum MCPUntrusted {
     /// Why a call from an agent is refused. Group and model names are stored
     /// and shown again, so they are one short line, counted in scalars: any
     /// number of combining marks or tag characters is one `Character`. An
-    /// agent that sends back a name it read must take the markers off.
+    /// agent that sends back what it read must take the markers off.
     static func argumentProblem(_ args: [String: JSONValue]) -> String? {
-        for key in ["group", "groups", "model", "email", "emails"] {
+        let names = ["group", "groups", "model"]
+        for key in names + ["email", "emails", "to", "cc", "bcc", "subject", "summary"] {
             let values: [JSONValue]
             switch args[key] {
             case .array(let items)?: values = items
@@ -77,7 +78,7 @@ enum MCPUntrusted {
                 if text.contains("<untrusted-") || text.contains("</untrusted-") {
                     return "\(key) must be sent without the <untrusted-ID> and </untrusted-ID> markers"
                 }
-                guard !key.hasPrefix("email") else { continue }
+                guard names.contains(key) else { continue }
                 let scalars = text.unicodeScalars
                 if scalars.count > maxNameLength || scalars.contains(where: {
                     [.control, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory)

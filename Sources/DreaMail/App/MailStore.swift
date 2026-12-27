@@ -950,7 +950,7 @@ final class MailStore {
             groups[key] = VIPMembership.normalizeGroups(groups[key] ?? [])
         }
         vipGroups = groups
-        vipGroupEnabled = Dictionary(uniqueKeysWithValues: groupRows.map { ($0.name, $0.enabled) })
+        vipGroupEnabled = VIPGroupRow.enabledByName(groupRows)
     }
 
     func addVIP(_ email: String, group: String? = nil) {
@@ -1169,7 +1169,7 @@ final class MailStore {
             showNotice("VIP changes are disabled in the demo inbox")
             return
         }
-        try? db.write { try VIPGroupRow(name: name, enabled: enabled).save($0) }
+        try? db.write { try VIPGroupRow.setEnabled($0, name: name, enabled) }
         loadVIPs()
         reloadThreads()
     }
