@@ -137,6 +137,16 @@ final class SidebarSelectionMemoryTests: XCTestCase {
         XCTAssertNil(memory.threadId(for: b, in: .inbox), "first visit: nothing")
     }
 
+    func testAHighlightedThreadIsNotAnOpenOne() {
+        var memory = SidebarSelectionMemory()
+        memory.remember(.inbox, for: a, threadId: "a:t1", isOpen: true)
+        memory.remember(.inbox, for: nil, threadId: "a:t1")
+        XCTAssertTrue(memory.threadWasOpen(for: a))
+        XCTAssertFalse(memory.threadWasOpen(for: nil))
+        memory.remember(.inbox, for: a, threadId: "a:t1")
+        XCTAssertFalse(memory.threadWasOpen(for: a), "the last time counts")
+    }
+
     func testNoThreadWhenTheViewIsNotTheOneItWasSelectedIn() {
         var memory = SidebarSelectionMemory()
         memory.remember(.sent, for: a, threadId: "a:t1")

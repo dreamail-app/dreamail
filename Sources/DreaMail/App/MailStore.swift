@@ -2114,8 +2114,12 @@ struct ComposeRequest: Identifiable {
         // for a removed account), and the new scope gets back its own:
         // the Inbox the first time, or when that view is gone.
         if activeAccountId.map(isKnownAccount) ?? true {
+            // With no pane, back on the list, the last conversation opened
+            // is no longer on screen.
             sidebarSelections.remember(selectedView, for: activeAccountId,
-                                       threadId: selectedThreadId)
+                                       threadId: selectedThreadId,
+                                       isOpen: openedThreadId == selectedThreadId
+                                           && !readingPaneHiddenForCompose)
         }
         // Another scope is another list, even with the same view: its own
         // depth and its own older-mail paging (DEC-124).
@@ -2140,7 +2144,8 @@ struct ComposeRequest: Identifiable {
         // is still in that view. A setting change (`keepView`) restores none.
         pendingThreadRestore = keepView ? nil : sidebarSelections
             .threadId(for: id, in: next)
-            .map { ThreadRestore(threadId: $0, view: next, account: id) }
+            .map { ThreadRestore(threadId: $0, view: next, account: id,
+                                 opens: sidebarSelections.threadWasOpen(for: id)) }
         readStateKeepIds.removeAll()
         starStateKeepIds.removeAll()
         reloadThreads()
@@ -2178,6 +2183,9 @@ struct ComposeRequest: Identifiable {
         let threadId: String
         let view: MailboxView
         let account: String?
+        /// False for a row that was only highlighted: opening it would mark
+        /// it read and, with no pane, replace the list.
+        var opens = true
         /// Pinned into the list when the reload does not hold it (archived,
         /// another folder, past the list window): an outside open never fails.
         var pin: MailThread?
@@ -2188,7 +2196,8 @@ struct ComposeRequest: Identifiable {
 
     /// Opens the remembered thread like a programmatic opening
     /// (`.explicitOpen`: never mistaken for the quiet highlight macOS 27
-    /// makes by itself). Nothing else is selected when it is gone.
+    /// makes by itself), or only highlights it (`ThreadRestore.opens`).
+    /// Nothing else is selected when it is gone.
     private func applyPendingThreadRestore(in list: [MailThread]) {
         guard let restore = pendingThreadRestore else { return }
         // Any reload that lands ends the wait, so a stale one never fires later.
@@ -2199,7 +2208,7 @@ struct ComposeRequest: Identifiable {
             if let pin = restore.pin { openThread(pin) }
             return
         }
-        selectThread(restore.threadId, intent: .explicitOpen)
+        selectThread(restore.threadId, intent: restore.opens ? .explicitOpen : .quiet)
         scrollToThreadId = restore.threadId
     }
 
