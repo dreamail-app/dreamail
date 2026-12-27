@@ -674,6 +674,7 @@ private struct PGPImportReviewSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Import") {
                     let typed = pending.needsPassphrase ? passphrase : nil
                     passphrase = ""
@@ -812,6 +813,7 @@ private struct PGPKeyGenerationSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Generate", action: generate)
                     .keyboardShortcut(.defaultAction)
                     .disabled(working || problem != nil || address.isEmpty || !offers(profile))
@@ -863,6 +865,7 @@ private struct PGPKeyGenerationSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel, action: cancel)
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                     .disabled(working)
                 Button("Done") { finish(key) }
                     .keyboardShortcut(.defaultAction)

@@ -108,6 +108,7 @@ struct OnboardingView: View {
             Spacer(minLength: PMSpacing.md)
             Button("Try demo inbox") { store.enterDemoMode() }
                 .buttonStyle(.bordered)
+                .accentTextTint()
                 .controlSize(.large)
                 .accessibilityIdentifier("tryDemoInbox")
         }
@@ -176,6 +177,7 @@ struct OnboardingView: View {
             Label(title, systemImage: "arrow.up.forward.app").font(PMFont.secondary())
         }
         .buttonStyle(.bordered)
+        .accentTextTint()
     }
 
     private func loadCredentials(from url: URL) {

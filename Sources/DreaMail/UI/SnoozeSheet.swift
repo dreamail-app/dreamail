@@ -75,15 +75,15 @@ struct DatePickSheet: View {
                                 Spacer()
                                 Text(option.detail)
                                     .font(.system(size: 12))
-                                    .foregroundStyle(i == highlight ? Color.white.opacity(0.85) : Color.secondary)
+                                    .foregroundStyle(i == highlight ? accent.onSelection : Color.secondary)
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(i == highlight ? accent.fill : .clear,
+                        .background(i == highlight ? accent.selection : .clear,
                                     in: RoundedRectangle(cornerRadius: 5))
-                        .foregroundStyle(i == highlight ? accent.onFill : Color.primary)
+                        .foregroundStyle(i == highlight ? accent.onSelection : Color.primary)
                         .onHover { if $0 { highlight = i } }
                     }
                 }

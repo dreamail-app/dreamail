@@ -160,27 +160,32 @@ extension SidebarLabelRow {
 /// drawing is `SidebarTagStyle`: in dark appearance a colored label is
 /// always a visible fill (a dark grey is lightened), in light the true fill
 /// with its outline where needed; only a label with no color is an outline.
+/// On the dark theme's selection band the outline is the row's ink: a dark
+/// fill has the band's own lightness.
 struct SidebarLabelTag: View {
     let colors: LabelColors
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.mailRowSize) private var rowSize
+    @Environment(\.sidebarRowSelected) private var selected
+    @Environment(\.mailAccent) private var accent
 
     var body: some View {
         let metrics = MailIconMetrics(rowSize: rowSize)
         let tag = SidebarTagStyle.resolve(colors, appearance: .init(colorScheme))
+        let outline = selected && colorScheme == .dark ? accent.onSelection : tag.outline.map { Color($0) }
         Group {
             if let fill = tag.fill {
                 Image(systemName: "tag.fill")
                     .foregroundStyle(Color(fill))
                     .overlay {
-                        if let outline = tag.outline {
-                            Image(systemName: "tag").foregroundStyle(Color(outline))
+                        if let outline {
+                            Image(systemName: "tag").foregroundStyle(outline)
                         }
                     }
-            } else if let outline = tag.outline {
+            } else if let outline {
                 // No color: the outline only, as Gmail draws it, so any
                 // fill means the label has a color (a dark grey included).
-                Image(systemName: "tag").foregroundStyle(Color(outline))
+                Image(systemName: "tag").foregroundStyle(outline)
             }
         }
         .font(metrics.font)
@@ -282,6 +287,7 @@ struct NewLabelSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Create") {
                     saving = true
                     failure = nil

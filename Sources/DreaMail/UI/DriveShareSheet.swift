@@ -76,6 +76,7 @@ struct DriveShareSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button(share ? "Share & send" : "Send") { confirm() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(working)

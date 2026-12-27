@@ -242,6 +242,7 @@ struct EditLabelSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Save") {
                     saving = true
                     failure = nil

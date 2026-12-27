@@ -124,6 +124,7 @@ struct SignatureSettings: View {
                     editing = SignatureRecord(id: nil, accountId: accountId, name: "",
                                               body: "", createdAt: Date())
                 }
+                .accentTextTint()
                 .accessibilityIdentifier("settings.signatures.new")
             }
             gmailStatus
@@ -142,6 +143,7 @@ struct SignatureSettings: View {
                             }
                             Spacer()
                             Button("Edit…") { editing = signature }
+                                .accentTextTint()
                             Button {
                                 deleting = signature
                             } label: {
@@ -170,6 +172,7 @@ struct SignatureSettings: View {
             Button("Refresh from Gmail") {
                 Task { await store.refreshGmailSignatures(accountId: accountId, force: true) }
             }
+            .accentTextTint()
             .controlSize(.small)
             .disabled(store.signatureSync[accountId]?.status == .refreshing)
             .help("Read this account's signatures from Gmail now")
@@ -519,6 +522,7 @@ private struct SignatureEditor: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Save") {
                     // Closes only once the signature is stored.
                     do {

@@ -152,6 +152,7 @@ struct LabelColorChooser: View {
                         Spacer()
                         Button("Done", action: onClose)
                             .keyboardShortcut(.cancelAction)
+                            .accentTextTint()
                             .accessibilityIdentifier("labelColor.done")
                     }
                     .padding([.bottom, .horizontal], 12)
@@ -300,6 +301,7 @@ struct LabelCustomColorDialog: View {
                 Spacer()
                 Button("Cancel") { finish(applied: false) }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                     .accessibilityIdentifier("labelColor.custom.cancel")
                 Button("Apply") { finish(applied: true) }
                     .keyboardShortcut(.defaultAction)

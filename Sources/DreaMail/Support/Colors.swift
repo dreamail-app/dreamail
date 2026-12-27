@@ -160,8 +160,7 @@ extension ShapeStyle where Self == Color {
 
     /// The glyph tint with the accent in effect: on an emphasized selection
     /// painted in the accent (`AccentSelectionBackground`), the
-    /// accent's `onFill` (white or black) and, unfocused, the same on the
-    /// painted selection, else as above.
+    /// accent's `onSelection` (white or black), focused or not, else as above.
     static func mailIcon(selected: Bool, prominence: BackgroundProminence,
                          accent: MailAccent) -> Color {
         SelectionInk.color(selected: selected, prominence: prominence, accent: accent)
@@ -189,6 +188,8 @@ struct ToastStyle<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         content
             .foregroundStyle(.white)
+            // Button titles: the accent's `control` is too dark to read here.
+            .tint(.white)
             .environment(\.colorScheme, .dark)
             .background(Color.toastBackground, in: shape)
             .overlay(shape.strokeBorder(.white.opacity(0.08)))
