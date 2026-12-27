@@ -121,11 +121,10 @@ enum SnippetImport {
     private static let bodyKeys = ["body"]
 
     private static func value(_ dict: [String: Any], keys: [String]) -> Any? {
-        let mapped = Dictionary(uniqueKeysWithValues: dict.map {
-            ($0.key.lowercased(), $0.value)
-        })
         for key in keys {
-            if let v = mapped[key.lowercased()] { return v }
+            if let v = dict[key] { return v }
+            // A file can hold both "Name" and "NAME": always the same one.
+            if let match = dict.keys.filter({ $0.lowercased() == key.lowercased() }).min() { return dict[match] }
         }
         return nil
     }
