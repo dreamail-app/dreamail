@@ -7,6 +7,39 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.14.5] - 2026-12-27
+
+- **"All accounts" shows each conversation's account.** A dot in the
+  account's color and its name next to the sender, also read by VoiceOver.
+  The dot stays when the name does not fit. Lists of a single
+  account look as before (#696).
+- **Dark theme closer to Gmail's.** Read conversations are now darker than
+  unread ones, no longer lighter. The selected row in the list, the sidebar
+  and Settings is a dark band in the accent colour with white text, instead of
+  a light block with black text. "Help me schedule" no longer shows a white
+  week, and the coloured button titles in the main window and its sheets are
+  easier to read. In both themes the time on the highlighted Snooze row and
+  the buttons of error messages are now readable; nothing else changes in the
+  light theme.
+- **One key per AI agent.** Settings → AI → MCP lists the agents that can use
+  DreaMail, each with a key of its own that you can revoke alone. A key is
+  shown once and only its hash is stored. The key you already use keeps
+  working, as the agent "Earlier shared key".
+- **What agents changed, with Undo.** "Agent activity…" shows for 30 days the
+  drafts, summaries and VIPs an MCP agent changed, never their text. A VIP
+  change, or a summary written where there was none, can be undone.
+- **Mail is marked as untrusted for MCP agents.** Tool results separate what
+  senders wrote from the rest, so an agent is less likely to take a sentence in
+  a message for an instruction. The rows of a list keep their format, with
+  markers around names, subjects, snippets and summaries.
+- **Coming back to an account no longer opens a conversation you had not
+  opened.** The highlighted row stays closed and unread. A conversation that
+  was open is open again, as before.
+- **VIP groups with accented names no longer crash DreaMail.** The same name
+  stored in two Unicode spellings stopped the app at every launch.
+- **Importing snippets no longer crashes on a repeated key.** A file with both
+  "Name" and "name" in one snippet closed the app; the lowercase one is used.
+
 ## [0.14.4] - 2026-12-27
 
 - **Fewer jumps while reading.** Opening a message below a long open one
