@@ -50,6 +50,20 @@ enum UnifiedInbox {
         enabled || accountId != nil
     }
 
+    /// Whether a list can hold conversations of several accounts: the
+    /// unified scope, but for a view of one account. A search covers the
+    /// whole scope, whatever the view.
+    static func listMixesAccounts(scope: String?, view: MailboxView, searching: Bool,
+                                  savedViews: [SavedView]) -> Bool {
+        guard scope == nil else { return false }
+        if searching { return true }
+        switch view {
+        case .account, .label: return false
+        case .saved(let id, _): return savedViews.first { $0.id == id }?.accountId == nil
+        default: return true
+        }
+    }
+
     /// What ⌘1…⌘9 select. On: ⌘1 is All accounts, ⌘2… the accounts in rail
     /// order. Off: ⌘1… are the accounts.
     enum Shortcut: Equatable {

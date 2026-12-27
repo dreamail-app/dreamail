@@ -92,7 +92,7 @@ struct LabelPill<Trailing: View>: View {
 /// Proposes at most `maxWidth` to its one subview and takes the subview's
 /// own size, so a short chip stays short (unlike `.frame(maxWidth:)`,
 /// which grows to the cap) and a long one truncates at the cap.
-private struct CappedWidth: Layout {
+struct CappedWidth: Layout {
     let maxWidth: CGFloat
 
     private func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
