@@ -13,9 +13,13 @@ final class ThreadRowModelTests: XCTestCase {
         fromEmail: "jane@example.com", allFromEmails: "jane@example.com")
 
     private func model(_ thread: MailThread, checked: Bool = false, category: String? = nil,
-                       chips: [ThreadRowLabelChip] = []) -> ThreadRowModel {
+                       chips: [ThreadRowLabelChip] = [], account: ThreadRowAccountMark? = nil) -> ThreadRowModel {
         ThreadRowModel(thread: thread, isFocused: false, isChecked: checked, category: category,
-                       display: ThreadRowDisplay(thread: thread, labels: chips))
+                       display: ThreadRowDisplay(thread: thread, labels: chips, account: account))
+    }
+
+    private func account(_ id: String, label: String = "", sender: String = "", color: String? = nil) -> Account {
+        Account(id: id, displayName: label, historyId: nil, lastSyncAt: nil, senderName: sender, labelColor: color)
     }
 
     func testAnEqualRowIsEqual() {
@@ -54,6 +58,36 @@ final class ThreadRowModelTests: XCTestCase {
         var focused = model(base)
         focused.isFocused = true
         XCTAssertNotEqual(model(base), focused)
+    }
+
+    func testAccountMarkRedrawsTheRowAndIsRead() {
+        let work = ThreadRowAccountMark(name: "Work", hex: "#112233")
+        XCTAssertNotEqual(model(base), model(base, account: work))
+        XCTAssertNotEqual(model(base, account: work), model(base, account: .init(name: "Job", hex: "#112233")))
+        XCTAssertNotEqual(model(base, account: work), model(base, account: .init(name: "Work", hex: "#445566")))
+        XCTAssertTrue(model(base, account: work).display.accessibilityLabel.contains(", Account Work, "))
+        XCTAssertFalse(model(base).display.accessibilityLabel.contains("Account"))
+    }
+
+    func testAccountMarksUseTheAccountsOwnNameAndColor() {
+        let you = account("you@example.com", label: "Personal", sender: "Alex", color: "#AABBCC")
+        let zoe = account("zoe@example.com", sender: "Zoe")
+        XCTAssertEqual(ThreadRowAccountMark.marks([you, zoe]), [
+            you.id: .init(name: "Personal", hex: "#aabbcc"),
+            zoe.id: .init(name: "Zoe", hex: AccountLabelColor.defaultHex(for: zoe.id)),
+        ])
+        XCTAssertEqual(ThreadRowAccountMark.marks([you]), [:], "one account: nothing to tell apart")
+        XCTAssertEqual(ThreadRowAccountMark.marks([]), [:])
+    }
+
+    /// One person, two accounts, no labels: the same sender name on both.
+    func testAccountsThatShareANameShowTheirAddress() {
+        let marks = ThreadRowAccountMark.marks([
+            account("a@example.com", sender: "Alex"), account("b@example.com", sender: "alex"),
+            account("c@example.com", label: "Work", sender: "Alex"),
+        ])
+        XCTAssertEqual(marks.mapValues(\.name),
+                       ["a@example.com": "a@example.com", "b@example.com": "b@example.com", "c@example.com": "Work"])
     }
 
     /// The row's date text depends on today ("14:32" becomes "Dec 4" at

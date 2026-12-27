@@ -141,6 +141,26 @@ final class UnifiedInboxTests: XCTestCase {
         XCTAssertFalse(entries.contains { $0.id == "saved.1" })
     }
 
+    /// The rows' account mark: only where the list can mix accounts.
+    func testListMixesAccountsOnlyInTheUnifiedScope() {
+        var mine = SavedView.empty(); mine.id = 1; mine.accountId = "a@example.com"
+        var all = SavedView.empty(); all.id = 2
+        func mixes(_ view: MailboxView, scope: String? = nil, searching: Bool = false) -> Bool {
+            UnifiedInbox.listMixesAccounts(scope: scope, view: view, searching: searching,
+                                           savedViews: [mine, all])
+        }
+        let label = MailboxView.label(account: "a@example.com", labelId: "L", name: "Work")
+        for view in [MailboxView.inbox, .starred, .labels, .sent, .allMail, .trash, .saved(2, "")] {
+            XCTAssertTrue(mixes(view), "\(view)")
+            XCTAssertFalse(mixes(view, scope: "a@example.com"), "\(view)")
+        }
+        for view in [label, .account("a@example.com"), .saved(1, "")] {
+            XCTAssertFalse(mixes(view), "\(view): one account's")
+            XCTAssertTrue(mixes(view, searching: true), "\(view): a search covers every account")
+        }
+        XCTAssertFalse(mixes(.inbox, scope: "a@example.com", searching: true))
+    }
+
     func testDemoSecondAccountIsDemoOwned() {
         XCTAssertTrue(DemoSeed.canActivate(accountIDs: [DemoSeed.account, DemoSeed.secondAccount]))
         XCTAssertFalse(DemoSeed.canActivate(accountIDs: [DemoSeed.secondAccount, "person@example.org"]))
