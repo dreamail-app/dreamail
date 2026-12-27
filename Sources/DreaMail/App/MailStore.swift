@@ -2586,9 +2586,6 @@ struct ComposeRequest: Identifiable {
     }
 
     func revokeMCPAgent(_ agent: MCPAgent) throws {
-        // Were the earlier build's key still in the Keychain, the next start
-        // would let it in again.
-        try forgetMCPToken()
         _ = try db.write { try agent.delete($0) }
         reloadMCPAgents()
     }
@@ -2601,25 +2598,30 @@ struct ComposeRequest: Identifiable {
         return undone
     }
 
-    /// Brings an earlier build's single key among the agents, as a hash, and
-    /// deletes the readable one; or revokes every key, if a build without AI
-    /// features asked for it. The stored agents are the source of truth after.
+    /// Moves an earlier build's single key among the agents, as a hash, once
+    /// (`MCPAgent.importEarlierKey`); or revokes every key, if a build without
+    /// AI features asked for it. The readable key is of no use after either:
+    /// failing to delete it stops nothing and is tried again at the next start.
     private func settleMCPKeys() throws {
         // The demo inbox and UI tests have a database of their own: the real
         // one's key and mark are not theirs to take.
         guard Self.mcpOwnsStoredKeys else { return }
         try MCPSwitchedOff.revokeKeysIfMarked(defaults: .standard) {
+            try db.write { try MCPAgent.revokeAll($0) }
             try forgetMCPToken()
-            _ = try db.write { try MCPAgent.deleteAll($0) }
         }
-        switch Keychain.read(Self.mcpTokenKey) {
-        case .notFound:
-            return
-        case .unavailable(let status):
-            throw KeychainError.status(status)
-        case .value(let key):
-            if !key.isEmpty { try db.write { try MCPAgent.adopt($0, key: key) } }
+        if try db.read(MCPAgent.isImportPending) {
+            let item = Keychain.read(Self.mcpTokenKey)
+            try db.write { try MCPAgent.importEarlierKey($0, from: item) }
+            if case .unavailable(let status) = item {
+                NSLog("DreaMail: earlier MCP key not readable yet (%d)", status)
+                return // kept: it is still to be moved
+            }
+        }
+        do {
             try forgetMCPToken()
+        } catch {
+            NSLog("DreaMail: earlier MCP key not deleted: %@", DiagnosticLog.describe(error))
         }
     }
 
@@ -2628,7 +2630,6 @@ struct ComposeRequest: Identifiable {
     }
 
     private func forgetMCPToken() throws {
-        guard Self.mcpOwnsStoredKeys else { return }
         let status = Keychain.deleteReportingStatus(Self.mcpTokenKey)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainError.status(status)

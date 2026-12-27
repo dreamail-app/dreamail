@@ -87,6 +87,10 @@ enum MCPRouter {
             args = [:]
         }
 
+        if let problem = MCPUntrusted.argumentProblem(args) {
+            return (200, errorResponse(id: id, code: -32602, message: problem))
+        }
+
         do {
             let text = try await dispatch(name: name, args: args, tools: tools)
             let result = ToolCallResult(

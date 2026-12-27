@@ -33,12 +33,35 @@ struct MCPAgent: Codable, Identifiable, Equatable, FetchableRecord, PersistableR
         return key
     }
 
-    /// Keeps the key of an earlier build working, as an agent. Once: a second
-    /// call with the same key changes nothing.
-    static func adopt(_ db: Database, key: String) throws {
-        let hash = hash(key)
-        guard try filter(Column("keyHash") == hash).isEmpty(db) else { return }
-        try MCPAgent(name: earlierKeyName, keyHash: hash).insert(db)
+    /// Whether an earlier build's key may still be in the Keychain, unmoved.
+    static func isImportPending(_ db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM mcpKeyImportPending)") ?? false
+    }
+
+    /// Keeps the key of an earlier build working, as an agent. Once per
+    /// database: what the Keychain holds later never becomes an agent. A
+    /// Keychain that cannot be read leaves the import for the next start.
+    static func importEarlierKey(_ db: Database, from item: KeychainReadResult) throws {
+        guard try isImportPending(db) else { return }
+        switch item {
+        case .unavailable:
+            return
+        case .value(let key) where !key.isEmpty:
+            try MCPAgent(name: earlierKeyName, keyHash: hash(key)).insert(db)
+        case .value, .notFound:
+            break
+        }
+        try closeImport(db)
+    }
+
+    /// Revokes every key, an earlier build's unmoved one included.
+    static func revokeAll(_ db: Database) throws {
+        try deleteAll(db)
+        try closeImport(db)
+    }
+
+    private static func closeImport(_ db: Database) throws {
+        try db.execute(sql: "DELETE FROM mcpKeyImportPending")
     }
 
     /// The agent `key` belongs to. Compares every hash in constant time.

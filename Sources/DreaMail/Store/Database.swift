@@ -3468,6 +3468,13 @@ final class AppDatabase: @unchecked Sendable {
                 t.column("keyHash", .text).notNull().unique()
                 t.column("createdAt", .datetime).notNull()
             }
+            // One row while the key of an earlier build is still to be moved
+            // from the Keychain (`MCPAgent.importEarlierKey`). A new database,
+            // also after a reset, has none to move.
+            try db.create(table: "mcpKeyImportPending") { t in
+                t.primaryKey("id", .integer)
+            }
+            try db.execute(sql: "INSERT INTO mcpKeyImportPending (id) SELECT 1 WHERE EXISTS (SELECT 1 FROM account)")
             try db.create(table: "mcpActivity") { t in
                 t.autoIncrementedPrimaryKey("id")
                 t.column("at", .datetime).notNull().indexed()

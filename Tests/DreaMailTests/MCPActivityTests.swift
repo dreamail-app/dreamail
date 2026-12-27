@@ -105,6 +105,26 @@ final class MCPActivityTests: XCTestCase {
             .contains("MCPBridge(store: store, searchesAllAccounts: false)"), "no agent named")
     }
 
+    /// `MCPBridge` is app-only: each of its writes must hand on the agent, or
+    /// that change is missing from the log.
+    func testEveryWriteOfTheBridgeNamesTheAgent() throws {
+        let bridge = try ForkIdentityTests.repoFile("Sources/DreaMail/MCP/MCPBridge.swift")
+        for call in [
+            "MCPActivity.record(db, agent: agent, .createDraft,",
+            "MCPActivity.saveSummary(db, row, agent: agent)",
+            "MCPActivity.clearSummary(db, threadId: tid, agent: agent)",
+            #"store.addVIP(e, groups: explicit, defaultGroupsForNew: ["Suggested"], agent: agent)"#,
+            """
+                            defaultGroupsForNew: ["Suggested"],
+                            agent: agent)
+            """,
+            "store.setVIPGroups(e, groups: names, agent: agent)",
+            "store.removeVIP(e, agent: agent)",
+        ] {
+            XCTAssertEqual(bridge.components(separatedBy: call).count, 2, call)
+        }
+    }
+
     // MARK: - How long it stays
 
     func testEntriesLeaveAfterThirtyDays() throws {

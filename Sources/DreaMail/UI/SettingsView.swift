@@ -3553,7 +3553,7 @@ private struct MCPSettingsSection: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Its key stops working at once.")
+            Text("Its key is refused from the next request.")
         }
     }
 
