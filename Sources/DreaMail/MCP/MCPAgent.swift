@@ -60,7 +60,8 @@ struct MCPAgent: Codable, Identifiable, Equatable, FetchableRecord, PersistableR
         try closeImport(db)
     }
 
-    private static func closeImport(_ db: Database) throws {
+    /// From here on no key is taken from the Keychain.
+    static func closeImport(_ db: Database) throws {
         try db.execute(sql: "DELETE FROM mcpKeyImportPending")
     }
 

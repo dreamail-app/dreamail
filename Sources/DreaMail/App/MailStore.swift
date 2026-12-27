@@ -2608,7 +2608,6 @@ struct ComposeRequest: Identifiable {
         guard Self.mcpOwnsStoredKeys else { return }
         try MCPSwitchedOff.revokeKeysIfMarked(defaults: .standard) {
             try db.write { try MCPAgent.revokeAll($0) }
-            try forgetMCPToken()
         }
         if try db.read(MCPAgent.isImportPending) {
             let item = Keychain.read(Self.mcpTokenKey)
@@ -2618,22 +2617,14 @@ struct ComposeRequest: Identifiable {
                 return // kept: it is still to be moved
             }
         }
-        do {
-            try forgetMCPToken()
-        } catch {
-            NSLog("DreaMail: earlier MCP key not deleted: %@", DiagnosticLog.describe(error))
+        let status = Keychain.deleteReportingStatus(Self.mcpTokenKey)
+        if status != errSecSuccess, status != errSecItemNotFound {
+            NSLog("DreaMail: earlier MCP key not deleted (%d)", status)
         }
     }
 
     private static var mcpOwnsStoredKeys: Bool {
         !AppDatabase.isFixtureMailbox(environment: ProcessInfo.processInfo.environment)
-    }
-
-    private func forgetMCPToken() throws {
-        let status = Keychain.deleteReportingStatus(Self.mcpTokenKey)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw KeychainError.status(status)
-        }
     }
 
     /// The only place a server is created and `mcp.json` written. With the
@@ -2708,6 +2699,7 @@ struct ComposeRequest: Identifiable {
         reloadLocalDrafts()
         reloadEncryptedDrafts()
         await reloadPendingThreadOpCount()
+        // The sync tick prunes too, but the demo inbox has none.
         try? await db.write { try MCPActivity.prune($0) }
         // MCP is opt-in (UserDefaults). It lived at the end of init, which
         // ran its Keychain read (a securityd round trip) and listener bind
@@ -2725,6 +2717,9 @@ struct ComposeRequest: Identifiable {
                     || UserDefaults.standard.bool(forKey: MCPSwitchedOff.rotateTokenKey) {
             // Off, but used before: its readable key must not stay around.
             try? settleMCPKeys()
+        } else if Self.mcpOwnsStoredKeys {
+            // Never used here: no key to move, and the Keychain is not asked.
+            try? await db.write { try MCPAgent.closeImport($0) }
         }
         // The launch mine reads every message's headers: it waits until the
         // first sync and paint are done, or until a suggestion is asked for.

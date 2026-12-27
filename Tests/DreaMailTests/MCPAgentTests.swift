@@ -98,6 +98,15 @@ final class MCPAgentTests: XCTestCase {
         XCTAssertEqual(try importKey(.value("earlier"), into: old), [])
     }
 
+    func testClosingTheImportTakesNoKeyInAndKeepsTheAgents() throws {
+        let db = try updated()
+        _ = try db.write { try MCPAgent.create($0, name: "Cursor") }
+        XCTAssertTrue(try db.read(MCPAgent.isImportPending))
+        try db.write { try MCPAgent.closeImport($0) }
+        XCTAssertFalse(try db.read(MCPAgent.isImportPending))
+        XCTAssertEqual(try importKey(.value("planted"), into: db).map(\.name), ["Cursor"])
+    }
+
     /// The Keychain half is app-only, so its order is pinned in the source: no
     /// demo or UI test run reaches the real key, revoking all fails closed, and
     /// the readable key goes only after its hash is stored.
@@ -107,13 +116,26 @@ final class MCPAgentTests: XCTestCase {
                 guard Self.mcpOwnsStoredKeys else { return }
                 try MCPSwitchedOff.revokeKeysIfMarked(defaults: .standard) {
                     try db.write { try MCPAgent.revokeAll($0) }
-                    try forgetMCPToken()
                 }
                 if try db.read(MCPAgent.isImportPending) {
                     let item = Keychain.read(Self.mcpTokenKey)
                     try db.write { try MCPAgent.importEarlierKey($0, from: item) }
         """))
-        XCTAssertEqual(store.components(separatedBy: "forgetMCPToken()").count, 4, "its definition and the two calls above")
+        XCTAssertEqual(store.components(separatedBy: "Self.mcpTokenKey").count, 3, "the read above, and one delete after it")
+        XCTAssertTrue(store.contains("""
+                        return // kept: it is still to be moved
+                    }
+                }
+                let status = Keychain.deleteReportingStatus(Self.mcpTokenKey)
+        """))
+        // Who never used MCP: the import closes, with no Keychain access.
+        XCTAssertTrue(store.contains("""
+                    try? settleMCPKeys()
+                } else if Self.mcpOwnsStoredKeys {
+                    // Never used here: no key to move, and the Keychain is not asked.
+                    try? await db.write { try MCPAgent.closeImport($0) }
+                }
+        """))
         XCTAssertFalse(store.contains("forKey: Self.mcpTokenKey"), "nothing writes a readable key")
     }
 }

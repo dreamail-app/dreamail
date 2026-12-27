@@ -10,8 +10,8 @@ off (`launchctl unload -w ~/Library/LaunchAgents/io.github.bateman.dreamail-summ
 a launchd agent cannot read the app container, so it cannot see that the
 server is down, and would keep posting the old token to a port any local
 process may have bound. If MCP was on (or `mcp.json` was there), the next
-build with AI on revokes every key: add the agent again before reloading the job. They read the port from `mcp.json` in the app container. For
-the key, add an agent in Settings → AI → MCP ("Other (mcp-remote)", any name),
+build with AI on revokes every key: add the agent again before reloading the job.
+They read the port from `mcp.json` in the app container. For the key, add an agent in Settings → AI → MCP ("Other (mcp-remote)", any name),
 copy the part after `Bearer ` in its command and put it in
 `~/.config/dreamail/mcp-token` (mode 600), or set `DREAMAIL_MCP_TOKEN`: the app
 stores only a hash and cannot show it again. A key saved there before agents
