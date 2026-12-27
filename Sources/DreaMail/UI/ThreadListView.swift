@@ -3113,13 +3113,20 @@ private struct ThreadRowBackground: View {
     let checked: Bool
     let unread: Bool
     @Environment(\.mailAccent) private var accent
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// `primary` is white in dark: it would make read rows lighter.
+    private var readWash: Color {
+        (colorScheme == .dark ? Color.black : .primary)
+            .opacity(LabelPillStyle.readRowWashOpacity(.init(colorScheme)))
+    }
 
     var body: some View {
         // READ rows recede on a darker wash; unread rows sit on the plain
         // background and pop.
         let base: Color = checked
             ? accent.foreground.opacity(0.10)
-            : (unread ? Color.clear : Color.readRowWash)
+            : (unread ? Color.clear : readWash)
         AccentSelectionBackground(selected: focus.id == threadId, accent: accent,
                                   unselected: base)
     }

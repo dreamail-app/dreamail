@@ -1,4 +1,3 @@
-import SwiftUI
 import XCTest
 import GRDB
 
@@ -345,7 +344,7 @@ final class LabelColorStyleTests: XCTestCase {
     }
 
     /// Read rows are a step darker than unread ones in both themes, as in
-    /// Gmail web (DEC-318), on the painted colour too.
+    /// Gmail web (DEC-318).
     func testReadRowWashIsDarkerThanUnreadInBothThemes() {
         XCTAssertEqual(LabelPillStyle.surfaceColor(.readRow, .light), LabelRGB(hex: 0xFFFFFF)
             .composited(under: .black, alpha: 0.05))
@@ -354,13 +353,6 @@ final class LabelColorStyleTests: XCTestCase {
             let read = LabelPillStyle.surfaceColor(.readRow, appearance)
             XCTAssertLessThan(read.r + read.g + read.b, unread.r + unread.g + unread.b, "\(appearance)")
         }
-        // The painted wash: black in dark, the label colour in light.
-        let dark = AppearanceColorSupport.resolve(NSColor(Color.readRowWash), in: .darkAqua)
-        XCTAssertEqual(dark?.redComponent ?? 1, 0, accuracy: 0.001)
-        XCTAssertEqual(dark?.alphaComponent ?? 0, 0.5, accuracy: 0.001)
-        let light = AppearanceColorSupport.resolve(NSColor(Color.readRowWash), in: .aqua)
-        XCTAssertEqual(light?.redComponent ?? 1, 0, accuracy: 0.001)
-        XCTAssertEqual(light?.alphaComponent ?? 0, 0.05, accuracy: 0.01)
     }
 
     // MARK: - From Gmail's response to the pill

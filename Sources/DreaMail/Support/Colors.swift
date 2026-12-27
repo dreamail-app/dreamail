@@ -26,14 +26,6 @@ extension Color {
     static let mailContent = Color(nsColor: .adaptive(light: 0xFFFFFF, dark: 0x191919))
     /// Sidebar background, a step warmer/lighter than the content.
     static let mailSidebar = Color(nsColor: NSColor.mailSidebar)
-    /// Behind a read row in the message list (`LabelPillStyle.readRowWashOpacity`):
-    /// read rows a step darker than unread ones in both themes.
-    /// The light ink is the label colour, a touch below black.
-    static let readRowWash = Color(nsColor: NSColor(name: nil) { appearance in
-        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let ink: Color = dark ? .black : .primary
-        return NSColor(ink.opacity(LabelPillStyle.readRowWashOpacity(dark ? .dark : .light)))
-    })
 
     /// The palette offered for account label colors (name, hex).
     /// Muted hues that read well as tinted pills in both themes.
@@ -168,8 +160,7 @@ extension ShapeStyle where Self == Color {
 
     /// The glyph tint with the accent in effect: on an emphasized selection
     /// painted in the accent (`AccentSelectionBackground`), the
-    /// accent's `onFill` (white or black) and, unfocused, the same on the
-    /// painted selection, else as above.
+    /// accent's `onSelection` (white or black), focused or not, else as above.
     static func mailIcon(selected: Bool, prominence: BackgroundProminence,
                          accent: MailAccent) -> Color {
         SelectionInk.color(selected: selected, prominence: prominence, accent: accent)
@@ -194,14 +185,11 @@ extension ShapeStyle where Self == Color {
 /// dark color scheme keeps nested controls and `.secondary` legible on it.
 struct ToastStyle<S: InsettableShape>: ViewModifier {
     let shape: S
-    @Environment(\.mailAccent) private var accent
-    /// The theme outside the toast.
-    @Environment(\.colorScheme) private var colorScheme
     func body(content: Content) -> some View {
         content
             .foregroundStyle(.white)
-            // Button titles: the accent's `control` is 2.5:1 on the dark theme's toast.
-            .tint(colorScheme == .dark ? .white : accent.control)
+            // Button titles: the accent's `control` is too dark to read here.
+            .tint(.white)
             .environment(\.colorScheme, .dark)
             .background(Color.toastBackground, in: shape)
             .overlay(shape.strokeBorder(.white.opacity(0.08)))

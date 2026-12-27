@@ -116,7 +116,7 @@ struct AccentPalette: Equatable, Sendable {
                            minimum: minimumTextContrast, darken: darken),
             control: adjusted(accent, on: [.white], minimum: minimumOnFillContrast, darken: true),
             selection: selection,
-            onSelection: darken ? onFill(accent) : .white,
+            onSelection: onFill(selection),
             selectionBorder: rows.contains { selection.contrast(with: $0) < minimumSelectionContrast })
     }
 

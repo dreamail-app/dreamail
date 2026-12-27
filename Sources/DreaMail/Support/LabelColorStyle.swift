@@ -184,15 +184,15 @@ struct LabelPillStyle: Equatable, Sendable {
 
     /// Approximate opaque color behind a pill. Content backgrounds match
     /// `Color.mailContent`; read rows add the list's wash (`readRowWashOpacity`); the
-    /// selection is the list highlight: the accent (`selectionFill`, else the
-    /// default accent).
+    /// selection is the list highlight (`AccentPalette.selection`) for the accent
+    /// `selectionFill`, else for the default one.
     static func surfaceColor(_ surface: Surface, _ appearance: Appearance,
                              selectionFill: LabelRGB? = nil) -> LabelRGB {
         surfaceColors(surface, appearance, selectionFill: selectionFill)[0]
     }
 
     /// Every color the surface can take. The selection band is painted in the
-    /// accent in every state (DEC-077). `selectionFill` is the custom accent the app
+    /// same color in every state (DEC-077). `selectionFill` is the custom accent the app
     /// draws its selection in, nil for the default accent.
     static func surfaceColors(_ surface: Surface, _ appearance: Appearance,
                               selectionFill: LabelRGB? = nil) -> [LabelRGB] {
@@ -207,7 +207,7 @@ struct LabelPillStyle: Equatable, Sendable {
         }
     }
 
-    /// Opacity of the black read-row wash (`Color.readRowWash`), the one place that picks it:
+    /// Opacity of the black read-row wash (`ThreadRowBackground`), the one place that picks it:
     /// read rows a step darker than unread ones in both themes, as in Gmail
     /// web (DEC-318). Light: black at 5% (#F2F2F2 on white). Dark: black at
     /// 50% (#0D0D0D on #191919), the share Gmail takes off.
