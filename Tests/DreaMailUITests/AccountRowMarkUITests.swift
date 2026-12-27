@@ -59,7 +59,13 @@ final class AccountRowMarkUITests: XCTestCase {
     }
 
     func testWideListMarksRowsOnlyInAllAccounts() {
-        assertMarkOnlyInAllAccounts(launch(narrow: false))
+        let app = launch(narrow: false)
+        assertMarkOnlyInAllAccounts(app)
+        let named = element(element(app, "threadRow.\(zoe):t3"), "rowAccount")
+        let dotOnly = element(element(app, "threadRow.\(zoe):t6"), "rowAccount")
+        XCTAssertTrue(dotOnly.appears(timeout: 5))
+        XCTAssertGreaterThan(named.frame.width, 20, "dot and name")
+        XCTAssertLessThan(dotOnly.frame.width, 12, "a long sender leaves the dot alone")
     }
 
     func testNarrowListMarksRowsAndFollowsARename() {

@@ -2871,6 +2871,8 @@ struct ThreadRow: View, Equatable {
                     .font(.system(size: 11 * fontScale))
                     .foregroundStyle(inked(.secondary, emphasis: 0.8))
                     .lineLimit(1)
+                    // Two addresses can differ only at the end.
+                    .truncationMode(.middle)
             }
             .clipped()
             .modifier(OpenWhenFocused(isFocused: model.isFocused, open: onOpenIfFocused))
@@ -3022,25 +3024,26 @@ private struct DotAndName: Layout {
     let maxWidth: CGFloat
     private static let spacing: CGFloat = 4
 
-    private func fullWidth(_ subviews: Subviews) -> CGFloat {
-        min(maxWidth, subviews[0].sizeThatFits(.unspecified).width + Self.spacing
-            + subviews[1].sizeThatFits(.unspecified).width)
+    /// The ideal sizes of the dot and the name, measured once.
+    func makeCache(subviews: Subviews) -> [CGSize] { subviews.map { $0.sizeThatFits(.unspecified) } }
+
+    private func fullWidth(_ sizes: [CGSize]) -> CGFloat {
+        min(maxWidth, sizes[0].width + Self.spacing + sizes[1].width)
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let dot = subviews[0].sizeThatFits(.unspecified), full = fullWidth(subviews)
-        return CGSize(width: (proposal.width ?? full) >= full ? full : dot.width,
-                      height: max(dot.height, subviews[1].sizeThatFits(.unspecified).height))
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
+        let full = fullWidth(cache)
+        return CGSize(width: (proposal.width ?? full) >= full ? full : cache[0].width,
+                      height: max(cache[0].height, cache[1].height))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let dot = subviews[0].sizeThatFits(.unspecified).width
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) {
+        let nameX = cache[0].width + Self.spacing
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
-        let room = fullWidth(subviews) - dot - Self.spacing
         // Compared with the dot, not the full width: the bounds may be rounded.
-        let x = bounds.width > dot + Self.spacing ? bounds.minX + dot + Self.spacing : bounds.maxX + 1
-        subviews[1].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
-                          proposal: ProposedViewSize(width: room, height: nil))
+        subviews[1].place(at: CGPoint(x: bounds.width > nameX ? bounds.minX + nameX : bounds.maxX + 1, y: bounds.midY),
+                          anchor: .leading,
+                          proposal: ProposedViewSize(width: fullWidth(cache) - nameX, height: nil))
     }
 }
 

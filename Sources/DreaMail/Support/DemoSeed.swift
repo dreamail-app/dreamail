@@ -29,7 +29,7 @@ enum DemoSeed {
     static let account = "you@example.com"
     /// A second, empty account for UI tests of the multi-account rail
     /// (`DREAMAIL_UI_TEST=1` with `DREAMAIL_DEMO_SECOND_ACCOUNT=1`; `=mail`
-    /// gives it copies of t3, t5 and t6).
+    /// gives it copies of t3, t5 and t6, the last from a long sender name).
     static let secondAccount = "zoe@example.com"
 
     static func owns(_ id: String) -> Bool { id == account || id == secondAccount }
@@ -261,6 +261,8 @@ enum DemoSeed {
             m.id = m.id.replacingOccurrences(of: account, with: secondAccount)
             m.threadId = m.threadId.replacingOccurrences(of: account, with: secondAccount)
             m.date = m.date.addingTimeInterval(-600)
+            // Fills the sender's space: the account mark is the dot alone.
+            if m.threadId.hasSuffix(":t6") { m.fromHeader = "Appointments-and-Reminders <calendar@example.com>" }
             m.hasAttachment = false
             return m
         }
