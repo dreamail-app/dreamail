@@ -3434,6 +3434,16 @@ final class AppDatabase: @unchecked Sendable {
                     AND instr(CAST(changeJSON AS TEXT), '"SPAM"') > 0)
                 """)
         }
+        // v112: the apps allowed on the MCP server, each with the hash of its
+        // key (DEC-316).
+        m.registerMigration("v112") { db in
+            try db.create(table: "mcpAgent") { t in
+                t.primaryKey("id", .text)
+                t.column("name", .text).notNull()
+                t.column("keyHash", .text).notNull().unique()
+                t.column("createdAt", .datetime).notNull()
+            }
+        }
         return m
     }
 }

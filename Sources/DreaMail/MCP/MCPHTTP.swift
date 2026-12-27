@@ -87,29 +87,34 @@ enum MCPHTTP {
         return data
     }
 
-    /// The response that turns `request` away, or nil when it may run.
+    enum Admission {
+        case refused(Data)
+        case agent(MCPAgent)
+    }
+
+    /// The agent whose key `request` carries, or the response that turns it away.
     ///
     /// Browsers send `Origin` on every POST, so a web page (or a DNS rebinding
     /// attack) always carries it: any value gets 403, loopback and "null"
     /// included (MCP 2026-07-28, Streamable HTTP, Security). Native clients
     /// normally leave it out; one that sends it is refused too.
-    static func refusal(of request: MCPHTTPRequest, token: String) -> Data? {
+    static func admit(_ request: MCPHTTPRequest, agents: [MCPAgent]) -> Admission {
         guard request.headers["origin"] == nil else {
-            return response(status: 403, reason: "Forbidden")
+            return .refused(response(status: 403, reason: "Forbidden"))
         }
         // Path / method gates before auth so probes don't need the token shape.
         guard request.path == "/mcp" else {
-            return response(status: 404, reason: "Not Found")
+            return .refused(response(status: 404, reason: "Not Found"))
         }
         guard request.method.uppercased() == "POST" else {
             // GET /mcp and any other method → 405.
-            return response(status: 405, reason: "Method Not Allowed")
+            return .refused(response(status: 405, reason: "Method Not Allowed"))
         }
         guard let presented = bearerToken(from: request.headers),
-              MCPServerSecurity.constantTimeEqual(presented, token), !token.isEmpty else {
-            return response(status: 401, reason: "Unauthorized")
+              let agent = MCPAgent.holding(presented, among: agents) else {
+            return .refused(response(status: 401, reason: "Unauthorized"))
         }
-        return nil
+        return .agent(agent)
     }
 
     /// Extract the Bearer token from an `Authorization` header value map.

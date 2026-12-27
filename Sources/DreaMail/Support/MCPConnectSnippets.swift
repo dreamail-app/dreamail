@@ -10,6 +10,9 @@ enum MCPConnectSnippets {
         case generic = "Other (mcp-remote)"
 
         var id: String { rawValue }
+
+        /// The name offered for the agent; the user types another app's.
+        var agentName: String { self == .generic ? "" : rawValue }
     }
 
     static func url(port: UInt16) -> String {

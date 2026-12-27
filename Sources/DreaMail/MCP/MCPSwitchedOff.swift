@@ -9,11 +9,11 @@ import Foundation
 ///   listener;
 /// - a stale `mcp.json` is removed, so helper scripts see no advertised
 ///   server;
-/// - if a server ever ran, the bearer token is marked for rotation: helpers
-///   such as the launchd summarizer keep posting the old token to a port
-///   that, while unbound, any local process could take. The next opt-in
-///   mints a new token (`takeTokenRotation`). The Keychain is not touched
-///   while the features are off.
+/// - if a server ever ran, the agents' keys are marked for revocation: helpers
+///   such as the launchd summarizer keep posting theirs to a port that, while
+///   unbound, any local process could take. The next build with the features
+///   on revokes every key before it serves (`revokeKeysIfMarked`). The
+///   Keychain is not touched while the features are off.
 enum MCPSwitchedOff {
     static let enabledKey = "mcp.enabled"
     static let rotateTokenKey = "mcp.rotateToken"
@@ -38,10 +38,11 @@ enum MCPSwitchedOff {
         return serverEverRan
     }
 
-    /// True once after `cleanUp` saw a server: the caller replaces the token.
-    static func takeTokenRotation(defaults: UserDefaults) -> Bool {
-        guard defaults.bool(forKey: rotateTokenKey) else { return false }
+    /// Runs `revoke` once after `cleanUp` saw a server. The mark stays when it
+    /// fails, so no old key is accepted meanwhile.
+    static func revokeKeysIfMarked(defaults: UserDefaults, revoke: () throws -> Void) rethrows {
+        guard defaults.bool(forKey: rotateTokenKey) else { return }
+        try revoke()
         defaults.removeObject(forKey: rotateTokenKey)
-        return true
     }
 }

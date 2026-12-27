@@ -4,7 +4,7 @@ import Network
 /// In-process MCP Streamable HTTP server (JSON-RPC over HTTP/1.1).
 ///
 /// Binds 127.0.0.1 only on an ephemeral port. Single endpoint `POST /mcp`
-/// with Bearer auth. Modeled on `OAuthService.startLoopbackListener`.
+/// with Bearer auth, one key per agent (`MCPAgent`). Modeled on `OAuthService.startLoopbackListener`.
 final class MCPServer: @unchecked Sendable {
     /// Max request size (headers + body). Over this → close without reply.
     static let maxRequestBytes = 2 * 1024 * 1024
@@ -17,7 +17,7 @@ final class MCPServer: @unchecked Sendable {
     private let tools: any MCPToolProvider
     private let serverVersion: String
     private var listener: NWListener?
-    private var token: String = ""
+    private var agents: [MCPAgent] = []
     private var activeConnections = 0
     private let queue = DispatchQueue(label: "io.github.bateman.DreaMail.mcp", qos: .userInitiated)
     private let lock = NSLock()
@@ -33,12 +33,12 @@ final class MCPServer: @unchecked Sendable {
     /// configs (Claude Code, Codex, …) valid across app relaunches, at the
     /// cost of failing when something else already holds it.
     @discardableResult
-    func start(token: String, preferredPort: UInt16 = 0) throws -> UInt16 {
+    func start(agents: [MCPAgent], preferredPort: UInt16 = 0) throws -> UInt16 {
         lock.lock()
         defer { lock.unlock() }
         if listener != nil { stopUnlocked() }
 
-        self.token = token
+        self.agents = agents
         let params = NWParameters.tcp
         let nwPort = NWEndpoint.Port(rawValue: preferredPort) ?? .any
         params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
@@ -79,6 +79,13 @@ final class MCPServer: @unchecked Sendable {
         return port
     }
 
+    /// Replaces who may call: a revoked agent is refused from its next request.
+    func update(agents: [MCPAgent]) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.agents = agents
+    }
+
     func stop() {
         lock.lock()
         defer { lock.unlock() }
@@ -88,7 +95,7 @@ final class MCPServer: @unchecked Sendable {
     private func stopUnlocked() {
         listener?.cancel()
         listener = nil
-        token = ""
+        agents = []
     }
 
     // MARK: - Connection handling
@@ -167,9 +174,9 @@ final class MCPServer: @unchecked Sendable {
         state: MCPConnectionState
     ) {
         lock.lock()
-        let expected = token
+        let agents = self.agents
         lock.unlock()
-        if let refusal = MCPHTTP.refusal(of: request, token: expected) {
+        if case .refused(let refusal) = MCPHTTP.admit(request, agents: agents) {
             reply(refusal, on: conn, state: state)
             return
         }

@@ -2531,6 +2531,7 @@ struct ComposeRequest: Identifiable {
     // MARK: - MCP server
 
     static let mcpEnabledKey = MCPSwitchedOff.enabledKey
+    /// The Keychain item of the single key earlier builds had.
     static let mcpTokenKey = "mcp.token"
     static let mcpPortKey = "mcp.port"
 
@@ -2541,8 +2542,9 @@ struct ComposeRequest: Identifiable {
     var mcpPort: UInt16? { mcpListener?.port }
     var mcpRunning: Bool { mcpListener != nil }
 
-    /// Cached bearer token for Settings copy snippet (Keychain-backed).
-    private(set) var mcpToken: String?
+    /// Who may use the server, oldest first; read when Settings shows them and
+    /// when the server starts.
+    private(set) var mcpAgents: [MCPAgent] = []
 
     /// Discovery file next to mail.sqlite (`mcp.json`).
     var mcpDiscoveryURL: URL {
@@ -2561,13 +2563,6 @@ struct ComposeRequest: Identifiable {
             }
             UserDefaults.standard.set(newValue, forKey: Self.mcpEnabledKey)
             if newValue {
-                // First opt-in after a build without AI features: the old
-                // token may still be posted by a helper (launchd) to a port
-                // anyone could have bound meanwhile, so mint a new one.
-                if MCPSwitchedOff.takeTokenRotation(defaults: .standard) {
-                    Keychain.delete(Self.mcpTokenKey)
-                    mcpToken = nil
-                }
                 startMCPServer()
             } else {
                 stopMCPServer()
@@ -2590,35 +2585,74 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    /// Generate or load the Keychain bearer token (32 random bytes, hex).
-    func ensureMCPToken() throws -> String {
-        if let existing = mcpToken, !existing.isEmpty { return existing }
-        let token = try Keychain.existingOrCreate(from: Keychain.read(Self.mcpTokenKey)) {
-            var bytes = [UInt8](repeating: 0, count: 32)
-            guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
-                throw KeychainError.status(errSecParam)
-            }
-            let hex = bytes.map { String(format: "%02x", $0) }.joined()
-            try Keychain.set(hex, forKey: Self.mcpTokenKey)
-            return hex
-        }
-        mcpToken = token
-        return token
+    /// Reads the agents again and gives them to the running server. If they
+    /// cannot be read, nobody is let in.
+    func reloadMCPAgents() {
+        mcpAgents = (try? db.read(MCPAgent.all)) ?? []
+        mcpListener?.server.update(agents: mcpAgents)
     }
 
-    /// The only place a server is created. Refuses, before the token read,
-    /// the bind and the discovery file, in a build without AI features.
+    /// Returns the new agent's key, which cannot be read again.
+    func addMCPAgent(name: String) throws -> String {
+        let key = try db.write { try MCPAgent.create($0, name: name) }
+        reloadMCPAgents()
+        return key
+    }
+
+    func revokeMCPAgent(_ agent: MCPAgent) throws {
+        // Were the earlier build's key still in the Keychain, the next start
+        // would let it in again.
+        try forgetMCPToken()
+        _ = try db.write { try agent.delete($0) }
+        reloadMCPAgents()
+    }
+
+    /// Brings an earlier build's single key among the agents, as a hash, and
+    /// deletes the readable one; or revokes every key, if a build without AI
+    /// features asked for it. The stored agents are the source of truth after.
+    private func settleMCPKeys() throws {
+        // The demo inbox and UI tests have a database of their own: the real
+        // one's key and mark are not theirs to take.
+        guard Self.mcpOwnsStoredKeys else { return }
+        try MCPSwitchedOff.revokeKeysIfMarked(defaults: .standard) {
+            try forgetMCPToken()
+            _ = try db.write { try MCPAgent.deleteAll($0) }
+        }
+        switch Keychain.read(Self.mcpTokenKey) {
+        case .notFound:
+            return
+        case .unavailable(let status):
+            throw KeychainError.status(status)
+        case .value(let key):
+            if !key.isEmpty { try db.write { try MCPAgent.adopt($0, key: key) } }
+            try forgetMCPToken()
+        }
+    }
+
+    private static var mcpOwnsStoredKeys: Bool {
+        !AppDatabase.isFixtureMailbox(environment: ProcessInfo.processInfo.environment)
+    }
+
+    private func forgetMCPToken() throws {
+        guard Self.mcpOwnsStoredKeys else { return }
+        let status = Keychain.deleteReportingStatus(Self.mcpTokenKey)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw KeychainError.status(status)
+        }
+    }
+
     /// The only place a server is created and `mcp.json` written. With the
-    /// AI features off it returns before the token read, the bind and the
+    /// AI features off it returns before the keys are read, the bind and the
     /// file, whatever `mcp.enabled` says (MCPServerGateTests checks this).
     func startMCPServer() {
         guard AIFeatures.isEnabled else { return }
         stopMCPServer()
         do {
-            let token = try ensureMCPToken()
+            try settleMCPKeys()
+            mcpAgents = try db.read(MCPAgent.all)
             let bridge = MCPBridge(store: self, searchesAllAccounts: true)
             let server = MCPServer(tools: bridge)
-            let port = try server.start(token: token, preferredPort: UInt16(mcpPreferredPort))
+            let port = try server.start(agents: mcpAgents, preferredPort: UInt16(mcpPreferredPort))
             mcpListener = (server, port)
             writeMCPDiscovery(port: port)
         } catch {
@@ -2632,8 +2666,7 @@ struct ComposeRequest: Identifiable {
         removeMCPDiscovery()
     }
 
-    /// Port and pid only. The bearer token stays in the Keychain; a file
-    /// next to the database must not duplicate it.
+    /// Port and pid only: a client brings its own key.
     private func writeMCPDiscovery(port: UInt16) {
         let url = mcpDiscoveryURL
         let payload: [String: Any] = [
@@ -2691,6 +2724,10 @@ struct ComposeRequest: Identifiable {
             MCPSwitchedOff.cleanUp(defaults: .standard, discoveryURL: mcpDiscoveryURL)
         } else if isMCPEnabled, !isShuttingDown {
             startMCPServer()
+        } else if UserDefaults.standard.object(forKey: Self.mcpEnabledKey) != nil
+                    || UserDefaults.standard.bool(forKey: MCPSwitchedOff.rotateTokenKey) {
+            // Off, but used before: its readable key must not stay around.
+            try? settleMCPKeys()
         }
         // The launch mine reads every message's headers: it waits until the
         // first sync and paint are done, or until a suggestion is asked for.
