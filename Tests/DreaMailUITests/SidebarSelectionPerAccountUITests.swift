@@ -117,4 +117,51 @@ final class SidebarSelectionPerAccountUITests: XCTestCase {
         XCTAssertTrue(subject.appears(timeout: 5), "A shows its conversation again")
         XCTAssertEqual(text(), opened, "the same one")
     }
+
+    /// No reading pane: a row that is only highlighted stays closed when its
+    /// account comes back (the list stays on screen); an open conversation
+    /// comes back open; one left with "Exit Focus" comes back on the list.
+    func testAHighlightedThreadStaysClosedWithoutAPane() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_SECOND_ACCOUNT"] = "1"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-threadOpenStyle", "readingPane",
+                                "-readingPaneHidden", "YES",
+                                "-showUnifiedInbox", "YES"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+
+        let all = element(app, "accountRail.all")
+        let b = element(app, "accountRail.account.zoe@example.com")
+        let subject = app.staticTexts.matching(identifier: "threadSubject").firstMatch
+        let row = element(app, "threadRow.you@example.com:t2")
+        func leaveAndComeBack() {
+            b.click()
+            XCTAssertTrue(UITestWait.until(5) { b.isSelected && !row.exists && !subject.exists })
+            all.click()
+            XCTAssertTrue(UITestWait.until(5) { all.isSelected })
+        }
+        XCTAssertTrue(row.appears(timeout: 10) && b.exists)
+
+        leaveAndComeBack()
+        XCTAssertTrue(row.appears(timeout: 5), "the list, not the highlighted conversation")
+        XCTAssertFalse(subject.exists)
+
+        row.click()
+        XCTAssertTrue(subject.appears(timeout: 5), "t2 is open")
+        leaveAndComeBack()
+        XCTAssertTrue(subject.appears(timeout: 5), "t2 is open again")
+
+        element(app, "exitFocusButton").click()
+        XCTAssertTrue(row.appears(timeout: 5), "back on the list")
+        leaveAndComeBack()
+        XCTAssertTrue(row.appears(timeout: 5), "still the list")
+        XCTAssertFalse(subject.exists)
+    }
 }

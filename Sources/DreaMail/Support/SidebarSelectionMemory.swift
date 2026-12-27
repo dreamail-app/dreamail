@@ -14,16 +14,26 @@ struct SidebarSelectionMemory {
     /// The thread selected in that view when the scope was left. Only an
     /// entry of `views` may have one (see `pruneThreads`).
     private(set) var threadIds: [Scope: String] = [:]
+    /// The scopes whose thread was on screen, not only highlighted in the
+    /// list. Read only with `threadIds`.
+    private var openScopes: Set<Scope> = []
 
     static func scope(_ account: String?) -> Scope {
         account.map(Scope.account) ?? .all
     }
 
     /// Records `view` as the one `account` (nil = all accounts) is on.
-    mutating func remember(_ view: MailboxView, for account: String?, threadId: String? = nil) {
-        views[Self.scope(account)] = view
-        threadIds[Self.scope(account)] = threadId
+    mutating func remember(_ view: MailboxView, for account: String?, threadId: String? = nil,
+                           isOpen: Bool = false) {
+        let scope = Self.scope(account)
+        views[scope] = view
+        threadIds[scope] = threadId
+        if isOpen { openScopes.insert(scope) } else { openScopes.remove(scope) }
     }
+
+    /// Whether that thread was open: a row that was only highlighted comes
+    /// back highlighted.
+    func threadWasOpen(for account: String?) -> Bool { openScopes.contains(Self.scope(account)) }
 
     /// The thread to select again on returning to `account`, only if the view
     /// being shown is the one it was selected in. The caller still checks
@@ -78,5 +88,6 @@ struct SidebarSelectionMemory {
     mutating func forgetAll() {
         views.removeAll()
         threadIds.removeAll()
+        openScopes.removeAll()
     }
 }
