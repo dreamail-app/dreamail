@@ -3018,7 +3018,7 @@ struct ThreadRow: View, Equatable {
 }
 
 /// A dot and a name of at most `maxWidth` together; the dot alone when they do
-/// not fit, with the name placed outside the bounds (the caller clips).
+/// not fit, with the name zero wide at the edge (the caller clips).
 /// `ViewThatFits` does the same but made a switch to a full list 20 ms slower.
 private struct DotAndName: Layout {
     let maxWidth: CGFloat
@@ -3041,9 +3041,10 @@ private struct DotAndName: Layout {
         let nameX = cache[0].width + Self.spacing
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
         // Compared with the dot, not the full width: the bounds may be rounded.
-        subviews[1].place(at: CGPoint(x: bounds.width > nameX ? bounds.minX + nameX : bounds.maxX + 1, y: bounds.midY),
+        let fits = bounds.width > nameX
+        subviews[1].place(at: CGPoint(x: fits ? bounds.minX + nameX : bounds.maxX, y: bounds.midY),
                           anchor: .leading,
-                          proposal: ProposedViewSize(width: fullWidth(cache) - nameX, height: nil))
+                          proposal: ProposedViewSize(width: fits ? fullWidth(cache) - nameX : 0, height: nil))
     }
 }
 
