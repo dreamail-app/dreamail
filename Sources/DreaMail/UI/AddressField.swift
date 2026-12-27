@@ -282,24 +282,24 @@ struct TokenAddressField: View {
                 if invalid.contains(token) {
                     Image(systemName: "exclamationmark.circle.fill")
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(isSelected ? accent.onFill : Color.red)
+                        .foregroundStyle(isSelected ? accent.onSelection : Color.red)
                         .accessibilityLabel("Not a valid email address")
                 }
                 if external.contains(token) {
                     Image(systemName: "person.crop.circle.badge.exclamationmark")
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(isSelected ? accent.onFill : Color.orange)
+                        .foregroundStyle(isSelected ? accent.onSelection : Color.orange)
                         .accessibilityLabel("Outside your organization")
                 }
                 if cannotRead(token) {
                     Image(systemName: "lock.slash")
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(isSelected ? accent.onFill : Color.red)
+                        .foregroundStyle(isSelected ? accent.onSelection : Color.red)
                         .accessibilityLabel("No key to encrypt to")
                 }
                 Text(name)
                     .font(.system(size: 12))
-                    .foregroundStyle(isSelected ? accent.onFill : Color.primary)
+                    .foregroundStyle(isSelected ? accent.onSelection : Color.primary)
             }
             .padding(.leading, 8)
             .padding(.vertical, 3)
@@ -335,7 +335,7 @@ struct TokenAddressField: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(isSelected ? accent.onFill.opacity(0.9) : Color.secondary)
+            .foregroundStyle(isSelected ? accent.onSelection.opacity(0.9) : Color.secondary)
             .help("Remove")
         }
         .background(
@@ -377,7 +377,7 @@ struct TokenAddressField: View {
 
     private func chipFill(isSelected: Bool, isHovered: Bool, isInvalid: Bool = false,
                           isExternal: Bool = false) -> Color {
-        if isSelected { return accent.fill }
+        if isSelected { return accent.selection }
         if isInvalid { return Color.red.opacity(isHovered ? 0.28 : 0.18) }
         if isExternal { return Color.orange.opacity(isHovered ? 0.30 : 0.20) }
         return Color.secondary.opacity(isHovered ? 0.22 : 0.14)

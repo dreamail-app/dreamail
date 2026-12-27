@@ -347,6 +347,7 @@ struct ComposeLinkSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button(isEditing ? "Update" : "Insert") { applyIfValid() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)

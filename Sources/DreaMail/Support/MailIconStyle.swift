@@ -114,13 +114,13 @@ extension View {
 
     /// The one style for sidebar glyphs (see `MailIconMetrics`), in the
     /// monochrome `mailIcon` tint: never the accent, selected or not. On the
-    /// painted selection it is the accent's `onFill` (white or black).
+    /// painted selection it is the accent's `onSelection` (white or black).
     func mailIconStyle(selected: Bool) -> some View {
         modifier(MailIconModifier(selected: selected))
     }
 
     /// Title of a navigation sidebar row: the label colour, the accent's
-    /// `onFill` (white or black) on the painted selection; never the accent.
+    /// `onSelection` (white or black) on the painted selection; never the accent.
     func mailRowTitleStyle() -> some View {
         modifier(MailRowTitleModifier())
     }

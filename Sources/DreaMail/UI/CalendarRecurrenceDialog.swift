@@ -73,6 +73,7 @@ struct CalendarRecurrenceDialog: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { onDone(nil) }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                     .accessibilityIdentifier("calendarRecurrenceCancel")
                 Button("Done") { onDone(value) }
                     .keyboardShortcut(.defaultAction)

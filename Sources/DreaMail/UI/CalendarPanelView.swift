@@ -893,6 +893,7 @@ struct CalendarPanelView: View {
             Spacer(minLength: 0)
             Button("Undo") { integration.panelUndo = nil }
                 .buttonStyle(.borderless)
+                .accentTextTint()
                 .font(.system(size: 11, weight: .semibold))
                 .accessibilityIdentifier("calendarPanelUndo")
         }
@@ -1035,6 +1036,7 @@ struct CalendarPanelView: View {
             .accessibilityIdentifier("calendarPanelClose")
             .help("Hide Calendar", shortcut: .calendar)
         }
+        .accentTextTint()
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
     }
@@ -1066,6 +1068,7 @@ struct CalendarPanelView: View {
             .accessibilityIdentifier("calendarPanelRefresh")
             .help(offline ? "You're offline" : "Refresh")
         }
+        .accentTextTint()
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
     }
@@ -1185,6 +1188,7 @@ struct CalendarPanelView: View {
                         allDayExpanded.toggle()
                     }
                     .buttonStyle(.borderless)
+                    .accentTextTint()
                     .font(.system(size: 11))
                 }
             }

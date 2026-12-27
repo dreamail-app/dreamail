@@ -139,6 +139,7 @@ private struct CalendarChoiceSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Save") { Task { await save() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(saving || ticked.isEmpty || !isLoaded)

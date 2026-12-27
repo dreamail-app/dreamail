@@ -2517,6 +2517,7 @@ struct Sidebar: View {
                     Spacer()
                     Button("Exit") { store.exitDemoMode() }
                         .buttonStyle(.borderless)
+                        .accentTextTint()
                         .accessibilityIdentifier("exitDemoInbox")
                 }
                 .padding(.horizontal, 12).padding(.top, 8)

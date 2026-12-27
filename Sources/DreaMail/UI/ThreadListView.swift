@@ -407,6 +407,7 @@ struct ThreadListView: View {
                             .font(.system(size: 11.5))
                     }
                     .buttonStyle(.borderless)
+                    .accentTextTint()
                     .disabled(store.serverSearching)
                     .accessibilityIdentifier("searchAllGmail")
                     .help("Pull matching messages from Gmail, beyond the local cache")
@@ -2008,6 +2009,7 @@ struct FilterBar: View {
                         Button("does not contain") { fieldExclude = true }
                     }
                     .menuStyle(.borderlessButton).fixedSize()
+                    .accentTextTint()
                     .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -3027,6 +3029,7 @@ struct CategoriesPopover: View {
                     Button("contain") { filter.wrappedValue.exclude = false }
                 }
                 .menuStyle(.borderlessButton).fixedSize()
+                .accentTextTint()
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 Spacer()
             }
@@ -3110,13 +3113,20 @@ private struct ThreadRowBackground: View {
     let checked: Bool
     let unread: Bool
     @Environment(\.mailAccent) private var accent
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// `primary` is white in dark: it would make read rows lighter.
+    private var readWash: Color {
+        (colorScheme == .dark ? Color.black : .primary)
+            .opacity(LabelPillStyle.readRowWashOpacity(.init(colorScheme)))
+    }
 
     var body: some View {
-        // READ rows recede on a grey wash (adapts to dark mode); unread
-        // rows sit on the plain background and pop.
+        // READ rows recede on a darker wash; unread rows sit on the plain
+        // background and pop.
         let base: Color = checked
             ? accent.foreground.opacity(0.10)
-            : (unread ? Color.clear : Color.primary.opacity(0.05))
+            : (unread ? Color.clear : readWash)
         AccentSelectionBackground(selected: focus.id == threadId, accent: accent,
                                   unselected: base)
     }

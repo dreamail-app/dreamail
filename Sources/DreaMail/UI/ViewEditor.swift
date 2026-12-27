@@ -67,6 +67,7 @@ struct ViewEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Save View") {
                     if let pickedLabel { view.setLabel(pickedLabel) }
                     if labelName == nil { view.labelId = nil }

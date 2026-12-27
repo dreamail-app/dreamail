@@ -5083,6 +5083,7 @@ struct ComposeView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
+        .accentTextTint()
         .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
     }
 
@@ -5265,6 +5266,7 @@ struct ComposeView: View {
                     signPrompt = nil
                 }
                 .keyboardShortcut(.cancelAction)
+                .accentTextTint()
                 .disabled(isSigning)
                 Button(kind.finish == .send ? (encrypting ? "Encrypt and Send" : "Sign and Send")
                                             : (encrypting ? "Encrypt and Schedule" : "Sign and Schedule")) {

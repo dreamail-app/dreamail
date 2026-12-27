@@ -167,6 +167,7 @@ struct AskAIPanelView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .menuStyle(.borderlessButton)
+        .accentTextTint()
     }
 
     private var modelMenu: some View {
@@ -676,6 +677,7 @@ struct AskAIPanelView: View {
                         expandedDraftIDs.insert(pending.id)
                     }
                     .buttonStyle(.borderless)
+                    .accentTextTint()
                     Text("Show full draft before confirming.")
                         .font(.caption2)
                         .foregroundStyle(.orange)
@@ -701,11 +703,13 @@ struct AskAIPanelView: View {
                     controller.confirmPendingTool(id: pending.id, allow: false)
                 }
                 .keyboardShortcut(.cancelAction)
+                .accentTextTint()
                 if controller.canOpenPendingInCompose {
                     Button("Open in compose") {
                         controller.openPendingInCompose(id: pending.id)
                     }
                     .buttonStyle(.borderless)
+                    .accentTextTint()
                 }
             }
         }

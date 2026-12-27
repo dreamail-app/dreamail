@@ -234,6 +234,7 @@ struct GmailFilterEditorSheet: View {
                 Spacer()
                 Button(finished ? "Close" : "Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                     .disabled(saving)
                 Button(target.original == nil ? "Create filter" : "Save") {
                     if draft.needsConfirmation {

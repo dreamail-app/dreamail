@@ -103,6 +103,7 @@ struct CalendarEventPopover: View {
             }
             .labelStyle(.titleAndIcon)
             .buttonStyle(.borderless)
+            .accentTextTint()
             .font(.system(size: 12))
             if let note = p.note {
                 Text(note)

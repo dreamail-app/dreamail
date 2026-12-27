@@ -77,6 +77,7 @@ struct ScheduleSendPicker: View {
                 Button("Cancel", action: cancel)
                     .buttonStyle(.borderless)
                     .keyboardShortcut(.cancelAction)
+                    .accentTextTint()
                 Button("Schedule send") {
                     if let picked, problem == nil { schedule(picked) }
                 }
