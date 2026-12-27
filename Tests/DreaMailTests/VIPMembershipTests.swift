@@ -41,6 +41,68 @@ final class VIPMembershipTests: XCTestCase {
             groupEnabled: [:]))
     }
 
+    // MARK: - Two spellings of one name
+
+    /// "Café" composed and decomposed: equal in Swift, two keys in SQLite.
+    private let composed = "Caf\u{E9}", decomposed = "Cafe\u{301}"
+
+    func testTwoSpellingsOfAGroupAreStoredAsOne() throws {
+        let q = try makeDB()
+        let rows = try q.write { db in
+            try VIPSender.write(db, email: "a@example.com", groups: [composed])
+            try VIPSender.write(db, email: "b@example.com", groups: [decomposed])
+            return try VIPGroupRow.fetchAll(db)
+        }
+        XCTAssertEqual(rows.count, 1)
+    }
+
+    /// Both rows, as an earlier build could leave them: loading them stopped
+    /// the app at every launch.
+    func testADatabaseWithBothSpellingsOpensAsOneGroup() throws {
+        let q = try makeDB()
+        try q.write { db in
+            try VIPGroupRow(name: decomposed, enabled: false).insert(db)
+            try VIPGroupRow(name: composed).insert(db)
+            try VIPSender(email: "a@example.com", groupName: decomposed).insert(db)
+            try VIPSenderGroup(email: "a@example.com", groupName: decomposed).insert(db)
+            try VIPSenderGroup(email: "a@example.com", groupName: composed).insert(db)
+        }
+        func state() throws -> [String: Bool] { VIPGroupRow.enabledByName(try q.read { try VIPGroupRow.fetchAll($0) }) }
+        XCTAssertEqual(try state(), [composed: false], "the user's pause wins")
+        XCTAssertEqual(try q.read { try VIPSender.groups($0, of: "a@example.com") }, [composed])
+
+        try q.write { try VIPGroupRow.setEnabled($0, name: composed, true) }
+        XCTAssertEqual(try state(), [composed: true], "resuming reaches both rows")
+        try q.write { try VIPGroupRow.setEnabled($0, name: composed, false) }
+        XCTAssertEqual(try state(), [composed: false])
+    }
+
+    func testAnOlderDecomposedGroupGetsNoSecondRow() throws {
+        let q = try makeDB()
+        let rows = try q.write { db in
+            try VIPGroupRow(name: decomposed, enabled: false).insert(db)
+            try VIPSender.write(db, email: "a@example.com", groups: [composed])
+            try VIPGroupRow.setEnabled(db, name: "New", false)
+            return try VIPGroupRow.fetchAll(db)
+        }
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(VIPGroupRow.enabledByName(rows), [composed: false, "New": false])
+    }
+
+    func testGroupNamesAreComposed() {
+        let names = VIPMembership.normalizeGroups([decomposed, composed])
+        XCTAssertEqual(names.map { Array($0.utf8) }, [Array(composed.utf8)])
+    }
+
+    /// `MailStore` and `MCPBridge` are app-only.
+    func testBothReadersTolerateTwoSpellings() throws {
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
+        let bridge = try ForkIdentityTests.repoFile("Sources/DreaMail/MCP/MCPBridge.swift")
+        XCTAssertTrue(store.contains("vipGroupEnabled = VIPGroupRow.enabledByName(groupRows)"))
+        XCTAssertTrue(store.contains("try VIPGroupRow.setEnabled($0, name: name, enabled)"))
+        XCTAssertTrue(bridge.contains("let enabledByName = VIPGroupRow.enabledByName(groups)"))
+    }
+
     // MARK: - Migration + membership persistence
 
     private func makeDB() throws -> DatabaseQueue {

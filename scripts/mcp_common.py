@@ -3,6 +3,7 @@
 import ipaddress
 import json
 import os
+import re
 import sys
 import threading
 import urllib.error
@@ -12,7 +13,8 @@ from pathlib import Path
 
 DISCOVERY = (Path.home() / "Library/Containers/io.github.bateman.DreaMail/Data"
              / "Library/Application Support/DreaMail/mcp.json")
-# Preferred: a copy of the token outside the app container. Reading the
+# The key of the agent added for these scripts (Settings → AI → MCP → Add
+# agent), saved outside the app container: the app keeps only its hash. Reading the
 # container itself needs Full Disk Access, and on a Mac without it the read
 # BLOCKS on a TCC prompt rather than failing — so try this first.
 TOKEN_FILE = Path.home() / ".config/dreamail/mcp-token"
@@ -138,6 +140,17 @@ def advertised_server(discovery=DISCOVERY):
     return cfg
 
 
+def unmark(text):
+    """A tool result without the <untrusted-ID> markers the server puts around
+    mail. These scripts use the values as data and need them clean. The first
+    marker is the server's own (nothing a third party wrote comes before it),
+    so mail that carries another ID keeps it."""
+    first = re.search(r"<untrusted-([0-9a-f]{16})>", text)
+    if not first:
+        return text
+    return text.replace(first[0], "").replace(f"</untrusted-{first[1]}>", "")
+
+
 def run(main):
     """Runs a script's main(); a refused destination (also one reached by a
     redirect) ends it with a message instead of a traceback."""
@@ -153,7 +166,7 @@ class MCP:
     def __init__(self, discovery=DISCOVERY):
         # Env wins over the discovery file: a launchd agent (or any process
         # without Full Disk Access) cannot read another app's sandbox
-        # container, but the port is fixed and the token is stable, so both
+        # container, but the port is fixed and the key is stable, so both
         # can simply be supplied.
         token = os.environ.get("DREAMAIL_MCP_TOKEN")
         port = os.environ.get("DREAMAIL_MCP_PORT", DEFAULT_PORT)
@@ -162,13 +175,10 @@ class MCP:
         cfg = advertised_server(discovery)
         if cfg and cfg.get("port") is not None and "DREAMAIL_MCP_PORT" not in os.environ:
             port = cfg["port"]
-        if not token and cfg and cfg.get("token"):
-            # Legacy mcp.json that still stored the bearer token.
-            token = cfg["token"]
         if not token:
-            sys.exit("DREAMAIL_MCP_TOKEN is unset, ~/.config/dreamail/mcp-token "
-                     "is missing, and mcp.json has no token. Copy the token "
-                     "from Settings → AI → MCP.")
+            sys.exit("DREAMAIL_MCP_TOKEN is unset and ~/.config/dreamail/mcp-token "
+                     "is missing. Add an agent in Settings → AI → MCP and save "
+                     "its key there.")
         self.url = f"http://127.0.0.1:{port}/mcp"
         self.headers = {"Authorization": f"Bearer {token}"}
         self._id = 0
@@ -189,4 +199,4 @@ class MCP:
         text = result["content"][0]["text"]
         if result.get("isError"):
             raise RuntimeError(f"{tool}: {text}")
-        return text
+        return unmark(text)

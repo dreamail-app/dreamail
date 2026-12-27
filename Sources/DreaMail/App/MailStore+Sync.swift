@@ -67,6 +67,7 @@ extension MailStore {
     /// it; otherwise only the offline queues replay, so queued sends and
     /// edits still leave without a manual check.
     private func autoSync() async {
+        try? await db.write { try MCPActivity.prune($0) }
         if PollCadence.shouldAutoSync(
             MailCheckFrequency.current, lastAttempt: lastSyncAttemptedAt, now: Date()) {
             await syncAll(interactive: false)

@@ -953,34 +953,7 @@ final class MailStore {
             groups[key] = VIPMembership.normalizeGroups(groups[key] ?? [])
         }
         vipGroups = groups
-        vipGroupEnabled = Dictionary(uniqueKeysWithValues: groupRows.map { ($0.name, $0.enabled) })
-    }
-
-    /// Group definitions persist in their own table so a group survives losing
-    /// its last member; tag values still count for rows created before v14.
-    private func ensureVIPGroup(_ name: String?, in db: GRDB.Database) throws {
-        guard let name, !name.isEmpty else { return }
-        if try VIPGroupRow.fetchOne(db, key: name) == nil {
-            try VIPGroupRow(name: name).insert(db)
-        }
-    }
-
-    private func ensureVIPGroups(_ names: [String], in db: GRDB.Database) throws {
-        for name in names { try ensureVIPGroup(name, in: db) }
-    }
-
-    /// Replace membership tags for an existing or new VIP row. Dual-writes
-    /// `vipSender.groupName` as the first tag for pre-v34 readers.
-    private func writeVIPMembership(
-        email: String, groups: [String], in db: GRDB.Database
-    ) throws {
-        let names = VIPMembership.normalizeGroups(groups)
-        try ensureVIPGroups(names, in: db)
-        try VIPSender(email: email, groupName: names.first).save(db)
-        try VIPSenderGroup.filter(Column("email") == email).deleteAll(db)
-        for name in names {
-            try VIPSenderGroup(email: email, groupName: name).insert(db)
-        }
+        vipGroupEnabled = VIPGroupRow.enabledByName(groupRows)
     }
 
     func addVIP(_ email: String, group: String? = nil) {
@@ -991,10 +964,12 @@ final class MailStore {
     /// their membership and gain any new tags (union). Empty `groups` on an
     /// already-VIP sender is a no-op; brand-new senders use
     /// `defaultGroupsForNew` when `groups` is empty (MCP seeds "Suggested").
+    /// `agent`, here and below: the MCP agent that asks, for its log.
     func addVIP(
         _ email: String,
         groups: [String],
-        defaultGroupsForNew: [String] = []
+        defaultGroupsForNew: [String] = [],
+        agent: String? = nil
     ) {
         guard !demoMode else {
             showNotice("VIP changes are disabled in the demo inbox")
@@ -1008,21 +983,23 @@ final class MailStore {
         var wasNew = false
         var changed = false
         try? db.write { db in
-            let existing = try VIPSender.fetchOne(db, key: e) != nil
-            if existing {
-                guard !adding.isEmpty else { return } // leave existing tags alone
-                let current = try VIPSenderGroup
-                    .filter(Column("email") == e)
-                    .fetchAll(db)
-                    .map(\.groupName)
-                let merged = VIPMembership.union(existing: current, adding: adding)
-                try writeVIPMembership(email: e, groups: merged, in: db)
-                changed = true
-            } else {
-                let tags = adding.isEmpty ? seed : adding
-                try writeVIPMembership(email: e, groups: tags, in: db)
-                wasNew = true
-                changed = true
+            try MCPActivity.recordingVIPs(db, agent: agent, emails: [e]) {
+                let existing = try VIPSender.fetchOne(db, key: e) != nil
+                if existing {
+                    guard !adding.isEmpty else { return } // leave existing tags alone
+                    let current = try VIPSenderGroup
+                        .filter(Column("email") == e)
+                        .fetchAll(db)
+                        .map(\.groupName)
+                    let merged = VIPMembership.union(existing: current, adding: adding)
+                    try VIPSender.write(db, email: e, groups: merged)
+                    changed = true
+                } else {
+                    let tags = adding.isEmpty ? seed : adding
+                    try VIPSender.write(db, email: e, groups: tags)
+                    wasNew = true
+                    changed = true
+                }
             }
         }
         guard changed else { return }
@@ -1068,7 +1045,8 @@ final class MailStore {
     func addVIPsDetailed(
         _ emails: [String],
         groups: [String],
-        defaultGroupsForNew: [String] = []
+        defaultGroupsForNew: [String] = [],
+        agent: String? = nil
     ) -> VIPBulkResult {
         guard !demoMode else {
             showNotice("VIP changes are disabled in the demo inbox")
@@ -1086,22 +1064,24 @@ final class MailStore {
         var firstNew: String?
         var updatedCount = 0
         try? db.write { db in
-            for e in normalized {
-                let existing = try VIPSender.fetchOne(db, key: e) != nil
-                if existing {
-                    guard !wanted.isEmpty else { continue }
-                    let current = try VIPSenderGroup
-                        .filter(Column("email") == e)
-                        .fetchAll(db)
-                        .map(\.groupName)
-                    let merged = VIPMembership.union(existing: current, adding: wanted)
-                    try writeVIPMembership(email: e, groups: merged, in: db)
-                    updatedCount += 1
-                } else {
-                    let tags = wanted.isEmpty ? seed : wanted
-                    try writeVIPMembership(email: e, groups: tags, in: db)
-                    newCount += 1
-                    if firstNew == nil { firstNew = e }
+            try MCPActivity.recordingVIPs(db, agent: agent, emails: normalized) {
+                for e in normalized {
+                    let existing = try VIPSender.fetchOne(db, key: e) != nil
+                    if existing {
+                        guard !wanted.isEmpty else { continue }
+                        let current = try VIPSenderGroup
+                            .filter(Column("email") == e)
+                            .fetchAll(db)
+                            .map(\.groupName)
+                        let merged = VIPMembership.union(existing: current, adding: wanted)
+                        try VIPSender.write(db, email: e, groups: merged)
+                        updatedCount += 1
+                    } else {
+                        let tags = wanted.isEmpty ? seed : wanted
+                        try VIPSender.write(db, email: e, groups: tags)
+                        newCount += 1
+                        if firstNew == nil { firstNew = e }
+                    }
                 }
             }
         }
@@ -1122,14 +1102,18 @@ final class MailStore {
         return VIPBulkResult(added: newCount, updated: updatedCount)
     }
 
-    func removeVIP(_ email: String) {
+    func removeVIP(_ email: String, agent: String? = nil) {
         guard !demoMode else {
             showNotice("VIP changes are disabled in the demo inbox")
             return
         }
         guard cacheAcceptsWrites() else { return }
         let e = email.trimmingCharacters(in: .whitespaces).lowercased()
-        try? db.write { _ = try VIPSender.deleteOne($0, key: e) }
+        try? db.write { db in
+            try MCPActivity.recordingVIPs(db, agent: agent, emails: [e]) {
+                try VIPSender.deleteOne(db, key: e)
+            }
+        }
         loadVIPs()
         reloadThreads()
     }
@@ -1142,7 +1126,7 @@ final class MailStore {
     }
 
     /// Replace all group tags for a VIP (must already exist).
-    func setVIPGroups(_ email: String, groups: [String]) {
+    func setVIPGroups(_ email: String, groups: [String], agent: String? = nil) {
         guard !demoMode else {
             showNotice("VIP changes are disabled in the demo inbox")
             return
@@ -1151,7 +1135,9 @@ final class MailStore {
         guard vipEmails.contains(e) else { return }
         let names = VIPMembership.normalizeGroups(groups)
         try? db.write { db in
-            try writeVIPMembership(email: e, groups: names, in: db)
+            try MCPActivity.recordingVIPs(db, agent: agent, emails: [e]) {
+                try VIPSender.write(db, email: e, groups: names)
+            }
         }
         loadVIPs()
         reloadThreads()
@@ -1186,7 +1172,7 @@ final class MailStore {
             showNotice("VIP changes are disabled in the demo inbox")
             return
         }
-        try? db.write { try VIPGroupRow(name: name, enabled: enabled).save($0) }
+        try? db.write { try VIPGroupRow.setEnabled($0, name: name, enabled) }
         loadVIPs()
         reloadThreads()
     }
@@ -2543,6 +2529,7 @@ struct ComposeRequest: Identifiable {
     // MARK: - MCP server
 
     static let mcpEnabledKey = MCPSwitchedOff.enabledKey
+    /// The Keychain item of the single key earlier builds had.
     static let mcpTokenKey = "mcp.token"
     static let mcpPortKey = "mcp.port"
 
@@ -2553,8 +2540,9 @@ struct ComposeRequest: Identifiable {
     var mcpPort: UInt16? { mcpListener?.port }
     var mcpRunning: Bool { mcpListener != nil }
 
-    /// Cached bearer token for Settings copy snippet (Keychain-backed).
-    private(set) var mcpToken: String?
+    /// Who may use the server, oldest first; read when Settings shows them and
+    /// when the server starts.
+    private(set) var mcpAgents: [MCPAgent] = []
 
     /// Discovery file next to mail.sqlite (`mcp.json`).
     var mcpDiscoveryURL: URL {
@@ -2573,13 +2561,6 @@ struct ComposeRequest: Identifiable {
             }
             UserDefaults.standard.set(newValue, forKey: Self.mcpEnabledKey)
             if newValue {
-                // First opt-in after a build without AI features: the old
-                // token may still be posted by a helper (launchd) to a port
-                // anyone could have bound meanwhile, so mint a new one.
-                if MCPSwitchedOff.takeTokenRotation(defaults: .standard) {
-                    Keychain.delete(Self.mcpTokenKey)
-                    mcpToken = nil
-                }
                 startMCPServer()
             } else {
                 stopMCPServer()
@@ -2602,35 +2583,75 @@ struct ComposeRequest: Identifiable {
         }
     }
 
-    /// Generate or load the Keychain bearer token (32 random bytes, hex).
-    func ensureMCPToken() throws -> String {
-        if let existing = mcpToken, !existing.isEmpty { return existing }
-        let token = try Keychain.existingOrCreate(from: Keychain.read(Self.mcpTokenKey)) {
-            var bytes = [UInt8](repeating: 0, count: 32)
-            guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
-                throw KeychainError.status(errSecParam)
-            }
-            let hex = bytes.map { String(format: "%02x", $0) }.joined()
-            try Keychain.set(hex, forKey: Self.mcpTokenKey)
-            return hex
-        }
-        mcpToken = token
-        return token
+    /// Reads the agents again and gives them to the running server. If they
+    /// cannot be read, nobody is let in.
+    func reloadMCPAgents() {
+        mcpAgents = (try? db.read(MCPAgent.all)) ?? []
+        mcpListener?.server.update(agents: mcpAgents)
     }
 
-    /// The only place a server is created. Refuses, before the token read,
-    /// the bind and the discovery file, in a build without AI features.
+    /// Returns the new agent's key, which cannot be read again.
+    func addMCPAgent(name: String) throws -> String {
+        let key = try db.write { try MCPAgent.create($0, name: name) }
+        reloadMCPAgents()
+        return key
+    }
+
+    func revokeMCPAgent(_ agent: MCPAgent) throws {
+        _ = try db.write { try agent.delete($0) }
+        reloadMCPAgents()
+    }
+
+    /// False when what the agent changed is no longer as it left it.
+    func undoMCPActivity(_ id: Int64) throws -> Bool {
+        let undone = try db.write { try MCPActivity.undo($0, id: id) }
+        loadVIPs()
+        reloadThreads()
+        return undone
+    }
+
+    /// Moves an earlier build's single key among the agents, as a hash, once
+    /// (`MCPAgent.importEarlierKey`); or revokes every key, if a build without
+    /// AI features asked for it. The readable key is of no use after either:
+    /// failing to delete it stops nothing and is tried again at the next start.
+    private func settleMCPKeys() throws {
+        // The demo inbox and UI tests have a database of their own: the real
+        // one's key and mark are not theirs to take.
+        guard Self.mcpOwnsStoredKeys else { return }
+        try MCPSwitchedOff.revokeKeysIfMarked(defaults: .standard) {
+            try db.write { try MCPAgent.revokeAll($0) }
+        }
+        if try db.read(MCPAgent.isImportPending) {
+            let item = Keychain.read(Self.mcpTokenKey)
+            try db.write { try MCPAgent.importEarlierKey($0, from: item) }
+            if case .unavailable(let status) = item {
+                NSLog("DreaMail: earlier MCP key not readable yet (%d)", status)
+                return // kept: it is still to be moved
+            }
+        }
+        let status = Keychain.deleteReportingStatus(Self.mcpTokenKey)
+        if status != errSecSuccess, status != errSecItemNotFound {
+            NSLog("DreaMail: earlier MCP key not deleted (%d)", status)
+        }
+    }
+
+    private static var mcpOwnsStoredKeys: Bool {
+        !AppDatabase.isFixtureMailbox(environment: ProcessInfo.processInfo.environment)
+    }
+
     /// The only place a server is created and `mcp.json` written. With the
-    /// AI features off it returns before the token read, the bind and the
+    /// AI features off it returns before the keys are read, the bind and the
     /// file, whatever `mcp.enabled` says (MCPServerGateTests checks this).
     func startMCPServer() {
         guard AIFeatures.isEnabled else { return }
         stopMCPServer()
         do {
-            let token = try ensureMCPToken()
-            let bridge = MCPBridge(store: self, searchesAllAccounts: true)
-            let server = MCPServer(tools: bridge)
-            let port = try server.start(token: token, preferredPort: UInt16(mcpPreferredPort))
+            try settleMCPKeys()
+            mcpAgents = try db.read(MCPAgent.all)
+            let server = MCPServer(tools: { [weak self] agent in
+                MCPBridge(store: self, searchesAllAccounts: true, agent: agent.name)
+            })
+            let port = try server.start(agents: mcpAgents, preferredPort: UInt16(mcpPreferredPort))
             mcpListener = (server, port)
             writeMCPDiscovery(port: port)
         } catch {
@@ -2644,8 +2665,7 @@ struct ComposeRequest: Identifiable {
         removeMCPDiscovery()
     }
 
-    /// Port and pid only. The bearer token stays in the Keychain; a file
-    /// next to the database must not duplicate it.
+    /// Port and pid only: a client brings its own key.
     private func writeMCPDiscovery(port: UInt16) {
         let url = mcpDiscoveryURL
         let payload: [String: Any] = [
@@ -2691,6 +2711,8 @@ struct ComposeRequest: Identifiable {
         reloadLocalDrafts()
         reloadEncryptedDrafts()
         await reloadPendingThreadOpCount()
+        // The sync tick prunes too, but the demo inbox has none.
+        try? await db.write { try MCPActivity.prune($0) }
         // MCP is opt-in (UserDefaults). It lived at the end of init, which
         // ran its Keychain read (a securityd round trip) and listener bind
         // before the first frame despite the intent. Here it is past the
@@ -2703,6 +2725,13 @@ struct ComposeRequest: Identifiable {
             MCPSwitchedOff.cleanUp(defaults: .standard, discoveryURL: mcpDiscoveryURL)
         } else if isMCPEnabled, !isShuttingDown {
             startMCPServer()
+        } else if UserDefaults.standard.object(forKey: Self.mcpEnabledKey) != nil
+                    || UserDefaults.standard.bool(forKey: MCPSwitchedOff.rotateTokenKey) {
+            // Off, but used before: its readable key must not stay around.
+            try? settleMCPKeys()
+        } else if Self.mcpOwnsStoredKeys {
+            // Never used here: no key to move, and the Keychain is not asked.
+            try? await db.write { try MCPAgent.closeImport($0) }
         }
         // The launch mine reads every message's headers: it waits until the
         // first sync and paint are done, or until a suggestion is asked for.

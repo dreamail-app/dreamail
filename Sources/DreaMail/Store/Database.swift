@@ -734,6 +734,33 @@ struct VIPSender: Codable, Identifiable, Hashable, FetchableRecord, PersistableR
     var id: String { email }
 }
 
+extension VIPSender {
+    /// The groups of a VIP, the primary one first; nil when `email` is no VIP.
+    static func groups(_ db: Database, of email: String) throws -> [String]? {
+        guard let sender = try fetchOne(db, key: email) else { return nil }
+        let tags = try VIPSenderGroup.filter(Column("email") == email).fetchAll(db).map(\.groupName)
+        return VIPMembership.normalizeGroups([sender.groupName ?? ""] + tags.sorted())
+    }
+
+    /// Replace membership tags for an existing or new VIP row. Dual-writes
+    /// `vipSender.groupName` as the first tag for pre-v34 readers. Group
+    /// definitions persist in their own table, so a group survives losing its
+    /// last member.
+    static func write(_ db: Database, email: String, groups: [String]) throws {
+        let names = VIPMembership.normalizeGroups(groups)
+        // Compared in Swift: an older row may hold the decomposed spelling.
+        let stored = try Set(VIPGroupRow.fetchAll(db).map(\.name))
+        for name in names where !stored.contains(name) {
+            try VIPGroupRow(name: name).insert(db)
+        }
+        try VIPSender(email: email, groupName: names.first).save(db)
+        try VIPSenderGroup.filter(Column("email") == email).deleteAll(db)
+        for name in names {
+            try VIPSenderGroup(email: email, groupName: name).insert(db)
+        }
+    }
+}
+
 /// Many-to-many VIP group tags (v34). Cascade-deletes with the sender.
 struct VIPSenderGroup: Codable, Hashable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "vipSenderGroup"
@@ -748,6 +775,23 @@ struct VIPGroupRow: Codable, Identifiable, Hashable, FetchableRecord, Persistabl
     var name: String
     var enabled: Bool = true
     var id: String { name }
+
+    /// Older databases can hold the composed and the decomposed spelling of
+    /// one name, equal in Swift. The group is then paused if either is: only
+    /// the user pauses a group, while a second row starts enabled.
+    static func enabledByName(_ rows: [VIPGroupRow]) -> [String: Bool] {
+        Dictionary(rows.map { ($0.name, $0.enabled) }, uniquingKeysWith: { $0 && $1 })
+    }
+
+    /// Pauses or resumes a group, in every spelling stored.
+    static func setEnabled(_ db: Database, name: String, _ enabled: Bool) throws {
+        let stored = try fetchAll(db).filter { $0.name == name }
+        let new = VIPMembership.normalizeGroups([name]).map { VIPGroupRow(name: $0) }
+        for var row in stored.isEmpty ? new : stored {
+            row.enabled = enabled
+            try row.save(db)
+        }
+    }
 }
 
 /// A blocked sender: their threads are moved to Spam on sight
@@ -3433,6 +3477,34 @@ final class AppDatabase: @unchecked Sendable {
                     AND pendingThreadOp.gmailThreadId = thread.gmailThreadId
                     AND instr(CAST(changeJSON AS TEXT), '"SPAM"') > 0)
                 """)
+        }
+        // v112: the apps allowed on the MCP server, each with the hash of its
+        // key (DEC-316), and what they changed (DEC-317).
+        m.registerMigration("v112") { db in
+            try db.create(table: "mcpAgent") { t in
+                t.primaryKey("id", .text)
+                t.column("name", .text).notNull()
+                t.column("keyHash", .text).notNull().unique()
+                t.column("createdAt", .datetime).notNull()
+            }
+            // One row while the key of an earlier build is still to be moved
+            // from the Keychain (`MCPAgent.importEarlierKey`). A new database,
+            // also after a reset, has none to move.
+            try db.create(table: "mcpKeyImportPending") { t in
+                t.primaryKey("id", .integer)
+            }
+            try db.execute(sql: "INSERT INTO mcpKeyImportPending (id) SELECT 1 WHERE EXISTS (SELECT 1 FROM account)")
+            try db.create(table: "mcpActivity") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("at", .datetime).notNull().indexed()
+                t.column("agent", .text).notNull()
+                t.column("action", .text).notNull()
+                t.column("accountId", .text).references("account", onDelete: .cascade)
+                t.column("threadId", .text)
+                t.column("email", .text)
+                t.column("undo", .text)
+                t.column("undoneAt", .datetime)
+            }
         }
         return m
     }

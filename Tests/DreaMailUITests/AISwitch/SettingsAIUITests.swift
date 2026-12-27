@@ -173,4 +173,56 @@ final class SettingsAIUITests: XCTestCase {
         XCTAssertTrue(caption.waitForNonExistence(timeout: 5), "the caption goes at once, with Settings still open")
         shot(app, settings, "AI, Triage on Apple")
     }
+
+    /// An MCP agent: its key shows once, in the connect command; then it is in
+    /// the list, and Revoke takes it out (#540).
+    func testAnMCPAgentIsAddedWithItsKeyShownOnceAndRevoked() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        // Any free port, for this launch only.
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-NSQuitAlwaysKeepsWindows", "NO",
+                                "-mcp.enabled", "YES", "-mcp.port", "0"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+
+        app.descendants(matching: .any).matching(identifier: "accountRail.settings").firstMatch.click()
+        let settings = app.windows.matching(NSPredicate(format: "title CONTAINS 'Settings'")).firstMatch
+        XCTAssertTrue(settings.appears(timeout: 5))
+        settings.descendants(matching: .any).matching(identifier: "settings.pane.ai").firstMatch.click()
+        let useOllama = settings.descendants(matching: .any).matching(identifier: "settings.aiUseOllama").firstMatch
+        XCTAssertTrue(useOllama.appears(timeout: 5))
+
+        let addAgent = settings.buttons.matching(identifier: "settings.mcp.addAgent").firstMatch
+        let scroll = settings.scrollViews.containing(.any, identifier: "settings.aiUseOllama").firstMatch
+        for _ in 0..<12 where !addAgent.isHittable {
+            scroll.scroll(byDeltaX: 0, deltaY: -400)
+        }
+        addAgent.click()
+        let add = settings.sheets.buttons["Add"].firstMatch
+        XCTAssertTrue(add.appears(timeout: 5))
+        add.click()
+        let snippet = settings.sheets.staticTexts.matching(identifier: "settings.mcp.snippet").firstMatch
+        XCTAssertTrue(snippet.appears(timeout: 5))
+        let command = (snippet.value as? String ?? "") + snippet.label
+        XCTAssertNotNil(command.range(of: "Authorization: Bearer [0-9a-f]{64}", options: .regularExpression))
+        settings.sheets.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(snippet.waitForNonExistence(timeout: 5))
+
+        let revoke = settings.buttons["Revoke Claude Code"].firstMatch
+        XCTAssertTrue(revoke.appears(timeout: 5))
+        XCTAssertFalse(settings.staticTexts.containing(NSPredicate(format: "value CONTAINS 'Bearer'")).firstMatch.exists)
+        shot(app, settings, "AI, MCP agent")
+        revoke.click()
+        let confirm = settings.sheets.buttons["Revoke Claude Code"].firstMatch
+        XCTAssertTrue(confirm.appears(timeout: 5))
+        confirm.click()
+        XCTAssertTrue(revoke.waitForNonExistence(timeout: 5))
+        shot(app, settings, "AI, MCP agent revoked")
+    }
 }

@@ -241,8 +241,8 @@ final class AIFeaturesTests: XCTestCase {
     }
 
     /// With the features off, a stored opt-in is cleared (no silent restart
-    /// when they come back), a stale mcp.json goes, and the token is marked
-    /// for rotation on the next opt-in.
+    /// when they come back), a stale mcp.json goes, and the agents' keys
+    /// are marked for revocation.
     func testSwitchedOffLaunchClearsTheOptInAndTheDiscoveryFile() throws {
         let discovery = try tempDiscovery()
         try Data(#"{"port":41888,"pid":1}"#.utf8).write(to: discovery)
@@ -251,14 +251,22 @@ final class AIFeaturesTests: XCTestCase {
         XCTAssertTrue(MCPSwitchedOff.cleanUp(defaults: defaults, discoveryURL: discovery))
         XCTAssertNil(defaults.object(forKey: MCPSwitchedOff.enabledKey))
         XCTAssertFalse(FileManager.default.fileExists(atPath: discovery.path))
-        XCTAssertTrue(MCPSwitchedOff.takeTokenRotation(defaults: defaults))
-        XCTAssertFalse(MCPSwitchedOff.takeTokenRotation(defaults: defaults), "once")
+        struct Failed: Error {}
+        XCTAssertThrowsError(try MCPSwitchedOff.revokeKeysIfMarked(defaults: defaults) { throw Failed() })
+        XCTAssertTrue(revokes(), "a failed revocation is tried again")
+        XCTAssertFalse(revokes(), "once")
+    }
+
+    private func revokes() -> Bool {
+        var ran = false
+        MCPSwitchedOff.revokeKeysIfMarked(defaults: defaults) { ran = true }
+        return ran
     }
 
     func testSwitchedOffLaunchWithNothingStoredChangesNothing() throws {
         let discovery = try tempDiscovery()
         XCTAssertFalse(MCPSwitchedOff.cleanUp(defaults: defaults, discoveryURL: discovery))
-        XCTAssertFalse(MCPSwitchedOff.takeTokenRotation(defaults: defaults))
+        XCTAssertFalse(revokes())
         defaults.set(false, forKey: MCPSwitchedOff.enabledKey)
         XCTAssertFalse(MCPSwitchedOff.cleanUp(defaults: defaults, discoveryURL: discovery))
         XCTAssertNil(defaults.object(forKey: MCPSwitchedOff.enabledKey))
