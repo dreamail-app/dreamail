@@ -36,7 +36,7 @@ CLICKS = [1, 2, 3, 4, 5, 6, 0, 3, 1, 5, 2, 4]
 GITHUB = "https://github.com"
 
 APPS = {
-    "dreamail": {"name": "DreaMail (this commit)", "app": "/Applications/DreaMailBench.app", "env": ["DREAMAIL_DEMO=1"]},
+    "dreamail": {"name": "DreaMail (this commit)", "app": "/Applications/DreaMailBench.app", "signposts": True, "env": ["DREAMAIL_DEMO=1"]},
     "dreamail-release": {
         "name": "DreaMail 0.14.5 (released, demo mailbox)", "app": "/Applications/DreaMail.app", "env": ["DREAMAIL_DEMO=1"],
         # Its own demo mail: the released app cannot open the benchmark's.
@@ -423,6 +423,32 @@ class App:
             self.shot(f"memory-{number}")
             self.quit()
 
+    def signposts(self):
+        """DreaMail only, and never in a table with other apps: what its own
+        timers say about one more launch and seven clicks."""
+        began = time.time()
+        pid = int(self.ui("launch", self.path, *self.arguments, "DREAMAIL_PERF=1"))
+        self.pid = pid
+        time.sleep(8)
+        clicked = []
+        for index in range(7):
+            clicked.append(time.time() - began)
+            self.ui("click", *self.center(index))
+            time.sleep(2)
+        lines = run("log", "show", "--info", "--style", "ndjson", "--last", "2m", "--predicate",
+                    f'processID == {pid} AND subsystem == "io.github.bateman.DreaMail.perf"', check=False).splitlines()
+        text = [f"launch at {time.strftime('%H:%M:%S', time.localtime(began))}.{int(began % 1 * 1000):03d}, "
+                f"clicks after {', '.join(f'{at:.2f}' for at in clicked)} s"]
+        for line in lines:
+            try:
+                entry = json.loads(line)
+                text.append(f"{entry['timestamp']} {entry.get('eventMessage', '')}")
+            except (ValueError, KeyError):
+                continue
+        (self.out / "signposts.txt").write_text("\n".join(text))
+        print("\n".join(text))
+        self.quit()
+
 
 def spread(values, digits=0):
     values = [value for value in values if value is not None]
@@ -468,6 +494,7 @@ def main():
             if mode == "probe":
                 print(json.dumps(memory(app.pid, app.out / "memory"), indent=1))
                 print(json.dumps(at_rest(app.pid, 10)))
+                app.quit()
             else:
                 result = {}
                 try:
@@ -475,6 +502,8 @@ def main():
                 finally:
                     results.append(result)
                     store.write_text(json.dumps(results, indent=1))
+            if app.spec.get("signposts"):
+                app.signposts()
         except Exception as error:  # one app that fails must not stop the others
             failed[key] = str(error)
             print("FAILED:", error)
