@@ -932,7 +932,7 @@ class RunCIReuseTests(TempFiles):
     # Several runs of one commit, added up (DEC-319). A result is (job, conclusion, hour); hour None: never got a runner;
     # conclusion None: still going; hour 0: a runner took the job and ran no step.
     def across(self, attempts: dict[int, list[tuple[str, str, int | None]]], unread: int | None = None,
-               event: str = "workflow_dispatch", going: int | None = None):
+               event: str = "workflow_dispatch", going: int | None = None, no_runner: int | None = 0):
         root = Path(self._dir.name)
         for old in root.glob("attempts-*.json"):
             old.unlink()
@@ -942,7 +942,7 @@ class RunCIReuseTests(TempFiles):
                     {"name": name, "run_id": run_id, "conclusion": conclusion,
                      "completed_at": conclusion and f"2026-12-28T{hour or 9:02d}:00:00Z",
                      "steps": [{"name": "Test"}] if hour else [],
-                     "runner_id": 0 if hour is None else 5} for name, conclusion, hour in jobs]}))
+                     "runner_id": no_runner if hour is None else 5} for name, conclusion, hour in jobs]}))
         return self.run_ci([{**self.green(i, event), "status": "in_progress" if i == going else "completed",
                              "conclusion": None if i == going else "failure"} for i in attempts],
                            {i: self.FULL for i in attempts})
@@ -971,9 +971,13 @@ class RunCIReuseTests(TempFiles):
         cancelled = [("Tree proved by run ${{ needs.changes.outputs.proved }}", "cancelled", None),
                      ("UI smoke tests (${{ matrix.shard }} of ${{ strategy.job-total }})", "cancelled", None),
                      ("Unit tests & build", "failure", 1), ("Stop the run after a unit failure", "cancelled", 1)]
-        result, dispatched = self.across({31: self.results(2, (self.CALENDAR,)),
-                                          30: self.results(1, (self.SHARD,)), 29: cancelled})
-        self.assertFalse(dispatched, result.stderr)
+        # 32: cancelled in its first seconds, where GitHub gives a null runner id (run 52127565015).
+        attempts = {32: [(name, "cancelled", None) for name, _ in self.FULL[1:]], 31: self.results(2, (self.CALENDAR,)),
+                    30: self.results(1, (self.SHARD,)), 29: cancelled}
+        for no_runner in (0, None):
+            with self.subTest(runner_id=no_runner):
+                result, dispatched = self.across(attempts, no_runner=no_runner)
+                self.assertFalse(dispatched, result.stderr)
 
     def test_runs_that_do_not_prove_every_job_do_not_add_up(self):
         lacking = self.results(2, (self.CALENDAR,))

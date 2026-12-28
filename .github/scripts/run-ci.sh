@@ -68,7 +68,7 @@ green_across_runs() {
     | group_by(.name)
     | map({name: .[0].name,
            last: (map(select((.conclusion == "failure" or .conclusion == "cancelled")
-                             and .steps == [] and .runner_id == 0 | not))
+                             and .steps == [] and (.runner_id // 0) == 0 | not))
                   | max_by(.completed_at))})
     | if all(.last.conclusion == "success") and (macos_jobs | complete)
       then .[] | "  \(.name): run \(.last.run_id)" else empty end' <<< "$all"
