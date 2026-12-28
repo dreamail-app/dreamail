@@ -6,10 +6,11 @@
 # and passed (a docs-only push run skips them and is green all the same).
 # A push run that skipped them because a pull request run had already
 # proved its tree (DEC-258) counts too, if that run is a green, full pull
-# request run; the log names it.
+# request run; the log names it. With no such run, the push and manual runs
+# on SHA count together (DEC-319): see green_across_runs.
 # Used by the Integrate dreamail-openpgp workflow for main (the baseline)
 # and for its branch, and by `make ui-test-ci` (and so `make release`).
-# Needs gh, logged in or with GH_TOKEN; GH_REPO outside a checkout.
+# Needs jq and gh, logged in or with GH_TOKEN; GH_REPO outside a checkout.
 #
 # Usage: .github/scripts/run-ci.sh [--reuse] REF SHA
 # Exit status: 0 CI passed, 1 CI failed, 2 the run could not be started,
@@ -41,6 +42,38 @@ full_run() {
            and all(.conclusion == "success"))')" = true ]
 }
 
+# Whether the completed push and manual runs $@ on SHA prove it together,
+# when macOS runners are too few for one run to get all of its jobs. Each
+# job's newest result counts, over every attempt of every run, and must be a
+# pass: a newer failure is never hidden by an older pass. A job that never
+# got a runner has no result (as in unacquired-jobs.py), and a job that
+# passed in no run fails the check, so no shard can be missing. Pull request
+# runs stay out: they test a merge with main, not SHA. `CI result` only
+# reports the other jobs.
+green_across_runs() {
+  local id jobs all=""
+  for id in "$@"; do
+    # An unread run could hold the newer failure: no answer, no proof.
+    jobs=$(gh api --paginate "repos/{owner}/{repo}/actions/runs/$id/jobs?filter=all&per_page=100" \
+      --jq '.jobs[]') || return 1
+    all+="$jobs"$'\n'
+  done
+  jq -ers '
+    [.[] | select(.name != "CI result" and .conclusion != "skipped")]
+    | group_by(.name)
+    | map({name: .[0].name,
+           last: (map(select((.conclusion == "failure" or .conclusion == "cancelled")
+                             and (.steps | length) == 0 and (.runner_id // 0) == 0 | not))
+                  | max_by(.completed_at))})
+    | if all(.last.conclusion == "success")
+         and ([.[].name | select(. == "Unit tests & build" or startswith("UI smoke tests (")
+                                 or . == "UI tests with Google Calendar on"
+                                 or . == "UI tests with Google Chat on")]
+              | length >= 7 and index("Unit tests & build")
+                and index("UI tests with Google Calendar on") and index("UI tests with Google Chat on"))
+      then .[] | "  \(.name): run \(.last.run_id)" else empty end' <<< "$all"
+}
+
 if [ "$reuse" = true ]; then
   candidates=$(gh run list --workflow ci.yml --commit "$sha" --limit 50 \
     --json databaseId,event,status,conclusion \
@@ -65,6 +98,17 @@ if [ "$reuse" = true ]; then
       exit 0
     fi
   done
+  completed=$(gh run list --workflow ci.yml --commit "$sha" --limit 50 \
+    --json databaseId,event,status \
+    --jq '.[] | select((.event == "push" or .event == "workflow_dispatch")
+                       and .status == "completed") | .databaseId')
+  # shellcheck disable=SC2086  # ids, one word each
+  if [ -n "$completed" ] && proved=$(green_across_runs $completed); then
+    echo "CI passed on $ref ($sha) over several runs, each job's newest result:" >&2
+    echo "$proved" >&2
+    echo "$completed" | head -n 1
+    exit 0
+  fi
 fi
 
 # The dispatch returns no run id: the new run is the one that was not there

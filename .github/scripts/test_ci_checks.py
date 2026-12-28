@@ -809,7 +809,8 @@ class UIShardsTests(TempFiles):
 
 # A stand-in for gh: `run list` and `run view ID` answer from runs.json and
 # jobs-ID.json next to it, through jq as gh's --jq would; `workflow run` is
-# logged and refused, so a test sees whether run-ci.sh would start a run.
+# logged and refused, so a test sees whether run-ci.sh would start a run;
+# `api .../runs/ID/jobs` answers from attempts-ID.json and fails without one.
 FAKE_GH = """\
 #!/usr/bin/env python3
 import json, os, subprocess, sys
@@ -820,7 +821,13 @@ with open(here / "calls.log", "a") as log:
     log.write(" ".join(args) + "\\n")
 if args[:2] == ["workflow", "run"]:
     sys.exit(1)
-data = (here / "runs.json" if args[:2] == ["run", "list"] else here / f"jobs-{args[2]}.json").read_text()
+if args[0] == "api":
+    path = here / f"attempts-{args[2].split('/runs/')[1].split('/')[0]}.json"
+    if not path.exists():
+        sys.exit(1)
+    data = path.read_text()
+else:
+    data = (here / "runs.json" if args[:2] == ["run", "list"] else here / f"jobs-{args[2]}.json").read_text()
 expr = args[args.index("--jq") + 1]
 sys.exit(subprocess.run(["jq", "-r", expr], input=data, text=True).returncode)
 """
@@ -828,7 +835,7 @@ sys.exit(subprocess.run(["jq", "-r", expr], input=data, text=True).returncode)
 
 @unittest.skipUnless(shutil.which("jq"), "jq not installed")
 class RunCIReuseTests(TempFiles):
-    """run-ci.sh --reuse counts only a green run whose unit tests and UI shards ran."""
+    """run-ci.sh --reuse counts only unit tests and UI shards that ran and passed."""
 
     SCRIPT = HERE / "run-ci.sh"
 
@@ -920,6 +927,60 @@ class RunCIReuseTests(TempFiles):
                 result, dispatched = self.run_ci([self.green(20, claimant)], {20: self.PROVED, 21: proving},
                                                  {20: claimant, 21: event})
                 self.assertTrue(dispatched, "a proof by a partial or non-PR run was reused")
+                self.assertEqual(result.returncode, 2)
+
+    # Several runs of one commit, added up (DEC-319). A result is (job, conclusion, hour); hour None: never got a runner.
+    def across(self, attempts: dict[int, list[tuple[str, str, int | None]]], unread: int | None = None,
+               event: str = "workflow_dispatch"):
+        root = Path(self._dir.name)
+        for old in root.glob("attempts-*.json"):
+            old.unlink()
+        for run_id, jobs in attempts.items():
+            if run_id != unread:
+                (root / f"attempts-{run_id}.json").write_text(json.dumps({"jobs": [
+                    {"name": name, "run_id": run_id, "conclusion": conclusion,
+                     "completed_at": f"2026-12-28T{hour or 0:02d}:00:00Z",
+                     "steps": [] if hour is None else [{"name": "Test"}],
+                     "runner_id": 0 if hour is None else 5} for name, conclusion, hour in jobs]}))
+        return self.run_ci([{**self.green(i, event), "conclusion": "failure"} for i in attempts],
+                           {i: self.FULL for i in attempts})
+
+    def results(self, hour: int, without: tuple[str, ...] = ()) -> list[tuple[str, str, int | None]]:
+        return [(name, "cancelled", None) if name in without else (name, "success", hour)
+                for name, _ in self.FULL] + [("CI result", "failure", hour)]
+
+    CALENDAR, SHARD = "UI tests with Google Calendar on", "UI smoke tests (3 of 4)"
+
+    def test_jobs_passed_in_different_runs_add_up(self):
+        result, dispatched = self.across({31: self.results(2, (self.CALENDAR,)), 30: self.results(1, (self.SHARD,))})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "31")
+        self.assertIn(f"{self.CALENDAR}: run 30", result.stderr)
+        self.assertIn(f"{self.SHARD}: run 31", result.stderr)
+        self.assertFalse(dispatched)
+
+    def test_an_older_failure_passed_later_counts_as_passed(self):
+        older = self.results(1, (self.SHARD,)) + [(self.SHARD, "failure", 1)]
+        _, dispatched = self.across({31: self.results(2, (self.CALENDAR,)), 30: older})
+        self.assertFalse(dispatched)
+
+    def test_runs_that_do_not_prove_every_job_do_not_add_up(self):
+        lacking = self.results(2, (self.CALENDAR,))
+        full = self.results(1, (self.SHARD,))
+        cases = {
+            "a shard passed in no run": ({31: self.results(2, (self.SHARD,)), 30: full}, {}),
+            "a newer failure, its re-run without a runner": (
+                {31: lacking + [(self.CALENDAR, "failure", 2)], 30: full}, {}),
+            "a newer cancelled job that ran": ({31: lacking + [(self.CALENDAR, "cancelled", 2)], 30: full}, {}),
+            "a failed check that is not a test": ({31: lacking + [("Shared docs", "failure", 2)], 30: full}, {}),
+            "a run that cannot be read": ({31: lacking, 30: full}, {"unread": 30}),
+            "pull request runs": ({31: lacking, 30: full}, {"event": "pull_request"}),
+            "no Chat job at all": ({31: [j for j in self.results(2) if "Chat" not in j[0]]}, {}),
+        }
+        for label, (attempts, options) in cases.items():
+            with self.subTest(label):
+                result, dispatched = self.across(attempts, **options)
+                self.assertTrue(dispatched, f"{label}: counted as green")
                 self.assertEqual(result.returncode, 2)
 
     def test_pull_request_run_is_reused(self):
