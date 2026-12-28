@@ -212,6 +212,9 @@ struct CalendarEventEditor: View {
         TextField("Add title", text: $draft.title)
             .textFieldStyle(.plain)
             .font(.system(size: 20))
+            // Fixed: the field measures 25 or 18 pt from one update to the
+            // next, and the form jumped 7 pt under a click (#712).
+            .frame(height: 25)
             .focused($titleFocused)
             .padding(.leading, Self.iconColumn + 6)
             .padding(.vertical, 4)
