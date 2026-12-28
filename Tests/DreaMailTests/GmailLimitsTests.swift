@@ -117,6 +117,30 @@ final class GmailLimitsTests: XCTestCase {
         XCTAssertTrue(accepted.skippedIds.isEmpty)
     }
 
+    /// Every new message over a limit: Gmail delivered them, so the account
+    /// works. They are skipped, and the history id moves on.
+    func testEveryMessageOverTheLimitIsNotAnAccountFailure() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LimitsStubProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = GmailClient(accountEmail: "ada@example.com",
+                                 testSession: session, testAccessToken: "test-token")
+
+        LimitsStubProtocol.body = Data(
+            #"{"id":"m1","threadId":"t1","payload":\#(flatPayload(parts: GmailLimits.maxMimeParts + 1))}"#.utf8)
+        let report = try await client.getMessages(ids: ["m1", "m2", "m3"])
+        XCTAssertEqual(Set(report.skippedIds), ["m1", "m2", "m3"])
+        XCTAssertTrue(report.retryExhaustedIds.isEmpty, "a skip must not pin the history id")
+
+        // Every message refused by Gmail is still an account failure.
+        LimitsStubProtocol.status = 400
+        defer { LimitsStubProtocol.status = 200 }
+        let refused = try await client.getMessages(ids: ["m1", "m2", "m3"])
+        XCTAssertEqual(Set(refused.retryExhaustedIds), ["m1", "m2", "m3"])
+        XCTAssertTrue(refused.skippedIds.isEmpty)
+    }
+
     func testGetThreadDropsOnlyTheMessageOverTheLimit() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LimitsStubProtocol.self]
@@ -134,15 +158,16 @@ final class GmailLimitsTests: XCTestCase {
     }
 }
 
-/// Answers every request with 200 and `body`.
+/// Answers every request with `status` and `body`.
 final class LimitsStubProtocol: URLProtocol {
     nonisolated(unsafe) static var body = Data()
+    nonisolated(unsafe) static var status = 200
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200,
+        let response = HTTPURLResponse(url: request.url!, statusCode: Self.status,
                                        httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Self.body)

@@ -333,6 +333,17 @@ struct MessageFetchReport: Sendable {
     /// Permanent per-message failures (400/403 non-quota, etc.). These are
     /// omitted deliberately so one bad message cannot pin the whole history.
     var skippedIds: [String]
+    /// One of `skippedIds` is over `GmailLimits`: Gmail did deliver it, so
+    /// the account works.
+    var overLimit = false
+
+    mutating func add(_ other: MessageFetchReport) {
+        messages += other.messages
+        notFoundIds += other.notFoundIds
+        retryExhaustedIds += other.retryExhaustedIds
+        skippedIds += other.skippedIds
+        overLimit = overLimit || other.overLimit
+    }
 
     var hasRetryExhausted: Bool { !retryExhaustedIds.isEmpty }
 }
@@ -862,8 +873,9 @@ actor GmailClient {
         var report = try await getMessagesReport(ids: ids, format: format)
         // One bad id is skipped so history can move on. Every id failing the
         // same way is an account-wide problem (e.g. 400 failedPrecondition):
-        // report them unfetched so the history id stays put.
-        if ids.count >= 3, report.skippedIds.count == ids.count {
+        // report them unfetched so the history id stays put. Not when one is
+        // over our own limits: it would be refused again on every pass.
+        if ids.count >= 3, !report.overLimit, report.skippedIds.count == ids.count {
             report.retryExhaustedIds += report.skippedIds
             report.skippedIds = []
         }
@@ -898,17 +910,11 @@ actor GmailClient {
                 }
                 // Whole batch transport failed — fall back to concurrent for chunk.
                 let sub = try await getMessagesConcurrent(ids: chunk, format: format)
-                report.messages += sub.messages
-                report.notFoundIds += sub.notFoundIds
-                report.retryExhaustedIds += sub.retryExhaustedIds
-                report.skippedIds += sub.skippedIds
+                report.add(sub)
                 i = end
                 continue
             }
-            report.messages += part.messages
-            report.notFoundIds += part.notFoundIds
-            report.retryExhaustedIds += part.retryExhaustedIds
-            report.skippedIds += part.skippedIds
+            report.add(part)
             let handled = Set(part.messages.map(\.id))
                 .union(part.notFoundIds)
                 .union(part.retryExhaustedIds)
@@ -924,10 +930,7 @@ actor GmailClient {
             }
             if !missing.isEmpty {
                 let sub = try await getMessagesConcurrent(ids: missing, format: format)
-                report.messages += sub.messages
-                report.notFoundIds += sub.notFoundIds
-                report.retryExhaustedIds += sub.retryExhaustedIds
-                report.skippedIds += sub.skippedIds
+                report.add(sub)
             }
             i = end
         }
@@ -938,7 +941,7 @@ actor GmailClient {
         case ok(GMessage)
         case notFound(String)
         case exhausted(String)
-        case skipped(String)
+        case skipped(String, overLimit: Bool)
     }
 
     /// Bounded concurrent singles with per-id retry. 404 → notFound (skip).
@@ -964,7 +967,9 @@ actor GmailClient {
                 case .ok(let msg): report.messages.append(msg)
                 case .notFound(let id): report.notFoundIds.append(id)
                 case .exhausted(let id): report.retryExhaustedIds.append(id)
-                case .skipped(let id): report.skippedIds.append(id)
+                case .skipped(let id, let overLimit):
+                    report.skippedIds.append(id)
+                    if overLimit { report.overLimit = true }
                 }
                 addNext()
             }
@@ -990,7 +995,8 @@ actor GmailClient {
                     PerfMetrics.measure(
                         .syncGetRetry,
                         meta: "skipped \(DiagnosticLog.describe(error))") { () }
-                    return .skipped(id)
+                    if case GmailError.overLimit = error { return .skipped(id, overLimit: true) }
+                    return .skipped(id, overLimit: false)
                 case .retryable, .rateLimited:
                     let delay = GmailRetryBackoff.delay(
                         attempt: attempt, kind: kind, retryAfter: Self.retryAfter(error),
@@ -1165,7 +1171,7 @@ actor GmailClient {
             req.setValue("Bearer \(try await validToken())", forHTTPHeaderField: "Authorization")
             req.setValue("multipart/mixed; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
             req.httpBody = body
-            let (data, resp) = try await GoogleHTTP.session.data(for: req)
+            let (data, resp) = try await (testSession ?? GoogleHTTP.session).data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code == 401, !didRefreshAfter401 {
                 tokenCache.expire()
