@@ -39,7 +39,7 @@ struct ShortcutsHelpView: View {
             ("⌘A", "Select all (multi-select)"),
             ("⌘L", "Copy Gmail link to conversation"),
             ("/", "Search"),
-            ("Esc", "Drop field focus → clear checks → exit focus → clear search → close pane"),
+            ("Esc", "Drop field focus → clear checks → exit focus → clear search"),
             ("⌘K", "Command palette (Insert link while composing)"),
             ("/ (in compose)", "Snippet picker (typed in body)"),
             ("⌘/", "Snippets panel (in compose)"),

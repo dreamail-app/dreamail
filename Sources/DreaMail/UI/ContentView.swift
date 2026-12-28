@@ -1960,8 +1960,8 @@ private extension ContentView {
                 }
             }
             // Esc: first press while typing (e.g. in search) drops focus back
-            // to the list; otherwise it closes the reading pane
-            // but KEEPS the selection, so you stay where you are.
+            // to the list; the next ones close one thing each. The reading
+            // pane is a setting: only its button / ⌥⌘0 hides it (DEC-320).
             // Expanded compose / view editor keep their own Esc behavior;
             // minimized / mid-finish compose does not block Esc.
             if event.keyCode == 53,
@@ -1972,8 +1972,8 @@ private extension ContentView {
                store.editingView == nil {
                 // A held Esc must not outlive the dialog it dismissed: once a
                 // sheet (label edit, picker...) has closed on the first
-                // keyDown, the repeats would walk this ladder and collapse
-                // the reading pane. Gmail: a held Esc closes one thing only.
+                // keyDown, the repeats would walk this ladder and close
+                // what is behind it. Gmail: a held Esc closes one thing only.
                 if event.isARepeat { return nil }
                 // The global monitor also fires for the Settings window. There,
                 // Esc should close Settings and return to the mailbox — not
@@ -2023,10 +2023,6 @@ private extension ContentView {
                 }
                 if layoutMode == .compactDetail {
                     store.clearSelection()
-                    return nil
-                }
-                if !fullWindowThreads, !readingPaneHidden {
-                    readingPaneHidden = true
                     return nil
                 }
             }
