@@ -45,14 +45,18 @@ jobs:
             /Users/Shared/clients/DreaMailBench.app
           key: clients-${{ hashFiles('Sources/**', 'project.yml', 'Config/**', 'scripts/benchmarks/clients/BenchMailbox.swift', 'scripts/benchmarks/clients/mailbox.py', 'scripts/benchmarks/clients/dovecot.sh') }}
       - name: Build the mailbox, Dovecot and DreaMail
+        id: build
         if: steps.built.outputs.cache-hit != 'true'
         run: |
           bash scripts/benchmarks/clients/prepare.sh mailbox "$WORK"
-          bash scripts/benchmarks/clients/dovecot.sh build "$WORK/dovecot"
+          bash scripts/benchmarks/clients/dovecot.sh build "$WORK/dovecot" || echo "::warning::Dovecot did not build"
+          mkdir -p "$WORK/dovecot"
           bash .github/scripts/install-xcodegen.sh
-          bash scripts/benchmarks/clients/prepare.sh build "$WORK"
+          bash scripts/benchmarks/clients/prepare.sh build "$WORK" || echo "::warning::DreaMail did not build"
+          [[ -x "$WORK/dovecot/sbin/dovecot" && -d "$WORK/DreaMailBench.app" ]] && echo "complete=true" >> "$GITHUB_OUTPUT"
+          true
       - name: Keep them for the next run
-        if: steps.built.outputs.cache-hit != 'true'
+        if: steps.build.outputs.complete == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -66,7 +70,7 @@ jobs:
         env:
           CLIENTS: ${{ inputs.clients }}
         run: |
-          ditto "$WORK/DreaMailBench.app" /Applications/DreaMailBench.app
+          ditto "$WORK/DreaMailBench.app" /Applications/DreaMailBench.app || true
           read -r -a words <<< "$CLIENTS"
           python3 -u scripts/benchmarks/clients/compare.py "$WORK" "${words[@]}"
       - name: Report

@@ -69,11 +69,11 @@ build)
         DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements \
         DREAMAIL_AI_FEATURES=YES DREAMAIL_PGP=YES DREAMAIL_CALENDAR=YES DREAMAIL_CHAT=YES
     ditto "$work/dd/Build/Products/Release/DreaMail.app" "$work/DreaMailBench.app"
-    codesign -dv --entitlements - "$work/DreaMailBench.app" 2>&1 | head -40
+    codesign -dv --entitlements - "$work/DreaMailBench.app" 2>&1 | head -40 || true
     rm -rf "$work/dd" "$tree"
     ;;
 server)
-    sudo IMAP_PORT=143 IMAPS_PORT=993 MAIL_USER="$(id -un)" bash "$here/dovecot.sh" start "$work/dovecot" "$work/Maildir" "$work/mailserver"
+    sudo PATH="${JAVA_HOME_21_arm64:-/usr}/bin:$PATH" IMAP_PORT=143 IMAPS_PORT=993 MAIL_USER="$(id -un)" bash "$here/dovecot.sh" start "$work/dovecot" "$work/Maildir" "$work/mailserver"
     sudo chmod 644 "$work/mailserver/key.pem"
     sudo nohup python3 "$here/smtp-sink.py" "$work/mailserver/cert.pem" "$work/mailserver/key.pem" 587 465 > "$work/out/smtp.log" 2>&1 &
     sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$work/mailserver/cert.pem" \

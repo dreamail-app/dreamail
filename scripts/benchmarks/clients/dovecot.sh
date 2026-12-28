@@ -20,11 +20,17 @@ build)
     tar xzf "$work/dovecot.tar.gz" -C "$work"
     cd "$work/dovecot-$VERSION"
     if [[ $(uname) == Darwin ]]; then
-        export PKG_CONFIG_PATH="/opt/homebrew/opt/openssl@3/lib/pkgconfig"
+        ssl=/opt/homebrew/opt/openssl@3
+        export PKG_CONFIG_PATH="$ssl/lib/pkgconfig" CPPFLAGS="-I$ssl/include" LDFLAGS="-L$ssl/lib" LIBS=-liconv
+        # As Homebrew's formula does: the shipped list of settings is for
+        # Linux, and this plug-in names none of the libraries it needs.
+        rm src/config/all-settings.c
+        sed -i '' 's|^var_expand_crypt_la_LIBADD =$|var_expand_crypt_la_LIBADD = ../lib/liblib.la ../lib-json/libjson.la ../lib-dcrypt/libdcrypt.la ../lib-var-expand/libvar_expand.la|' \
+            src/lib-var-expand-crypt/Makefile.in
     fi
     ./configure --prefix="$prefix" --disable-static --without-ldap --without-lua --without-zstd \
         --without-lz4 --without-bzlib --without-icu --without-pam > configure.log 2>&1 || { tail -40 configure.log; exit 1; }
-    make -j4 > make.log 2>&1 || { grep -nE 'error:|Undefined|ld: ' make.log | head -40; tail -40 make.log; exit 1; }
+    make -k -j4 > make.log 2>&1 || { grep -nE 'error:|Undefined|ld: ' make.log | head -40; tail -40 make.log; exit 1; }
     make install > install.log 2>&1 || { tail -40 install.log; exit 1; }
     rm -rf "$work"
     ;;
@@ -37,6 +43,10 @@ start)
     openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=localhost" \
         -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
         -keyout "$dir/key.pem" -out "$dir/cert.pem" 2> /dev/null
+    if [[ ! -x "$prefix/sbin/dovecot" ]]; then
+        echo "No Dovecot here: GreenMail serves the mailbox instead."
+        exec bash "$(dirname "$0")/greenmail.sh" "$maildir" "$dir"
+    fi
     cat > "$dir/dovecot.conf" <<CONF
 dovecot_config_version = $VERSION
 dovecot_storage_version = $VERSION
