@@ -159,13 +159,16 @@ final class CalendarEventSettingsUITests: XCTestCase {
         newEvent(app, titled: "Focus block")
 
         // A second row added and removed, then the first one's unit changed.
-        // One click on Remove, never repeated: a lost one was an app bug (#712).
+        // One click on Remove, never repeated: a lost one was an app bug, now
+        // and then, with a target of 10.5 pt (#712).
         reveal(app, "calendarEditorAddNotification")
         element(app, "calendarEditorAddNotification").click()
         XCTAssertTrue(element(app, "calendarEditorNotification.1").appears(timeout: 5), "added")
         XCTAssertEqual(text(element(app, "calendarEditorNotificationCount.1")), "30", "Google's half an hour")
         reveal(app, "calendarEditorNotificationRemove.1")
-        element(app, "calendarEditorNotificationRemove.1").click()
+        let remove = element(app, "calendarEditorNotificationRemove.1")
+        XCTAssertGreaterThanOrEqual(remove.frame.height, 20, "a target larger than the form's 7 pt shift")
+        remove.click()
         XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }, "removed")
         choose(app, "calendarEditorNotificationUnit.0", "hours")
 
