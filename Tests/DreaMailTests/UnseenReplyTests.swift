@@ -367,6 +367,58 @@ final class SharedThreadEditsTests: XCTestCase {
                        [["a", "f"], ["b"], ["c"], ["d"], ["e"]])
     }
 
+    /// The replay's groups carry their rows; a row alone, or one that is not
+    /// a named edit, is left to the loop. A row edited since is not deleted.
+    func testReplayGroupsAndTheirRows() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let queued: [(String, String, RemoteThreadChange)] = [
+            ("you@example.com", "a", .modify(remove: ["INBOX"], only: ["a"])),
+            ("you@example.com", "b", .trash),
+            ("ann@example.com", "a", .modify(remove: ["INBOX"], only: ["a"])),
+            ("you@example.com", "c", .modify(remove: ["INBOX"], only: ["c", "d"])),
+            ("you@example.com", "e", .sequence([.modify(remove: ["INBOX"], only: ["e"]), .modify(add: ["Label_1"])])),
+        ]
+        try q.write { db in
+            for (n, item) in queued.enumerated() {
+                try PendingThreadOp.enqueue(db, accountId: item.0, gmailThreadId: item.1, change: item.2,
+                                            now: start.addingTimeInterval(Double(n)))
+            }
+        }
+        let rows = try q.read { try PendingThreadOp.order(Column("createdAt")).fetchAll($0) }
+        let groups = SharedThreadEdits.replayGroups(rows)
+        XCTAssertEqual(groups.map { $0.map(\.threadId) }, [["you@example.com:a", "you@example.com:c"]])
+        XCTAssertEqual(groups.first?.map(\.row), [rows[0], rows[3]])
+
+        try q.write { db in
+            try PendingThreadOp.enqueue(db, accountId: "you@example.com", gmailThreadId: "c",
+                                        change: .modify(add: ["STARRED"]), now: start.addingTimeInterval(60))
+            XCTAssertTrue(try rows[0].isUnchanged(db))
+            XCTAssertTrue(try rows[0].deleteIfUnchanged(db))
+            XCTAssertFalse(try rows[0].isUnchanged(db), "deleted")
+            XCTAssertFalse(try rows[3].deleteIfUnchanged(db), "edited meanwhile")
+            XCTAssertEqual(try PendingThreadOp.fetchCount(db), 4)
+        }
+    }
+
+    /// 500 conversations of 3 messages archived offline: two requests.
+    func testAnOfflineBulkArchiveReplaysInTwoRequests() async throws {
+        let rows = (0..<500).map { n in
+            PendingThreadOp(id: Int64(n), accountId: "you@example.com", gmailThreadId: "t\(n)",
+                            changeJSON: PendingThreadOp.encode(member("t\(n)", messages: 3).change),
+                            createdAt: Date(), updatedAt: Date())
+        }
+        let gmail = FakeGmail(Dictionary(uniqueKeysWithValues: (0..<500).flatMap { t in
+            (0..<3).map { ("t\(t)-\($0)", "INBOX") }
+        }))
+        for group in SharedThreadEdits.replayGroups(rows) { try await SharedThreadEdits.send(group, via: gmail) }
+        let (labels, units, requests) = await (gmail.labels, gmail.units, gmail.requests)
+        XCTAssertEqual(Set(labels.values), [""])
+        XCTAssertEqual(units, 100)
+        XCTAssertEqual(requests, 2)
+    }
+
     /// 100 conversations of 3 messages: one request, 50 units.
     func testAGroupIsOneRequest() async throws {
         let members = (0..<100).map { member("t\($0)", messages: 3) }

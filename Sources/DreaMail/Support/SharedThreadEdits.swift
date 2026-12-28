@@ -8,6 +8,8 @@ enum SharedThreadEdits {
         let accountId: String
         let gmailThreadId: String
         let change: RemoteThreadChange
+        /// The queued row it replays; a conversation has at most one.
+        var row: PendingThreadOp? = nil
         var threadId: String { "\(accountId):\(gmailThreadId)" }
     }
 
@@ -35,6 +37,14 @@ enum SharedThreadEdits {
             }
         }
         return groups
+    }
+
+    /// The queued rows a replay can send together: `groups` with several
+    /// members. Every other row is left to the replay's own loop.
+    static func replayGroups(_ rows: [PendingThreadOp]) -> [[Member]] {
+        groups(rows.compactMap { row in
+            row.change.map { Member(accountId: row.accountId, gmailThreadId: row.gmailThreadId, change: $0, row: row) }
+        }).filter { $0.count > 1 }
     }
 
     /// Sends one of `groups` that has several members, as one request.
