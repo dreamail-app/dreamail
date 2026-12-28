@@ -112,6 +112,17 @@ final class SendScheduleTests: XCTestCase {
                                              now: midnight, calendar: cal), midnight)
     }
 
+    /// In the hour a clock change repeats, the fields combine to the first
+    /// occurrence; an untouched second one still means "now".
+    func testUntouchedInTheRepeatedHour() {
+        var rome = Calendar(identifier: .gregorian)
+        rome.timeZone = TimeZone(identifier: "Europe/Rome")!
+        let proposed = date(2026, 10, 25, 1, 30)
+        let picked = SendSchedule.combine(day: proposed, time: proposed, calendar: rome)!
+        let now = proposed.addingTimeInterval(60)
+        XCTAssertEqual(SendSchedule.sendDate(picked: picked, proposed: proposed, now: now, calendar: rome), now)
+    }
+
     /// A time the user chose is kept, or refused once its minute has passed.
     func testChosenTimeIsKeptOrRefused() {
         let proposed = date(2026, 12, 9, 19, 29)

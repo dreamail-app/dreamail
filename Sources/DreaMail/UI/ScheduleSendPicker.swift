@@ -19,6 +19,8 @@ struct ScheduleSendPicker: View {
     @State private var day: Date
     @State private var dateText: String
     @State private var timeText: String
+    private enum Field { case date, time }
+    @FocusState private var editing: Field?
 
     init(now: Date = Date(), schedule: @escaping (Date) -> Void, cancel: @escaping () -> Void) {
         self.schedule = schedule
@@ -46,13 +48,18 @@ struct ScheduleSendPicker: View {
 
     private func follow(_ now: Date) {
         let minute = SendSchedule.pickDefault(now: now, calendar: calendar)
-        guard minute != clock else { return }
-        if let picked, SendSchedule.isUntouched(picked: picked, proposed: proposed, calendar: calendar) {
-            proposed = minute
-            dateText = dateField.string(from: minute)
-            timeText = timeField.string(from: minute)
+        if minute != proposed, editing != .time, let picked,
+           SendSchedule.isUntouched(picked: picked, proposed: proposed, calendar: calendar) {
+            let date = dateField.string(from: minute)
+            // Text rewritten under the cursor mixes with what is typed next. The
+            // date field has the focus from the start, so only a new day waits.
+            if editing != .date || date == dateText {
+                proposed = minute
+                dateText = date
+                timeText = timeField.string(from: minute)
+            }
         }
-        clock = minute
+        if clock != minute { clock = minute }
     }
 
     var body: some View {
@@ -72,6 +79,7 @@ struct ScheduleSendPicker: View {
                     TextField("Date", text: $dateText)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("scheduleSend.date")
+                        .focused($editing, equals: .date)
                         .onChange(of: dateText) {
                             // A typed date moves the month to it.
                             if let typed = dateField.date(from: dateText) {
@@ -81,6 +89,7 @@ struct ScheduleSendPicker: View {
                     TextField("Time", text: $timeText)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityIdentifier("scheduleSend.time")
+                        .focused($editing, equals: .time)
                     if let problem {
                         Text(problem)
                             .font(.system(size: 11))
