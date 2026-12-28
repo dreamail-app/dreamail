@@ -384,14 +384,24 @@ class App:
     def measure(self, result):
         result.update(app=self.name, version=self.version, window=self.frame, pane=self.pane, rows=self.rows)
         self.quit()
-        first = self.rows[:3]
+        # Where the window and its list come back after a quit; not timed.
+        self.launch()
+        time.sleep(self.spec.get("seconds", 8))
+        opened = tuple(map(int, self.ui("frame", self.pid).split()))
+        rows = self.find_rows("reopened", quiet=True)
+        if opened != self.frame:
+            print(f"  the window comes back at {opened}, not {self.frame}")
+        if len(rows) < 3:
+            raise RuntimeError("the app does not open with the mail list")
+        self.quit()
+        first = rows[:3]
         x, y = min(row["x"] for row in first) - 10, first[0]["y"] - 24
         rows_area = (x, y, max(row["x"] + row["width"] for row in first) + 10 - x, first[2]["y"] + first[2]["height"] + 24 - y)
         words = {word for row in first for word in re.findall(r"[a-z]+", row["subject"].lower()) if len(word) > 3}
         result["launches"] = []
         for number in range(LAUNCHES):
             saved = ["--save", self.out] if number == 0 else []
-            launch = json.loads(self.screen("start", self.area(self.frame), "--list", self.area(rows_area), "--words", ",".join(sorted(words)),
+            launch = json.loads(self.screen("start", self.area(opened), "--list", self.area(rows_area), "--words", ",".join(sorted(words)),
                                             "--seconds", self.spec.get("seconds", 8), *saved, "--", self.path, *self.arguments))
             self.pid = launch["pid"]
             launch["frame"] = self.ui("frame", self.pid, check=False)
@@ -399,6 +409,7 @@ class App:
             result["launches"].append(launch)
             if number < LAUNCHES - 1:
                 self.quit()
+        self.place()
         wait_quiet(self.pid, limit=60)
         points = [self.center(i) for i in [0, *range(7), *CLICKS]]
         clicks = json.loads(self.screen("clicks", self.area(self.pane), "--save", self.out, "--points", ";".join(f"{x},{y}" for x, y in points)))
@@ -411,7 +422,9 @@ class App:
         for number in range(MEMORY_RUNS):
             began = time.monotonic()
             self.launch()
-            time.sleep(12)
+            time.sleep(8)
+            self.place()
+            time.sleep(3)
             self.ui("click", *self.center(self.newsletter))
             time.sleep(max(0, 60 - (time.monotonic() - began)))
             sample = memory(self.pid, self.out / f"memory-{number}")
@@ -484,6 +497,12 @@ def main():
     if mode == "report":
         print(report([r for r in results if r.get("rest")]))
         return
+    before, spent, busy = usage(os.getpid()), time.process_time(), 0
+    while time.process_time() - spent < 1:
+        busy += 1
+    after = usage(os.getpid())
+    seen = (after.user_time + after.system_time - before.user_time - before.system_time) * tick_seconds()
+    print(f"check of the CPU clock: 1 s of work reads as {seen:.3f} s")
     failed = {}
     # The job ends after 60 minutes; one app takes about ten.
     started = float((work / "started").read_text()) if (work / "started").exists() else time.time()
