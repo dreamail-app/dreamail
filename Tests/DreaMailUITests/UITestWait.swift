@@ -13,12 +13,12 @@ enum UITestWait {
     }
 
     /// Does `input`, and once more when `done` is still false after 5 s: on
-    /// a slow CI machine a synthesized click or key is now and then lost.
+    /// a slow CI machine a synthesized click or key now and then has no effect.
     /// The repeat shows in the test's log as an activity.
     static func input(_ name: String, until done: () -> Bool, _ input: () -> Void) -> Bool {
         input()
         if until(5, done) { return true }
-        XCTContext.runActivity(named: "\(name): input lost, repeated once") { _ in input() }
+        XCTContext.runActivity(named: "\(name): no effect after 5 s, repeated once") { _ in input() }
         return until(5, done)
     }
 }

@@ -93,9 +93,7 @@ final class CalendarEventSettingsUITests: XCTestCase {
         XCTAssertTrue(entry.appears(timeout: 5), "\(item) in \(id)")
         entry.click()
         XCTAssertTrue(UITestWait.until(5) { self.text(menu) == item }, "\(id) shows \(item): \(text(menu))")
-        // The menu fades out after the pick. A click on CI right after it
-        // (Remove, in two failed runs, with no scroll between) was
-        // synthesized and did nothing: wait until the menu is gone.
+        // The menu fades out after the pick: wait until it is gone.
         XCTAssertTrue(UITestWait.until(5) { !entry.exists }, "\(item) menu closed")
     }
 
@@ -163,7 +161,7 @@ final class CalendarEventSettingsUITests: XCTestCase {
         // A second row added and removed, then the first one's unit changed.
         // On CI the click on Remove was lost four times (runs 47644783443,
         // 49861641199, 50406643845 and 52195408575: button in full view, row
-        // untouched), with and without a menu closed just before.
+        // untouched), with and without a menu closed just before (#712).
         reveal(app, "calendarEditorAddNotification")
         element(app, "calendarEditorAddNotification").click()
         XCTAssertTrue(element(app, "calendarEditorNotification.1").appears(timeout: 5), "added")

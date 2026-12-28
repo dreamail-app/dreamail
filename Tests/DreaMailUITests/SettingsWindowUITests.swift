@@ -495,7 +495,7 @@ final class SettingsWindowUITests: XCTestCase {
         importButton.click()
         let panel = app.sheets.firstMatch
         XCTAssertTrue(panel.appears(timeout: 10), "the open panel shows")
-        // The panel can be on screen before it takes keys.
+        // The panel may be on screen before it takes keys.
         XCTAssertTrue(UITestWait.input("Esc", until: { !panel.exists }) {
             app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         }, "Esc cancels the open panel")
