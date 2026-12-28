@@ -131,9 +131,11 @@ everyone." This doc is about `make release`.
    - `make ui-test-ci` (gate — must pass): the CI workflow on GitHub for the
      pushed commit, UI smoke tests included (four shards, as four parallel
      jobs). A run that already passed in full on that commit counts, usually
-     the run of the push to `main`; otherwise it starts a manual run and waits
-     for the result: about fifteen minutes, plus the time the macOS runners
-     take to start.
+     the run of the push to `main`. So do several push and manual runs of
+     that commit together, when runners were too few for one run to finish:
+     each job's newest result must be a pass, and the log names its run
+     (DEC-319). Otherwise it starts a manual run and waits for the result:
+     about fifteen minutes, plus the time the macOS runners take to start.
    - `xcodebuild ... -configuration Release` into `build/ddship.noindex`
      (with Distribution entitlements, via `DREAMAIL_APP_ENTITLEMENTS`)
    - artifact checks, which stop the release before anything is published:

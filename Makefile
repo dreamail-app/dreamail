@@ -349,8 +349,9 @@ test: gen
 # The whole CI workflow, UI smoke tests included, green on GitHub for the
 # pushed HEAD. A pull request, push or manual run that already passed there
 # with every UI shard counts (a push to main runs the whole CI, so
-# `make release` usually starts nothing); otherwise a manual run starts and
-# this waits for it. It cancels a run in progress on the same branch (never
+# `make release` usually starts nothing), and so do several push and manual
+# runs whose jobs add up; otherwise a manual run starts and this waits for
+# it. It cancels a run in progress on the same branch (never
 # on main). The branch must be pushed. Requires the gh CLI.
 ui-test-ci:
 	@ref=$$(git rev-parse --abbrev-ref HEAD); sha=$$(git rev-parse HEAD); \
