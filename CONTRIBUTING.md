@@ -48,8 +48,10 @@ merge conflict, a pull request opened with `GITHUB_TOKEN`), one manual run
 manual run while a pull request run for the same head is queued or running:
 the two share a concurrency group, so the later one cancels the earlier, and
 a cancelled run never counts. `make ui-test-ci` reuses a run that already
-passed in full on the commit instead of starting another; `make release`
-calls it on `main`, where the push run usually is one. A newer push to the
+passed in full on the commit, or several push and manual runs whose jobs
+add up (DEC-319: there the jobs a cancelled run did pass count), instead of
+starting another; `make release` calls it on `main`, where the push run
+usually is one. A newer push to the
 same branch cancels the run it replaces; runs on `main` and for a release are
 never cancelled. The app it
 tests is built as `io.github.bateman.DreaMail.uitest`, with its own sandbox

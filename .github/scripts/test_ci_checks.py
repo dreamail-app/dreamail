@@ -929,9 +929,10 @@ class RunCIReuseTests(TempFiles):
                 self.assertTrue(dispatched, "a proof by a partial or non-PR run was reused")
                 self.assertEqual(result.returncode, 2)
 
-    # Several runs of one commit, added up (DEC-319). A result is (job, conclusion, hour); hour None: never got a runner.
+    # Several runs of one commit, added up (DEC-319). A result is (job, conclusion, hour); hour None: never got a runner;
+    # conclusion None: still going; hour 0: a runner took the job and ran no step.
     def across(self, attempts: dict[int, list[tuple[str, str, int | None]]], unread: int | None = None,
-               event: str = "workflow_dispatch"):
+               event: str = "workflow_dispatch", going: int | None = None):
         root = Path(self._dir.name)
         for old in root.glob("attempts-*.json"):
             old.unlink()
@@ -939,10 +940,11 @@ class RunCIReuseTests(TempFiles):
             if run_id != unread:
                 (root / f"attempts-{run_id}.json").write_text(json.dumps({"jobs": [
                     {"name": name, "run_id": run_id, "conclusion": conclusion,
-                     "completed_at": f"2026-12-28T{hour or 0:02d}:00:00Z",
-                     "steps": [] if hour is None else [{"name": "Test"}],
+                     "completed_at": conclusion and f"2026-12-28T{hour or 9:02d}:00:00Z",
+                     "steps": [{"name": "Test"}] if hour else [],
                      "runner_id": 0 if hour is None else 5} for name, conclusion, hour in jobs]}))
-        return self.run_ci([{**self.green(i, event), "conclusion": "failure"} for i in attempts],
+        return self.run_ci([{**self.green(i, event), "status": "in_progress" if i == going else "completed",
+                             "conclusion": None if i == going else "failure"} for i in attempts],
                            {i: self.FULL for i in attempts})
 
     def results(self, hour: int, without: tuple[str, ...] = ()) -> list[tuple[str, str, int | None]]:
@@ -964,6 +966,15 @@ class RunCIReuseTests(TempFiles):
         _, dispatched = self.across({31: self.results(2, (self.CALENDAR,)), 30: older})
         self.assertFalse(dispatched)
 
+    def test_a_cancelled_run_and_the_stop_job_do_not_block_the_sum(self):
+        # What a cancelled run and a unit failure leave behind (runs 51416719404 and 51971893444).
+        cancelled = [("Tree proved by run ${{ needs.changes.outputs.proved }}", "cancelled", None),
+                     ("UI smoke tests (${{ matrix.shard }} of ${{ strategy.job-total }})", "cancelled", None),
+                     ("Unit tests & build", "failure", 1), ("Stop the run after a unit failure", "cancelled", 1)]
+        result, dispatched = self.across({31: self.results(2, (self.CALENDAR,)),
+                                          30: self.results(1, (self.SHARD,)), 29: cancelled})
+        self.assertFalse(dispatched, result.stderr)
+
     def test_runs_that_do_not_prove_every_job_do_not_add_up(self):
         lacking = self.results(2, (self.CALENDAR,))
         full = self.results(1, (self.SHARD,))
@@ -971,6 +982,10 @@ class RunCIReuseTests(TempFiles):
             "a shard passed in no run": ({31: self.results(2, (self.SHARD,)), 30: full}, {}),
             "a newer failure, its re-run without a runner": (
                 {31: lacking + [(self.CALENDAR, "failure", 2)], 30: full}, {}),
+            "a newer failure being re-run": (
+                {32: [(self.CALENDAR, "failure", 3), (self.CALENDAR, None, None)], 31: lacking, 30: full}, {"going": 32}),
+            "a newer job stopped before its first step": (
+                {31: lacking + [(self.CALENDAR, "cancelled", 0)], 30: full}, {}),
             "a newer cancelled job that ran": ({31: lacking + [(self.CALENDAR, "cancelled", 2)], 30: full}, {}),
             "a failed check that is not a test": ({31: lacking + [("Shared docs", "failure", 2)], 30: full}, {}),
             "a run that cannot be read": ({31: lacking, 30: full}, {"unread": 30}),
