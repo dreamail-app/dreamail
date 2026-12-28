@@ -776,6 +776,11 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(hide.firstMatch.appears(timeout: 5), "pane shown")
         XCTAssertTrue(t3.appears(timeout: 5), "list beside the pane")
         XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5), "conversation in the pane")
+        // Nothing left to close: Esc leaves the pane alone (DEC-320).
+        for _ in 0..<3 { app.typeKey(.escape, modifierFlags: []) }
+        XCTAssertFalse(show.firstMatch.appears(timeout: 2), "Esc does not hide the pane")
+        XCTAssertTrue(hide.firstMatch.exists, "pane still shown after Esc")
+        XCTAssertTrue(element(app, "threadSubject").exists, "conversation still in the pane")
     }
 }
 

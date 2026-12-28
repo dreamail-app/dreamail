@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/esc-keeps-reading-pane` | — | Unito (livello a basso rischio): Esc non nasconde più il pannello di lettura (DEC-320). Premuto più volte arrivava in fondo ai suoi passi e cambiava l'impostazione "Hide Reading Pane", che restava anche dopo il riavvio. |
+| — | `fix/esc-keeps-reading-pane` | — | Unito (livello a basso rischio): Esc non nasconde più il pannello di lettura (DEC-320). Quando non restava altro da chiudere, anche al primo colpo, cambiava l'impostazione "Hide Reading Pane", che restava anche dopo il riavvio. |
 
 ## docs/piano-sviluppo.md: Prove
 
@@ -10,8 +10,8 @@
 
 ## CHANGELOG.md: Unreleased
 
-- **Esc no longer hides the reading pane.** Pressed a few times, it used to
-  turn the pane off until you showed it again. Only its toolbar button and
+- **Esc no longer hides the reading pane.** With nothing else to close, it
+  used to turn the pane off until you showed it again. Only its toolbar button and
   ⌥⌘0 do that now; Esc still closes everything else, one thing at a time.
 
 ## docs/registro-decisioni.md: Decisioni

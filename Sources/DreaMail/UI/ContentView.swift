@@ -1977,7 +1977,7 @@ private extension ContentView {
                 if event.isARepeat { return nil }
                 // The global monitor also fires for the Settings window. There,
                 // Esc should close Settings and return to the mailbox — not
-                // toggle the main window's reading pane. Drop text-field focus
+                // act on the main window. Drop text-field focus
                 // first so an in-progress edit commits before the window closes.
                 if let window = event.window,
                    window.identifier?.rawValue.contains("Settings") == true {
@@ -2010,7 +2010,7 @@ private extension ContentView {
                     store.clearCheckedThreads()
                     return nil
                 }
-                // Exit full-app conversation before collapsing the pane.
+                // Then leave the full-app conversation.
                 if store.threadFocusMode {
                     store.threadFocusMode = false
                     return nil

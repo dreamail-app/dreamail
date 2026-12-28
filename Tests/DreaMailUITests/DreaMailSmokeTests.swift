@@ -54,9 +54,6 @@ final class DreaMailSmokeTests: XCTestCase {
 
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(demoThread.appears(timeout: 5))
-        // Nothing left to close: more presses must not hide the pane (DEC-320).
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(app.buttons.matching(
             NSPredicate(format: "label == 'Hide Reading Pane'")).firstMatch
             .appears(timeout: 5))
