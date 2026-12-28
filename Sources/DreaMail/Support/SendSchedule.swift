@@ -86,6 +86,22 @@ enum SendSchedule: CaseIterable {
         date >= pickDefault(now: now, calendar: cal)
     }
 
+    /// The fields still show the proposed time. Compared as the fields
+    /// combine it: in the hour a clock change repeats, that is not `proposed`.
+    static func isUntouched(picked: Date, proposed: Date, calendar cal: Calendar = .current) -> Bool {
+        picked == combine(day: proposed, time: proposed, calendar: cal)
+    }
+
+    /// What Schedule send sends at, nil when refused. An untouched time
+    /// means "now", however long the dialog has been open.
+    static func sendDate(picked: Date, proposed: Date, now: Date = Date(),
+                         calendar cal: Calendar = .current) -> Date? {
+        if isUntouched(picked: picked, proposed: proposed, calendar: cal) {
+            return pickDefault(now: now, calendar: cal)
+        }
+        return isSchedulable(picked, now: now, calendar: cal) ? picked : nil
+    }
+
     /// The day of `day` at the hour and minute of `time`.
     static func combine(day: Date, time: Date, calendar cal: Calendar = .current) -> Date? {
         let clock = cal.dateComponents([.hour, .minute], from: time)
