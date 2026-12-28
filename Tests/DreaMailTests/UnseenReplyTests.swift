@@ -402,6 +402,44 @@ final class SharedThreadEditsTests: XCTestCase {
         }
     }
 
+    /// An undo queued while Gmail answers the replay stays queued and wins;
+    /// one queued before the replay leaves its conversation out of it.
+    func testAnUndoDuringTheReplayWins() async throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q)
+        let account = "you@example.com"
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let undo = RemoteThreadChange.modify(add: ["INBOX"])
+        @Sendable func enqueue(_ id: String, _ change: RemoteThreadChange, _ seconds: Double) async throws {
+            try await q.write {
+                try PendingThreadOp.enqueue($0, accountId: account, gmailThreadId: id, change: change,
+                                            now: start.addingTimeInterval(seconds))
+            }
+        }
+        func queued() async throws -> [String: RemoteThreadChange?] {
+            Dictionary(uniqueKeysWithValues: try await q.read { try PendingThreadOp.fetchAll($0) }
+                .map { ($0.gmailThreadId, $0.change) })
+        }
+        for id in ["a", "b", "c"] { try await enqueue(id, .modify(remove: ["INBOX"], only: [id]), 0) }
+        let rows = try await q.read { try PendingThreadOp.order(Column("id")).fetchAll($0) }
+        let group = try XCTUnwrap(SharedThreadEdits.replayGroups(rows).first)
+        try await enqueue("c", undo, 1)
+
+        let gmail = FakeGmail(["a": "INBOX", "b": "INBOX", "c": "INBOX"], latency: 200_000_000)
+        let replay = Task { try await SharedThreadEdits.replay(group, db: q, via: gmail) }
+        while await gmail.requests == 0 { await Task.yield() }
+        try await enqueue("a", undo, 2)
+        let sent = try await replay.value
+        XCTAssertEqual(sent.map(\.gmailThreadId), ["a", "b"])
+        let left = try await queued()
+        XCTAssertEqual(left, ["a": undo, "c": undo])
+        var labels = await gmail.labels
+        XCTAssertEqual(labels, ["a": "", "b": "", "c": "INBOX"])
+        try await RemoteThreadSend.send(undo, via: gmail, gmailThreadId: "a")
+        labels = await gmail.labels
+        XCTAssertEqual(labels["a"], "INBOX")
+    }
+
     /// 500 conversations of 3 messages archived offline: two requests.
     func testAnOfflineBulkArchiveReplaysInTwoRequests() async throws {
         let rows = (0..<500).map { n in

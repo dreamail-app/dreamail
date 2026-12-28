@@ -126,7 +126,7 @@ extension MailStore {
         // An account waiting for sign-in queues too: each call would only
         // ask Google's token endpoint again with the dead token.
         if isOffline || alreadyQueued || accountsNeedingReauth.contains(accountId) {
-            await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
+            await queueThreadChanges([(gmailThreadId, change)], accountId: accountId)
             return
         }
         do {
@@ -136,7 +136,7 @@ extension MailStore {
             pendingMutes.remove("\(accountId):\(gmailThreadId)")
         } catch {
             if mustQueue(after: error, accountId: accountId) {
-                await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
+                await queueThreadChanges([(gmailThreadId, change)], accountId: accountId)
             } else {
                 lastError = error.localizedDescription
                 await forgetMuteIfThreadGone(error, accountId: accountId, gmailThreadId: gmailThreadId)
@@ -189,16 +189,19 @@ extension MailStore {
         try await RemoteThreadSend.send(change, via: client, gmailThreadId: gmailThreadId)
     }
 
-    private func queueThreadChange(_ change: RemoteThreadChange,
-                                   accountId: String, gmailThreadId: String) async {
+    /// In one write: no later edit of these conversations gets in between.
+    private func queueThreadChanges(_ changes: [(gmailThreadId: String, change: RemoteThreadChange)],
+                                    accountId: String) async {
         let pool = db
         do {
             try await pool.write { db in
                 // Removed meanwhile (DEC-019): a late edit must not outlive
                 // it and replay if the address is added again.
                 guard try Account.fetchOne(db, key: accountId) != nil else { return }
-                try PendingThreadOp.enqueue(db, accountId: accountId,
-                                            gmailThreadId: gmailThreadId, change: change)
+                for (gmailThreadId, change) in changes {
+                    try PendingThreadOp.enqueue(db, accountId: accountId,
+                                                gmailThreadId: gmailThreadId, change: change)
+                }
             }
         } catch {
             lastError = "Couldn't queue the change for later: \(error.localizedDescription)"
@@ -295,8 +298,8 @@ extension MailStore {
             if pendingThreadOpCount != 0 { pendingThreadOpCount = 0 }
             return
         }
-        let sent = await replaySharedThreadOps(rows)
         var pass = ThreadOpReplay.Pass()
+        let sent = await replaySharedThreadOps(rows, pass: &pass)
         replay: for row in rows where !sent.contains(row.id) {
             guard !isShuttingDown else { break }
             guard isKnownAccount(row.accountId) else {
@@ -312,16 +315,16 @@ extension MailStore {
             // endpoint again with the dead token. Sign-in clears the flag.
             guard !pass.skips(row.accountId), !accountsNeedingReauth.contains(row.accountId)
             else { continue }
+            // Read at the start of the pass: a row deleted since (the stale
+            // discards dropped at sign-in) is not sent, and one edited since
+            // (an undo) waits for the next pass.
+            guard (try? await pool.read({ db in try row.isUnchanged(db) })) == true else { continue }
             guard let change = row.change, !change.isEmpty else {
                 await rederiveThreadFromMessages(
                     accountId: row.accountId, gmailThreadId: row.gmailThreadId)
                 _ = try? await pool.write { db in try PendingThreadOp.deleteOne(db, key: row.id) }
                 continue
             }
-            // Read at the start of the pass: a row deleted since (the stale
-            // discards dropped at sign-in) is not sent.
-            guard (try? await pool.read({ db in try PendingThreadOp.exists(db, key: row.id) })) == true
-            else { continue }
             let gmail = client(for: row.accountId)
             var shouldDelete = false
             var shouldRederive = false
@@ -386,9 +389,10 @@ extension MailStore {
     /// The replay's first step: the rows that can share a request
     /// (`SharedThreadEdits`), so a bulk edit made offline does not hold the
     /// sync back. Returns the ids of the rows sent. A failure leaves its rows
-    /// to the loop above, which decides what it means.
-    private func replaySharedThreadOps(_ rows: [PendingThreadOp]) async -> Set<Int64?> {
-        let pool = db
+    /// to the loop above, which decides what it means; after a rate limit
+    /// `pass` skips the account, since each further call would fail too.
+    private func replaySharedThreadOps(_ rows: [PendingThreadOp],
+                                       pass: inout ThreadOpReplay.Pass) async -> Set<Int64?> {
         var sent = Set<Int64?>()
         var failed = Set<String>()
         for group in SharedThreadEdits.replayGroups(rows) {
@@ -396,25 +400,17 @@ extension MailStore {
             guard !isShuttingDown else { break }
             guard isKnownAccount(accountId), !accountsNeedingReauth.contains(accountId),
                   !failed.contains(accountId) else { continue }
-            // A row deleted or edited since it was read is the loop's.
-            let ready = (try? await pool.read { db in
-                try group.filter { try $0.row?.isUnchanged(db) == true }
-            }) ?? []
-            guard ready.count > 1 else { continue }
             do {
-                try await SharedThreadEdits.send(ready, via: client(for: accountId))
+                let replayed = try await SharedThreadEdits.replay(group, db: db, via: client(for: accountId))
+                guard !replayed.isEmpty else { continue }
+                noteSent(replayed)
+                sent.formUnion(replayed.map { $0.row?.id })
             } catch {
                 let disposition = RemoteThreadSend.disposition(for: error)
                 if disposition == .queueOffline { break }
                 // Refused for one of its ids: the next group can still go.
                 if disposition != .revert { failed.insert(accountId) }
-                continue
-            }
-            noteSent(ready)
-            sent.formUnion(ready.map { $0.row?.id })
-            // As in the loop: a row edited meanwhile stays for the next pass.
-            _ = try? await pool.write { db in
-                for member in ready { _ = try member.row?.deleteIfUnchanged(db) }
+                if ThreadEditRetryPolicy.serverFailure(error) == .rateLimited { pass.skip(accountId) }
             }
         }
         return sent
@@ -679,9 +675,7 @@ extension MailStore {
             noteSent(ready)
         } catch {
             guard mustQueue(after: error, accountId: accountId) else { return group }
-            for member in ready {
-                await queueThreadChange(member.change, accountId: accountId, gmailThreadId: member.gmailThreadId)
-            }
+            await queueThreadChanges(ready.map { ($0.gmailThreadId, $0.change) }, accountId: accountId)
         }
         return group.filter { queued.contains($0.gmailThreadId) }
     }
