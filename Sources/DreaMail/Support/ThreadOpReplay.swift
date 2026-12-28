@@ -62,7 +62,7 @@ enum ThreadOpReplay {
     static func discards(_ change: RemoteThreadChange) -> Bool {
         switch change {
         case .trash: return true
-        case .modify(let add, _): return add.contains("TRASH") || add.contains("SPAM")
+        case .modify(let add, _, _): return add.contains("TRASH") || add.contains("SPAM")
         case .modifyMessages: return false
         case .sequence(let steps): return steps.contains(where: discards)
         }

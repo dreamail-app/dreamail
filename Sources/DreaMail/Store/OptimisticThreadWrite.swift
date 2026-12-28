@@ -8,6 +8,81 @@ import GRDB
 /// last known labels until history reports the edit; they are the source a
 /// rejected edit reverts from.
 enum OptimisticThreadWrite {
+    /// One edit: the row before and after it, and what Gmail is sent.
+    struct Edit: Sendable {
+        let original: MailThread
+        let updated: MailThread
+        let change: RemoteThreadChange
+    }
+
+    /// Stores the edits and returns, per thread id, the change to send:
+    /// here, as near to the action as possible, it gets its messages
+    /// (`namingKnownMessages`), so a queued edit carries them too. Call
+    /// inside one write.
+    static func persist(_ db: Database, _ edits: [Edit]) throws -> [String: RemoteThreadChange] {
+        var changes: [String: RemoteThreadChange] = [:]
+        var missing: [String: MissingMessages] = [:]
+        for edit in edits {
+            try updateChangedColumns(db, from: edit.original, to: edit.updated)
+            let accountId = edit.updated.accountId
+            let missed = missing[accountId] ?? MissingMessages.load(accountId: accountId)
+            missing[accountId] = missed
+            let change = try namingKnownMessages(db, edit.change, accountId: accountId,
+                                                 gmailThreadId: edit.updated.gmailThreadId, missing: missed)
+            try record(db, change, thread: edit.updated)
+            changes[edit.updated.id] = change
+        }
+        return changes
+    }
+
+    /// A backfill still running must derive this thread with the edit
+    /// applied, or a later page would put the old labels back. In the edit's
+    /// own write: a derive sees both or neither. Not for a removed account.
+    static func record(_ db: Database, _ change: RemoteThreadChange, thread: MailThread) throws {
+        guard try Account.exists(db, key: thread.accountId) else { return }
+        LocalThreadEdits.shared.record(threadIds: [thread.id], change: change)
+    }
+
+    /// An archive, a snooze or a mark-read, limited to the messages stored
+    /// here: a reply that reached Gmail after the last sync keeps INBOX and
+    /// UNREAD, and the next sync shows it (DEC-321). All of them, not only
+    /// those with the label: message rows can be behind Gmail.
+    ///
+    /// Only when no older message can be missing here, since one left out
+    /// would keep the conversation in Gmail's Inbox: the window is listed to
+    /// its end and holds the conversation's first message (whose id is the
+    /// thread's), and no message of it failed to download. Otherwise, and
+    /// for these, the whole thread as before:
+    /// - Trash and Spam take the conversation as a whole;
+    /// - a mute, which files away only mail newer than itself (`MutedThreads`);
+    /// - a conversation with a draft, whose message id changes on every save.
+    static func namingKnownMessages(_ db: Database, _ change: RemoteThreadChange, accountId: String,
+                                    gmailThreadId: String, missing: MissingMessages,
+                                    now: Date = Date()) throws -> RemoteThreadChange {
+        guard case .modify(let add, let remove, nil) = change,
+              remove.contains("INBOX") || remove.contains("UNREAD"),
+              Set(add + remove).isDisjoint(with: ["TRASH", "SPAM"]),
+              try MutedThreads.record(db, accountId: accountId, gmailThreadId: gmailThreadId) == nil,
+              // Nil until the first sync has completed.
+              try Account.fetchOne(db, key: accountId)?.historyId != nil,
+              !missing.mayLackMessage(ofThread: gmailThreadId)
+        else { return change }
+        let days = SyncEngine.syncWindowDays(for: accountId)
+        guard UserDefaults.standard.object(forKey: WindowBackfill.listedKey(accountId: accountId)) as? Int == days
+        else { return change }
+        let rows = try Row.fetchAll(db, sql: "SELECT gmailId, labelIds, date FROM message WHERE threadId = ? ORDER BY date",
+                                    arguments: ["\(accountId):\(gmailThreadId)"])
+        let hasDraft = rows.contains {
+            SyncEngine.labelIdsContain($0["labelIds"], "DRAFT") && !SyncEngine.labelIdsContain($0["labelIds"], "TRASH")
+        }
+        // A day less than the window: Gmail's `newer_than` counts whole days.
+        let start = days == 0 ? Date.distantPast : now.addingTimeInterval(-Double(days - 1) * 86_400)
+        guard !hasDraft, days == 0 || rows.contains(where: { $0["gmailId"] == gmailThreadId && $0["date"] > start })
+        else { return change }
+        let ids = rows.map { $0["gmailId"] as String }.filter { !$0.hasPrefix(SentEcho.idPrefix) }
+        return ids.isEmpty ? change : .modify(add: add, remove: remove, only: ids)
+    }
+
     /// Persist only columns changed by this user action. A whole-row save can
     /// overwrite a newer sync-derived subject, participant set, or reminder.
     static func updateChangedColumns(

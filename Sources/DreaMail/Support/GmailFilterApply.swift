@@ -51,7 +51,7 @@ enum GmailFilterApply {
     /// The same change on a local row (the fictional inbox has no Gmail).
     static func applyLocally(_ change: RemoteThreadChange, to thread: inout MailThread) {
         switch change {
-        case .modify(let add, let remove):
+        case .modify(let add, let remove, _):
             thread.applyLabelMutation(add: Set(add), remove: Set(remove))
             if remove.contains("UNREAD") { thread.isUnread = false }
         case .trash:

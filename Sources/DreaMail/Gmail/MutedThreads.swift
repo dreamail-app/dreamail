@@ -119,7 +119,7 @@ enum MutedThreads {
     static func removesInbox(_ change: RemoteThreadChange) -> Bool {
         change.steps.contains { step in
             switch step {
-            case .modify(_, let remove), .modifyMessages(_, _, let remove): return remove.contains("INBOX")
+            case .modify(_, let remove, _), .modifyMessages(_, _, let remove): return remove.contains("INBOX")
             default: return false
             }
         }

@@ -72,16 +72,12 @@ extension MailStore {
             scheduleThreadMutationReconciliation()
         }
 
-        // A backfill still running must derive this thread with the edit
-        // applied, or a later page would put the old labels back.
-        if isKnownAccount(thread.accountId) {
-            LocalThreadEdits.shared.record(threadIds: [thread.id], change: remote)
-        }
-        let persistence = enqueueThreadPersistence(from: thread, to: updated)
+        let persistence = enqueueThreadPersistence([.init(original: thread, updated: updated, change: remote)])
         let client = client(for: thread.accountId)
         let gmailThreadId = thread.gmailThreadId
         let isDemo = demoMode
         Task {
+            let change: RemoteThreadChange
             switch await persistence.value {
             case .failure(let error):
                 await MainActor.run {
@@ -93,14 +89,14 @@ extension MailStore {
                 }
                 if !isDemo { await self.sync(accountId: thread.accountId) }
                 return
-            case .success:
-                break
+            case .success(let changes):
+                change = changes[thread.id] ?? remote
             }
             // Demo interactions are intentionally local. They should feel real
             // without attempting Gmail calls for the fictional account.
             guard !isDemo else { return }
             await self.applyRemoteThreadChange(
-                remote, client: client, accountId: thread.accountId,
+                change, client: client, accountId: thread.accountId,
                 gmailThreadId: gmailThreadId)
         }
         return updated
@@ -130,7 +126,7 @@ extension MailStore {
         // An account waiting for sign-in queues too: each call would only
         // ask Google's token endpoint again with the dead token.
         if isOffline || alreadyQueued || accountsNeedingReauth.contains(accountId) {
-            await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
+            await queueThreadChanges([(gmailThreadId, change)], accountId: accountId)
             return
         }
         do {
@@ -139,19 +135,9 @@ extension MailStore {
             endedSnoozes.succeeded(threadId: "\(accountId):\(gmailThreadId)", change: change)
             pendingMutes.remove("\(accountId):\(gmailThreadId)")
         } catch {
-            switch RemoteThreadSend.disposition(for: error) {
-            case .queueOffline:
-                isOffline = true
-                await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
-            case .queue:
-                // Quota or server error: Gmail is reachable (not offline)
-                // but did not take the edit. Keep it for the replay ahead
-                // of the next sync instead of reverting the thread.
-                await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
-            case .queueReauthorize:
-                requireReauthorization(for: accountId)
-                await queueThreadChange(change, accountId: accountId, gmailThreadId: gmailThreadId)
-            case .revert:
+            if mustQueue(after: error, accountId: accountId) {
+                await queueThreadChanges([(gmailThreadId, change)], accountId: accountId)
+            } else {
                 lastError = error.localizedDescription
                 await forgetMuteIfThreadGone(error, accountId: accountId, gmailThreadId: gmailThreadId)
                 await rederiveThreadFromMessages(
@@ -159,6 +145,21 @@ extension MailStore {
                 await sync(accountId: accountId)
             }
         }
+    }
+
+    /// Notes what a failed edit says of the network and the sign-in. True:
+    /// park the edit for the replay; false: Gmail refused it.
+    private func mustQueue(after error: Error, accountId: String) -> Bool {
+        switch RemoteThreadSend.disposition(for: error) {
+        case .queueOffline: isOffline = true
+        // Quota or server error: Gmail is reachable (not offline) but did
+        // not take the edit. Kept for the replay ahead of the next sync
+        // instead of reverting the thread.
+        case .queue: break
+        case .queueReauthorize: requireReauthorization(for: accountId)
+        case .revert: return false
+        }
+        return true
     }
 
     /// Gmail answered 404 for the conversation: it is gone, and so is its
@@ -188,16 +189,19 @@ extension MailStore {
         try await RemoteThreadSend.send(change, via: client, gmailThreadId: gmailThreadId)
     }
 
-    private func queueThreadChange(_ change: RemoteThreadChange,
-                                   accountId: String, gmailThreadId: String) async {
+    /// In one write: no later edit of these conversations gets in between.
+    private func queueThreadChanges(_ changes: [(gmailThreadId: String, change: RemoteThreadChange)],
+                                    accountId: String) async {
         let pool = db
         do {
             try await pool.write { db in
                 // Removed meanwhile (DEC-019): a late edit must not outlive
                 // it and replay if the address is added again.
                 guard try Account.fetchOne(db, key: accountId) != nil else { return }
-                try PendingThreadOp.enqueue(db, accountId: accountId,
-                                            gmailThreadId: gmailThreadId, change: change)
+                for (gmailThreadId, change) in changes {
+                    try PendingThreadOp.enqueue(db, accountId: accountId,
+                                                gmailThreadId: gmailThreadId, change: change)
+                }
             }
         } catch {
             lastError = "Couldn't queue the change for later: \(error.localizedDescription)"
@@ -295,7 +299,8 @@ extension MailStore {
             return
         }
         var pass = ThreadOpReplay.Pass()
-        replay: for row in rows {
+        let sent = await replaySharedThreadOps(rows, pass: &pass)
+        replay: for row in rows where !sent.contains(row.id) {
             guard !isShuttingDown else { break }
             guard isKnownAccount(row.accountId) else {
                 // The account was removed: no token, no thread rows. The
@@ -310,16 +315,16 @@ extension MailStore {
             // endpoint again with the dead token. Sign-in clears the flag.
             guard !pass.skips(row.accountId), !accountsNeedingReauth.contains(row.accountId)
             else { continue }
+            // Read at the start of the pass: a row deleted since (the stale
+            // discards dropped at sign-in) is not sent, and one edited since
+            // (an undo) waits for the next pass.
+            guard (try? await pool.read({ db in try row.isUnchanged(db) })) == true else { continue }
             guard let change = row.change, !change.isEmpty else {
                 await rederiveThreadFromMessages(
                     accountId: row.accountId, gmailThreadId: row.gmailThreadId)
                 _ = try? await pool.write { db in try PendingThreadOp.deleteOne(db, key: row.id) }
                 continue
             }
-            // Read at the start of the pass: a row deleted since (the stale
-            // discards dropped at sign-in) is not sent.
-            guard (try? await pool.read({ db in try PendingThreadOp.exists(db, key: row.id) })) == true
-            else { continue }
             let gmail = client(for: row.accountId)
             var shouldDelete = false
             var shouldRederive = false
@@ -364,11 +369,7 @@ extension MailStore {
             // and replays next time — label edits and trash are idempotent, so
             // re-sending the already-sent part is harmless.
             if shouldDelete {
-                let deleted = (try? await pool.write { db -> Bool in
-                    let current = try PendingThreadOp.filter(Column("id") == row.id).fetchOne(db)
-                    guard current?.updatedAt == row.updatedAt else { return false }
-                    return try PendingThreadOp.deleteOne(db, key: row.id)
-                }) ?? false
+                let deleted = (try? await pool.write { db in try row.deleteIfUnchanged(db) }) ?? false
                 // A row that picked up a new edit mid-flush stays queued; do
                 // not revert the thread under that edit.
                 if deleted {
@@ -385,22 +386,60 @@ extension MailStore {
         await reloadPendingThreadOpCount()
     }
 
-    /// Writes the optimistic result to the thread row only. Message rows are
+    /// The replay's first step: the rows that can share a request
+    /// (`SharedThreadEdits`), so a bulk edit made offline does not hold the
+    /// sync back. Returns the ids of the rows sent. A failure leaves its rows
+    /// to the loop above, which decides what it means; after a rate limit
+    /// `pass` skips the account, since each further call would fail too.
+    private func replaySharedThreadOps(_ rows: [PendingThreadOp],
+                                       pass: inout ThreadOpReplay.Pass) async -> Set<Int64?> {
+        var sent = Set<Int64?>()
+        var failed = Set<String>()
+        for group in SharedThreadEdits.replayGroups(rows) {
+            let accountId = group[0].accountId
+            guard !isShuttingDown else { break }
+            guard isKnownAccount(accountId), !accountsNeedingReauth.contains(accountId),
+                  !failed.contains(accountId) else { continue }
+            do {
+                let replayed = try await SharedThreadEdits.replay(group, db: db, via: client(for: accountId))
+                guard !replayed.isEmpty else { continue }
+                noteSent(replayed)
+                sent.formUnion(replayed.map { $0.row?.id })
+            } catch {
+                let disposition = RemoteThreadSend.disposition(for: error)
+                if disposition == .queueOffline { break }
+                // Refused for one of its ids: the next group can still go.
+                if disposition != .revert { failed.insert(accountId) }
+                if ThreadEditRetryPolicy.serverFailure(error) == .rateLimited { pass.skip(accountId) }
+            }
+        }
+        return sent
+    }
+
+    /// Gmail took a shared request.
+    private func noteSent(_ members: [SharedThreadEdits.Member]) {
+        isOffline = false
+        for member in members {
+            endedSnoozes.succeeded(threadId: member.threadId, change: member.change)
+            pendingMutes.remove(member.threadId)
+        }
+    }
+
+    /// Writes the optimistic results to the thread rows only, in one
+    /// transaction chained behind the serial write tail, and returns what to
+    /// send to Gmail (`OptimisticThreadWrite.persist`). Message rows are
     /// left alone: they change when Gmail's history reports the edit, and
     /// until then they are the revert source if Gmail rejects it.
     private func enqueueThreadPersistence(
-        from original: MailThread, to updated: MailThread
-    ) -> Task<Result<Void, Error>, Never> {
+        _ edits: [OptimisticThreadWrite.Edit]
+    ) -> Task<Result<[String: RemoteThreadChange], Error>, Never> {
         let predecessor = threadMutationPersistenceTask
         let pool = db
-        let task: Task<Result<Void, Error>, Never> = Task.detached {
-            () -> Result<Void, Error> in
+        let task: Task<Result<[String: RemoteThreadChange], Error>, Never> = Task.detached {
+            () -> Result<[String: RemoteThreadChange], Error> in
             _ = await predecessor?.value
             do {
-                try await pool.write { db in
-                    try OptimisticThreadWrite.updateChangedColumns(db, from: original, to: updated)
-                }
-                return .success(())
+                return .success(try await pool.write { db in try OptimisticThreadWrite.persist(db, edits) })
             } catch {
                 return .failure(error)
             }
@@ -475,8 +514,9 @@ extension MailStore {
     /// in-memory list, one write transaction for every thread row (instead of
     /// one chained transaction each), then the usual per-thread Gmail calls
     /// (`threads.modify` / `threads.trash`) run a few at a time per account.
-    /// Per-thread calls stay on purpose: `threads.modify` also covers messages
-    /// not synced yet, which an id-based `messages.batchModify` would miss.
+    /// Archive, snooze and mark-read name the messages of each thread
+    /// (`OptimisticThreadWrite.namingKnownMessages`), so one request can
+    /// carry many threads (`SharedThreadEdits`).
     ///
     /// Returns the post-action copies, in `targets` order (the undo base).
     ///
@@ -520,7 +560,7 @@ extension MailStore {
 
         // Same optimistic order as `mutateThread`, per row, before any
         // SQLCipher or Gmail work can delay what the user sees.
-        var edits: [(original: MailThread, updated: MailThread)] = []
+        var edits: [OptimisticThreadWrite.Edit] = []
         edits.reserveCapacity(targets.count)
         let live = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var badgeDelta = 0
@@ -533,18 +573,14 @@ extension MailStore {
             badgeDelta += dockBadgeDelta(from: current, to: copy)
             accountDelta.merge(accountUnreadDelta(from: current, to: copy), uniquingKeysWith: +)
             applyOptimisticThreadUpdate(copy)
-            edits.append((thread, copy))
+            edits.append(.init(original: thread, updated: copy, change: remotes[thread.id] ?? remote))
         }
         // One paint for the whole action, not one per row.
         applyDockBadgeDelta(badgeDelta)
         applyAccountUnreadDelta(accountDelta)
         scheduleThreadMutationReconciliation()
 
-        for thread in targets where isKnownAccount(thread.accountId) {
-            LocalThreadEdits.shared.record(threadIds: [thread.id],
-                                           change: remotes[thread.id] ?? remote)
-        }
-        let persistence = enqueueBulkThreadPersistence(edits)
+        let persistence = enqueueThreadPersistence(edits)
         let isDemo = demoMode
         var accountIds: [String] = []
         for thread in targets where !accountIds.contains(thread.accountId) {
@@ -558,6 +594,7 @@ extension MailStore {
         bulkRemoteTail = Task {
             _ = await predecessor?.value
             if self.isShuttingDown { return }
+            let changes: [String: RemoteThreadChange]
             switch await persistence.value {
             case .failure(let error):
                 // One transaction: every row rolled back together, so every
@@ -570,11 +607,11 @@ extension MailStore {
                     for accountId in accountIds { await self.sync(accountId: accountId) }
                 }
                 return
-            case .success:
-                break
+            case .success(let named):
+                changes = named
             }
             guard !isDemo else { return }
-            await self.applyRemoteBulkThreadChange(remote, remotes: remotes, threads: targets)
+            await self.applyRemoteBulkThreadChange(remote, remotes: changes, threads: targets)
         }
         return edits.map(\.updated)
     }
@@ -591,57 +628,63 @@ extension MailStore {
         }
     }
 
-    /// Bulk counterpart of `enqueueThreadPersistence`: every thread row in
-    /// one write transaction, still chained behind the serial write tail so
-    /// a later single-row edit cannot land before it.
-    private func enqueueBulkThreadPersistence(
-        _ edits: [(original: MailThread, updated: MailThread)]
-    ) -> Task<Result<Void, Error>, Never> {
-        let predecessor = threadMutationPersistenceTask
-        let pool = db
-        let task: Task<Result<Void, Error>, Never> = Task.detached {
-            () -> Result<Void, Error> in
-            _ = await predecessor?.value
-            do {
-                try await pool.write { db in
-                    for edit in edits {
-                        try OptimisticThreadWrite.updateChangedColumns(
-                            db, from: edit.original, to: edit.updated)
-                    }
-                }
-                return .success(())
-            } catch {
-                return .failure(error)
-            }
-        }
-        threadMutationPersistenceTask = task
-        return task
-    }
-
     /// Gmail calls in flight at once per account for one bulk edit. The
     /// client's quota bucket already paces spend; the cap keeps a 500-row
     /// select-all from opening 500 requests while still overlapping round
     /// trips (the old path launched one unbounded task per thread).
     nonisolated static let bulkRemoteMaxInFlight = 4
 
-    /// Push one bulk edit to Gmail through the per-thread path, bounded per
-    /// account. Each thread keeps its own offline queueing, queued-edit
-    /// folding, rollback, banner, and resync in `applyRemoteThreadChange`.
+    /// Push one bulk edit to Gmail, bounded per account: conversations that
+    /// can share a request (`SharedThreadEdits`) in one, the others through
+    /// the per-thread path. There each thread keeps its own offline queueing,
+    /// queued-edit folding, rollback, banner, and resync
+    /// (`applyRemoteThreadChange`).
     private func applyRemoteBulkThreadChange(_ change: RemoteThreadChange,
                                              remotes: [String: RemoteThreadChange] = [:],
                                              threads: [MailThread]) async {
-        await BoundedLanes.run(threads, maxInFlight: Self.bulkRemoteMaxInFlight,
-                               lane: { $0.accountId }) { thread in
-            await self.applyRemoteBulkThreadMember(remotes[thread.id] ?? change, thread: thread)
+        let groups = SharedThreadEdits.groups(threads.map {
+            .init(accountId: $0.accountId, gmailThreadId: $0.gmailThreadId, change: remotes[$0.id] ?? change)
+        })
+        // One lane per account: its shared requests, then what they leave.
+        let byAccount = Dictionary(grouping: groups) { $0[0].accountId }
+        await BoundedLanes.run(Array(byAccount), maxInFlight: 1, lane: { $0.key }) { _, groups in
+            var left: [SharedThreadEdits.Member] = []
+            for group in groups { left += await self.applySharedThreadEdit(group) }
+            await BoundedLanes.run(left, maxInFlight: Self.bulkRemoteMaxInFlight,
+                                   lane: { $0.accountId }) { await self.applyRemoteBulkThreadMember($0) }
         }
     }
 
-    private func applyRemoteBulkThreadMember(_ change: RemoteThreadChange,
-                                             thread: MailThread) async {
+    /// Sends the group's conversations that have no queued edit in one
+    /// request, and queues them if it could not go. Returns those left for
+    /// the per-thread path: all of them offline, waiting for sign-in, or
+    /// when Gmail refused the request.
+    private func applySharedThreadEdit(_ group: [SharedThreadEdits.Member]) async -> [SharedThreadEdits.Member] {
+        let accountId = group[0].accountId
+        guard group.count > 1, !isShuttingDown, !isOffline, !accountsNeedingReauth.contains(accountId)
+        else { return group }
+        let pool = db
+        guard let queued = try? await pool.read({ db in
+            try String.fetchSet(db, sql: "SELECT gmailThreadId FROM pendingThreadOp WHERE accountId = ?",
+                                arguments: [accountId])
+        }) else { return group }
+        let ready = group.filter { !queued.contains($0.gmailThreadId) }
+        guard ready.count > 1 else { return group }
+        do {
+            try await SharedThreadEdits.send(ready, via: client(for: accountId))
+            noteSent(ready)
+        } catch {
+            guard mustQueue(after: error, accountId: accountId) else { return group }
+            await queueThreadChanges(ready.map { ($0.gmailThreadId, $0.change) }, accountId: accountId)
+        }
+        return group.filter { queued.contains($0.gmailThreadId) }
+    }
+
+    private func applyRemoteBulkThreadMember(_ member: SharedThreadEdits.Member) async {
         guard !isShuttingDown else { return }
         await applyRemoteThreadChange(
-            change, client: client(for: thread.accountId),
-            accountId: thread.accountId, gmailThreadId: thread.gmailThreadId)
+            member.change, client: client(for: member.accountId),
+            accountId: member.accountId, gmailThreadId: member.gmailThreadId)
     }
 
     /// Re-pin threads under an active unread/read filter so a previously
@@ -1183,15 +1226,11 @@ extension MailStore {
                            foldThreadFlags: Bool) -> Task<Void, Never>? {
         let edits = edits.filter { !$0.ids.isEmpty }
         guard !isShuttingDown, !edits.isEmpty, !(add.isEmpty && remove.isEmpty) else { return nil }
-        var remotes: [String: RemoteThreadChange] = [:]
-        for edit in edits {
-            remotes[edit.row.id] = .modifyMessages(ids: edit.ids, add: add, remove: remove)
-        }
+        let remotes = Dictionary(edits.map {
+            ($0.row.id, RemoteThreadChange.modifyMessages(ids: $0.ids, add: add, remove: remove))
+        }, uniquingKeysWith: { _, last in last })
         let rows = edits.map(\.row)
         let rowIds = Set(rows.map(\.id))
-        for row in rows where isKnownAccount(row.accountId) {
-            LocalThreadEdits.shared.record(threadIds: [row.id], change: remotes[row.id] ?? .modify())
-        }
         let pool = db
         // After the thread edits already on their way to the database: the
         // derive below must start from them.
@@ -1200,6 +1239,7 @@ extension MailStore {
             _ = await persisted?.value
             try await pool.write { db in
                 for edit in edits {
+                    try OptimisticThreadWrite.record(db, remotes[edit.row.id] ?? .modify(), thread: edit.row)
                     if foldThreadFlags {
                         try TrashedMessages.applyMessageEdit(db, thread: edit.row, ids: edit.ids,
                                                              add: add, remove: remove)

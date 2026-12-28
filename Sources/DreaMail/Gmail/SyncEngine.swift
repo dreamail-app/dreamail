@@ -644,6 +644,10 @@ actor SyncEngine {
 
     private func fullBackfill(reconcileCached: Bool = false,
                               progress: (@Sendable (String) -> Void)?) async throws -> String {
+        // Until the listing below ends, older messages can be missing here
+        // (`OptimisticThreadWrite.namingKnownMessages`). A run cut short
+        // leaves it unset, and the next pass lists the window again.
+        UserDefaults.standard.removeObject(forKey: WindowBackfill.listedKey(accountId: accountId))
         // Read before listing: history from this id onward replays anything
         // that changes while the backfill runs. A first sync keeps the id of
         // its first attempt until it completes: a run cut short (quit,
@@ -772,14 +776,17 @@ actor SyncEngine {
 
     /// Records ids a catch-up could not download (see `MissingMessages`).
     /// `arrived`: as `PendingUpsert.arrived`, for the retry.
-    private func noteMissedMessages(notFound: [String], skipped: [String],
+    private func noteMissedMessages(notFound: [String], skipped: [String], refs: [GMessageList.Ref],
                                     syncedAt: Date? = nil,
                                     arrived: (String) -> Bool? = { _ in nil }) {
         guard !notFound.isEmpty || !skipped.isEmpty else { return }
         var missing = MissingMessages.load(accountId: accountId)
         let now = Date()
-        missing.noteMissed(notFound, notFound: true, now: now, syncedAt: syncedAt, arrived: arrived)
-        missing.noteMissed(skipped, notFound: false, now: now, syncedAt: syncedAt, arrived: arrived)
+        let threadIds = Dictionary(refs.map { ($0.id, $0.threadId) }, uniquingKeysWith: { first, _ in first })
+        missing.noteMissed(notFound, notFound: true, now: now, threadIds: threadIds,
+                           syncedAt: syncedAt, arrived: arrived)
+        missing.noteMissed(skipped, notFound: false, now: now, threadIds: threadIds,
+                           syncedAt: syncedAt, arrived: arrived)
         missing.save(accountId: accountId)
     }
 
@@ -1441,7 +1448,7 @@ actor SyncEngine {
                         try Account.fetchOne(db, key: accountId)?.lastSyncAt
                     }
                     noteMissedMessages(notFound: report.notFoundIds, skipped: report.skippedIds,
-                                       syncedAt: synced ?? .distantPast)
+                                       refs: refs, syncedAt: synced ?? .distantPast)
                 }
                 // Parse off this actor, in parallel, one slice at a time; the
                 // loop then only buffers and flushes, in fetch order. Slicing
@@ -1951,7 +1958,10 @@ actor SyncEngine {
                 // History moves past these: keep them for later passes
                 // (`MissingMessages`) instead of losing them for good.
                 noteMissedMessages(notFound: report.notFoundIds, skipped: report.skippedIds,
-                                   arrived: arrived)
+                                   refs: records.flatMap { item in
+                                       (item.messagesAdded ?? []).map(\.message)
+                                           + ((item.labelsAdded ?? []) + (item.labelsRemoved ?? [])).map(\.message)
+                                   }, arrived: arrived)
                 for range in Self.parseSliceRanges(count: report.messages.count) {
                     let slice = Array(report.messages[range])
                     let parsedSlice = await MessageParser.parseConcurrently(
@@ -2029,13 +2039,14 @@ actor SyncEngine {
     }
 
     /// A message as Gmail holds it once `change` lands: a thread edit
-    /// applies to every message of the thread. Trash mirrors the local
+    /// applies to every message of the thread, or to those it names. Trash mirrors the local
     /// trash (`ThreadUndo.apply`). Pure — unit-tested.
     static func applyingLocalEdit(_ change: RemoteThreadChange, to message: Message) -> Message {
         let add: [String]
         let remove: [String]
         switch change {
-        case .modify(let a, let r):
+        case .modify(let a, let r, let only):
+            guard only?.contains(message.gmailId) ?? true else { return message }
             add = a
             remove = r
         case .trash:

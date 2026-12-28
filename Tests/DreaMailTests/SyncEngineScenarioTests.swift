@@ -138,6 +138,27 @@ final class SyncEngineScenarioTests: XCTestCase {
         XCTAssertEqual(stub.unmatched, [])
     }
 
+    /// While the window is listed again it does not count as listed: an
+    /// archive then changes the whole thread (`namingKnownMessages`). Cut
+    /// short, it stays so until a listing ends.
+    func testTheWindowIsNotListedDuringARebuild() async throws {
+        try seed(historyId: "100")
+        let key = WindowBackfill.listedKey(accountId: account)
+        let stub = SyncStubProtocol.state
+        stub.route("GET /history", .status(404, "{}"))
+        stub.route("GET /profile", .json(#"{"emailAddress":"x@example.com","historyId":"500"}"#))
+        stub.route("GET /messages", .status(400, "{}"), .json(#"{"messages":[{"id":"m1","threadId":"t-m1"}]}"#))
+        stub.route("GET /messages/m1", .json("""
+            {"id":"m1","threadId":"t-m1","labelIds":["INBOX"],"internalDate":"1700000000000",
+             "payload":{"mimeType":"text/plain","headers":[{"name":"Subject","value":"Example"}]}}
+            """))
+        let engine = engine()
+        _ = try? await engine.syncNow()
+        XCTAssertNil(UserDefaults.standard.object(forKey: key))
+        _ = try await engine.syncNow()
+        XCTAssertEqual(UserDefaults.standard.object(forKey: key) as? Int, 90)
+    }
+
     // MARK: - Error on a later page
 
     /// Pages are all read before any record is applied: a failure on page 2
