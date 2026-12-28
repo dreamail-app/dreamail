@@ -22,12 +22,16 @@ struct MissingMessages: Codable, Equatable {
         /// Missed without history: the account's last sync back then, since
         /// the retry comes after a later one.
         var syncedAt: Date? = nil
+        /// Gmail id of its conversation; nil in entries of older versions.
+        var threadId: String? = nil
 
         /// `arrived`, for the message now read with this `date`.
         func arrived(_ date: Date) -> Bool? { arrived ?? syncedAt.map { date > $0 } }
     }
 
     private(set) var entries: [String: Entry] = [:]
+    /// Conversations with a message dropped without ever being downloaded.
+    private(set) var gaveUp: Set<String>? = nil
 
     /// At most this many ids are kept; past it the oldest give way.
     static let maxEntries = 500
@@ -43,7 +47,12 @@ struct MissingMessages: Codable, Equatable {
     static let maxAge: TimeInterval = 30 * 86_400
 
     var count: Int { entries.count }
-    var isEmpty: Bool { entries.isEmpty }
+    var isEmpty: Bool { entries.isEmpty && gaveUp == nil }
+
+    /// Gmail may hold a message of this conversation that is not stored here.
+    func mayLackMessage(ofThread threadId: String) -> Bool {
+        gaveUp?.contains(threadId) == true || entries.values.contains { ($0.threadId ?? threadId) == threadId }
+    }
 
     /// What the status line counts: ids whose last failure was not a 404.
     /// A 404 is the normal answer for a message deleted between the
@@ -58,11 +67,20 @@ struct MissingMessages: Codable, Equatable {
 
     /// Drops ids first seen more than `maxAge` ago.
     mutating func expire(now: Date) {
-        entries = entries.filter { now.timeIntervalSince($0.value.firstSeen) < Self.maxAge }
+        giveUp(entries.filter { now.timeIntervalSince($0.value.firstSeen) >= Self.maxAge }.map(\.key))
+    }
+
+    private mutating func giveUp(_ ids: [String]) {
+        for id in ids {
+            guard let entry = entries.removeValue(forKey: id), !entry.lastWasNotFound,
+                  let threadId = entry.threadId else { continue }
+            gaveUp = (gaveUp ?? []).union([threadId])
+        }
     }
 
     /// A catch-up could not download `ids` (`notFound`: Gmail answered 404).
     mutating func noteMissed(_ ids: [String], notFound: Bool, now: Date,
+                             threadIds: [String: String] = [:],
                              syncedAt: Date? = nil,
                              arrived: (String) -> Bool? = { _ in nil }) {
         for id in ids {
@@ -72,11 +90,12 @@ struct MissingMessages: Codable, Equatable {
                 entry.lastWasNotFound = notFound
                 entry.arrived = arrived(id) ?? entry.arrived
                 entry.syncedAt = entry.syncedAt ?? syncedAt
+                entry.threadId = entry.threadId ?? threadIds[id]
                 entries[id] = entry
             } else {
                 entries[id] = Entry(firstSeen: now, lastTried: now, attempts: 1,
                                     lastWasNotFound: notFound, arrived: arrived(id),
-                                    syncedAt: syncedAt)
+                                    syncedAt: syncedAt, threadId: threadIds[id])
             }
         }
         trim()
@@ -119,7 +138,7 @@ struct MissingMessages: Codable, Equatable {
         guard entries.count > Self.maxEntries else { return }
         let oldest = entries.sorted { ($0.value.firstSeen, $0.key) < ($1.value.firstSeen, $1.key) }
             .prefix(entries.count - Self.maxEntries).map(\.key)
-        for id in oldest { entries.removeValue(forKey: id) }
+        giveUp(oldest)
     }
 
     // MARK: - Storage (per account, removed with the account)

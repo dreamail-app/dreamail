@@ -72,16 +72,12 @@ extension MailStore {
             scheduleThreadMutationReconciliation()
         }
 
-        // A backfill still running must derive this thread with the edit
-        // applied, or a later page would put the old labels back.
-        if isKnownAccount(thread.accountId) {
-            LocalThreadEdits.shared.record(threadIds: [thread.id], change: remote)
-        }
-        let persistence = enqueueThreadPersistence(from: thread, to: updated)
+        let persistence = enqueueThreadPersistence([.init(original: thread, updated: updated, change: remote)])
         let client = client(for: thread.accountId)
         let gmailThreadId = thread.gmailThreadId
         let isDemo = demoMode
         Task {
+            let change: RemoteThreadChange
             switch await persistence.value {
             case .failure(let error):
                 await MainActor.run {
@@ -93,14 +89,14 @@ extension MailStore {
                 }
                 if !isDemo { await self.sync(accountId: thread.accountId) }
                 return
-            case .success:
-                break
+            case .success(let changes):
+                change = changes[thread.id] ?? remote
             }
             // Demo interactions are intentionally local. They should feel real
             // without attempting Gmail calls for the fictional account.
             guard !isDemo else { return }
             await self.applyRemoteThreadChange(
-                remote, client: client, accountId: thread.accountId,
+                change, client: client, accountId: thread.accountId,
                 gmailThreadId: gmailThreadId)
         }
         return updated
@@ -385,22 +381,21 @@ extension MailStore {
         await reloadPendingThreadOpCount()
     }
 
-    /// Writes the optimistic result to the thread row only. Message rows are
+    /// Writes the optimistic results to the thread rows only, in one
+    /// transaction chained behind the serial write tail, and returns what to
+    /// send to Gmail (`OptimisticThreadWrite.persist`). Message rows are
     /// left alone: they change when Gmail's history reports the edit, and
     /// until then they are the revert source if Gmail rejects it.
     private func enqueueThreadPersistence(
-        from original: MailThread, to updated: MailThread
-    ) -> Task<Result<Void, Error>, Never> {
+        _ edits: [OptimisticThreadWrite.Edit]
+    ) -> Task<Result<[String: RemoteThreadChange], Error>, Never> {
         let predecessor = threadMutationPersistenceTask
         let pool = db
-        let task: Task<Result<Void, Error>, Never> = Task.detached {
-            () -> Result<Void, Error> in
+        let task: Task<Result<[String: RemoteThreadChange], Error>, Never> = Task.detached {
+            () -> Result<[String: RemoteThreadChange], Error> in
             _ = await predecessor?.value
             do {
-                try await pool.write { db in
-                    try OptimisticThreadWrite.updateChangedColumns(db, from: original, to: updated)
-                }
-                return .success(())
+                return .success(try await pool.write { db in try OptimisticThreadWrite.persist(db, edits) })
             } catch {
                 return .failure(error)
             }
@@ -475,8 +470,8 @@ extension MailStore {
     /// in-memory list, one write transaction for every thread row (instead of
     /// one chained transaction each), then the usual per-thread Gmail calls
     /// (`threads.modify` / `threads.trash`) run a few at a time per account.
-    /// Per-thread calls stay on purpose: `threads.modify` also covers messages
-    /// not synced yet, which an id-based `messages.batchModify` would miss.
+    /// Archive, snooze and mark-read name the messages of each thread
+    /// (`OptimisticThreadWrite.namingKnownMessages`).
     ///
     /// Returns the post-action copies, in `targets` order (the undo base).
     ///
@@ -520,7 +515,7 @@ extension MailStore {
 
         // Same optimistic order as `mutateThread`, per row, before any
         // SQLCipher or Gmail work can delay what the user sees.
-        var edits: [(original: MailThread, updated: MailThread)] = []
+        var edits: [OptimisticThreadWrite.Edit] = []
         edits.reserveCapacity(targets.count)
         let live = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var badgeDelta = 0
@@ -533,18 +528,14 @@ extension MailStore {
             badgeDelta += dockBadgeDelta(from: current, to: copy)
             accountDelta.merge(accountUnreadDelta(from: current, to: copy), uniquingKeysWith: +)
             applyOptimisticThreadUpdate(copy)
-            edits.append((thread, copy))
+            edits.append(.init(original: thread, updated: copy, change: remotes[thread.id] ?? remote))
         }
         // One paint for the whole action, not one per row.
         applyDockBadgeDelta(badgeDelta)
         applyAccountUnreadDelta(accountDelta)
         scheduleThreadMutationReconciliation()
 
-        for thread in targets where isKnownAccount(thread.accountId) {
-            LocalThreadEdits.shared.record(threadIds: [thread.id],
-                                           change: remotes[thread.id] ?? remote)
-        }
-        let persistence = enqueueBulkThreadPersistence(edits)
+        let persistence = enqueueThreadPersistence(edits)
         let isDemo = demoMode
         var accountIds: [String] = []
         for thread in targets where !accountIds.contains(thread.accountId) {
@@ -558,6 +549,7 @@ extension MailStore {
         bulkRemoteTail = Task {
             _ = await predecessor?.value
             if self.isShuttingDown { return }
+            let changes: [String: RemoteThreadChange]
             switch await persistence.value {
             case .failure(let error):
                 // One transaction: every row rolled back together, so every
@@ -570,11 +562,11 @@ extension MailStore {
                     for accountId in accountIds { await self.sync(accountId: accountId) }
                 }
                 return
-            case .success:
-                break
+            case .success(let named):
+                changes = named
             }
             guard !isDemo else { return }
-            await self.applyRemoteBulkThreadChange(remote, remotes: remotes, threads: targets)
+            await self.applyRemoteBulkThreadChange(remote, remotes: changes, threads: targets)
         }
         return edits.map(\.updated)
     }
@@ -589,33 +581,6 @@ extension MailStore {
                           remote: ThreadUndo.undoRemote(action, wasInInbox: wasInInbox),
                           local: { ThreadUndo.restore(action, wasInInbox: wasInInbox, &$0) })
         }
-    }
-
-    /// Bulk counterpart of `enqueueThreadPersistence`: every thread row in
-    /// one write transaction, still chained behind the serial write tail so
-    /// a later single-row edit cannot land before it.
-    private func enqueueBulkThreadPersistence(
-        _ edits: [(original: MailThread, updated: MailThread)]
-    ) -> Task<Result<Void, Error>, Never> {
-        let predecessor = threadMutationPersistenceTask
-        let pool = db
-        let task: Task<Result<Void, Error>, Never> = Task.detached {
-            () -> Result<Void, Error> in
-            _ = await predecessor?.value
-            do {
-                try await pool.write { db in
-                    for edit in edits {
-                        try OptimisticThreadWrite.updateChangedColumns(
-                            db, from: edit.original, to: edit.updated)
-                    }
-                }
-                return .success(())
-            } catch {
-                return .failure(error)
-            }
-        }
-        threadMutationPersistenceTask = task
-        return task
     }
 
     /// Gmail calls in flight at once per account for one bulk edit. The
@@ -1183,15 +1148,11 @@ extension MailStore {
                            foldThreadFlags: Bool) -> Task<Void, Never>? {
         let edits = edits.filter { !$0.ids.isEmpty }
         guard !isShuttingDown, !edits.isEmpty, !(add.isEmpty && remove.isEmpty) else { return nil }
-        var remotes: [String: RemoteThreadChange] = [:]
-        for edit in edits {
-            remotes[edit.row.id] = .modifyMessages(ids: edit.ids, add: add, remove: remove)
-        }
+        let remotes = Dictionary(edits.map {
+            ($0.row.id, RemoteThreadChange.modifyMessages(ids: $0.ids, add: add, remove: remove))
+        }, uniquingKeysWith: { _, last in last })
         let rows = edits.map(\.row)
         let rowIds = Set(rows.map(\.id))
-        for row in rows where isKnownAccount(row.accountId) {
-            LocalThreadEdits.shared.record(threadIds: [row.id], change: remotes[row.id] ?? .modify())
-        }
         let pool = db
         // After the thread edits already on their way to the database: the
         // derive below must start from them.
@@ -1200,6 +1161,7 @@ extension MailStore {
             _ = await persisted?.value
             try await pool.write { db in
                 for edit in edits {
+                    try OptimisticThreadWrite.record(db, remotes[edit.row.id] ?? .modify(), thread: edit.row)
                     if foldThreadFlags {
                         try TrashedMessages.applyMessageEdit(db, thread: edit.row, ids: edit.ids,
                                                              add: add, remove: remove)
