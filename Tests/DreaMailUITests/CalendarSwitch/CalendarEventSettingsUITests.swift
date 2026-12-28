@@ -93,9 +93,7 @@ final class CalendarEventSettingsUITests: XCTestCase {
         XCTAssertTrue(entry.appears(timeout: 5), "\(item) in \(id)")
         entry.click()
         XCTAssertTrue(UITestWait.until(5) { self.text(menu) == item }, "\(id) shows \(item): \(text(menu))")
-        // The menu fades out after the pick. A click on CI right after it
-        // (Remove, in two failed runs, with no scroll between) was
-        // synthesized and did nothing: wait until the menu is gone.
+        // The menu fades out after the pick: wait until it is gone.
         XCTAssertTrue(UITestWait.until(5) { !entry.exists }, "\(item) menu closed")
     }
 
@@ -121,8 +119,8 @@ final class CalendarEventSettingsUITests: XCTestCase {
         let saved = events(app, titled: title).firstMatch
         XCTAssertTrue(saved.appears(timeout: 10), "saved")
         XCTAssertFalse(element(app, "calendarPanelWriteMessage").exists, "no error")
-        saved.doubleClick()
-        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "its details")
+        let details = element(app, "calendarEventPopover")
+        XCTAssertTrue(UITestWait.input("Open details", until: { details.exists }) { saved.doubleClick() }, "its details")
         element(app, "calendarPopoverEdit").click()
         XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5), "edited in the panel")
     }
@@ -161,17 +159,16 @@ final class CalendarEventSettingsUITests: XCTestCase {
         newEvent(app, titled: "Focus block")
 
         // A second row added and removed, then the first one's unit changed.
-        // In this order on purpose: on CI the first click on Remove right
-        // after the unit menu closed was lost (runs 47644783443 and
-        // 49861641199: menu gone, button in full view, no scroll between the
-        // two clicks, row untouched). The cause in the app is not known;
-        // clicks after the Busy and Visibility menus were never lost.
+        // One click on Remove, never repeated: a lost one was an app bug, now
+        // and then, with a target of 10.5 pt (#712).
         reveal(app, "calendarEditorAddNotification")
         element(app, "calendarEditorAddNotification").click()
         XCTAssertTrue(element(app, "calendarEditorNotification.1").appears(timeout: 5), "added")
         XCTAssertEqual(text(element(app, "calendarEditorNotificationCount.1")), "30", "Google's half an hour")
         reveal(app, "calendarEditorNotificationRemove.1")
-        element(app, "calendarEditorNotificationRemove.1").click()
+        let remove = element(app, "calendarEditorNotificationRemove.1")
+        XCTAssertGreaterThanOrEqual(remove.frame.height, 20, "a target larger than the form's 7 pt shift")
+        remove.click()
         XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }, "removed")
         choose(app, "calendarEditorNotificationUnit.0", "hours")
 

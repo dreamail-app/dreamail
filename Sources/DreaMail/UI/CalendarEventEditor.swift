@@ -620,10 +620,11 @@ struct CalendarEventEditor: View {
                 .accessibilityIdentifier("calendarEditorMeetAdded")
                 Spacer(minLength: 4)
                 Button { draft.addMeet = false } label: {
-                    Label("Remove Google Meet", systemImage: "xmark")
+                    Label("Remove Google Meet", systemImage: "xmark").removeTarget()
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
+                .padding(.horizontal, -6)
                 .help("Remove Google Meet")
                 .accessibilityIdentifier("calendarEditorMeetRemove")
             }
@@ -815,9 +816,10 @@ struct CalendarEventEditor: View {
                         // changed since.
                         editReminders { rows in if rows.indices.contains(index) { rows.remove(at: index) } }
                     } label: {
-                        Image(systemName: "xmark")
+                        Image(systemName: "xmark").removeTarget()
                     }
                     .buttonStyle(.borderless)
+                    .padding(.horizontal, -6)
                     .help("Remove notification")
                     .accessibilityLabel("Remove notification")
                     .accessibilityIdentifier("calendarEditorNotificationRemove.\(index)")
@@ -994,5 +996,15 @@ private struct VisibilityHelp: View {
         .help("About visibility")
         .accessibilityLabel("About visibility")
         .accessibilityIdentifier("calendarEditorVisibilityHelp")
+    }
+}
+
+private extension View {
+    /// A × label's click area, as tall as a notification row: the form can
+    /// shift by 7 pt between press and release, and the bare 10 pt glyph
+    /// lost the click (#712). The button's -6 padding keeps the glyph's
+    /// place: the area reaches into the empty space beside it.
+    func removeTarget() -> some View {
+        frame(width: 24, height: 24).contentShape(Rectangle())
     }
 }
