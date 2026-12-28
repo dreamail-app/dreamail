@@ -100,6 +100,41 @@ final class SendScheduleTests: XCTestCase {
         XCTAssertFalse(SendSchedule.isSchedulable(date(2026, 12, 8, 23, 0), now: now, calendar: cal))
     }
 
+    /// The proposed time untouched means "now": it never goes stale.
+    func testUntouchedPickerSchedulesTheMinuteOfTheClick() {
+        let proposed = SendSchedule.pickDefault(now: date(2026, 12, 9, 19, 29).addingTimeInterval(50),
+                                                calendar: cal)
+        for now in [date(2026, 12, 9, 19, 30), date(2026, 12, 9, 20, 30)] {
+            XCTAssertEqual(SendSchedule.sendDate(picked: proposed, proposed: proposed, now: now, calendar: cal), now)
+        }
+        let midnight = date(2026, 12, 10, 0, 0)
+        XCTAssertEqual(SendSchedule.sendDate(picked: date(2026, 12, 9, 23, 59), proposed: date(2026, 12, 9, 23, 59),
+                                             now: midnight, calendar: cal), midnight)
+    }
+
+    /// In the hour a clock change repeats, the fields combine to the first
+    /// occurrence; an untouched second one still means "now".
+    func testUntouchedInTheRepeatedHour() {
+        var rome = Calendar(identifier: .gregorian)
+        rome.timeZone = TimeZone(identifier: "Europe/Rome")!
+        let proposed = date(2026, 10, 25, 1, 30)
+        let picked = SendSchedule.combine(day: proposed, time: proposed, calendar: rome)!
+        let now = proposed.addingTimeInterval(60)
+        XCTAssertEqual(SendSchedule.sendDate(picked: picked, proposed: proposed, now: now, calendar: rome), now)
+    }
+
+    /// A time the user chose is kept, or refused once its minute has passed.
+    func testChosenTimeIsKeptOrRefused() {
+        let proposed = date(2026, 12, 9, 19, 29)
+        let now = date(2026, 12, 9, 19, 45).addingTimeInterval(30)
+        func send(_ picked: Date) -> Date? {
+            SendSchedule.sendDate(picked: picked, proposed: proposed, now: now, calendar: cal)
+        }
+        XCTAssertNil(send(date(2026, 12, 9, 19, 40)))
+        XCTAssertEqual(send(date(2026, 12, 9, 19, 45)), date(2026, 12, 9, 19, 45))
+        XCTAssertEqual(send(date(2026, 12, 10, 8)), date(2026, 12, 10, 8))
+    }
+
     /// The fields round-trip and combine into one moment.
     func testDateAndTimeFieldsRoundTripAndCombine() {
         let picked = date(2026, 12, 24, 9, 5)
