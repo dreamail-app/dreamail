@@ -27,7 +27,10 @@ jobs:
           persist-credentials: false
       - name: Measuring tools
         continue-on-error: true
-        run: bash scripts/benchmarks/clients/prepare.sh tools "$WORK"
+        run: |
+          mkdir -p "$WORK"
+          date +%s > "$WORK/started"
+          bash scripts/benchmarks/clients/prepare.sh tools "$WORK"
       - name: Display and screen capture
         continue-on-error: true
         run: bash scripts/benchmarks/clients/prepare.sh display "$WORK"

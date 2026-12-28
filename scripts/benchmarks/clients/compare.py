@@ -485,7 +485,12 @@ def main():
         print(report([r for r in results if r.get("rest")]))
         return
     failed = {}
+    # The job ends after 60 minutes; one app takes about ten.
+    started = float((work / "started").read_text()) if (work / "started").exists() else time.time()
     for key in keys:
+        if mode == "measure" and time.time() - started > 46 * 60:
+            failed[key] = "no time left in this job"
+            continue
         print(f"::group::{key}", flush=True)
         app = App(work, key)
         try:
