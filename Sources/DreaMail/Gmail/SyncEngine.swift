@@ -644,6 +644,10 @@ actor SyncEngine {
 
     private func fullBackfill(reconcileCached: Bool = false,
                               progress: (@Sendable (String) -> Void)?) async throws -> String {
+        // Until the listing below ends, older messages can be missing here
+        // (`OptimisticThreadWrite.namingKnownMessages`). A run cut short
+        // leaves it unset, and the next pass lists the window again.
+        UserDefaults.standard.removeObject(forKey: WindowBackfill.listedKey(accountId: accountId))
         // Read before listing: history from this id onward replays anything
         // that changes while the backfill runs. A first sync keeps the id of
         // its first attempt until it completes: a run cut short (quit,

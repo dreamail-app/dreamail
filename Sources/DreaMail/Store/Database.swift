@@ -539,11 +539,9 @@ enum RemoteThreadChange: Codable, Equatable, Sendable {
             var mergedAdd = add.filter { !nextRemove.contains($0) }
             var mergedRemove = remove.filter { !nextAdd.contains($0) }
             guard only == nextOnly else {
-                // Not the same messages: what is left goes out in two steps.
-                return Self.ordered([
-                    .modify(add: mergedAdd, remove: mergedRemove, only: only),
-                    .modify(add: nextAdd.filter { !remove.contains($0) },
-                            remove: nextRemove.filter { !add.contains($0) }, only: nextOnly)])
+                // Not the same messages: the later edit goes out whole, since
+                // Gmail may have taken the earlier one (a lost response).
+                return Self.ordered([.modify(add: mergedAdd, remove: mergedRemove, only: only), next])
             }
             for label in nextAdd where !remove.contains(label) && !mergedAdd.contains(label) {
                 mergedAdd.append(label)

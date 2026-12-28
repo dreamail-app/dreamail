@@ -21,10 +21,14 @@ enum OptimisticThreadWrite {
     /// inside one write.
     static func persist(_ db: Database, _ edits: [Edit]) throws -> [String: RemoteThreadChange] {
         var changes: [String: RemoteThreadChange] = [:]
+        var missing: [String: MissingMessages] = [:]
         for edit in edits {
             try updateChangedColumns(db, from: edit.original, to: edit.updated)
-            let change = try namingKnownMessages(db, edit.change, accountId: edit.updated.accountId,
-                                                 gmailThreadId: edit.updated.gmailThreadId)
+            let accountId = edit.updated.accountId
+            let missed = missing[accountId] ?? MissingMessages.load(accountId: accountId)
+            missing[accountId] = missed
+            let change = try namingKnownMessages(db, edit.change, accountId: accountId,
+                                                 gmailThreadId: edit.updated.gmailThreadId, missing: missed)
             try record(db, change, thread: edit.updated)
             changes[edit.updated.id] = change
         }
@@ -53,14 +57,15 @@ enum OptimisticThreadWrite {
     /// - a mute, which files away only mail newer than itself (`MutedThreads`);
     /// - a conversation with a draft, whose message id changes on every save.
     static func namingKnownMessages(_ db: Database, _ change: RemoteThreadChange, accountId: String,
-                                    gmailThreadId: String, now: Date = Date()) throws -> RemoteThreadChange {
+                                    gmailThreadId: String, missing: MissingMessages,
+                                    now: Date = Date()) throws -> RemoteThreadChange {
         guard case .modify(let add, let remove, nil) = change,
               remove.contains("INBOX") || remove.contains("UNREAD"),
               Set(add + remove).isDisjoint(with: ["TRASH", "SPAM"]),
               try MutedThreads.record(db, accountId: accountId, gmailThreadId: gmailThreadId) == nil,
               // Nil until the first sync has completed.
               try Account.fetchOne(db, key: accountId)?.historyId != nil,
-              !MissingMessages.load(accountId: accountId).mayLackMessage(ofThread: gmailThreadId)
+              !missing.mayLackMessage(ofThread: gmailThreadId)
         else { return change }
         let days = SyncEngine.syncWindowDays(for: accountId)
         guard UserDefaults.standard.object(forKey: WindowBackfill.listedKey(accountId: accountId)) as? Int == days

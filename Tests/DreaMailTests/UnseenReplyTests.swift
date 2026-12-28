@@ -159,7 +159,8 @@ final class UnseenReplyTests: XCTestCase {
     private func assertThreadWide(_ why: String, line: UInt = #line) throws {
         let wide = RemoteThreadChange.modify(remove: ["INBOX"])
         XCTAssertEqual(try q.write {
-            try OptimisticThreadWrite.namingKnownMessages($0, wide, accountId: self.account, gmailThreadId: "a")
+            try OptimisticThreadWrite.namingKnownMessages($0, wide, accountId: self.account, gmailThreadId: "a",
+                                                          missing: .load(accountId: self.account))
         }, wide, why, line: line)
     }
 
@@ -233,6 +234,16 @@ final class UnseenReplyTests: XCTestCase {
         let untouched = ["a": "INBOX", "b": "INBOX UNREAD", "c": "INBOX UNREAD"]
         var labels = try await result([archive, undo])
         XCTAssertEqual(labels, untouched)
+        // Gmail took the archive but its answer was lost: the undo still goes.
+        let archived = FakeGmail(["a": "", "b": "UNREAD", "c": "INBOX UNREAD"])
+        try enqueue(archive)
+        try enqueue(undo)
+        try await RemoteThreadSend.send(try XCTUnwrap(queued()), via: archived, gmailThreadId: "a")
+        labels = await archived.labels
+        XCTAssertEqual(labels, untouched)
+        try await q.write { _ = try PendingThreadOp.deleteAll($0) }
+        labels = try await result([.modify(remove: ["INBOX"], only: ["a"]), archive, undo])
+        XCTAssertEqual(labels, untouched, "two archives of different messages, then the undo")
         labels = try await result([archive, undo, archive])
         XCTAssertEqual(labels, ["a": "", "b": "UNREAD", "c": "INBOX UNREAD"])
         labels = try await result([archive, star, undo])
@@ -288,21 +299,84 @@ final class UnseenReplyTests: XCTestCase {
 
     // MARK: - Requests
 
-    /// One by one up to 9 messages (5 units each), then one batch (50); an
-    /// id Gmail no longer has does not stop the others.
-    func testQuotaAndGoneMessages() async throws {
-        for (count, units) in [(1, 5), (3, 15), (9, 45), (10, 50), (40, 50)] {
+    /// One request whatever the number of messages; an id Gmail no longer
+    /// has does not stop the others.
+    func testOneActionIsOneRequest() async throws {
+        for (count, units) in [(1, 5)] + (2...9).map({ ($0, 50) }) + [(40, 50)] {
             let ids = (0..<count).map { "m\($0)" }
             let gmail = FakeGmail(Dictionary(uniqueKeysWithValues: ids.map { ($0, "INBOX") }))
             try await RemoteThreadSend.send(.modify(remove: ["INBOX"], only: ids), via: gmail, gmailThreadId: "a")
-            let (labels, spent) = await (gmail.labels, gmail.units)
+            let (labels, spent, requests) = await (gmail.labels, gmail.units, gmail.requests)
             XCTAssertEqual(Set(labels.values), [""])
+            XCTAssertEqual(requests, 1, "\(count) messages")
             XCTAssertEqual(spent, units, "\(count) messages")
         }
         let gmail = FakeGmail(["a": "INBOX", "b": "INBOX"])
         try await RemoteThreadSend.send(.modify(remove: ["INBOX"], only: ["a", "gone", "b"]), via: gmail, gmailThreadId: "a")
         let labels = await gmail.labels
         XCTAssertEqual(labels, ["a": "", "b": ""])
+    }
+
+    /// Mark read, then unread before Gmail has answered: all unread.
+    func testMarkUnreadRightAfterMarkReadWins() async throws {
+        let ids = (0..<5).map { "m\($0)" }
+        let gmail = FakeGmail(Dictionary(uniqueKeysWithValues: ids.map { ($0, "UNREAD") }), latency: 50_000_000)
+        let read = Task {
+            try await RemoteThreadSend.send(.modify(remove: ["UNREAD"], only: ids), via: gmail, gmailThreadId: "a")
+        }
+        while await gmail.requests == 0 { await Task.yield() }
+        try await RemoteThreadSend.send(.modify(add: ["UNREAD"]), via: gmail, gmailThreadId: "a")
+        try await read.value
+        let labels = await gmail.labels
+        XCTAssertEqual(Set(labels.values), ["UNREAD"])
+    }
+}
+
+/// Which conversations of a bulk edit share a request.
+final class SharedThreadEditsTests: XCTestCase {
+    private func member(_ id: String, account: String = "you@example.com", messages: Int = 1,
+                        add: [String] = [], remove: [String] = ["INBOX"]) -> SharedThreadEdits.Member {
+        .init(accountId: account, gmailThreadId: id,
+              change: .modify(add: add, remove: remove, only: (0..<messages).map { "\(id)-\($0)" }))
+    }
+
+    private func ids(_ members: [SharedThreadEdits.Member]) -> [[String]] {
+        SharedThreadEdits.groups(members).map { $0.map(\.gmailThreadId) }
+    }
+
+    func testSameAccountAndLabelsShare() {
+        XCTAssertEqual(ids([member("a"), member("b", messages: 3), member("c", account: "ann@example.com"),
+                            member("d", add: ["Label_1"]), member("e", remove: ["UNREAD"]),
+                            member("f", account: "ann@example.com"), member("g")]),
+                       [["a", "b", "g"], ["c", "f"], ["d"], ["e"]])
+        XCTAssertEqual(ids([]), [])
+    }
+
+    func testAtMostAThousandIdsAndNoConversationSplit() {
+        XCTAssertEqual(ids([member("a", messages: 600), member("b", messages: 400), member("c")]), [["a", "b"], ["c"]])
+        XCTAssertEqual(ids([member("a", messages: 600), member("b", messages: 401), member("c")]), [["a"], ["b", "c"]])
+        XCTAssertEqual(ids([member("a", messages: 1_001), member("b")]), [["a"], ["b"]])
+    }
+
+    func testOtherChangesStandAlone() {
+        func other(_ id: String, _ change: RemoteThreadChange) -> SharedThreadEdits.Member {
+            .init(accountId: "you@example.com", gmailThreadId: id, change: change)
+        }
+        XCTAssertEqual(ids([member("a"), other("b", .modify(remove: ["INBOX"])), other("c", .modify(remove: ["INBOX"])),
+                            other("d", .trash), other("e", .modifyMessages(ids: ["x"], remove: ["INBOX"])), member("f")]),
+                       [["a", "f"], ["b"], ["c"], ["d"], ["e"]])
+    }
+
+    /// 100 conversations of 3 messages: one request, 50 units.
+    func testAGroupIsOneRequest() async throws {
+        let members = (0..<100).map { member("t\($0)", messages: 3) }
+        let all = (0..<100).flatMap { t in (0..<3).map { "t\(t)-\($0)" } }
+        let gmail = FakeGmail(Dictionary(uniqueKeysWithValues: (all + ["unseen"]).map { ($0, "INBOX") }))
+        for group in SharedThreadEdits.groups(members) { try await SharedThreadEdits.send(group, via: gmail) }
+        let (labels, units, requests) = await (gmail.labels, gmail.units, gmail.requests)
+        XCTAssertEqual(labels.filter { $0.value == "INBOX" }.map(\.key), ["unseen"])
+        XCTAssertEqual(units, 50)
+        XCTAssertEqual(requests, 1)
     }
 }
 
@@ -311,29 +385,37 @@ final class UnseenReplyTests: XCTestCase {
 private actor FakeGmail: GmailThreadEditing {
     private(set) var labels: [String: String]
     private(set) var units = 0
+    private(set) var requests = 0
+    /// Between the edit and its answer, in nanoseconds.
+    private let latency: UInt64
 
-    init(_ labels: [String: String]) { self.labels = labels }
+    init(_ labels: [String: String], latency: UInt64 = 0) {
+        self.labels = labels
+        self.latency = latency
+    }
 
-    private func edit(_ ids: some Sequence<String>, _ add: [String], _ remove: [String]) {
+    private func edit(_ ids: [String], _ add: [String], _ remove: [String]) async {
+        requests += 1
         for id in ids { labels[id] = SyncEngine.applyLabelDelta(labelIds: labels[id] ?? "", add: add, remove: remove) }
+        if latency > 0 { try? await Task.sleep(nanoseconds: latency) }
     }
 
-    func modifyThread(id: String, add: [String], remove: [String]) {
+    func modifyThread(id: String, add: [String], remove: [String]) async {
         units += GmailClient.quotaCost(method: "POST", path: "/threads/\(id)/modify")
-        edit(Array(labels.keys), add, remove)
+        await edit(Array(labels.keys), add, remove)
     }
 
-    func trashThread(id: String) { edit(Array(labels.keys), ["TRASH"], ["INBOX"]) }
+    func trashThread(id: String) async { await edit(Array(labels.keys), ["TRASH"], ["INBOX"]) }
 
-    func modifyMessages(ids: [String], add: [String], remove: [String]) throws {
+    func modifyMessages(ids: [String], add: [String], remove: [String]) async throws {
         units += GmailClient.quotaCost(method: "POST", path: "/messages/batchModify")
         guard ids.allSatisfy({ labels[$0] != nil }) else { throw GmailError.http(404, "") }
-        edit(ids, add, remove)
+        await edit(ids, add, remove)
     }
 
-    func modifyMessage(id: String, add: [String], remove: [String]) throws {
+    func modifyMessage(id: String, add: [String], remove: [String]) async throws {
         units += GmailClient.quotaCost(method: "POST", path: "/messages/\(id)/modify")
         guard labels[id] != nil else { throw GmailError.http(404, "") }
-        edit([id], add, remove)
+        await edit([id], add, remove)
     }
 }

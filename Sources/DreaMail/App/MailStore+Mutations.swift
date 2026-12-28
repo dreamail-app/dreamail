@@ -471,7 +471,8 @@ extension MailStore {
     /// one chained transaction each), then the usual per-thread Gmail calls
     /// (`threads.modify` / `threads.trash`) run a few at a time per account.
     /// Archive, snooze and mark-read name the messages of each thread
-    /// (`OptimisticThreadWrite.namingKnownMessages`).
+    /// (`OptimisticThreadWrite.namingKnownMessages`), so one request can
+    /// carry many threads (`SharedThreadEdits`).
     ///
     /// Returns the post-action copies, in `targets` order (the undo base).
     ///
@@ -589,24 +590,57 @@ extension MailStore {
     /// trips (the old path launched one unbounded task per thread).
     nonisolated static let bulkRemoteMaxInFlight = 4
 
-    /// Push one bulk edit to Gmail through the per-thread path, bounded per
-    /// account. Each thread keeps its own offline queueing, queued-edit
-    /// folding, rollback, banner, and resync in `applyRemoteThreadChange`.
+    /// Push one bulk edit to Gmail, bounded per account: conversations that
+    /// can share a request (`SharedThreadEdits`) in one, the others through
+    /// the per-thread path. There each thread keeps its own offline queueing,
+    /// queued-edit folding, rollback, banner, and resync
+    /// (`applyRemoteThreadChange`).
     private func applyRemoteBulkThreadChange(_ change: RemoteThreadChange,
                                              remotes: [String: RemoteThreadChange] = [:],
                                              threads: [MailThread]) async {
-        await BoundedLanes.run(threads, maxInFlight: Self.bulkRemoteMaxInFlight,
-                               lane: { $0.accountId }) { thread in
-            await self.applyRemoteBulkThreadMember(remotes[thread.id] ?? change, thread: thread)
+        let groups = SharedThreadEdits.groups(threads.map {
+            .init(accountId: $0.accountId, gmailThreadId: $0.gmailThreadId, change: remotes[$0.id] ?? change)
+        })
+        await BoundedLanes.run(groups, maxInFlight: Self.bulkRemoteMaxInFlight,
+                               lane: { $0[0].accountId }) { group in
+            let left = await self.applySharedThreadEdit(group)
+            await BoundedLanes.run(left, maxInFlight: Self.bulkRemoteMaxInFlight,
+                                   lane: { $0.accountId }) { await self.applyRemoteBulkThreadMember($0) }
         }
     }
 
-    private func applyRemoteBulkThreadMember(_ change: RemoteThreadChange,
-                                             thread: MailThread) async {
+    /// Sends the group's conversations that have no queued edit in one
+    /// request. Returns those left for the per-thread path: all of them
+    /// offline, waiting for sign-in, or when the request failed.
+    private func applySharedThreadEdit(_ group: [SharedThreadEdits.Member]) async -> [SharedThreadEdits.Member] {
+        let accountId = group[0].accountId
+        guard group.count > 1, !isShuttingDown, !isOffline, !accountsNeedingReauth.contains(accountId)
+        else { return group }
+        let pool = db
+        guard let queued = try? await pool.read({ db in
+            try String.fetchSet(db, sql: "SELECT gmailThreadId FROM pendingThreadOp WHERE accountId = ?",
+                                arguments: [accountId])
+        }) else { return group }
+        let ready = group.filter { !queued.contains($0.gmailThreadId) }
+        guard ready.count > 1 else { return group }
+        do {
+            try await SharedThreadEdits.send(ready, via: client(for: accountId))
+        } catch {
+            return group
+        }
+        isOffline = false
+        for member in ready {
+            endedSnoozes.succeeded(threadId: member.threadId, change: member.change)
+            pendingMutes.remove(member.threadId)
+        }
+        return group.filter { queued.contains($0.gmailThreadId) }
+    }
+
+    private func applyRemoteBulkThreadMember(_ member: SharedThreadEdits.Member) async {
         guard !isShuttingDown else { return }
         await applyRemoteThreadChange(
-            change, client: client(for: thread.accountId),
-            accountId: thread.accountId, gmailThreadId: thread.gmailThreadId)
+            member.change, client: client(for: member.accountId),
+            accountId: member.accountId, gmailThreadId: member.gmailThreadId)
     }
 
     /// Re-pin threads under an active unread/read filter so a previously

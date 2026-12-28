@@ -23,15 +23,14 @@ enum RemoteThreadSend {
         case .modify(let add, let remove, nil):
             try await client.modifyThread(id: gmailThreadId, add: add, remove: remove)
         case .modify(let add, let remove, let only?):
-            // `messages.modify` costs a tenth of `batchModify`'s quota.
-            try await sendToMessages(only, add: add, remove: remove, batched: only.count >= 10, via: client)
+            try await sendToMessages(only, add: add, remove: remove, via: client)
         case .trash:
             try await client.trashThread(id: gmailThreadId)
         case .modifyMessages(let all, let add, let remove):
             // A reply still in its undo window (`SentEcho`) is not on Gmail.
             let ids = all.filter { !$0.hasPrefix(SentEcho.idPrefix) }
             guard !ids.isEmpty, !(add.isEmpty && remove.isEmpty) else { return }
-            try await sendToMessages(ids, add: add, remove: remove, batched: ids.count > 1, via: client)
+            try await sendToMessages(ids, add: add, remove: remove, via: client)
         case .sequence(let steps):
             for step in steps {
                 try await send(step, via: client, gmailThreadId: gmailThreadId)
@@ -39,9 +38,11 @@ enum RemoteThreadSend {
         }
     }
 
-    private static func sendToMessages(_ ids: [String], add: [String], remove: [String], batched: Bool,
+    /// One request, so that no sync and no undo lands halfway through. One
+    /// id: `messages.modify` costs a tenth of `batchModify`'s quota.
+    private static func sendToMessages(_ ids: [String], add: [String], remove: [String],
                                        via client: any GmailThreadEditing) async throws {
-        if batched {
+        if ids.count > 1 {
             do {
                 try await client.modifyMessages(ids: ids, add: add, remove: remove)
                 return
