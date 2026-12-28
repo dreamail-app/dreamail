@@ -815,7 +815,12 @@ struct CalendarEventEditor: View {
                         // changed since.
                         editReminders { rows in if rows.indices.contains(index) { rows.remove(at: index) } }
                     } label: {
+                        // As tall as the row: the form can shift by 7 pt between
+                        // press and release, and the bare 10 pt glyph lost the
+                        // click (#712).
                         Image(systemName: "xmark")
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .help("Remove notification")

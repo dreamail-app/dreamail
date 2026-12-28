@@ -159,17 +159,14 @@ final class CalendarEventSettingsUITests: XCTestCase {
         newEvent(app, titled: "Focus block")
 
         // A second row added and removed, then the first one's unit changed.
-        // On CI the click on Remove was lost four times (runs 47644783443,
-        // 49861641199, 50406643845 and 52195408575: button in full view, row
-        // untouched), with and without a menu closed just before (#712).
+        // One click on Remove, never repeated: a lost one was an app bug (#712).
         reveal(app, "calendarEditorAddNotification")
         element(app, "calendarEditorAddNotification").click()
         XCTAssertTrue(element(app, "calendarEditorNotification.1").appears(timeout: 5), "added")
         XCTAssertEqual(text(element(app, "calendarEditorNotificationCount.1")), "30", "Google's half an hour")
         reveal(app, "calendarEditorNotificationRemove.1")
-        XCTAssertTrue(UITestWait.input("Remove", until: { !self.element(app, "calendarEditorNotification.1").exists }) {
-            element(app, "calendarEditorNotificationRemove.1").click()
-        }, "removed")
+        element(app, "calendarEditorNotificationRemove.1").click()
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarEditorNotification.1").exists }, "removed")
         choose(app, "calendarEditorNotificationUnit.0", "hours")
 
         saveAndEditAgain(app, titled: "Focus block")
