@@ -216,8 +216,11 @@ class App:
         print(f"  {self.name}: version {self.version}, build {run('plutil', '-extract', 'CFBundleVersion', 'raw', info, check=False)}")
         if self.spec.get("gecko"):
             libraries = f"{self.path}/Contents/MacOS"
-            run(sys.executable, HERE / "gecko.py", self.work / "profiles" / self.key, f"{libraries}/libnss3.dylib", IMAP, USER, PASSWORD,
-                env={**os.environ, "DYLD_LIBRARY_PATH": libraries})
+            try:
+                run(sys.executable, HERE / "gecko.py", self.work / "profiles" / self.key, f"{libraries}/libnss3.dylib", IMAP, USER, PASSWORD,
+                    env={**os.environ, "DYLD_LIBRARY_PATH": libraries})
+            except RuntimeError as error:
+                print("  the password is not in the profile, the app will ask for it:", error)
 
     def launch(self):
         self.pid = int(self.ui("launch", self.path, *self.arguments))
@@ -298,6 +301,14 @@ class App:
                 print(f"  step {step}: nothing to press")
         raise RuntimeError("the set-up pages did not lead to the mail list")
 
+    def answer_password(self):
+        secure = [field for field in json.loads(self.ui("fields", self.pid, check=False) or "[]") if field["secure"]]
+        if secure:
+            self.shot("password")
+            self.ui("fill", self.pid, secure[0]["index"], PASSWORD, check=False)
+            print("  password asked:", self.ui("press", self.pid, "password manager", check=False), self.ui("press", self.pid, "^(ok|sign in)$", check=False))
+            time.sleep(5)
+
     # ---------------------------------------------------------- the rows
 
     def targets(self):
@@ -340,6 +351,8 @@ class App:
         if self.spec.get("wizard"):
             self.wizard()
         time.sleep(5)
+        if self.spec.get("gecko"):
+            self.answer_password()
         wait_quiet(self.pid)
         if self.spec.get("gecko"):
             inbox = next((line for line in self.read("folders") if line["text"].strip().lower().startswith("inbox") and line["x"] < 400), None)
@@ -386,7 +399,7 @@ class App:
         self.quit()
         # Where the window and its list come back after a quit; not timed.
         self.launch()
-        time.sleep(self.spec.get("seconds", 8))
+        time.sleep(self.spec.get("seconds", 10))
         opened = tuple(map(int, self.ui("frame", self.pid).split()))
         rows = self.find_rows("reopened", quiet=True)
         if opened != self.frame:
@@ -402,7 +415,7 @@ class App:
         for number in range(LAUNCHES):
             saved = ["--save", self.out] if number == 0 else []
             launch = json.loads(self.screen("start", self.area(opened), "--list", self.area(rows_area), "--words", ",".join(sorted(words)),
-                                            "--seconds", self.spec.get("seconds", 8), *saved, "--", self.path, *self.arguments))
+                                            "--seconds", self.spec.get("seconds", 10), *saved, "--", self.path, *self.arguments))
             self.pid = launch["pid"]
             launch["frame"] = self.ui("frame", self.pid, check=False)
             print("  launch:", json.dumps(launch))
