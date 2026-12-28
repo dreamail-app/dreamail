@@ -232,7 +232,7 @@ enum TrashedMessages {
             switch step {
             case .modifyMessages(let ids, let add, let remove):
                 if add.contains("TRASH"), index > 0,
-                   case .modify(_, let before) = steps[index - 1], before.contains("TRASH") {
+                   case .modify(_, let before, _) = steps[index - 1], before.contains("TRASH") {
                     continue
                 }
                 if add.contains("SPAM"), steps[..<index].contains(where: { $0.removeLabels.contains("SPAM") }) {

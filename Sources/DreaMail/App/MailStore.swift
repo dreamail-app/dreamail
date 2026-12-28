@@ -2315,7 +2315,7 @@ struct ComposeRequest: Identifiable {
     /// Serial tail for optimistic thread writes. UI updates happen first; the
     /// tail preserves mutation order and is awaited before database shutdown.
     @ObservationIgnored
-    var threadMutationPersistenceTask: Task<Result<Void, Error>, Never>?
+    var threadMutationPersistenceTask: Task<Result<[String: RemoteThreadChange], Error>, Never>?
     /// Serial tail for bulk Gmail pushes (`mutateThreads`), so one bulk
     /// action's bounded calls finish before the next bulk action's start.
     @ObservationIgnored
