@@ -748,18 +748,36 @@ actor GmailClient {
     /// One whole conversation, bodies included (`format=full`).
     /// Decoded off the actor, as `getMessage`: a thread can be megabytes.
     /// A message over `GmailLimits` is left out (and logged); the rest of
-    /// the conversation is kept. Nested too deep even to decode, the whole
-    /// conversation throws `overLimit`.
+    /// the conversation is kept.
     func getThread(id: String) async throws -> GThread {
         let path = "/threads/\(Self.pathSegment(id))"
-        let data = try await requestData("GET", path, query: [.init(name: "format", value: "full")])
-        let thread = try await decodeOffActor(GThread.self, from: data, path: path)
+        let thread: GThread
+        do {
+            let data = try await requestData("GET", path, query: [.init(name: "format", value: "full")])
+            thread = try await decodeOffActor(GThread.self, from: data, path: path)
+        } catch GmailError.overLimit {
+            return try await getThreadByMessage(id: id, path: path)
+        }
         let kept = thread.messages?.filter { message in
             guard let kind = GmailLimits.violation(in: message) else { return true }
             _ = overLimit(kind, method: "GET", path: path)
             return false
         }
         return GThread(id: thread.id, messages: kept)
+    }
+
+    /// The conversation as a whole is over a limit (too large, or a message
+    /// nested too deep to decode): its messages one by one, without the ones
+    /// that are over it themselves.
+    private func getThreadByMessage(id: String, path: String) async throws -> GThread {
+        let data = try await requestData("GET", path, query: [.init(name: "format", value: "minimal")])
+        let ids = try await decodeOffActor(GThread.self, from: data, path: path).messages?.map(\.id) ?? []
+        let report = try await getMessages(ids: ids)
+        guard !report.hasRetryExhausted else {
+            throw GmailError.partialFetch(failedCount: report.retryExhaustedIds.count)
+        }
+        let byId = Dictionary(report.messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return GThread(id: id, messages: ids.compactMap { byId[$0] })
     }
 
     func getMessage(id: String, format: String = "full") async throws -> GMessage {

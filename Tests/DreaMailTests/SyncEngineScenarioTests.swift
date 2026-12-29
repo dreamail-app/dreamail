@@ -338,16 +338,20 @@ final class SyncEngineScenarioTests: XCTestCase {
         XCTAssertEqual(Set(MissingMessages.load(accountId: account).entries.keys), ["d1", "e1", "e2"])
     }
 
-    /// Nor does it stop the older mail at its page.
-    func testUnreadableConversationDoesNotStopOlderMail() async throws {
+    /// Nor does it stop the older mail at its page, or take the rest of its
+    /// conversation with it.
+    func testUnreadableMessageLeavesOnlyItselfOutOfOlderMail() async throws {
         try seed(historyId: "100")
         let stub = SyncStubProtocol.state
         stub.route("GET /threads", .json(#"{"threads":[{"id":"deep"}],"nextPageToken":"n2"}"#))
         stub.route("GET /threads/deep", .json(
-            #"{"id":"deep","messages":[\#(nested("d1", thread: "deep", depth: 300))]}"#))
+            #"{"id":"deep","messages":[\#(nested("d1", thread: "deep", depth: 300))]}"#),
+            .json(#"{"id":"deep","messages":[{"id":"d1","threadId":"deep"},{"id":"ok","threadId":"deep"}]}"#))
+        stub.route("GET /messages/d1", .json(nested("d1", thread: "deep", depth: 300)))
+        routeInboxMail("ok", thread: "deep")
         let page = try await engine().fetchOlderPage(query: nil, labelIds: ["INBOX"], pageToken: nil)
         XCTAssertEqual(page.nextPageToken, "n2")
-        XCTAssertEqual(page.storedThreads, 0)
+        XCTAssertEqual(try storedGmailIds(), ["m1", "ok"])
     }
 
     // MARK: - Idle passes

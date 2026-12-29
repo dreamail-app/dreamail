@@ -1280,9 +1280,9 @@ actor SyncEngine {
     /// chunk; `onChunk` hears each chunk's thread keys as it commits.
     ///
     /// Nothing is listed for an account that keeps no mail on this Mac. A
-    /// conversation Gmail no longer has (404) or over `GmailLimits` is
-    /// skipped; any other failure throws after what landed is stored, so the
-    /// caller can show "Offline" and retry later from the same page token.
+    /// conversation Gmail no longer has (404) is skipped; any other failure
+    /// throws after what landed is stored, so the caller can show "Offline"
+    /// and retry later from the same page token.
     func fetchOlderPage(query: String?, labelIds: [String], pageToken: String?,
                         onChunk: (@Sendable (Set<String>) -> Void)? = nil) async throws
         -> OlderPage {
@@ -1321,8 +1321,6 @@ actor SyncEngine {
                 case .success(let thread): threads.append(thread)
                 // Gone from Gmail since the listing: nothing to show.
                 case .failure(GmailError.http(404, _)): continue
-                // Never readable here: failing would stop the list at this page.
-                case .failure(GmailError.overLimit): continue
                 case .failure(let error): failure = failure ?? error
                 }
             }
