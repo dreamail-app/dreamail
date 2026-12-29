@@ -1005,7 +1005,7 @@ final class MailStore {
         guard changed else { return }
         loadVIPs()
         reloadThreads()
-        showNotice(wasNew ? "\(e) added to VIPs" : "\(e) updated in VIPs")
+        showNotice(wasNew ? "\(LinkHoverLabel.displayAddress(e)) added to VIPs" : "\(LinkHoverLabel.displayAddress(e)) updated in VIPs")
     }
 
     /// Result of a bulk VIP write: brand-new rows vs existing rows whose tags
@@ -1092,10 +1092,10 @@ final class MailStore {
         reloadThreads()
         if newCount == 0 {
             showNotice(updatedCount == 1
-                       ? "\(normalized[0]) updated in VIPs"
+                       ? "\(LinkHoverLabel.displayAddress(normalized[0])) updated in VIPs"
                        : "\(updatedCount) VIP tags updated")
         } else if newCount == 1, let e = firstNew {
-            showNotice("\(e) added to VIPs")
+            showNotice("\(LinkHoverLabel.displayAddress(e)) added to VIPs")
         } else {
             showNotice("\(newCount) senders added to VIPs")
         }
@@ -1543,7 +1543,7 @@ final class MailStore {
         try? db.write { try BlockedSender(email: e).save($0) }
         loadBlocked()
         Task { await moveToSpam(from: e) }
-        showNotice("Blocked \(e) — their mail goes to Spam")
+        showNotice("Blocked \(LinkHoverLabel.displayAddress(e)) — their mail goes to Spam")
     }
 
     func unblockOffer(for threads: [MailThread]) -> UnblockOffer? {
@@ -1562,7 +1562,7 @@ final class MailStore {
         let normalized = emails.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         try? db.write { _ = try BlockedSender.deleteAll($0, keys: normalized) }
         loadBlocked()
-        showNotice(normalized.count == 1 ? "Unblocked \(normalized[0])" : "Unblocked \(normalized.count) senders")
+        showNotice(normalized.count == 1 ? "Unblocked \(LinkHoverLabel.displayAddress(normalized[0]))" : "Unblocked \(normalized.count) senders")
     }
 
     /// The mail already here from a sender just blocked goes to Spam, once.
@@ -6010,7 +6010,7 @@ struct ComposeRequest: Identifiable {
                 attachments: [attachment]
             )
             await recordRSVP(status, invite: invite, message: message)
-            showNotice("\(status.subjectPrefix) — reply sent to \(organizer)")
+            showNotice("\(status.subjectPrefix) — reply sent to \(LinkHoverLabel.displayAddress(organizer))")
             return true
         } catch {
             lastError = error.localizedDescription

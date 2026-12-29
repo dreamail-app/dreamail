@@ -3006,10 +3006,10 @@ struct SearchResultsPanel: View {
             HStack(spacing: 9) {
                 avatar(for: contact.name.isEmpty ? contact.email : contact.name)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(contact.name.isEmpty ? contact.email : contact.name)
+                    Text(LinkHoverLabel.displayAddress(contact.name.isEmpty ? contact.email : contact.name))
                         .font(.system(size: 13)).lineLimit(1)
                     if !contact.name.isEmpty {
-                        Text(contact.email)
+                        Text(LinkHoverLabel.displayAddress(contact.email))
                             .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -3032,7 +3032,7 @@ struct SearchResultsPanel: View {
                     Text(typedWordsBold(thread.subject.isEmpty ? "(no subject)" : thread.subject))
                         .font(.system(size: 13, weight: thread.isUnread ? .semibold : .regular))
                         .lineLimit(1)
-                    Text(thread.participants.isEmpty ? thread.snippet : thread.participants)
+                    Text(thread.participants.isEmpty ? thread.snippet : LinkHoverLabel.displayAddress(thread.participants))
                         .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)

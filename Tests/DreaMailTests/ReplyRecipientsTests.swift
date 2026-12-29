@@ -133,4 +133,22 @@ final class ReplyRecipientsTests: XCTestCase {
                              to: "ron@x.com", cc: "bob@ex.com")
         XCTAssertTrue(ReplyComposer.hasAdditionalReplyAllRecipients(withCc, ownAddresses: me))
     }
+
+    // MARK: - The "Reply-to" line of the message details
+
+    func testDetailsShowReplyToOnlyForAnotherAddress() {
+        func shows(_ replyTo: String?, from: String = "Jane <jane@ex.com>") -> Bool {
+            ReplyRecipients.showsReplyTo(from: from, replyTo: replyTo)
+        }
+        XCTAssertFalse(shows(nil), "row without the header")
+        XCTAssertFalse(shows(""), "no Reply-To")
+        XCTAssertFalse(shows("jane@ex.com"))
+        XCTAssertFalse(shows("Support desk <JANE@Ex.com>"), "another name and case, one address")
+        XCTAssertFalse(shows("undisclosed"), "no address to show")
+        XCTAssertTrue(shows("Jane <jane@other.example>"), "one name, another address")
+        XCTAssertTrue(shows("jane@ex.com, help@ex.com"), "one of several differs")
+        XCTAssertFalse(shows("jane@ex.com, JANE@ex.com"))
+        // Only the mailbox counts, not an address in the sender's name.
+        XCTAssertTrue(shows("boss@bank.example", from: "\"boss@bank.example\" <x@evil.example>"))
+    }
 }
