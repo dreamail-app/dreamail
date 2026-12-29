@@ -189,9 +189,9 @@ enum ListUnsubscribe {
             guard let fallbackMailto else {
                 return base + " If the list doesn't accept the request, DreaMail will \(browser)"
             }
-            return base + " If the list doesn't accept the request, DreaMail will send an unsubscribe email to \(fallbackMailto.address), otherwise \(browser)"
+            return base + " If the list doesn't accept the request, DreaMail will send an unsubscribe email to \(LinkHoverLabel.displayAddress(fallbackMailto.address)), otherwise \(browser)"
         case .mailto(let mailto):
-            return "DreaMail will send an unsubscribe email to \(mailto.address)."
+            return "DreaMail will send an unsubscribe email to \(LinkHoverLabel.displayAddress(mailto.address))."
         case .open:
             return "DreaMail will open the sender's unsubscribe page in your browser."
         case .bodyLink(let url):
@@ -317,7 +317,7 @@ enum ListUnsubscribe {
             : "The list didn't accept the one-click request;"
         switch route {
         case .mailto(let mailto):
-            return "\(lead) sent an unsubscribe email to \(mailto.address) instead."
+            return "\(lead) sent an unsubscribe email to \(LinkHoverLabel.displayAddress(mailto.address)) instead."
         case .browser:
             let mail = mailFailed ? " the unsubscribe email couldn't be sent;" : ""
             return "\(lead)\(mail) opened its unsubscribe page in your browser."

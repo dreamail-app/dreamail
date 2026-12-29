@@ -3803,7 +3803,8 @@ struct MessageCard: View {
                     .foregroundStyle(.tertiary)
                     .gridColumnAlignment(.leading)
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    participantMenu(address)
+                    // A name must not hide where the reply goes.
+                    participantMenu(address, keepsEmail: role == "REPLY-TO")
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if role == "FROM", index == 0 { unsubscribeButton }
                 }
@@ -3944,7 +3945,9 @@ struct MessageCard: View {
                     .font(emailFont)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                    // One wider than the row keeps its domain.
+                    .truncationMode(.head)
+                    .layoutPriority(1)
                     .accessibilityIdentifier("messageSenderAddress")
             }
         } else if showEmail {
@@ -3975,7 +3978,7 @@ struct MessageCard: View {
                 .font(nameFont)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(keepsEmail ? .head : .tail)
         }
     }
 

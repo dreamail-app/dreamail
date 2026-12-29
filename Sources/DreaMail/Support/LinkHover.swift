@@ -62,11 +62,14 @@ struct LinkHoverLabel: Equatable {
     static func displayHost(_ host: String) -> String? {
         let lower = host.lowercased()
         guard !lower.utf8.allSatisfy({ $0 < 0x80 }) else { return lower.isEmpty ? nil : lower }
+        // Before any normalization, which is quadratic in a run of marks.
+        guard lower.unicodeScalars.count <= 253 else { return nil }
         let labels = lower.split(separator: ".").map { String($0).precomposedStringWithCanonicalMapping }
-        // `xn--p1ai` is `рф`: not a Latin top-level domain.
-        let latinTLD = labels.last.map { $0.utf8.allSatisfy { $0 < 0x80 } && !$0.hasPrefix("xn--") } ?? false
+        // The last label with a letter. `xn--p1ai` is `рф`: not a Latin one.
+        let top = labels.lastIndex { !scripts(of: $0).isEmpty }
+        let latinTop = top.map { scripts(of: labels[$0]).contains(0) && !labels[$0].hasPrefix("xn--") } ?? false
         let imitates = labels.enumerated().contains { index, label in
-            imitatesLatin(label, wholeLabel: latinTLD || index == labels.count - 1)
+            imitatesLatin(label, wholeLabel: latinTop || index == top)
         }
         return imitates ? ChatLinkRule.asciiHost(lower.precomposedStringWithCanonicalMapping) : lower
     }
@@ -81,15 +84,54 @@ struct LinkHoverLabel: Equatable {
         guard !text.utf8.allSatisfy({ $0 < 0x80 }) else { return text }
         // Scalars, not characters: a combining mark after the `@` would hide it.
         let parts = text.unicodeScalars.split(separator: "@", omittingEmptySubsequences: false)
-        func plain(_ s: Substring.UnicodeScalarView) -> String {
-            String(String.UnicodeScalarView(s.filter { !$0.properties.isBidiControl }))
-        }
         return parts.enumerated().map { index, part in
-            guard index > 0 else { return plain(part) }
-            let domain = part.prefix { !" \t\r\n<>()\"',;:".unicodeScalars.contains($0) }
-            return displayDomain(String(domain)) + plain(part[domain.endIndex...])
+            guard index > 0 else { return withoutBidi(part) }
+            // A comment may stand before the domain: `a@(x)example.com`.
+            return part.split(separator: ")", omittingEmptySubsequences: false).enumerated().map { piece, text in
+                let start = text.firstIndex { !" \t\r\n".unicodeScalars.contains($0) } ?? text.endIndex
+                let run = domainRun(text[start...])
+                let raw = String(run)
+                let shown = run.contains(where: dotLike.contains) ? displayDomain(raw) : withoutBidi(run)
+                // After a `)` other text is likelier: it keeps its capitals.
+                return withoutBidi(text[..<start]) + (piece > 0 && shown == raw.lowercased() ? raw : shown)
+                    + withoutBidi(text[run.endIndex...])
+            }.joined(separator: ")")
         }.joined(separator: "@")
     }
+
+    private static func withoutBidi(_ s: Substring.UnicodeScalarView) -> String {
+        String(String.UnicodeScalarView(s.filter { !$0.properties.isBidiControl }))
+    }
+
+    /// The domain at the start of `text`, without the punctuation of the
+    /// text around it (`“a@example.com”`, `（a@example.com）様`). A closing
+    /// quote with a dot after it stays in: `a@x”pаypal.com` is one domain.
+    private static func domainRun(_ text: Substring.UnicodeScalarView) -> Substring.UnicodeScalarView {
+        var run = text.prefix { !" \t\r\n<>()\",;:".unicodeScalars.contains($0) }
+        while let last = run.last, !last.isASCII, isPunctuation(last) { run.removeLast() }
+        let end = run.lastIndex(where: dotLike.contains) ?? run.startIndex
+        if let close = run[end...].firstIndex(where: closesQuote) { run = run[..<close] }
+        return run
+    }
+
+    private static func isPunctuation(_ s: Unicode.Scalar) -> Bool {
+        switch s.properties.generalCategory {
+        case .otherPunctuation, .dashPunctuation, .openPunctuation, .connectorPunctuation: return true
+        default: return closesQuote(s)
+        }
+    }
+
+    private static func closesQuote(_ s: Unicode.Scalar) -> Bool {
+        switch s.properties.generalCategory {
+        case .closePunctuation, .finalPunctuation, .initialPunctuation: return true
+        default: return s == "'"
+        }
+    }
+
+    /// A dot, or a character read as one: without any, the text after an `@`
+    /// is no domain (`Mario @Caffè`).
+    private static let dotLike = Set(
+        ".\u{B7}\u{660}\u{6D4}\u{6F0}\u{2022}\u{2024}\u{2027}\u{22C5}\u{3002}\u{30FB}\u{A4F8}\u{FE52}\u{FF0E}\u{FF61}\u{FF65}".unicodeScalars)
 
     /// `displayHost` for a domain that may be malformed: one that imitates
     /// Latin letters and has no ASCII form shows `�` for each of them.
@@ -103,20 +145,31 @@ struct LinkHoverLabel: Equatable {
     /// mixes alphabets, holds a character no domain has (invisible,
     /// punctuation such as `∕`, a compatibility form such as `ｐ` or `𝐩`, a dot
     /// put above an `i`) or, with `wholeLabel`, all its letters are
-    /// `latinLookalikes`.
+    /// `latinLookalikes` or of an alphabet drawn like the Latin capitals.
     private static func imitatesLatin(_ label: String, wholeLabel: Bool) -> Bool {
         guard !label.utf8.allSatisfy({ $0 < 0x80 }) else { return false }
         // Catalan `l·l` is the one honest use of `·`.
         let label = label.replacingOccurrences(of: "l·l", with: "ll")
-        let scalars = label.unicodeScalars
-        if scalars.contains(where: { $0.value == 0x307 || (!$0.isASCII && isOutsideDomains($0)) }) { return true }
-        if scripts(of: label).count > 1 { return true }
+        let scripts = scripts(of: label)
+        if scripts.count > 1 { return true }
+        // `・` belongs to Japanese; elsewhere it reads as a dot.
+        if label.unicodeScalars.contains(where: {
+            $0.value == 0x307 || (!$0.isASCII && isOutsideDomains($0) && !($0.value == 0x30FB && scripts.contains(3)))
+        }) { return true }
         func asciiCount(_ s: String) -> Int { s.unicodeScalars.count(where: \.isASCII) }
         if asciiCount(label.precomposedStringWithCompatibilityMapping) > asciiCount(label) { return true }
         guard wholeLabel else { return false }
         // Decomposed: `ё` counts as `е`.
         let letters = label.decomposedStringWithCanonicalMapping.unicodeScalars.filter(\.properties.isAlphabetic)
-        return !letters.isEmpty && letters.allSatisfy(latinLookalikes.contains)
+        return !letters.isEmpty && letters.allSatisfy { latinLookalikes.contains($0) || isDrawnAsLatinCapitals($0) }
+    }
+
+    /// Cherokee, Coptic, Lisu and Deseret.
+    private static func isDrawnAsLatinCapitals(_ s: Unicode.Scalar) -> Bool {
+        switch s.value {
+        case 0x13A0...0x13FF, 0xAB70...0xABBF, 0x2C80...0x2CFF, 0xA4D0...0xA4FF, 0x10400...0x1044F: return true
+        default: return false
+        }
     }
 
     private static func isOutsideDomains(_ s: Unicode.Scalar) -> Bool {
@@ -124,29 +177,32 @@ struct LinkHoverLabel: Equatable {
         switch s.properties.generalCategory {
         case .lowercaseLetter, .uppercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
              .nonspacingMark, .spacingMark, .decimalNumber: return false
-        default: return s.value != 0x30FB // The Japanese `・`.
+        default: return s.value != 0x3007 // The Chinese zero `〇`.
         }
     }
 
     /// Lower-case letters drawn as a Latin one: Cyrillic, Greek, Armenian.
     /// As Chrome, a label made only of these under a Latin top-level domain
     /// is shown in punycode (`аррӏе.com`).
-    /// shortcut: near misses (`п` for n, `г` for r) and other alphabets are
-    /// left out, so that ordinary words stay readable; add a letter when a
-    /// real imitation uses it.
+    /// shortcut: near misses (`п` for n, `к` for k, `ь` for b) are left out,
+    /// so that ordinary words (`рука`, `Русь`) stay readable; add a letter
+    /// when a real imitation uses it.
     private static let latinLookalikes = Set(
         ("\u{430}\u{441}\u{501}\u{435}\u{4BB}\u{456}\u{458}\u{4CF}\u{43E}\u{440}\u{51B}\u{455}\u{51D}\u{445}\u{443}\u{475}\u{461}" // а с ԁ е һ і ј ӏ о р ԛ ѕ ԝ х у ѵ ѡ
             + "\u{3B1}\u{3B9}\u{3BA}\u{3BD}\u{3BF}\u{3C1}\u{3C5}\u{3C7}\u{3B3}\u{3F3}" // α ι κ ν ο ρ υ χ γ ϳ
             + "\u{578}\u{57D}\u{570}\u{581}\u{585}\u{566}\u{575}").unicodeScalars) // ո ս հ ց օ զ յ
 
-    /// The alphabets of a label's letters. Chinese, Japanese and Korean
+    /// The alphabets of a label's letters and non-ASCII digits (a Bengali
+    /// zero reads as an `o`). Chinese, Japanese and Korean
     /// writing counts as one, and so does Ethiopic, each spread over many
     /// blocks; any other block of 256 is its own.
     private static func scripts(of label: String) -> Set<Int> {
         var found = Set<Int>()
-        for s in label.unicodeScalars where s.properties.isAlphabetic {
+        for s in label.unicodeScalars
+        where s.properties.isAlphabetic || (!s.isASCII && s.properties.generalCategory == .decimalNumber) {
             switch s.value {
-            case 0x41...0x5A, 0x61...0x7A, 0xC0...0x24F, 0x1E00...0x1EFF: found.insert(0)
+            // Without the click letters: `ǀ` reads as an l, `ǃ` as a mark.
+            case 0x41...0x5A, 0x61...0x7A, 0xC0...0x1BF, 0x1C4...0x24F, 0x1E00...0x1EFF: found.insert(0)
             case 0x370...0x3FF, 0x1F00...0x1FFF: found.insert(1)
             case 0x400...0x52F: found.insert(2)
             case 0x1100...0x11FF, 0x3005...0x9FFF, 0xAC00...0xD7FF, 0xF900...0xFAFF, 0x20000...0x3FFFF:

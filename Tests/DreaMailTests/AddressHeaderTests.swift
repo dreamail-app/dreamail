@@ -278,4 +278,21 @@ final class AddressHeaderTests: XCTestCase {
                        "The address “mario@” in the “Cc” field was not recognized. "
                        + "Please make sure that all addresses are properly formed.")
     }
+
+    /// Comparing text is quadratic in a run of combining marks: 40,000 took
+    /// four seconds in each parser. Honest text of any length is untouched.
+    func testALongRunOfCombiningMarksIsBounded() {
+        let marks = String(repeating: "\u{301}\u{323}", count: 100_000)
+        let start = Date()
+        XCTAssertEqual(MessageParser.emailAddress("Zoe\(marks) <zoe@example.com>"), "zoe@example.com")
+        XCTAssertLessThan(MessageParser.displayName(fromHeader: "Zoe\(marks) <zoe@example.com>").utf8.count, 1000)
+        _ = MessageParser.emailAddress("a@x\(marks).com")
+        _ = AddressHeader.entries("a@x\(marks).com, b@example.com")
+        _ = SenderImpersonation.signal(fromHeader: "a@x\(marks).com", replyToHeader: "b@x\(marks).com",
+                                       senderAuth: false, ownAddresses: [])
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+
+        let name = String(repeating: "Việt Ngữ नमस्ते שָׁלוֹם 👨‍👩‍👧 e\u{301}\u{323} ", count: 100)
+        XCTAssertEqual(AddressHeader.bounded(name).unicodeScalars.map(\.value), name.unicodeScalars.map(\.value))
+    }
 }

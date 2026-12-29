@@ -226,10 +226,10 @@ struct TokenAddressField: View {
                             DispatchQueue.main.async { focused = true }
                         } label: {
                             HStack {
-                                Text(contact.name.isEmpty ? contact.email : contact.name)
+                                Text(LinkHoverLabel.displayAddress(contact.name.isEmpty ? contact.email : contact.name))
                                     .font(.system(size: 12)).lineLimit(1)
                                 if !contact.name.isEmpty {
-                                    Text(contact.email)
+                                    Text(LinkHoverLabel.displayAddress(contact.email))
                                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
@@ -315,7 +315,7 @@ struct TokenAddressField: View {
             .accessibilityActions {
                 if isEnabled {
                     ForEach(otherAddresses(token), id: \.self) { address in
-                        Button("Use \(address)") { switchAddress(token, to: address) }
+                        Button("Use \(LinkHoverLabel.displayAddress(address))") { switchAddress(token, to: address) }
                     }
                 }
                 Button("Copy email address") { RecipientChipContact.copy(token) }
@@ -604,7 +604,7 @@ struct TokenAddressField: View {
         let others = editable ? otherAddresses(token) : []
         return NSHostingMenu(rootView: Group {
             ForEach(others, id: \.self) { address in
-                Button { switchAddress(token, to: address) } label: { Label(address, systemImage: "envelope") }
+                Button { switchAddress(token, to: address) } label: { Label(LinkHoverLabel.displayAddress(address), systemImage: "envelope") }
             }
             if !others.isEmpty { Divider() }
             Button { RecipientChipContact.copy(token) } label: { Label("Copy email address", systemImage: "doc.on.doc") }

@@ -710,6 +710,7 @@ enum MessageParser {
     /// its address; anything else the text before the `<` `emailAddress`
     /// uses. Either way the two describe the same mailbox.
     static func displayName(fromHeader: String) -> String {
+        let fromHeader = AddressHeader.bounded(fromHeader)
         if let mailbox = AddressHeader.mailbox(fromHeader) {
             // Outlook writes `'Jane Doe' <jane@x.com>`: the quotes are not the name.
             let name = mailbox.name.count >= 2 && mailbox.name.hasPrefix("'") && mailbox.name.hasSuffix("'")
@@ -748,6 +749,7 @@ enum MessageParser {
     /// else by `AddressHeader.angleAddress(in:)`, which never takes an
     /// address inside a quoted string or a comment.
     static func emailAddress(_ header: String) -> String {
+        let header = AddressHeader.bounded(header)
         if let mailbox = AddressHeader.mailbox(header) { return mailbox.address }
         if let pair = AddressHeader.angleAddress(in: header) {
             return String(header[header.index(after: pair.lt)..<pair.gt])

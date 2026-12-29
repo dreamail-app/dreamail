@@ -122,6 +122,7 @@ enum SenderImpersonation {
     /// a real domain can carry a misleading name.
     static func signal(fromHeader: String, replyToHeader: String?, senderAuth: Bool?,
                        ownAddresses: Set<String>) -> Signal? {
+        let fromHeader = AddressHeader.bounded(fromHeader)
         let from = MessageParser.emailAddress(fromHeader).lowercased()
         guard let fromDomain = domain(of: from), !ownAddresses.contains(from) else { return nil }
         let site = ListUnsubscribe.registrableDomain(fromDomain)

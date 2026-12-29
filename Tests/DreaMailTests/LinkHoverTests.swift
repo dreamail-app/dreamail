@@ -178,4 +178,86 @@ final class LinkHoverTests: XCTestCase {
         XCTAssertEqual(ListUnsubscribe.confirmationTitle(fromHeader: real),
                        "Unsubscribe from emails from service@\(paypalASCII)?")
     }
+
+    // MARK: - Review of DEC-323
+
+    private func isMarked(_ host: String) -> Bool {
+        let out = shown("a@\(host)")
+        return out.contains("xn--") && LinkHoverLabel.displayHost(host)?.contains("xn--") == true
+    }
+
+    /// Normalizing is quadratic in a run of marks: 200,000 took 35 seconds.
+    func testALongRunOfCombiningMarksIsCheap() {
+        let marks = String(repeating: "\u{301}\u{323}", count: 200_000)
+        let start = Date()
+        XCTAssertTrue(shown("a@x\(marks).com").hasPrefix("a@x\u{FFFD}"))
+        XCTAssertNil(LinkHoverLabel.displayHost("x\(marks).com"))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+
+    func testDigitsOfAnotherAlphabetAreNotLatin() {
+        for host in ["g\u{9E6}\u{9E6}gle.com", "paypal\u{660}com.evil.example", "g\u{ED0}\u{ED0}gle.com"] {
+            XCTAssertTrue(isMarked(host), host)
+        }
+        for host in ["नमस्ते१.com", "ไทย๑.com", "مثال٢.com", "二〇二四.cn"] {
+            XCTAssertEqual(shown("a@\(host)"), "a@\(host)")
+        }
+    }
+
+    func testAKatakanaDotNeedsJapaneseText() {
+        for host in ["paypal\u{30FB}com", "paypal\u{30FB}com.evil.example", "1\u{30FB}2.com"] {
+            XCTAssertTrue(isMarked(host), host)
+        }
+        XCTAssertEqual(shown("a@日本・東京.jp"), "a@日本・東京.jp")
+        // Latin with Japanese stays marked: `ノ` reads as a slash.
+        XCTAssertTrue(isMarked("paypal.com\u{30CE}x.evil.example"))
+    }
+
+    func testATopLevelDomainWithAccentsCountsAsLatin() {
+        let label = String(apple.dropLast(4))
+        for top in ["co\u{1E43}", "c\u{F3}m", "com\u{323}", "com.\u{301}"] {
+            XCTAssertTrue(isMarked("\(label).\(top)"), top)
+        }
+    }
+
+    func testAlphabetsDrawnAsLatinCapitalsAndClickLettersAreMarked() {
+        for host in ["paypa\u{1C0}.com", "paypal\u{1C3}.com", "\u{A4D0}\u{A4EE}\u{A4E0}.com",
+                     "\u{13A2}\u{13DA}\u{13DE}.com", "\u{2C9F}\u{2CA3}.com", "\u{10404}\u{10413}.com"] {
+            XCTAssertTrue(isMarked(host), host)
+        }
+        for host in ["рука.com", "русь.com"] { XCTAssertFalse(isMarked(host), host) }
+    }
+
+    func testTheTextAroundAnAddressIsKept() {
+        for text in ["“info@example.com” Support", "«info@example.com» Поддержка", "担当（info@example.com）",
+                     "担当（info@example.com）様", "sales@Example.com…", "“john@example.com” via Zoë",
+                     "“info@пример.рф”", "'info@пример.рф'", "info@example.com。", "Zoë <a@b.example> (Müller.Büro)",
+                     // No dot after the `@`: no address.
+                     "Jürgen@Büro", "Mario @Caffè Roma", "Bob@Home🏠"] {
+            XCTAssertEqual(shown(text), text)
+        }
+        XCTAssertEqual(shown("“x@\(paypal)”"), "“x@\(paypalASCII)”")
+        for host in ["paypal.com\u{2215}x.evil.example", "x.com”\(paypal)", "x'\(paypal)", "paypal.com\u{200B}”"] {
+            XCTAssertTrue(shown("a@\(host)").contains("xn--"), host)
+        }
+    }
+
+    func testACommentOrSpaceBeforeTheDomainIsSkipped() {
+        for gap in ["(x)", " ", "((x)y) ", "(a@b.example)", "\r\n\t"] {
+            XCTAssertEqual(shown("service@\(gap)\(paypal)"), "service@\(gap)\(paypalASCII)")
+        }
+    }
+
+    func testTheUnsubscribeAddressAndTheUnblockOfferShowTheASCIIForm() throws {
+        let mailto = ListUnsubscribe.Mailto(address: "out@\(paypal)", subject: "", body: "")
+        XCTAssertTrue(ListUnsubscribe.confirmationDetail(for: .mailto(mailto)).contains("out@\(paypalASCII)"))
+        let thread = MailThread(
+            id: "me@example.com:t", accountId: "me@example.com", gmailThreadId: "t", subject: "", snippet: "",
+            fromDisplay: "", lastDate: .distantPast, isUnread: false, isStarred: false, inInbox: true,
+            inTrash: false, labelIds: "INBOX", snoozeUntil: nil, participants: "", messageCount: 1,
+            hasAttachment: false, reminderAt: nil, inSent: false, fromEmail: "x@\(paypal)", allFromEmails: "")
+        let offer = try XCTUnwrap(UnblockOffer([thread], own: { _ in [] }, isBlocked: { _ in true }))
+        XCTAssertEqual(offer.senders, ["x@\(paypal)"])
+        XCTAssertTrue(offer.text.hasPrefix("x@\(paypalASCII) is still blocked"))
+    }
 }

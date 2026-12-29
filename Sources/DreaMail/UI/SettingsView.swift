@@ -2103,10 +2103,10 @@ private struct VIPManager: View {
                                 accept(contact)
                             } label: {
                                 HStack {
-                                    Text(contact.name.isEmpty ? contact.email : contact.name)
+                                    Text(LinkHoverLabel.displayAddress(contact.name.isEmpty ? contact.email : contact.name))
                                         .font(.system(size: 12))
                                     if !contact.name.isEmpty {
-                                        Text(contact.email)
+                                        Text(LinkHoverLabel.displayAddress(contact.email))
                                             .font(.system(size: 11)).foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -2367,7 +2367,7 @@ private struct VIPRow: View {
 
     var body: some View {
         HStack {
-            Text(email)
+            Text(LinkHoverLabel.displayAddress(email))
                 .lineLimit(1)
             Spacer()
             GroupMenuButton(

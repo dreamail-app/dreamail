@@ -132,11 +132,11 @@ struct CalendarInviteCard: View {
                             .textSelection(.enabled)
                     }
                     if !invite.organizerEmail.isEmpty {
-                        let email = CalendarInvite.displaySafe(
-                            invite.organizerEmail, limit: 254)
+                        let email = LinkHoverLabel.displayAddress(CalendarInvite.displaySafe(
+                            invite.organizerEmail, limit: 254))
                         let who = invite.organizerName.isEmpty
                             ? email
-                            : "\(invite.organizerName) <\(email)>"
+                            : "\(LinkHoverLabel.displayAddress(invite.organizerName)) <\(email)>"
                         Text("Organizer · \(who)")
                             .font(PMFont.caption(fontScale))
                             .foregroundStyle(.secondary)
@@ -427,7 +427,7 @@ struct CalendarInviteCard: View {
 
     private func helpText(for status: CalendarInvite.RSVP,
                           invite: CalendarInvite) -> String {
-        let org = invite.organizerEmail.isEmpty ? "the organizer" : invite.organizerEmail
+        let org = invite.organizerEmail.isEmpty ? "the organizer" : LinkHoverLabel.displayAddress(invite.organizerEmail)
         switch answerRoute(invite) {
         case .calendar: return "\(status.buttonTitle) in Google Calendar, which lets \(org) know"
         case .emailOnly, .notAnswerable: return "\(status.buttonTitle) and email \(org)"

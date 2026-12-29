@@ -2989,10 +2989,10 @@ struct SearchResultsPanel: View {
             HStack(spacing: 9) {
                 avatar(for: contact.name.isEmpty ? contact.email : contact.name)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(contact.name.isEmpty ? contact.email : contact.name)
+                    Text(LinkHoverLabel.displayAddress(contact.name.isEmpty ? contact.email : contact.name))
                         .font(.system(size: 13)).lineLimit(1)
                     if !contact.name.isEmpty {
-                        Text(contact.email)
+                        Text(LinkHoverLabel.displayAddress(contact.email))
                             .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }

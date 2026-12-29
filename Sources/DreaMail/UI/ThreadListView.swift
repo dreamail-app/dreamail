@@ -2050,8 +2050,8 @@ struct FilterBar: View {
                             HStack(spacing: 6) {
                                 FaviconView(email: contact.email)
                                 Text.concat(
-                                    Text(contact.name.isEmpty ? contact.email : contact.name),
-                                    Text(contact.name.isEmpty ? "" : "  \(contact.email)")
+                                    Text(LinkHoverLabel.displayAddress(contact.name.isEmpty ? contact.email : contact.name)),
+                                    Text(contact.name.isEmpty ? "" : "  \(LinkHoverLabel.displayAddress(contact.email))")
                                         .foregroundColor(.secondary))
                                     .font(.system(size: 12)).lineLimit(1)
                                 Spacer(minLength: 0)
