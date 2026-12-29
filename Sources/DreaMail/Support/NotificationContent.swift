@@ -129,7 +129,7 @@ enum NotificationContent {
         guard !items.isEmpty else { return [] }
         var requests = items.prefix(detailedMailLimit).map { item in
             Request(id: threadIdentifier(kind: .mail, item: item, salt: salt),
-                    title: item.sender,
+                    title: LinkHoverLabel.displayAddress(item.sender),
                     body: item.codeCopied ? codeCopiedText + "\n" + subjectLine(item.subject)
                         : subjectLine(item.subject),
                     category: .init(detailed: true, hasCode: item.code != nil),
@@ -152,7 +152,7 @@ enum NotificationContent {
         let (detailed, generic) = split(items, detailAccounts)
         let shown = detailed.map { item in
             Request(id: threadIdentifier(kind: .reminder, item: item, salt: salt),
-                    title: "Follow up: \(item.sender)", body: subjectLine(item.subject))
+                    title: "Follow up: \(LinkHoverLabel.displayAddress(item.sender))", body: subjectLine(item.subject))
         }
         guard !generic.isEmpty else { return shown }
         guard generic.count == 1, let only = generic.first else {

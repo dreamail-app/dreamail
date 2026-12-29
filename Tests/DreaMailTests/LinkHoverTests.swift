@@ -76,4 +76,106 @@ final class LinkHoverTests: XCTestCase {
         let label = LinkHoverLabel.parse("https://example.com/a\u{202E}b\u{0007}c")
         XCTAssertEqual(label?.rest, "/abc")
     }
+
+    // MARK: - Look-alike domains in addresses (DEC-323)
+
+    private let paypal = "p\u{0430}ypal.com" // Cyrillic "а".
+    private let paypalASCII = "xn--pypal-4ve.com"
+    private let apple = "\u{0430}\u{0440}\u{0440}\u{04CF}\u{0435}.com" // All Cyrillic.
+    private let appleASCII = "xn--80ak6aa92e.com"
+
+    private func shown(_ text: String) -> String { LinkHoverLabel.displayAddress(text) }
+
+    func testAMixedAlphabetDomainIsShownInPunycode() {
+        XCTAssertEqual(shown("service@\(paypal)"), "service@\(paypalASCII)")
+        XCTAssertEqual(shown("service@mail.\(paypal.uppercased())"), "service@mail.\(paypalASCII)")
+        XCTAssertEqual(LinkHoverLabel.parse("mailto:service@\(paypal)")?.host, "service@\(paypalASCII)")
+    }
+
+    func testAWholeLabelOfLookalikesUnderALatinTLDIsShownInPunycode() {
+        XCTAssertEqual(shown("id@\(apple)"), "id@\(appleASCII)")
+        XCTAssertEqual(LinkHoverLabel.displayHost(apple), appleASCII, "links share the rule")
+        XCTAssertEqual(LinkHoverLabel.displayHost("\(apple)."), "\(appleASCII).")
+        // Greek "ορυχ", Armenian "օոս".
+        XCTAssertTrue(shown("a@\u{3BF}\u{3C1}\u{3C5}\u{3C7}.com").hasPrefix("a@xn--"))
+        XCTAssertTrue(shown("a@\u{585}\u{578}\u{57D}.com").hasPrefix("a@xn--"))
+        // "apple.со": a Cyrillic top-level domain that imitates "co".
+        XCTAssertTrue(shown("a@apple.\u{441}\u{43E}").hasPrefix("a@apple.xn--"))
+        // Under a Cyrillic one, either spelling, the word is an honest one.
+        for tld in ["\u{440}\u{444}", "xn--p1ai"] {
+            let host = "\u{441}\u{43E}\u{440}.\(tld)"
+            XCTAssertEqual(shown("a@\(host)"), "a@\(host)")
+        }
+    }
+
+    func testHonestInternationalDomainsStayReadable() {
+        for host in ["m\u{FC}nchen.de", "mu\u{308}nchen.de", "пример.рф", "пример.com", "παράδειγμα.gr",
+                     "中国政府.cn", "日本語テスト.jp", "ラーメン.jp", "한국어.kr", "ไทยน้ำ.com", "مثال.com",
+                     "उदाहरण.com", "ישראל.co.il", "paral\u{B7}lel.cat", "łódź.pl", "ışık.com.tr", "አማርኛፍ.com"] {
+            XCTAssertEqual(shown("info@\(host)"), "info@\(host)", host)
+        }
+    }
+
+    func testAsciiTextIsUnchanged() {
+        for text in ["Jane <Jane@Example.COM>", "a@paypa1.com", "a@\(appleASCII)", "", "@", "Bob"] {
+            XCTAssertEqual(shown(text), text)
+        }
+    }
+
+    func testAddressesInsideANameOrAHeaderAreShownToo() {
+        XCTAssertEqual(shown("me .. x@\(paypal) .. Жанна"), "me .. x@\(paypalASCII) .. Жанна")
+        XCTAssertEqual(shown("Жанна <x@\(paypal)>, y@Example.com"), "Жанна <x@\(paypalASCII)>, y@Example.com")
+        XCTAssertEqual(shown("Жанна · Zoë"), "Жанна · Zoë")
+    }
+
+    func testInvisibleAndCompatibilityCharactersCannotImitateALatinDomain() {
+        for host in ["pay\u{200B}pal.com", "pay\u{AD}pal.com", "pay\u{34F}pal.com", "pay\u{202E}pal.com",
+                     "paypal.com\u{2215}x.evil.example", "paypal\u{3002}com",
+                     "\u{FF50}\u{FF41}\u{FF59}.com", "\u{1D429}\u{1D41A}\u{1D432}.com",
+                     "m\u{69}\u{307}crosoft.com", "\u{308}\(paypal)"] {
+            let out = shown("a@\(host)")
+            XCTAssertTrue(out.unicodeScalars.allSatisfy(\.isASCII) && out.contains("xn--"), out)
+        }
+    }
+
+    func testHostileInputNeverShowsTheImitation() {
+        // Bidirectional controls around the address are dropped.
+        XCTAssertEqual(shown("\u{202E}moc\u{2066} <a@b.example> \u{202B}é"), "moc <a@b.example> é")
+        // No ASCII form (label or host too long, a character no host has): marked, not shown.
+        for host in [String(repeating: "x", count: 64) + ".\(paypal)",
+                     String(repeating: "a.", count: 200) + paypal, "x/\(paypal)", "x%\(paypal)"] {
+            let out = shown("a@\(host)")
+            XCTAssertFalse(out.contains("\u{430}"), host)
+            XCTAssertTrue(out.contains("p\u{FFFD}ypal.com"), out)
+        }
+        XCTAssertEqual(shown("a@@\(paypal)@"), "a@@\(paypalASCII)@")
+        _ = shown(String(decoding: [0x61, 0x40, 0xFF, 0xFE, 0x2E, 0x63], as: UTF8.self))
+        // Linear in a huge header.
+        let start = Date()
+        _ = shown(String(repeating: "@\u{430}x.", count: 50_000))
+        _ = shown("a@" + String(repeating: "\u{430}x", count: 200_000))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+    }
+
+    /// Titles and labels show the ASCII form; what they act on is real.
+    func testOnlyTheShownTextChanges() throws {
+        let header = "Support <Service@\(paypal)>", real = "service@\(paypal)"
+        let action = try XCTUnwrap(ParticipantMenuVIP.action(email: "Service@\(paypal)", vipEmails: [], ownEmails: []))
+        XCTAssertEqual(action, .add(email: real))
+        XCTAssertEqual(ParticipantMenuVIP.title(for: action), "Add service@\(paypalASCII) to VIPs")
+        XCTAssertEqual(ReplyRecipients.compute(from: "a@b.example", replyTo: header, to: "", cc: "",
+                                               ownAddresses: [], replyAll: false).to, ["Service@\(paypal)"])
+        XCTAssertEqual(MessageParser.emailAddress(header), "Service@\(paypal)")
+        XCTAssertEqual(SenderSearch.query(real), "from:\"\(real)\"")
+
+        let item = NotificationContent.MailItem(accountId: "me@example.com", threadId: "t", sender: real, subject: "Hi")
+        XCTAssertEqual(NotificationContent.newMail([item], detailAccounts: ["me@example.com"]).first?.title,
+                       "service@\(paypalASCII)")
+        XCTAssertEqual(NotchPill.mail(item, preview: "", detailed: true, accountTitle: "Me").title,
+                       "service@\(paypalASCII)")
+        let warning = SenderImpersonation.detail(.replyToOtherDomain(real), fromHeader: "x@\(apple)")
+        XCTAssertTrue(warning.contains("came from \(appleASCII), and replies would go to service@\(paypalASCII)."), warning)
+        XCTAssertEqual(ListUnsubscribe.confirmationTitle(fromHeader: real),
+                       "Unsubscribe from emails from service@\(paypalASCII)?")
+    }
 }

@@ -3015,7 +3015,7 @@ struct SearchResultsPanel: View {
                     Text(typedWordsBold(thread.subject.isEmpty ? "(no subject)" : thread.subject))
                         .font(.system(size: 13, weight: thread.isUnread ? .semibold : .regular))
                         .lineLimit(1)
-                    Text(thread.participants.isEmpty ? thread.snippet : thread.participants)
+                    Text(thread.participants.isEmpty ? thread.snippet : LinkHoverLabel.displayAddress(thread.participants))
                         .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)

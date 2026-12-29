@@ -2012,7 +2012,7 @@ extension View {
             Button("Block Sender", role: .destructive) { block(value) }
             Button("Cancel", role: .cancel) {}
         } message: { value in
-            Text("New threads from \(value.email) will move to Spam.")
+            Text("New threads from \(LinkHoverLabel.displayAddress(value.email)) will move to Spam.")
         }
     }
 }
@@ -2034,7 +2034,7 @@ struct DraftMessageCard: View {
 
     private var toSummary: String {
         let names = MessageParser.splitAddresses(message.toHeader)
-            .map { store.participantDisplayName(fromHeader: $0) }
+            .map { LinkHoverLabel.displayAddress(store.participantDisplayName(fromHeader: $0)) }
             .filter { !$0.isEmpty }
         if names.isEmpty { return "No recipients" }
         if names.count == 1 { return "To \(names[0])" }
@@ -2067,7 +2067,7 @@ struct DraftMessageCard: View {
                     // Sender/recipient chrome is muted like the preview: a draft
                     // is not a message in the conversation, so it must not read
                     // with a sent card's primary-text weight.
-                    Text(store.participantDisplayName(fromHeader: message.fromHeader))
+                    Text(LinkHoverLabel.displayAddress(store.participantDisplayName(fromHeader: message.fromHeader)))
                         .font(.system(size: 13.5 * fontScale, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -2523,7 +2523,7 @@ struct MessageCard: View {
     }
 
     private var senderName: String {
-        store.participantDisplayName(fromHeader: message.fromHeader)
+        LinkHoverLabel.displayAddress(store.participantDisplayName(fromHeader: message.fromHeader))
     }
 
     /// The name line's date: full, absolute or compact by the row's width
@@ -2626,7 +2626,7 @@ struct MessageCard: View {
                                         .truncationMode(.tail)
                                     // The badge vouches for the address only.
                                     if showsSenderBadge {
-                                        Text(MessageParser.emailAddress(message.fromHeader))
+                                        Text(LinkHoverLabel.displayAddress(MessageParser.emailAddress(message.fromHeader)))
                                             .font(.system(size: metrics.nameFontSize - 1.5))
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
@@ -3019,7 +3019,7 @@ struct MessageCard: View {
     /// past ten names, "and N others".
     private func reactorNames(_ chip: EmailReaction.Chip) -> String {
         let names = (chip.includesOwn ? ["You"] : [])
-            + chip.reactors.prefix(10).map { store.participantDisplayName(fromHeader: $0) }
+            + chip.reactors.prefix(10).map { LinkHoverLabel.displayAddress(store.participantDisplayName(fromHeader: $0)) }
         let rest = chip.reactors.count - min(chip.reactors.count, 10)
         return names.joined(separator: ", ") + (rest > 0 ? " and \(rest) others" : "")
     }
@@ -3698,7 +3698,7 @@ struct MessageCard: View {
             .filter { $0.contains("@") }.count
         guard let first = recipients.first else { return "—" }
         let firstName = own.contains(MessageParser.emailAddress(first).lowercased())
-            ? "me" : MessageParser.displayName(fromHeader: first)
+            ? "me" : LinkHoverLabel.displayAddress(MessageParser.displayName(fromHeader: first))
         let extra = recipients.count - 1 + ccCount
         return extra > 0 ? "\(firstName) +\(extra)" : firstName
     }
@@ -3828,6 +3828,9 @@ struct MessageCard: View {
         let shownName = store.participantDisplayName(fromHeader: raw)
         let name = stripsBadgeLookalikes ? PGPDisplay.withoutBadgeLookalikes(shownName) : shownName
         let showEmail = name.lowercased() != email.lowercased()
+        // As shown; every action below takes `email` and `name`.
+        let emailLabel = LinkHoverLabel.displayAddress(email)
+        let nameLabel = LinkHoverLabel.displayAddress(name)
         // Canonical "is this me" set (accounts ∪ send-as aliases) — same as
         // reply-all / participant labeling elsewhere in this file.
         let ownEmails = store.ownEmailAddresses
@@ -3839,19 +3842,19 @@ struct MessageCard: View {
             Button {
                 store.openCompose(.init(replyTo: nil, prefillTo: email))
             } label: {
-                Label("Draft email to \(name)", systemImage: "square.and.pencil")
+                Label("Draft email to \(nameLabel)", systemImage: "square.and.pencil")
             }
             Button {
                 // Quoted: a header address is sender-controlled, and
                 // parentheses, braces or OR in it would regroup the query.
                 store.commitSearch(SenderSearch.query(email.replacingOccurrences(of: "\"", with: "")))
             } label: {
-                Label("Search emails from \(name)", systemImage: "magnifyingglass")
+                Label("Search emails from \(nameLabel)", systemImage: "magnifyingglass")
             }
             Divider()
-            Button("Copy \"\(email)\"") { copyToPasteboard(email) }
+            Button("Copy \"\(emailLabel)\"") { copyToPasteboard(email) }
             if showEmail {
-                Button("Copy \"\(name)\"") { copyToPasteboard(name) }
+                Button("Copy \"\(nameLabel)\"") { copyToPasteboard(name) }
             }
             // VIP / split / block only make sense for other people's addresses.
             // VIP sits between copy and split so promoting a sender is one
@@ -3873,14 +3876,14 @@ struct MessageCard: View {
                 Button {
                     store.splitFromInbox(matching: email, named: name)
                 } label: {
-                    Label("Split \(name) from Inbox", systemImage: "arrow.triangle.branch")
+                    Label("Split \(nameLabel) from Inbox", systemImage: "arrow.triangle.branch")
                 }
                 if let domain = email.split(separator: "@").last.map(String.init),
                    domain.contains(".") {
                     Button {
                         store.splitFromInbox(matching: "@\(domain)", named: domain)
                     } label: {
-                        Label("Split \(domain) from Inbox", systemImage: "at")
+                        Label("Split \(LinkHoverLabel.displayDomain(domain)) from Inbox", systemImage: "at")
                     }
                 }
             }
@@ -3892,13 +3895,13 @@ struct MessageCard: View {
                     Button {
                         store.unblockSender(email)
                     } label: {
-                        Label("Unblock \(email)", systemImage: "person.crop.circle.badge.checkmark")
+                        Label("Unblock \(emailLabel)", systemImage: "person.crop.circle.badge.checkmark")
                     }
                 } else {
                     Button(role: .destructive) {
                         onBlockSender(email)
                     } label: {
-                        Label("Block \(email)", systemImage: "person.crop.circle.badge.xmark")
+                        Label("Block \(emailLabel)", systemImage: "person.crop.circle.badge.xmark")
                     }
                 }
             }
@@ -3906,7 +3909,7 @@ struct MessageCard: View {
             // Label hugs its text so whitespace to the right still falls
             // through to the header's collapse onTapGesture. The Menu's
             // outer maxWidth frame (below) expands layout proposal only.
-            participantLabel(name: name, email: email, showEmail: showEmail,
+            participantLabel(name: nameLabel, email: emailLabel, showEmail: showEmail,
                              nameSize: nameSize, nameWeight: nameWeight, keepsEmail: keepsEmail)
                 .contentShape(Rectangle())
         }
@@ -3914,7 +3917,7 @@ struct MessageCard: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .frame(maxWidth: fillsWidth ? .infinity : nil, alignment: .leading)
-        .help(email)
+        .help(emailLabel)
     }
 
     /// Progressive disclosure for the participant chip: full name+email when

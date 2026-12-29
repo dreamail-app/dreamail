@@ -297,7 +297,7 @@ struct TokenAddressField: View {
                         .foregroundStyle(isSelected ? accent.onSelection : Color.red)
                         .accessibilityLabel("No key to encrypt to")
                 }
-                Text(name)
+                Text(LinkHoverLabel.displayAddress(name))
                     .font(.system(size: 12))
                     .foregroundStyle(isSelected ? accent.onSelection : Color.primary)
             }
@@ -322,7 +322,7 @@ struct TokenAddressField: View {
                 if isEnabled { Button("Edit") { beginEdit(token) } }
             }
             .accessibilityIdentifier("addressChip.\(label).\(token)")
-            .help(chipHelp(token, name: name))
+            .help(LinkHoverLabel.displayAddress(chipHelp(token, name: name)))
 
             Button {
                 removeChip(token)

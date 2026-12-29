@@ -139,7 +139,7 @@ enum ListUnsubscribe {
     }
 
     static func confirmationTitle(fromHeader: String) -> String {
-        let name = MessageParser.displayName(fromHeader: fromHeader)
+        let name = LinkHoverLabel.displayAddress(MessageParser.displayName(fromHeader: fromHeader))
         return "Unsubscribe from emails from \(name)?"
     }
 
@@ -148,7 +148,7 @@ enum ListUnsubscribe {
     static func confirmationTitle(for message: Message) -> String {
         if case .bodyLink? = offer(from: message)?.preferredAction {
             let domain = senderDomain(fromHeader: message.fromHeader)
-            return "Unsubscribe from emails from \(domain.isEmpty ? "this sender" : domain)?"
+            return "Unsubscribe from emails from \(domain.isEmpty ? "this sender" : LinkHoverLabel.displayDomain(domain))?"
         }
         return confirmationTitle(fromHeader: message.fromHeader)
     }
@@ -202,7 +202,7 @@ enum ListUnsubscribe {
             text += " in your browser. The link comes from the message itself, not from an unsubscribe header, and DreaMail hasn't checked it."
             let sender = senderDomain(fromHeader: fromHeader)
             if !sender.isEmpty, registrableDomain(sender) != domain {
-                text += " It isn't on the sender's domain (\(sender))."
+                text += " It isn't on the sender's domain (\(LinkHoverLabel.displayDomain(sender)))."
             }
             return text
         }

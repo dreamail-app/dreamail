@@ -105,7 +105,7 @@ enum MenuBarContent {
     static func item(_ thread: MailThread, detailed: Bool) -> Item {
         guard detailed else { return Item(id: thread.id, title: "New mail") }
         let subject = thread.subject.isEmpty ? "(no subject)" : thread.subject
-        let sender = cut(thread.fromDisplay, senderLimit)
+        let sender = cut(LinkHoverLabel.displayAddress(thread.fromDisplay), senderLimit)
         return Item(id: thread.id, title: "\(sender) — \(cut(subject, lineLimit - sender.count - 3))")
     }
 
