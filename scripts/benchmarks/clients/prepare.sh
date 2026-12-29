@@ -16,7 +16,6 @@ work=$2
 mkdir -p "$work/bin" "$work/out"
 case "$1" in
 tools)
-    clang -O2 -fobjc-arc -framework AppKit -framework CoreGraphics -o "$work/bin/vdisplay" "$here/vdisplay.m"
     failed=0
     for tool in ui screen; do
         swiftc -O -swift-version 5 -parse-as-library -suppress-warnings -o "$work/bin/$tool" "$here/$tool.swift" || failed=1
@@ -25,16 +24,12 @@ tools)
     ;;
 display)
     "$work/bin/ui" info
-    fits() { "$work/bin/ui" info | awk '/^main display/ { gsub(/[(),]/, " "); exit !($6 >= 1320 && $7 >= 860) }'; }
-    fits || "$work/bin/ui" mode 1440 900 || true
-    if ! fits; then
-        nohup "$work/bin/vdisplay" 1920 1080 > "$work/out/vdisplay.log" 2>&1 &
-        sleep 6
-        cat "$work/out/vdisplay.log"
-    fi
+    "$work/bin/ui" mode 1440 900
     # Nothing but the app may move on the screen.
     defaults write com.apple.dock autohide -bool true
     killall Dock || true
+    # An app that crashes leaves no window behind.
+    defaults write com.apple.CrashReporter DialogType none
     sudo mdutil -a -i off > /dev/null || true
     sleep 3
     "$work/bin/ui" info
@@ -48,6 +43,7 @@ display)
     ls -l "$work/out"
     ;;
 mailbox)
+    [[ -f "$work/mail.json" ]] && exit 0  # kept from an earlier run, with the app that holds the same mail
     commit=6830bd2c94409041706acbaeddb98de706c04a45
     curl --fail --silent --show-error --location --retry 5 --retry-all-errors --max-time 60 --proto '=https' \
         -o "$work/generate-benchmark-mailbox.py" "https://raw.githubusercontent.com/flectar/mail/$commit/scripts/generate-benchmark-mailbox.py"
@@ -56,6 +52,7 @@ mailbox)
     python3 "$here/mailbox.py" json "$work/Maildir" "$work/mail.json"
     ;;
 build)
+    [[ -d "$work/DreaMailBench.app" ]] && exit 0
     tree="$work/tree"
     mkdir -p "$tree"
     git archive HEAD | tar -x -C "$tree"

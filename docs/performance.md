@@ -112,7 +112,7 @@ GitHub macOS runner, after the method of Flectar Mail's own
 [performance page](https://github.com/flectar/mail/blob/main/docs/performance.md).
 Start it by hand on a branch: workflow "Inbox latency", input `clients`, for
 example `dreamail thunderbird flectar betterbird`. **No figures yet:** no run
-has measured an app so far.
+has measured an app so far. A run that measures none ends red.
 
 - Mailbox: Flectar's generator at a pinned commit, 860 messages. The IMAP
   clients get them from GreenMail on localhost. DreaMail has no IMAP: a

@@ -3,8 +3,9 @@
 macOS machine (docs/performance.md, "Other mail clients").
 
   compare.py WORK setup APP...     installs each app, adds the account, finds the rows
+                                   and takes one sample of everything, to see that it works
   compare.py WORK measure APP...   measures each app, after its set-up if it had none
-  compare.py WORK report           the tables of WORK/results.json
+  compare.py WORK report           the tables of WORK/results.json; fails if there are none
 
 WORK holds the tools and inputs that .github/workflows/inbox-latency.yml
 prepares: bin/ui, bin/screen and Maildir. Throwaway CI runners
@@ -249,6 +250,17 @@ class App:
         self.pid = None
         time.sleep(2)
 
+    def clean_up(self):
+        """Nothing of this app may be left for the next one: no process, no
+        question of macOS on the screen."""
+        self.quit()
+        for pid in run("pgrep", "-f", f"^{re.escape(self.path)}/", check=False).split():
+            print("  left over, killed:", run("ps", "-o", "comm=", "-p", pid, check=False))
+            run("kill", "-9", pid, check=False)
+        answered = self.ui("decline", 1, check=False)
+        if answered:
+            print("  ", answered.replace("\n", " / "))
+
     def bounds(self):
         return tuple(map(int, self.ui("bounds", self.pid).split()))
 
@@ -271,7 +283,10 @@ class App:
         raise RuntimeError(f"no window to place: {last}")
 
     def read(self, name):
-        return json.loads(self.screen("text", self.shot(name)))
+        done = subprocess.run([str(self.work / "bin/screen"), "text", str(self.shot(name))], capture_output=True, text=True, timeout=120)
+        if done.stderr.strip():
+            print("  ", done.stderr.strip()[:300].replace("\n", " / "))
+        return json.loads(done.stdout or "[]")
 
     # -------------------------------------------------------- the account
 
@@ -422,6 +437,7 @@ class App:
         self.rows = self.rows[:7]
         self.find_pane()
         (self.out / "state.json").write_text(json.dumps({key: getattr(self, key) for key in ("version", "frame", "rows", "pane", "newsletter")}))
+        self.try_out()
 
     def load(self):
         state = json.loads((self.out / "state.json").read_text())
@@ -459,45 +475,70 @@ class App:
     def area(self, box):
         return ",".join(str(int(part)) for part in box)
 
-    def measure(self, result):
-        result.update(app=self.name, version=self.version, window=self.frame, pane=self.pane, rows=self.rows)
+    def reopen(self):
+        """Where the window and its list come back after a quit. Not timed."""
         self.quit()
-        # Where the window and its list come back after a quit; not timed.
         self.labels(True)
         self.launch()
         time.sleep(self.spec.get("seconds", 10))
-        opened = self.bounds()
+        self.opened = self.bounds()
         rows = self.find_rows("reopened")
-        print(f"  the window comes back at {opened}, {len(rows)} rows found")
+        print(f"  the window comes back at {self.opened}, {len(rows)} rows found")
         if len(rows) < 3:
             raise RuntimeError("the app does not open with the mail list")
         self.quit()
         self.labels(False)
         first = rows[:3]
         x, y = min(row["x"] for row in first) - 10, first[0]["y"] - 24
-        rows_area = (x, y, max(row["x"] + row["width"] for row in first) + 10 - x, first[2]["y"] + first[2]["height"] + 24 - y)
+        self.first_rows = (x, y, max(row["x"] + row["width"] for row in first) + 10 - x, first[2]["y"] + first[2]["height"] + 24 - y)
+
+    def time_launch(self, save):
+        saved = ["--save", self.out] if save else []
+        launch = json.loads(self.screen("start", self.area(self.opened), "--list", self.area(self.first_rows),
+                                        "--seconds", self.spec.get("seconds", 10), *saved, "--", self.path, *self.arguments))
+        self.pid = launch["pid"]
+        launch["frame"] = self.bounds()
+        print("  launch:", json.dumps(launch), flush=True)
+        return launch
+
+    def time_clicks(self, order):
+        points = ";".join("{},{}".format(*self.center(index)) for index in order)
+        clicks = json.loads(self.screen("clicks", self.area(self.pane), "--save", self.out, "--points", points))
+        for index, click in zip(order, clicks):
+            click["row"] = index
+            print(f"  click on row {index}: {click['first_ms']} / {click['complete_ms']} ms, pictures at {click['changes_ms']}", flush=True)
+        return clicks
+
+    def try_out(self):
+        """One sample of each kind, to show early whether the app can be
+        measured. The build may be running beside it: never a result."""
+        self.reopen()
+        sample = {"launch": self.time_launch(True)}
+        self.ensure_place()
+        time.sleep(3)
+        sample["clicks"] = self.time_clicks([0, 1, 2])
+        sample["memory"] = memory(self.pid, self.out / "try-memory")
+        sample["rest"] = at_rest(self.pid, 5)
+        print("  memory:", json.dumps(sample["memory"]))
+        print("  at rest:", json.dumps(sample["rest"]))
+        (self.out / "try.json").write_text(json.dumps(sample, indent=1))
+        if sample["launch"]["list_ms"] is None or None in [click["complete_ms"] for click in sample["clicks"][1:]]:
+            print("  WARNING: a time is missing in the first try")
+        self.quit()
+
+    def measure(self, result):
+        result.update(app=self.name, version=self.version, window=self.frame, pane=self.pane, rows=self.rows)
+        self.reopen()
         result["launches"] = []
         for number in range(LAUNCHES):
-            saved = ["--save", self.out] if number == 0 else []
-            launch = json.loads(self.screen("start", self.area(opened), "--list", self.area(rows_area),
-                                            "--seconds", self.spec.get("seconds", 10), *saved, "--", self.path, *self.arguments))
-            self.pid = launch["pid"]
-            launch["frame"] = self.bounds()
-            print("  launch:", json.dumps(launch))
-            result["launches"].append(launch)
+            result["launches"].append(self.time_launch(number == 0))
             if number < LAUNCHES - 1:
                 self.quit()
         self.ensure_place()
         wait_quiet(self.pid, limit=60)
         count = len(self.rows)
         sequence = CLICKS if count == 7 else [(number + 1) % count for number in range(len(CLICKS))]
-        order = [0, *range(count), *sequence]
-        points = [self.center(i) for i in order]
-        clicks = json.loads(self.screen("clicks", self.area(self.pane), "--save", self.out, "--points", ";".join(f"{x},{y}" for x, y in points)))
-        for index, click in zip(order, clicks):
-            click["row"] = index
-            print(f"  click on row {index}: {click['first_ms']} / {click['complete_ms']} ms, pictures at {click['changes_ms']}")
-        result["clicks"] = clicks[-len(sequence):]
+        result["clicks"] = self.time_clicks([0, *range(count), *sequence])[-len(sequence):]
         self.quit()
         result["memory"], result["rest"] = [], []
         for number in range(MEMORY_RUNS):
@@ -508,10 +549,10 @@ class App:
             self.ui("click", *self.center(self.newsletter))
             time.sleep(max(0, 60 - (time.monotonic() - began)))
             sample = memory(self.pid, self.out / f"memory-{number}")
-            print("  memory:", json.dumps(sample))
+            print("  memory:", json.dumps(sample), flush=True)
             result["memory"].append(sample)
             rest = at_rest(self.pid)
-            print("  at rest:", json.dumps(rest))
+            print("  at rest:", json.dumps(rest), flush=True)
             result["rest"].append(rest)
             self.shot(f"memory-{number}")
             self.quit()
@@ -575,7 +616,10 @@ def main():
     store = work / "results.json"
     results = json.loads(store.read_text()) if store.exists() else []
     if mode == "report":
-        print(report([r for r in results if r.get("rest")]))
+        done = [r for r in results if len(r.get("rest", [])) == MEMORY_RUNS]
+        print(report(done))
+        if not done:
+            sys.exit("::error::no app was measured")
         return
     before, spent, busy = usage(os.getpid()), time.process_time(), 0
     while time.process_time() - spent < 1:
@@ -586,17 +630,19 @@ def main():
     failed = {}
     # The job ends after 60 minutes, and a job that is cut off uploads nothing.
     started = float((work / "started").read_text()) if (work / "started").exists() else time.time()
-    signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("no time left in this job")))
-    signal.alarm(max(1, int(started + 57 * 60 - time.time())))
+    signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("took too long, stopped")))
     for key in keys:
         if mode == "measure" and time.time() - started > 49 * 60:
             failed[key] = "no time left in this job"
             continue
         print(f"::group::{mode} {key}", flush=True)
         app = App(work, key)
+        left = started + 57 * 60 - time.time()
+        # One app that hangs may not take the time of the others.
+        signal.alarm(max(1, int(min(left, (7 if mode == "setup" else 14) * 60))))
         try:
             if mode == "setup" or not (app.out / "state.json").exists():
-                if mode == "measure" and (app.out / "failed.png").exists():
+                if mode == "measure" and (app.out / "failed-setup.png").exists():
                     raise RuntimeError("its set-up failed")
                 app.setup()
             else:
@@ -614,17 +660,19 @@ def main():
             failed[key] = str(error)
             print("FAILED:", error)
             try:
-                if not (app.out / "failed.png").exists():
-                    app.shot("failed")
+                if not (app.out / "failed-setup.png").exists() or mode == "setup" or app.pid:
+                    app.shot(f"failed-{mode}")
                 if app.pid:
-                    (app.out / "failed.txt").write_text(app.ui("tree", app.pid, check=False))
+                    (app.out / f"failed-{mode}.txt").write_text(app.ui("tree", app.pid, check=False))
             except Exception as again:
                 print("no picture of it:", again)
         finally:
+            signal.alarm(90)
             try:
-                app.quit()
+                app.clean_up()
             except Exception as error:
-                print("quit:", error)
+                print("clean up:", error)
+            signal.alarm(0)
         print("::endgroup::", flush=True)
     for key, why in failed.items():
         print(f"::warning::{key} {'not set up' if mode == 'setup' else 'not measured'}: {why[:400]}")

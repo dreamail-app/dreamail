@@ -34,12 +34,23 @@ jobs:
       - name: Display and screen capture
         continue-on-error: true
         run: bash scripts/benchmarks/clients/prepare.sh display "$WORK"
+      # The mailbox and the app that holds it, kept between runs of a branch.
+      - name: Restore what an earlier run built
+        id: built
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /Users/Shared/clients/Maildir
+            /Users/Shared/clients/mail.json
+            /Users/Shared/clients/DreaMailBench.app
+          key: clients-${{ hashFiles('Sources/**', 'project.yml', 'Config/**', 'scripts/benchmarks/clients/BenchMailbox.swift', 'scripts/benchmarks/clients/mailbox.py') }}
       - name: Mailbox and mail server
         run: |
           bash scripts/benchmarks/clients/prepare.sh mailbox "$WORK"
           bash scripts/benchmarks/clients/prepare.sh server "$WORK"
       # Setting the other apps up is not timed, so the build may run beside it.
       - name: Build DreaMail, set the other apps up
+        id: build
         env:
           CLIENTS: ${{ inputs.clients }}
         run: |
@@ -51,7 +62,26 @@ jobs:
           for app in "${apps[@]}"; do [[ "$app" == dreamail ]] || others+=("$app"); done
           python3 -u scripts/benchmarks/clients/compare.py "$WORK" setup "${others[@]}"
           wait "$build" || { tail -40 "$WORK/out/build.log"; echo "::warning::DreaMail did not build"; }
-          ditto "$WORK/DreaMailBench.app" /Applications/DreaMailBench.app || true
+          ditto "$WORK/DreaMailBench.app" /Applications/DreaMailBench.app && echo "app=true" >> "$GITHUB_OUTPUT"
+          true
+      - name: Keep the build for the next run
+        if: steps.build.outputs.app == 'true' && steps.built.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /Users/Shared/clients/Maildir
+            /Users/Shared/clients/mail.json
+            /Users/Shared/clients/DreaMailBench.app
+          key: ${{ steps.built.outputs.cache-primary-key }}
+      - name: Upload the first tries
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-first-tries
+          path: /Users/Shared/clients/out
+          retention-days: 14
       - name: Measure
         env:
           CLIENTS: ${{ inputs.clients }}
@@ -60,7 +90,9 @@ jobs:
           python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure "${apps[@]}"
       - name: Report
         if: always()
-        run: python3 scripts/benchmarks/clients/compare.py "$WORK" report | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          set -o pipefail
+          python3 scripts/benchmarks/clients/compare.py "$WORK" report | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload pictures and results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
