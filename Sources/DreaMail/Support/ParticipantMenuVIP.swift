@@ -32,8 +32,8 @@ enum ParticipantMenuVIP {
 
     static func title(for action: Action) -> String {
         switch action {
-        case .add(let email): return "Add \(email) to VIPs"
-        case .remove(let email): return "Remove \(email) from VIPs"
+        case .add(let email): return "Add \(LinkHoverLabel.displayAddress(email)) to VIPs"
+        case .remove(let email): return "Remove \(LinkHoverLabel.displayAddress(email)) from VIPs"
         }
     }
 

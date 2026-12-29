@@ -57,7 +57,7 @@ private struct ScheduledRow: View {
     /// read from the message's headers, and it cannot be edited.
     private var recipients: String {
         MessageParser.splitAddresses(send.displayToHeader)
-            .map { MessageParser.displayName(fromHeader: $0) }
+            .map { LinkHoverLabel.displayAddress(MessageParser.displayName(fromHeader: $0)) }
             .joined(separator: ", ")
     }
 

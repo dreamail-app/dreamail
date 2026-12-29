@@ -204,7 +204,7 @@ enum PGPDisplay {
     /// for, and no more (the body of the latest message, not its headers
     /// or the rest of the conversation).
     static func listSealText(signer: String) -> String {
-        "Latest message body signed by \(signer)"
+        "Latest message body signed by \(LinkHoverLabel.displayAddress(signer))"
     }
 
     /// Gmail-style one-line summary next to the sender, with an SF Symbol.
@@ -212,10 +212,10 @@ enum PGPDisplay {
     static func summary(_ indicator: PGPIndicator) -> (title: String, symbol: String)? {
         switch indicator.reason {
         case .none: return nil
-        case .signed(let address): return ("Body signed by \(address)", "checkmark.seal.fill")
+        case .signed(let address): return ("Body signed by \(LinkHoverLabel.displayAddress(address))", "checkmark.seal.fill")
         case .encrypted: return ("Encrypted", "lock.fill")
         case .encryptedAndSigned(let address):
-            return ("Encrypted, body signed by \(address)", "lock.fill")
+            return ("Encrypted, body signed by \(LinkHoverLabel.displayAddress(address))", "lock.fill")
         case .partlySigned: return ("Only part of this message is signed", "exclamationmark.triangle.fill")
         case .partlyEncrypted:
             return ("Only part of this message is encrypted", "exclamationmark.triangle.fill")
