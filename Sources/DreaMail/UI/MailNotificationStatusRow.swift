@@ -21,6 +21,7 @@ struct MailNotificationStatusRow: View {
             if let authorization, authorization != .allowed(alerts: true) {
                 Button("Open Notification Settings…") { Notifier.openNotificationSettings() }
                     .controlSize(.small)
+                    .accentTextTint()
             }
         }
         .task { authorization = await Notifier.authorization() }
