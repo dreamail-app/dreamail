@@ -11,6 +11,7 @@
 //   ui fields PID                        the text fields, as JSON
 //   ui fill PID INDEX TEXT               types TEXT into the INDEXth text field
 //   ui click X Y | ui type TEXT | ui key CODE [cmd] | ui scroll X Y LINES
+//   ui release                           lets go of every modifier key
 //   ui bounds PID                        the biggest window's frame, without touching the app
 //   ui decline [SECONDS]                 answers "Don't Allow" to a privacy question of macOS
 import AppKit
@@ -74,8 +75,11 @@ func windows(_ pid: pid_t) -> [AXUIElement] {
 func click(_ point: CGPoint) {
     CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
     usleep(150_000)
+    print("mouse down at", String(format: "%.3f", Date().timeIntervalSince1970))
     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+        event?.flags = []  // else a modifier key of an earlier event still counts
+        event?.post(tap: .cghidEventTap)
         usleep(40_000)
     }
 }
@@ -89,11 +93,22 @@ func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
     }
 }
 
+/// Lets go of every modifier key.
+func release() {
+    for code in [55, 54, 56, 60, 58, 61, 59, 62] as [CGKeyCode] {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
+        event?.flags = []
+        event?.post(tap: .cghidEventTap)
+    }
+    usleep(50_000)
+}
+
 func type(_ string: String) {
     for character in string {
         let units = Array(String(character).utf16)
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            event?.flags = []
             event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             event?.post(tap: .cghidEventTap)
             usleep(12_000)
@@ -223,6 +238,7 @@ struct UI {
             click(CGPoint(x: box.midX, y: box.midY))
             usleep(200_000)
             key(0, .maskCommand)  // select all
+            release()
             type(args[2])
             usleep(300_000)
             if text(field, kAXValueAttribute).isEmpty {
@@ -269,6 +285,8 @@ struct UI {
             } while Date() < end
         case "click":
             click(CGPoint(x: number(args[0]), y: number(args[1])))
+        case "release":
+            release()
         case "type":
             type(args[0])
         case "key":

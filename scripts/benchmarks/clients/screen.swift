@@ -3,6 +3,8 @@
 // over each new picture of the display with the time it was shown.
 //   screen shot OUT.png [X,Y,W,H]
 //   screen text IN.png                    the text on a picture, as JSON (Vision)
+//   screen body IN.png X,Y,W,H            is a message body in the area? as JSON
+//   screen share IN.png X,Y,W,H RRGGBB    the share of the area with about that colour
 //   screen diff A.png B.png X,Y,W,H       the box of what differs in the area, as X Y W H
 //   screen start X,Y,W,H --list X,Y,W,H [--seconds N] [--save DIR] -- APP [K=V ...] [-- ARG ...]
 //   screen clicks X,Y,W,H --points X,Y;X,Y;... [--seconds N] [--save DIR]
@@ -46,6 +48,35 @@ struct Picture {
                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                       bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)?.makeImage()
         }
+    }
+
+    private func count(in area: CGRect, _ test: (Int, Int, Int) -> Bool) -> (hits: Int, all: Int) {
+        var hits = 0, all = 0
+        for y in max(0, Int(area.minY))..<max(0, min(height, Int(area.maxY))) {
+            for x in max(0, Int(area.minX))..<max(0, min(width, Int(area.maxX))) {
+                let i = (y * width + x) * 4
+                all += 1
+                if test(Int(pixels[i + 2]), Int(pixels[i + 1]), Int(pixels[i])) { hits += 1 }
+            }
+        }
+        return (hits, max(all, 1))
+    }
+
+    func share(of color: Int, in area: CGRect) -> Double {
+        let r = color >> 16, g = color >> 8 & 255, b = color & 255
+        let found = count(in: area) { abs($0 - r) < 40 && abs($1 - g) < 40 && abs($2 - b) < 40 }
+        return Double(found.hits) / Double(found.all)
+    }
+
+    /// What of a message is there, under the 130 points that sender, subject
+    /// and buttons take: dark text, and the dark title bar (#111827) and blue
+    /// buttons (#2563eb) that only the test newsletters have.
+    func body(in area: CGRect) -> [String: Any] {
+        let part = CGRect(x: area.minX, y: area.minY + 130, width: area.width, height: max(0, area.height - 130))
+        let text = count(in: part) { max($0, $1, $2) < 130 && max($0, $1, $2) - min($0, $1, $2) < 60 }.hits
+        let bar = count(in: part) { abs($0 - 17) < 14 && abs($1 - 24) < 14 && abs($2 - 39) < 14 }.hits
+        let button = count(in: part) { abs($0 - 37) < 25 && abs($1 - 99) < 25 && abs($2 - 235) < 25 }.hits
+        return ["dark_pixels": text, "newsletter_pixels": bar + button]
     }
 
     /// Pixels in `area` that differ visibly from `other`'s; stops at `enough`.
@@ -250,6 +281,12 @@ struct Screen {
             case "text":
                 guard let image = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: args[0])))?.cgImage else { fail("not a picture") }
                 printJSON(read(image).map { ["text": $0.text, "x": $0.box.minX, "y": $0.box.minY, "width": $0.box.width, "height": $0.box.height] as [String: Any] })
+            case "body":
+                guard let picture = load(args[0]) else { fail("not a picture") }
+                printJSON(picture.body(in: rect(args[1])))
+            case "share":
+                guard let picture = load(args[0]), let color = Int(args[2], radix: 16) else { fail("not a picture and a colour") }
+                print(picture.share(of: color, in: rect(args[1])))
             case "diff":
                 guard let a = load(args[0]), let b = load(args[1]), a.width == b.width, a.height == b.height else { fail("not two pictures of one size") }
                 let area = rect(args[2]).intersection(CGRect(x: 0, y: 0, width: a.width, height: a.height))
@@ -332,7 +369,9 @@ struct Screen {
             recorder.restart()
             let began = mach_absolute_time()
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-                CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+                event?.flags = []  // else a modifier key of an earlier event still counts
+                event?.post(tap: .cghidEventTap)
             }
             try await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
             let pictures = recorder.pictures()
@@ -351,7 +390,7 @@ struct Screen {
             }
             if let directory = option("--save") { save((after.last ?? before).image(), String(format: "%@/click-%02d.png", directory, index)) }
             results.append(["first_ms": orNull(first.map(ms)), "complete_ms": orNull(first == nil ? nil : complete.map(ms)),
-                            "pictures": after.count, "changes_ms": after.prefix(12).map(ms)])
+                            "pictures": after.count, "changes_ms": after.prefix(12).map(ms), "body": (after.last ?? before).body(in: whole)])
         }
         await recorder.stop()
         printJSON(results)

@@ -34,6 +34,10 @@ jobs:
       - name: Display and screen capture
         continue-on-error: true
         run: bash scripts/benchmarks/clients/prepare.sh display "$WORK"
+      # WebKit may lay a message out and paint nothing on a virtual Mac. Then
+      # DreaMail cannot be measured, and the job ends here.
+      - name: Does an HTML message show here?
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" paint
       # The mailbox and the app that holds it, kept between runs of a branch.
       - name: Restore what an earlier run built
         id: built

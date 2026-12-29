@@ -2,6 +2,8 @@
 """Memory, speed and use at rest of DreaMail and other mail clients on one
 macOS machine (docs/performance.md, "Other mail clients").
 
+  compare.py WORK paint            does WebKit paint here, and an HTML message in DreaMail?
+                                   fails if DreaMail's stays empty
   compare.py WORK setup APP...     installs each app, adds the account, finds the rows
                                    and takes one sample of everything, to see that it works
   compare.py WORK measure APP...   measures each app, after its set-up if it had none
@@ -227,6 +229,7 @@ class App:
             settings.write_text("\n".join([*lines, f'user_pref("accessibility.force_disabled", {-1 if on else 0});', ""]))
 
     def launch(self):
+        self.ui("release")
         self.pid = int(self.ui("launch", self.path, *self.arguments))
         return self.pid
 
@@ -257,6 +260,7 @@ class App:
         for pid in run("pgrep", "-f", f"^{re.escape(self.path)}/", check=False).split():
             print("  left over, killed:", run("ps", "-o", "comm=", "-p", pid, check=False))
             run("kill", "-9", pid, check=False)
+        self.ui("release")
         answered = self.ui("decline", 1, check=False)
         if answered:
             print("  ", answered.replace("\n", " / "))
@@ -297,7 +301,9 @@ class App:
         values = [(r"smtp.*port|outgoing.*port", str(SMTPS)), (r"imap.*port|incoming.*port", str(IMAPS)),
                   (r"smtp|outgoing", "localhost"), (r"imap|incoming|^(host|server)", "localhost"),
                   (r"password", PASSWORD), (r"user|login", USER), (r"mail|address", USER), (r"name", "Test User")]
-        go = r"^(connect account|connect|continue|next|add account|sign in|log in|check|save|finish|done|start)\b"
+        go = (r"^(connect account|connect|continue|next|add account|add|sign in|log in|check settings|save|finish|done|start|"
+              r"trust this certificate|type settings)( \||$)")
+        by_hand = False
         for step in range(14):
             time.sleep(3)
             self.ui("decline", 0, check=False)
@@ -307,6 +313,11 @@ class App:
             if len(self.rows_in(tree)) >= 3:
                 print(f"  the mail list shows after {step} set-up steps")
                 return
+            if not by_hand:
+                by_hand = bool(self.ui("press", self.pid, r"^set up manually", check=False))
+                if by_hand:
+                    print(f"  step {step}: set up manually")
+                    continue
             fields, ports = json.loads(self.ui("fields", self.pid, check=False) or "[]"), [str(IMAPS), str(SMTPS)]
             for field in fields:
                 name, value = field["label"].lower().strip(" *:"), None
@@ -444,6 +455,21 @@ class App:
         for key, value in state.items():
             setattr(self, key, value)
 
+    def has_body(self, row, seen):
+        """Is the message of that row really there? A pane that stays empty,
+        or shows a summary instead, gives no figure."""
+        if "subjects" in self.spec:  # the demo mail: only its HTML message is long enough to tell
+            return not row["newsletter"] or seen["dark_pixels"] >= 1000
+        if row["newsletter"]:
+            return seen["newsletter_pixels"] >= 5000
+        return seen["dark_pixels"] >= 1500
+
+    def body_on_screen(self, name, index):
+        seen = json.loads(self.screen("body", self.shot(name), self.area(self.pane)))
+        there = self.has_body(self.rows[index], seen)
+        print(f"  {name}: message {'on the screen' if there else 'NOT on the screen'} {seen}")
+        return there
+
     # ------------------------------------------------------ measurements
 
     def center(self, index):
@@ -467,10 +493,16 @@ class App:
         left, top, width, height = self.frame
         below = int(self.rows[-1]["y"] + self.rows[-1]["height"] + 30)
         edge = int(max(row["x"] + row["width"] for row in self.rows)) + 4
-        box = self.screen("diff", *shots, f"{edge},{below},{left + width - edge},{top + height - 10 - below}").split()
-        x, wide = int(box[0]), int(box[2])
-        self.pane = (x, top + 90, wide - 20, height - 100)
+        if edge > left + width * 0.75:  # rows across the window: the message is under them
+            edge = int(min(row["x"] for row in self.rows))
+            x, y, wide, tall = map(int, self.screen("diff", *shots, f"{edge},{below},{left + width - 20 - edge},{top + height - 30 - below}").split())
+            self.pane = (x, y, wide, tall)
+        else:
+            x, _, wide, _ = map(int, self.screen("diff", *shots, f"{edge},{below},{left + width - edge},{top + height - 10 - below}").split())
+            self.pane = (x, top + 90, wide - 20, height - 100)
         print("  reading pane:", self.pane)
+        if self.pane[2] < 300 or self.pane[3] < 200:
+            raise RuntimeError(f"no reading pane found: {self.pane}")
 
     def area(self, box):
         return ",".join(str(int(part)) for part in box)
@@ -506,7 +538,10 @@ class App:
         clicks = json.loads(self.screen("clicks", self.area(self.pane), "--save", self.out, "--points", points))
         for index, click in zip(order, clicks):
             click["row"] = index
-            print(f"  click on row {index}: {click['first_ms']} / {click['complete_ms']} ms, pictures at {click['changes_ms']}", flush=True)
+            print(f"  click on row {index}: {click['first_ms']} / {click['complete_ms']} ms, pictures at {click['changes_ms']}, {click['body']}", flush=True)
+            if not self.has_body(self.rows[index], click["body"]):
+                print("    no message on the screen: no figure")
+                click["first_ms"], click["complete_ms"], click["no_body"] = None, None, True
         return clicks
 
     def try_out(self):
@@ -517,11 +552,16 @@ class App:
         self.ensure_place()
         time.sleep(3)
         sample["clicks"] = self.time_clicks([0, 1, 2])
+        self.ui("click", *self.center(self.newsletter))
+        time.sleep(4)
+        sample["body"] = self.body_on_screen("try-body", self.newsletter)
         sample["memory"] = memory(self.pid, self.out / "try-memory")
         sample["rest"] = at_rest(self.pid, 5)
         print("  memory:", json.dumps(sample["memory"]))
         print("  at rest:", json.dumps(sample["rest"]))
         (self.out / "try.json").write_text(json.dumps(sample, indent=1))
+        if not sample["body"]:
+            raise RuntimeError("the message is not on the screen: no figure can be taken")
         if sample["launch"]["list_ms"] is None or None in [click["complete_ms"] for click in sample["clicks"][1:]]:
             print("  WARNING: a time is missing in the first try")
         self.quit()
@@ -547,14 +587,18 @@ class App:
             time.sleep(10)
             self.ensure_place()
             self.ui("click", *self.center(self.newsletter))
+            time.sleep(12)
+            if not self.body_on_screen(f"body-{number}", self.newsletter):
+                raise RuntimeError("the message is not on the screen: no memory figure")
             time.sleep(max(0, 60 - (time.monotonic() - began)))
             sample = memory(self.pid, self.out / f"memory-{number}")
             print("  memory:", json.dumps(sample), flush=True)
-            result["memory"].append(sample)
             rest = at_rest(self.pid)
             print("  at rest:", json.dumps(rest), flush=True)
+            if not self.body_on_screen(f"memory-{number}", self.newsletter):
+                raise RuntimeError("the message left the screen: no memory figure")
+            result["memory"].append(sample)
             result["rest"].append(rest)
-            self.shot(f"memory-{number}")
             self.quit()
 
     def signposts(self):
@@ -566,13 +610,13 @@ class App:
         time.sleep(8)
         clicked = []
         for index in range(len(self.rows)):
-            clicked.append(time.time() - began)
-            self.ui("click", *self.center(index))
+            clicked.append(self.ui("click", *self.center(index)))
             time.sleep(2)
         lines = run("log", "show", "--info", "--style", "ndjson", "--last", "2m", "--predicate",
                     f'processID == {pid} AND subsystem == "io.github.bateman.DreaMail.perf"', check=False).splitlines()
-        text = [f"launch at {time.strftime('%H:%M:%S', time.localtime(began))}.{int(began % 1 * 1000):03d}, "
-                f"clicks after {', '.join(f'{at:.2f}' for at in clicked)} s"]
+        clock = lambda at: f"{time.strftime('%H:%M:%S', time.localtime(at))}.{int(at % 1 * 1000):03d}"
+        downs = [float(found) for found in re.findall(r"mouse down at ([\d.]+)", " ".join(clicked))]
+        text = [f"launch at {clock(began)}, mouse down at {', '.join(map(clock, downs))}"]
         for line in lines:
             try:
                 entry = json.loads(line)
@@ -582,6 +626,106 @@ class App:
         (self.out / "signposts.txt").write_text("\n".join(text))
         print("\n".join(text))
         self.quit()
+
+
+def colour_share(work, picture, area, colour):
+    share = run(work / "bin/screen", "share", picture, area, colour, check=False)
+    return round(float(share), 2) if share else None
+
+
+def paint(work):
+    """Where does an HTML page show: in bare web views, in Safari, in DreaMail;
+    on ScreenCaptureKit's pictures and on `screencapture`'s?"""
+    out = work / "out/paint"
+    out.mkdir(parents=True, exist_ok=True)
+    ui = lambda *args: run(work / "bin/ui", *args, check=False)
+    found = {}
+
+    def both(name):
+        run(work / "bin/screen", "shot", out / f"{name}.png", check=False)
+        run("screencapture", "-x", out / f"{name}-screencapture.png", check=False)
+        return {"ScreenCaptureKit": out / f"{name}.png", "screencapture": out / f"{name}-screencapture.png"}
+
+    views = ["bare", "no background", "clipped", "clipped, no background", "private store", "no GPU process"]
+    colours = ["c00000", "00a000", "0000c0", "c000c0", "00a0a0", "c08000"]
+    for kind in ("webtest", "webtest-sandboxed"):
+        app, log = work / f"bin/{kind}.app", out / f"{kind}.log"
+        run("open", "-n", "--stdout", log, "--stderr", log, app, check=False)
+        time.sleep(12)
+        pid = int((run("pgrep", "-f", f"{kind}.app/", check=False).split() or ["0"])[0])
+        for moment in ("loaded", "resized"):
+            if moment == "resized":
+                ui("frame", pid, 0, 60, 1220, 460)
+                time.sleep(3)
+            box = [int(part) for part in (ui("bounds", pid) or "0 0 1200 430").split()]
+            for way, picture in both(f"{kind}-{moment}").items():
+                shares = {}
+                for index, view in enumerate(views):
+                    column = f"{box[0] + index * 200 + 20},{box[1] + 100},160,220"
+                    shares[view] = colour_share(work, picture, column, colours[index])
+                found[f"{kind}, {moment}, {way}"] = shares
+        found[f"{kind}, processes"] = sorted(family(pid).values()) if pid else "did not start"
+        if pid:
+            run("kill", "-9", pid, check=False)
+        print((log.read_text() if log.exists() else "")[:4000])
+
+    page = out / "page.html"
+    page.write_text("<html><body style='margin:0;background:#c000c0'><h1>Paint test</h1></body></html>")
+    run("open", "-a", "Safari", page, check=False)
+    time.sleep(12)
+    ui("decline", 1)
+    for way, picture in both("safari").items():
+        found[f"Safari, {way}"] = colour_share(work, picture, "200,250,900,450", "c000c0")
+    pid = int((run("pgrep", "-x", "Safari", check=False).split() or ["0"])[0])
+    found["Safari, processes"] = sorted(family(pid).values()) if pid else "did not start"
+    run("pkill", "-9", "-x", "Safari", check=False)
+
+    # DreaMail as released, with the HTML message of its demo mail.
+    app, there = App(work, "dreamail-release"), False
+    app.out = out
+    try:
+        app.install()
+        app.launch()
+        app.place()
+        time.sleep(8)
+        app.rows = [row for row in app.find_rows("dreamail-list") if row["newsletter"]]
+        x, y = app.center(0)
+        app.pane = (680, 130, 610, 700)
+        for name, act in (("dreamail-opened", lambda: app.ui("click", x, y)), ("dreamail-later", lambda: time.sleep(10)),
+                          ("dreamail-scrolled", lambda: app.ui("scroll", 980, 500, -50)),
+                          ("dreamail-scrolled-back", lambda: app.ui("scroll", 980, 500, 50)),
+                          ("dreamail-resized", lambda: app.ui("frame", app.pid, 0, 40, 1400, 820))):
+            act()
+            time.sleep(5)
+            for way, picture in both(name).items():
+                seen = json.loads(app.screen("body", picture, app.area(app.pane)))
+                found[f"{name}, {way}"] = seen["dark_pixels"]
+                # A body that shows only after a scroll or a resize came too late.
+                there = there or (name in ("dreamail-opened", "dreamail-later") and seen["dark_pixels"] >= 1000)
+        found["DreaMail, processes"] = sorted(family(app.pid).values())
+        tree = app.ui("tree", app.pid, check=False)
+        (out / "dreamail-tree.txt").write_text(tree)
+        found["DreaMail, HTML text in the accessibility tree"] = "All checks have passed" in tree
+    except Exception as error:
+        found["DreaMail"] = f"failed: {error}"
+    finally:
+        app.clean_up()
+
+    log = run("log", "show", "--last", "6m", "--style", "compact", "--predicate",
+              '(process CONTAINS "WebKit" OR subsystem == "com.apple.WebKit") AND (messageType == error OR messageType == fault '
+              'OR eventMessage CONTAINS[c] "gpu" OR eventMessage CONTAINS[c] "crash" OR eventMessage CONTAINS[c] "terminat")', check=False, timeout=170)
+    (out / "webkit.log").write_text(log)
+    print("\n".join(line[:300] for line in log.splitlines()[:60]))
+    for folder in (Path.home() / "Library/Logs/DiagnosticReports", Path("/Library/Logs/DiagnosticReports")):
+        for report_file in sorted(folder.glob("*")) if folder.is_dir() else []:
+            if re.search(r"webkit|dreamail|safari|webtest", report_file.name, re.I):
+                print("crash report:", report_file)
+                run("sudo", "cp", report_file, out, check=False)
+    run("sudo", "chmod", "-R", "a+r", out, check=False)
+    (out / "paint.json").write_text(json.dumps(found, indent=1))
+    print(json.dumps(found, indent=1))
+    if not there:
+        sys.exit("::error::DreaMail shows no HTML message on this machine: nothing is measured")
 
 
 def spread(values, digits=0):
@@ -610,7 +754,7 @@ def report(results):
 
 
 def main():
-    if len(sys.argv) < 3 or os.environ.get("GITHUB_ACTIONS") != "true":
+    if len(sys.argv) < 3 or sys.argv[2] not in ("paint", "setup", "measure", "report") or os.environ.get("GITHUB_ACTIONS") != "true":
         sys.exit(__doc__)
     work, mode, keys = Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3:]
     store = work / "results.json"
@@ -627,6 +771,9 @@ def main():
     after = usage(os.getpid())
     seen = (after.user_time + after.system_time - before.user_time - before.system_time) * tick_seconds()
     print(f"check of the CPU clock: 1 s of work reads as {seen:.3f} s")
+    if mode == "paint":
+        paint(work)
+        return
     failed = {}
     # The job ends after 60 minutes, and a job that is cut off uploads nothing.
     started = float((work / "started").read_text()) if (work / "started").exists() else time.time()
