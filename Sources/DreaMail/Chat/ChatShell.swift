@@ -896,8 +896,11 @@ extension ChatShell {
     func convertEmoticon(_ edit: ChatCompose.Edit, in id: String, typed: String, textView: NSTextView) {
         guard drafts[id] == typed, textView.string == typed else { return }
         textView.breakUndoCoalescing()
-        Self.swap(textView, at: edit.range.location, old: (typed as NSString).substring(with: edit.range),
-                  new: edit.replacement, caret: edit.selection.location, back: textView.selectedRange().location)
+        _ = UndoableTextEdit.asOneStep(in: textView) {
+            Self.swap(textView, at: edit.range.location, old: (typed as NSString).substring(with: edit.range),
+                      new: edit.replacement, caret: edit.selection.location, back: textView.selectedRange().location)
+            return true
+        }
         textView.breakUndoCoalescing()
     }
 

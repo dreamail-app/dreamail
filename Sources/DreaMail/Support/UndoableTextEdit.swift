@@ -15,15 +15,39 @@ enum UndoableTextEdit {
         guard let (range, replacement) = changedSpan(from: textView.string, to: newText) else {
             return true
         }
-        guard textView.shouldChangeText(in: range, replacementString: replacement) else {
-            return false
+        return asOneStep(in: textView) {
+            guard textView.shouldChangeText(in: range, replacementString: replacement) else {
+                return false
+            }
+            storage.beginEditing()
+            storage.replaceCharacters(in: range, with: replacement)
+            storage.endEditing()
+            textView.didChangeText()
+            if let actionName { textView.undoManager?.setActionName(actionName) }
+            return true
         }
-        storage.beginEditing()
-        storage.replaceCharacters(in: range, with: replacement)
-        storage.endEditing()
-        textView.didChangeText()
-        if let actionName { textView.undoManager?.setActionName(actionName) }
-        return true
+    }
+
+    /// Runs `edit`, made in code, as an undo step of its own. Outside an
+    /// event (a pasted image, ready after its ⌘V) the undo manager's
+    /// automatic group stays open until the next event is over: the next key
+    /// joined it, and one ⌘Z undid both. That group cannot be closed by hand
+    /// (the end of the event then raises), so none is opened: the edit gets
+    /// its own. When a group is already open (an earlier edit in the same
+    /// event, an undo in progress), nothing changes.
+    static func asOneStep(in textView: NSTextView, _ edit: () -> Bool) -> Bool {
+        guard let undo = textView.undoManager, undo.groupsByEvent, undo.groupingLevel == 0 else {
+            return edit()
+        }
+        textView.breakUndoCoalescing()
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        defer {
+            textView.breakUndoCoalescing()
+            undo.endUndoGrouping()
+            undo.groupsByEvent = true
+        }
+        return edit()
     }
 
     /// Common-prefix/suffix diff in UTF-16 units: the smallest range of
