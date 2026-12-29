@@ -104,3 +104,28 @@ identical code failed on three metrics, and with the fixed floors list
 scroll p99 (+9.3 ms) still did. Since DEC-279 a compare judges the median of
 3 interleaved runs and flags only runs that do not overlap, so that
 self-compare passes. A failure still deserves a second look.
+
+## Other mail clients
+
+`scripts/benchmarks/clients/` compares DreaMail with other mail clients on one
+GitHub macOS runner, after the method of Flectar Mail's own
+[performance page](https://github.com/flectar/mail/blob/main/docs/performance.md).
+Start it by hand on a branch: workflow "Inbox latency", input `clients`, for
+example `dreamail thunderbird flectar betterbird`. **No figures yet:** no run
+has measured an app so far.
+
+- Mailbox: Flectar's generator at a pinned commit, 860 messages. The IMAP
+  clients get them from GreenMail on localhost. DreaMail has no IMAP: a
+  throwaway copy of the source (`mailbox.py patch`) puts the same messages in
+  its demo database once and keeps them between launches. Nothing of it is in
+  the app.
+- DreaMail is a Release build with the switches of `make release` on and an
+  ad-hoc signature. In the demo mailbox it does not sync, while the IMAP
+  clients stay connected to the local server.
+- Memory: `footprint` and RSS 60 s after launch, summed over the app, its
+  descendants and every process macOS holds it responsible for (WebKit's).
+- Speed: read from the screen with ScreenCaptureKit, at the display's 60 Hz,
+  so a time is exact to about 17 ms.
+- At rest: CPU time and wakeups from `proc_pid_rusage` over 60 s.
+- The runner is a virtual Mac without a GPU of its own. Compare apps within
+  one run only.
