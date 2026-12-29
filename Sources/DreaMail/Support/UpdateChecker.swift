@@ -577,7 +577,6 @@ final class UpdateChecker: ObservableObject {
         // So this failing means the update would install and then be
         // unopenable: better to leave the working app alone and hand over the
         // verified copy instead.
-        //
         do {
             try await startVerifiedRelauncher()
         } catch {
@@ -1053,7 +1052,9 @@ final class UpdateChecker: ObservableObject {
 
     private nonisolated static func infoValue(_ key: String, of appURL: URL) -> String? {
         let plist = appURL.appendingPathComponent("Contents/Info.plist")
-        guard (try? plist.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? .max < 1_000_000,
+        // Not through a link: its target could be a device that never ends.
+        guard let file = try? plist.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              file.isRegularFile == true, file.fileSize ?? .max < 1_000_000,
               let data = try? Data(contentsOf: plist),
               let info = try? PropertyListSerialization.propertyList(
                 from: data, options: [], format: nil) as? [String: Any]

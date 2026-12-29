@@ -102,7 +102,14 @@ final class UpdateOnDiskTests: XCTestCase {
         XCTAssertEqual(checker.restartVersion, "1.1.0")
     }
 
-    func testAnOversizedInfoPlistIsNotRead() throws {
+    func testAnOversizedOrLinkedInfoPlistIsNotRead() throws {
+        let linked = try makeApp(version: "1.1.0")
+        let plist = linked.appendingPathComponent("Contents/Info.plist")
+        let target = linked.appendingPathComponent("Contents/Real.plist")
+        try FileManager.default.moveItem(at: plist, to: target)
+        try FileManager.default.createSymbolicLink(at: plist, withDestinationURL: target)
+        XCTAssertNil(UpdateChecker.bundleVersion(of: linked))
+
         let app = try makeApp(version: "1.1.0")
         let handle = try FileHandle(forWritingTo: app.appendingPathComponent("Contents/Info.plist"))
         try handle.seekToEnd()
