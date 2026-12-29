@@ -11,6 +11,8 @@
 //   ui fields PID                        the text fields, as JSON
 //   ui fill PID INDEX TEXT               types TEXT into the INDEXth text field
 //   ui click X Y | ui type TEXT | ui key CODE [cmd] | ui scroll X Y LINES
+//   ui raise PID                         activates the app and brings its window to the front
+//   ui state PID                         is it frontmost, is its window on the screen, is the display asleep?
 //   ui release                           lets go of every modifier key
 //   ui bounds PID                        the biggest window's frame, without touching the app
 //   ui decline [SECONDS]                 answers "Don't Allow" to a privacy question of macOS
@@ -285,6 +287,20 @@ struct UI {
             } while Date() < end
         case "click":
             click(CGPoint(x: number(args[0]), y: number(args[1])))
+        case "raise":
+            let pid = pid_t(number(args[0]))
+            NSRunningApplication(processIdentifier: pid)?.activate()
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), "AXFrontmost" as CFString, kCFBooleanTrue)
+            for window in windows(pid) { AXUIElementPerformAction(window, "AXRaise" as CFString) }
+            usleep(500_000)
+        case "state":
+            let pid = pid_t(number(args[0])), app = NSRunningApplication(processIdentifier: pid)
+            let front = NSWorkspace.shared.frontmostApplication
+            let mine = windows(pid).map { "main \(text($0, "AXMain")) minimized \(text($0, "AXMinimized"))" }
+            let above = screenWindows().prefix { !($0.pid == pid && $0.layer == 0) }.filter { $0.layer == 0 }.map { $0.owner }
+            print("frontmost: \(front?.localizedName ?? "none") (\(front?.processIdentifier == pid ? "this app" : "another app")),",
+                  "active \(app?.isActive ?? false), hidden \(app?.isHidden ?? false), windows \(mine), windows above it \(above),",
+                  "display asleep \(CGDisplayIsAsleep(CGMainDisplayID()) != 0)")
         case "release":
             release()
         case "type":

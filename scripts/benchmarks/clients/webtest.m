@@ -68,6 +68,11 @@ int main(void) {
         }
         [window makeKeyAndOrderFront:nil];
         [app activateIgnoringOtherApps:YES];
+        // WebKit paints only for a window that macOS calls visible.
+        [NSTimer scheduledTimerWithTimeInterval:3 repeats:YES block:^(NSTimer *timer) {
+            fprintf(stderr, "active %d, key %d, visible by occlusion state %d, display asleep %d\n", app.active, window.keyWindow,
+                    (window.occlusionState & NSWindowOcclusionStateVisible) != 0, CGDisplayIsAsleep(CGMainDisplayID()));
+        }];
         [app run];
     }
 }

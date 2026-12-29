@@ -271,6 +271,9 @@ class App:
     def ensure_place(self):
         """The window at its place. Asks the window server, not the app: an
         app that is asked by an accessibility client may load more code."""
+        remedy = self.work / "remedy"
+        if remedy.exists() and remedy.read_text() == "raised":
+            self.ui("raise", self.pid)  # for every app alike, see paint()
         if self.bounds() != WINDOW:
             print("  the window is at", self.bounds(), "and is moved")
             self.place()
@@ -595,6 +598,7 @@ class App:
             print("  memory:", json.dumps(sample), flush=True)
             rest = at_rest(self.pid)
             print("  at rest:", json.dumps(rest), flush=True)
+            print("  state:", self.ui("state", self.pid, check=False))
             if not self.body_on_screen(f"memory-{number}", self.newsletter):
                 raise RuntimeError("the message left the screen: no memory figure")
             result["memory"].append(sample)
@@ -680,36 +684,57 @@ def paint(work):
     found["Safari, processes"] = sorted(family(pid).values()) if pid else "did not start"
     run("pkill", "-9", "-x", "Safari", check=False)
 
-    # DreaMail as released, with the HTML message of its demo mail.
-    app, there = App(work, "dreamail-release"), False
-    app.out = out
-    try:
-        app.install()
+    # DreaMail as released, with the HTML message of its demo mail. First as
+    # it is; then, where nothing shows, in front again and on a display that
+    # is kept awake: WebKit paints only for a window that macOS calls visible.
+    app, remedy = App(work, "dreamail-release"), None
+    app.out, app.pane = out, (680, 130, 610, 700)
+
+    def look(name, act):
+        act()
+        time.sleep(5)
+        best = 0
+        for way, picture in both(name).items():
+            seen = json.loads(app.screen("body", picture, app.area(app.pane)))["dark_pixels"]
+            found[f"{name}, {way}"] = seen
+            best = max(best, seen)
+        found[f"{name}, state"] = ui("state", app.pid)
+        return best >= 1000
+
+    def fresh(name):
         app.launch()
         app.place()
         time.sleep(8)
-        app.rows = [row for row in app.find_rows("dreamail-list") if row["newsletter"]]
+        app.rows = [row for row in app.find_rows(f"{name}-list") if row["newsletter"]]
         x, y = app.center(0)
-        app.pane = (680, 130, 610, 700)
-        for name, act in (("dreamail-opened", lambda: app.ui("click", x, y)), ("dreamail-later", lambda: time.sleep(10)),
-                          ("dreamail-scrolled", lambda: app.ui("scroll", 980, 500, -50)),
-                          ("dreamail-scrolled-back", lambda: app.ui("scroll", 980, 500, 50)),
-                          ("dreamail-resized", lambda: app.ui("frame", app.pid, 0, 40, 1400, 820))):
-            act()
+        return look(f"{name}-opened", lambda: app.ui("click", x, y)) or look(f"{name}-later", lambda: time.sleep(5))
+
+    try:
+        app.install()
+        if fresh("dreamail"):
+            remedy = "none"
+        else:
+            raised = look("dreamail-raised", lambda: ui("raise", app.pid))
+            look("dreamail-behind", lambda: run("open", "-a", "Finder", check=False))
+            look("dreamail-raised-again", lambda: ui("raise", app.pid))
+            look("dreamail-scrolled", lambda: app.ui("scroll", 980, 500, -50))
+            look("dreamail-scrolled-back", lambda: app.ui("scroll", 980, 500, 50))
+            look("dreamail-resized", lambda: app.ui("frame", app.pid, 0, 40, 1400, 820))
+            tree = app.ui("tree", app.pid, check=False)
+            (out / "dreamail-tree.txt").write_text(tree)
+            found["DreaMail, HTML text in the accessibility tree"] = "All checks have passed" in tree
+            found["DreaMail, processes"] = sorted(family(app.pid).values())
+            app.quit()
+            subprocess.Popen(["caffeinate", "-dimsu"], start_new_session=True)
             time.sleep(5)
-            for way, picture in both(name).items():
-                seen = json.loads(app.screen("body", picture, app.area(app.pane)))
-                found[f"{name}, {way}"] = seen["dark_pixels"]
-                # A body that shows only after a scroll or a resize came too late.
-                there = there or (name in ("dreamail-opened", "dreamail-later") and seen["dark_pixels"] >= 1000)
-        found["DreaMail, processes"] = sorted(family(app.pid).values())
-        tree = app.ui("tree", app.pid, check=False)
-        (out / "dreamail-tree.txt").write_text(tree)
-        found["DreaMail, HTML text in the accessibility tree"] = "All checks have passed" in tree
+            remedy = "display kept awake" if fresh("dreamail-awake") else "raised" if raised else None
+        found["DreaMail, processes at the end"] = sorted(family(app.pid).values())
     except Exception as error:
         found["DreaMail"] = f"failed: {error}"
     finally:
         app.clean_up()
+    found["what makes the message show"] = remedy or "nothing tried here"
+    (work / "remedy").write_text(remedy or "")
 
     log = run("log", "show", "--last", "6m", "--style", "compact", "--predicate",
               '(process CONTAINS "WebKit" OR subsystem == "com.apple.WebKit") AND (messageType == error OR messageType == fault '
@@ -724,7 +749,7 @@ def paint(work):
     run("sudo", "chmod", "-R", "a+r", out, check=False)
     (out / "paint.json").write_text(json.dumps(found, indent=1))
     print(json.dumps(found, indent=1))
-    if not there:
+    if not remedy:
         sys.exit("::error::DreaMail shows no HTML message on this machine: nothing is measured")
 
 
