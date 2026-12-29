@@ -170,6 +170,7 @@ class ReleaseTests(unittest.TestCase):
         status, out = self.release()
         self.assert_refused(out, status)
         self.assertIn("ui-test-ci: FAILED", out)
+        self.assertIn("Release stopped: nothing published.", out)
         self.assertIn("CI failed on main", out)
         self.assert_stopped("test")
         self.assertNotIn("build start", self.events())
@@ -184,6 +185,7 @@ class ReleaseTests(unittest.TestCase):
                 status, out = self.release()
                 self.assert_refused(out, status)
                 self.assertIn("it broke", out)
+                self.assertIn("Release stopped: nothing published.", out)
                 self.assert_stopped("gate")
 
     def test_an_interruption_stops_every_part_and_publishes_nothing(self):

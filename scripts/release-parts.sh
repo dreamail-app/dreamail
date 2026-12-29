@@ -49,7 +49,9 @@ stop_lanes() {
     for pid in $lanes; do
       if kill -0 -- "-$pid" 2> /dev/null; then sleep 1; continue 2; fi
     done
-    return
+    # 0 in full: in a trap, bash before 5.3 takes a bare `return` as the status
+    # from before the trap, and `set -e` would end the script here, unsaid.
+    return 0
   done
   for pid in $lanes; do kill -KILL -- "-$pid" 2> /dev/null || true; done
 }
