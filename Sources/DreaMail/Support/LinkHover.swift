@@ -83,7 +83,7 @@ struct LinkHoverLabel: Equatable {
         // Runs for each row: plain ASCII is returned as it is.
         guard !text.utf8.allSatisfy({ $0 < 0x80 }) else { return text }
         // Scalars, not characters: a combining mark after the `@` would hide it.
-        let parts = text.unicodeScalars.split(separator: "@", omittingEmptySubsequences: false)
+        let parts = AddressHeader.bounded(text).unicodeScalars.split(separator: "@", omittingEmptySubsequences: false)
         return parts.enumerated().map { index, part in
             guard index > 0 else { return withoutBidi(part) }
             // A comment may stand before the domain: `a@(x)example.com`.
@@ -91,8 +91,13 @@ struct LinkHoverLabel: Equatable {
                 let start = text.firstIndex { !" \t\r\n".unicodeScalars.contains($0) } ?? text.endIndex
                 let run = domainRun(text[start...])
                 let raw = String(run)
-                let shown = run.contains(where: dotLike.contains) ? displayDomain(raw) : withoutBidi(run)
-                // After a `)` other text is likelier: it keeps its capitals.
+                // After a `)` other text is likelier: only a dot makes a domain.
+                let isDomain = run.contains(where: dotLike.contains)
+                    || (piece == 0 && (scripts(of: raw).count > 1 || run.contains {
+                        !$0.isASCII && $0.properties.generalCategory == .otherPunctuation
+                    }))
+                let shown = isDomain ? displayDomain(raw) : withoutBidi(run)
+                // For the same reason that text keeps its capitals.
                 return withoutBidi(text[..<start]) + (piece > 0 && shown == raw.lowercased() ? raw : shown)
                     + withoutBidi(text[run.endIndex...])
             }.joined(separator: ")")
@@ -103,22 +108,35 @@ struct LinkHoverLabel: Equatable {
         String(String.UnicodeScalarView(s.filter { !$0.properties.isBidiControl }))
     }
 
-    /// The domain at the start of `text`, without the punctuation of the
-    /// text around it (`“a@example.com”`, `（a@example.com）様`). A closing
+    /// The domain at the start of `text`, without the punctuation and emoji
+    /// of the text around it (`“a@example.com”`, `（a@example.com）様`). A closing
     /// quote with a dot after it stays in: `a@x”pаypal.com` is one domain.
     private static func domainRun(_ text: Substring.UnicodeScalarView) -> Substring.UnicodeScalarView {
         var run = text.prefix { !" \t\r\n<>()\",;:".unicodeScalars.contains($0) }
-        while let last = run.last, !last.isASCII, isPunctuation(last) { run.removeLast() }
+        var rest = run
+        while let last = rest.popLast(), !last.isASCII {
+            if isPunctuationOrSymbol(last) {
+                run = rest
+            } else if !isEmojiJoint(last) { // One is given back only with its emoji.
+                break
+            }
+        }
         let end = run.lastIndex(where: dotLike.contains) ?? run.startIndex
         if let close = run[end...].firstIndex(where: closesQuote) { run = run[..<close] }
         return run
     }
 
-    private static func isPunctuation(_ s: Unicode.Scalar) -> Bool {
+    private static func isPunctuationOrSymbol(_ s: Unicode.Scalar) -> Bool {
         switch s.properties.generalCategory {
-        case .otherPunctuation, .dashPunctuation, .openPunctuation, .connectorPunctuation: return true
+        case .otherPunctuation, .dashPunctuation, .openPunctuation, .connectorPunctuation,
+             .otherSymbol, .mathSymbol: return true
         default: return closesQuote(s)
         }
+    }
+
+    /// The variation selector, joiner and skin tones inside an emoji.
+    private static func isEmojiJoint(_ s: Unicode.Scalar) -> Bool {
+        s.value == 0xFE0F || s.value == 0x200D || (0x1F3FB...0x1F3FF).contains(s.value)
     }
 
     private static func closesQuote(_ s: Unicode.Scalar) -> Bool {
@@ -128,10 +146,11 @@ struct LinkHoverLabel: Equatable {
         }
     }
 
-    /// A dot, or a character read as one: without any, the text after an `@`
-    /// is no domain (`Mario @Caffè`).
+    /// A dot, or a character read as one. Without any, the text after an `@`
+    /// is a domain only when it mixes alphabets or holds foreign punctuation
+    /// (`a@pаypal`, not `Mario @Caffè`).
     private static let dotLike = Set(
-        ".\u{B7}\u{660}\u{6D4}\u{6F0}\u{2022}\u{2024}\u{2027}\u{22C5}\u{3002}\u{30FB}\u{A4F8}\u{FE52}\u{FF0E}\u{FF61}\u{FF65}".unicodeScalars)
+        ".\u{B7}\u{2D9}\u{660}\u{6D4}\u{6F0}\u{701}\u{1427}\u{16EB}\u{2022}\u{2024}\u{2027}\u{2219}\u{22C5}\u{2CF9}\u{2E31}\u{2E33}\u{3002}\u{30FB}\u{A4F8}\u{A78F}\u{FE52}\u{FF0E}\u{FF61}\u{FF65}".unicodeScalars)
 
     /// `displayHost` for a domain that may be malformed: one that imitates
     /// Latin letters and has no ASCII form shows `�` for each of them.
@@ -144,7 +163,7 @@ struct LinkHoverLabel: Equatable {
     /// Whether a lowercased, precomposed label can pass for a Latin one: it
     /// mixes alphabets, holds a character no domain has (invisible,
     /// punctuation such as `∕`, a compatibility form such as `ｐ` or `𝐩`, a dot
-    /// put above an `i`) or, with `wholeLabel`, all its letters are
+    /// put above an `i`, a slash put over a letter) or, with `wholeLabel`, all its letters are
     /// `latinLookalikes` or of an alphabet drawn like the Latin capitals.
     private static func imitatesLatin(_ label: String, wholeLabel: Bool) -> Bool {
         guard !label.utf8.allSatisfy({ $0 < 0x80 }) else { return false }
@@ -154,7 +173,7 @@ struct LinkHoverLabel: Equatable {
         if scripts.count > 1 { return true }
         // `・` belongs to Japanese; elsewhere it reads as a dot.
         if label.unicodeScalars.contains(where: {
-            $0.value == 0x307 || (!$0.isASCII && isOutsideDomains($0) && !($0.value == 0x30FB && scripts.contains(3)))
+            [0x307, 0x337, 0x338].contains($0.value) || (!$0.isASCII && isOutsideDomains($0) && !($0.value == 0x30FB && scripts.contains(3)))
         }) { return true }
         func asciiCount(_ s: String) -> Int { s.unicodeScalars.count(where: \.isASCII) }
         if asciiCount(label.precomposedStringWithCompatibilityMapping) > asciiCount(label) { return true }

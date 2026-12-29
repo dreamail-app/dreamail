@@ -190,7 +190,9 @@ final class LinkHoverTests: XCTestCase {
     func testALongRunOfCombiningMarksIsCheap() {
         let marks = String(repeating: "\u{301}\u{323}", count: 200_000)
         let start = Date()
-        XCTAssertTrue(shown("a@x\(marks).com").hasPrefix("a@x\u{FFFD}"))
+        XCTAssertLessThan(shown("a@x\(marks).com").utf8.count, 1000)
+        // After a comment too, where the shown text is compared.
+        XCTAssertLessThan(shown("a@(x)x.\(marks)").utf8.count, 1000)
         XCTAssertNil(LinkHoverLabel.displayHost("x\(marks).com"))
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
     }
@@ -259,5 +261,34 @@ final class LinkHoverTests: XCTestCase {
         let offer = try XCTUnwrap(UnblockOffer([thread], own: { _ in [] }, isBlocked: { _ in true }))
         XCTAssertEqual(offer.senders, ["x@\(paypal)"])
         XCTAssertTrue(offer.text.hasPrefix("x@\(paypalASCII) is still blocked"))
+    }
+
+    func testALookalikeWithoutARealDotIsStillMarked() {
+        for dot in ["\u{2219}", "\u{A78F}", "\u{2E31}", "\u{2E33}", "\u{2D9}", "\u{1427}", "\u{16EB}", "\u{701}",
+                    "\u{2CF9}", "\u{203B}", ""] {
+            let out = shown("a@p\u{430}ypal\(dot)com")
+            XCTAssertTrue(out.hasPrefix("a@xn--"), out)
+        }
+        // Punctuation alone, with no other alphabet.
+        XCTAssertTrue(shown("a@paypal\u{203B}com").hasPrefix("a@xn--"))
+        XCTAssertEqual(shown("a@p\u{430}ypal"), "a@xn--pypal-4ve")
+        // After a comment, or other text, only a dot makes a domain.
+        XCTAssertTrue(shown("a@(x)p\u{430}ypal\u{A78F}com").contains("xn--"))
+        XCTAssertEqual(shown("a@b.example (Zoë) ABCотдел"), "a@b.example (Zoë) ABCотдел")
+    }
+
+    func testAnEmojiAfterAnAddressIsKept() {
+        for tail in ["🎉", "🎉🎉", "❤️", "👍🏽", "🏳️‍🌈", "™", "→"] {
+            XCTAssertEqual(shown("info@example.com\(tail)"), "info@example.com\(tail)")
+            XCTAssertEqual(shown("x@\(paypal)\(tail)"), "x@\(paypalASCII)\(tail)")
+        }
+        // An invisible character with no emoji, or a symbol inside, is the domain's.
+        for host in ["paypal.com\u{200D}", "pay\u{200D}pal.com🎉", "paypal.com\u{200D}🎉", "paypal.com\u{2215}x.evil.example"] {
+            XCTAssertTrue(shown("a@\(host)").contains("xn--"), host)
+        }
+    }
+
+    func testACombiningSlashIsMarked() {
+        for slash in ["\u{337}", "\u{338}"] { XCTAssertTrue(isMarked("paypal.com\(slash)evil.example")) }
     }
 }
