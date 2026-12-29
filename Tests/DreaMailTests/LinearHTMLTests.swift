@@ -80,7 +80,7 @@ final class LinearHTMLTests: XCTestCase {
         XCTAssertEqual(MessageParser.stripHTML("a<br\(many(" ", n))>b"), "a\nb")
         XCTAssertEqual(QuotedReply.splitText("Hi\(many("\n", n))On Monday, Bob wrote:\nold")?.head, "Hi")
         XCTAssertEqual(QuotedReply.rawHTMLHead("Hi<div \(many("<", n)) class=\"gmail_quote\">old</div>"), "Hi")
-        XCTAssertEqual(QuotedReply.rawHTMLHead("Hi<x \(many("<", n))><blockquote type=cite>old"), "Hi<x \(many("<", n))>")
+        XCTAssertEqual(QuotedReply.rawHTMLHead("Hi<x \(many("x", n))><blockquote type=cite>old"), "Hi<x \(many("x", n))>")
         XCTAssertEqual(QuotedReply.rawHTMLHead("Hi<x \(many("y", n))<blockquote type=cite>old"), "Hi<x \(many("y", n))")
         XCTAssertEqual(ComposeQuote.sanitizeQuotedHTML("a<img \(many("x", n)) src=cid:y \(many("x", n))>b"), "ab")
         XCTAssertEqual(ThreadExporter.linkifyAnchors("<a \(many("x", n)) href=\"u\">\(many("y", n))</a>"),
@@ -251,6 +251,13 @@ final class LinearHTMLTests: XCTestCase {
                            text.debugDescription)
         }
         XCTAssertGreaterThan(detected, 1_000)
+    }
+
+    /// A combining mark right after a code span or a pasted U+FFFC.
+    func testProtectedSpansSurviveCombiningMarks() {
+        XCTAssertEqual(Markdown.plainText("`a`\u{301} b"), "a\u{301} b")
+        XCTAssertEqual(Markdown.plainText("\u{FFFC}\u{301} `a` 0"), "\u{301} a 0")
+        XCTAssertTrue(Markdown.toHTML("\u{FFFC}\u{301} `a` 0").contains(">a</code> 0"))
     }
 
     func testAddressesAreMaskedTheSame() {

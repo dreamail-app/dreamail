@@ -161,7 +161,7 @@ enum ThreadExporter {
     /// Double- or single-quoted href. The last alternative takes an `<a`
     /// without one up to its `>`, so that one with many `<a` in it is read once.
     private static let anchorOpen = try! NSRegularExpression(
-        pattern: #"<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>|<a\b[^>]*"#, options: .caseInsensitive)
+        pattern: #"<a\b[^>]*\bhref[\s]*=[\s]*(["'])(.*?)\1[^>]*>|<a\b[^>]*"#, options: .caseInsensitive)
 
     /// `<a href="url">text</a>` → `[text](url)`. Nested tags in the label are
     /// stripped; empty labels fall back to the bare URL.

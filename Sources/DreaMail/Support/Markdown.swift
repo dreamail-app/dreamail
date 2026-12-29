@@ -583,7 +583,7 @@ enum Markdown {
     /// One line of `plainText`. Code, math and URLs are set aside first so
     /// the emphasis rules never touch them (`snake_case` in a URL).
     private static func inlinePlainText(_ text: String, emphasis: String) -> String {
-        var work = text.replacingOccurrences(of: "\u{FFFC}", with: "")
+        var work = text.replacingOccurrences(of: "\u{FFFC}", with: "", options: .literal)
         var protected: [String] = []
         func protect(_ kept: String) -> String {
             protected.append(kept)
@@ -613,7 +613,7 @@ enum Markdown {
         if emphasis.isEmpty {
             work = replaceAll(work, regex: CompiledPattern.italicStar) { $0[2] }
         }
-        return restored(work, protected)
+        return restored(work, protected[...])
     }
 
     /// ⌘U over several lines: each non-empty line gets its own `<u>…</u>`
@@ -1060,8 +1060,9 @@ enum Markdown {
 
     /// Inline markdown → HTML. Order matters: protect code/math first.
     static func inlineHTML(_ text: String) -> String {
-        // Strip object-replacement chars so pasted U+FFFC can't alias placeholders.
-        var work = text.replacingOccurrences(of: "\u{FFFC}", with: "")
+        // Strip object-replacement chars so pasted U+FFFC can't alias placeholders
+        // (`.literal`: also one that a combining mark follows).
+        var work = text.replacingOccurrences(of: "\u{FFFC}", with: "", options: .literal)
         var protected: [String] = []
 
         func protect(_ html: String) -> String {
@@ -1123,17 +1124,18 @@ enum Markdown {
         }
 
         // Escape remaining plain text, restore protected spans.
-        return restored(escapeHTML(work), protected)
+        return restored(escapeHTML(work), protected[...])
     }
 
     /// `text` with each U+FFFC-index-U+FFFC replaced by that protected span.
-    /// A span may hold earlier ones (`**see `x` here**` → strong wraps a
+    /// A span may hold earlier ones only (`**see `x` here**` → strong wraps a
     /// code placeholder). Every other piece between U+FFFC is an index.
-    private static func restored(_ text: String, _ protected: [String]) -> String {
+    private static func restored(_ text: String, _ protected: ArraySlice<String>) -> String {
         text.unicodeScalars.split(separator: "\u{FFFC}", omittingEmptySubsequences: false).enumerated()
             .map { index, piece in
-                guard index % 2 == 1, let span = Int(String(piece)) else { return String(piece) }
-                return restored(protected[span], protected)
+                guard index % 2 == 1, let span = Int(String(piece)), protected.indices.contains(span)
+                else { return String(piece) }
+                return restored(protected[span], protected[..<span])
             }.joined()
     }
 
