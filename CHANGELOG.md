@@ -7,6 +7,33 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.14.6] - 2026-12-29
+
+- **Sync no longer repeats when every new message is too large to read.** Three
+  or more new messages over DreaMail's own reading limits, and nothing else,
+  looked like a failure of the whole account, so the same sync ran again until
+  other mail arrived. One message with parts nested very deeply did the same on
+  its own. They are now skipped, as other unreadable messages already were, and
+  older mail keeps loading, without that message only.
+- **Schedule send no longer ignores the click after the minute turns.** In
+  "Pick date & time", a time you have not changed now follows the clock, and a
+  time you chose that has since passed says so and turns the button off.
+- **A reply you have not seen yet stays in the Inbox.** Archiving, snoozing or
+  marking a conversation as read also changed a reply that had reached Gmail
+  but not yet this Mac, so it was never shown. It now stays in the Inbox,
+  unread, and brings the conversation back at the next sync, also when the
+  change was made offline. Conversations that began before the mail kept on
+  this Mac, and those with a draft, still change as a whole.
+- **The Calendar event editor no longer jumps.** Its title field could change
+  height by itself and move the whole form by a few points, sometimes right
+  under a click (#712).
+- **Esc no longer hides the reading pane.** With nothing else to close, it
+  used to turn the pane off until you showed it again. Only its toolbar button and
+  ⌥⌘0 do that now; Esc still closes everything else, one thing at a time.
+- **The × of an event's notification is easier to click.** In the Calendar
+  editor it was tiny and sometimes ignored the click. The × of Google Meet has
+  the larger area too (#712).
+
 ## [0.14.5] - 2026-12-27
 
 - **"All accounts" shows each conversation's account.** A dot in the
