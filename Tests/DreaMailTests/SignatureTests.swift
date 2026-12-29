@@ -440,6 +440,27 @@ final class SignatureTests: XCTestCase {
         XCTAssertEqual(textView.string, "Hi\n\n-- \nAnn")
     }
 
+    /// The swap can run outside an event (the From account changed): text
+    /// typed after it is another undo step.
+    @MainActor
+    func testTypingAfterASwapIsItsOwnUndoStep() throws {
+        let textView = NSTextView()
+        textView.allowsUndo = true
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = textView
+        textView.string = "Hi\n\n-- \nAnn"
+        XCTAssertTrue(UndoableTextEdit.replace(in: textView, with: "Hi\n\n-- \nBob", actionName: "Signature"))
+        textView.insertText("!", replacementRange: NSRange(location: 2, length: 0))
+        XCTAssertEqual(textView.string, "Hi!\n\n-- \nBob")
+        let undo = try XCTUnwrap(textView.undoManager)
+        undo.undo()
+        XCTAssertEqual(textView.string, "Hi\n\n-- \nBob")
+        undo.undo()
+        XCTAssertEqual(textView.string, "Hi\n\n-- \nAnn")
+    }
+
     // MARK: - Outgoing HTML
 
     func testHTMLWrapsTheSignatureInGmailsBlock() {

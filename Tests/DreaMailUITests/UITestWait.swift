@@ -33,12 +33,21 @@ extension XCUICoordinate {
     /// 40 ms. The app has no long-press action that a longer hold would start.
     static let dragHold: TimeInterval = 1.0
 
+    /// The least time a drag spends moving. At XCTest's 500 pt/s a 30-pt drag
+    /// lasts 60 ms, and a runner 50 ms late sent all its moves and the mouse
+    /// up within 1 ms: AppKit merged the moves into one, which only starts a
+    /// split view's drag, and the divider stayed (run 52473582935).
+    static let dragMove: TimeInterval = 0.5
+
     /// A mouse drag from here to `end`. On macOS 27
     /// `press(forDuration:thenDragTo:)` does not drag and
     /// `click(forDuration:thenDragTo:)` does (CONTRIBUTING.md). Every drag in
-    /// the suite goes through here, with `dragHold`.
+    /// the suite goes through here, with `dragHold` and `dragMove`.
     func drag(to end: XCUICoordinate, holding seconds: TimeInterval = XCUICoordinate.dragHold) {
-        click(forDuration: seconds, thenDragTo: end)
+        let distance = hypot(end.screenPoint.x - screenPoint.x, end.screenPoint.y - screenPoint.y)
+        let velocity = min(500, max(1, distance) / Self.dragMove)
+        click(forDuration: seconds, thenDragTo: end,
+              withVelocity: XCUIGestureVelocity(velocity), thenHoldForDuration: 0)
     }
 }
 
