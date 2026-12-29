@@ -594,6 +594,39 @@ final class ComposeInlineImagesTests: XCTestCase {
         XCTAssertFalse(editor.contains("imageOrder"))
     }
 
+    /// A pasted image goes in when it is ready, after ⌘V and outside any
+    /// event: a Delete right after it is its own undo step, so one ⌘Z brings
+    /// the image back (CI run 52361443350: it undid the paste as well).
+    @MainActor
+    func testDeleteAfterAPastedImageIsItsOwnUndoStep() throws {
+        let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
+        XCTAssertTrue(editor.contains("_ = UndoableTextEdit.asOneStep(in: textView) {"), "insertImages")
+        let textView = NSTextView()
+        textView.allowsUndo = true
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = textView
+        let image = NSAttributedString(attachment: ComposeInlineImageAttachment(file: pasted()))
+        XCTAssertTrue(UndoableTextEdit.asOneStep(in: textView) {
+            let caret = NSRange(location: 0, length: 0)
+            guard textView.shouldChangeText(in: caret, replacementString: image.string) else { return false }
+            textView.textStorage?.replaceCharacters(in: caret, with: image)
+            textView.didChangeText()
+            return true
+        })
+        XCTAssertEqual(textView.string, "\u{FFFC}")
+        let undo = try XCTUnwrap(textView.undoManager)
+        XCTAssertEqual(undo.groupingLevel, 0)
+        XCTAssertTrue(undo.groupsByEvent)
+        textView.deleteBackward(nil)
+        XCTAssertEqual(textView.string, "")
+        undo.undo()
+        XCTAssertEqual(textView.string, "\u{FFFC}")
+        undo.undo()
+        XCTAssertEqual(textView.string, "")
+    }
+
     func testPasteKeepsKnownImagesAndDropsBareCharacters() {
         let a = ComposeInlineImageAttachment(file: pasted())
         let id = a.file.contentId!
