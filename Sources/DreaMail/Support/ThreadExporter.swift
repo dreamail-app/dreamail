@@ -147,10 +147,11 @@ enum ThreadExporter {
         // Remaining tags.
         s = LinearHTML.replacing(anyTag, in: s, with: "")
         s = s.decodingHTMLEntities()
-        // Collapse runs of blank lines.
-        while s.contains("\n\n\n") {
-            s = s.replacingOccurrences(of: "\n\n\n", with: "\n\n")
-        }
+        // Collapse runs of blank lines. In one pass, not until none is left:
+        // `contains` finds one before a combining mark that a plain
+        // replacement does not, and the loop would never end.
+        // A CRLF before the run counts as a line break of its own.
+        s = s.replacingOccurrences(of: #"(?<!\r)\n\n\n+"#, with: "\n\n", options: .regularExpression)
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

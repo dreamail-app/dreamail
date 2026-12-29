@@ -1038,13 +1038,10 @@ enum Markdown {
     }
 
     private static func stripListMarker(_ line: String) -> String {
-        var t = line
-        while t.hasPrefix(" ") || t.hasPrefix("\t") { t.removeFirst() }
-        if let c = t.first, c == "-" || c == "*" || c == "+" {
-            t.removeFirst()
-            while t.hasPrefix(" ") || t.hasPrefix("\t") { t.removeFirst() }
-        }
-        return t
+        func unindented(_ s: Substring) -> Substring { s.drop { $0 == " " || $0 == "\t" } }
+        let t = unindented(line[...])
+        if let c = t.first, c == "-" || c == "*" || c == "+" { return String(unindented(t.dropFirst())) }
+        return String(t)
     }
 
     /// The number typed before the `.` of an ordered item; nil when it does

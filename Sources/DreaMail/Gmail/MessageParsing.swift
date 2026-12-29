@@ -61,7 +61,7 @@ enum MessageParser {
         }
         var text = ""
         var html: String?
-        var attachments: [AttachmentRow] = []
+        var files = CollectedFiles()
         /// Image bytes already present on the wire (no separate getAttachment).
         /// Keyed by normalized Content-ID for parse-time `cid:` rewrite.
         var inlineBlobs: [String: (mimeType: String, data: Data)] = [:]
@@ -72,9 +72,10 @@ enum MessageParser {
         let structural = outline.map { PGPStructure.structuralPaths(in: $0, enabled: pgp) } ?? []
         var embedded: [EmbeddedMessage] = []
         collectParts(g.payload, messageId: localId, text: &text, html: &html,
-                     attachments: &attachments, inlineBlobs: &inlineBlobs,
+                     attachments: &files, inlineBlobs: &inlineBlobs,
                      path: [], skipping: structural, embedded: &embedded,
                      listsAttachedMessageFiles: listsAttachedMessageFiles)
+        let attachments = files.rows
         (text, html) = EmbeddedMessage.joined(text: text, html: html, embedded: embedded)
         if var bodyHTML = html, !inlineBlobs.isEmpty {
             // Persisted with the body: a smaller budget than on screen.
@@ -357,12 +358,54 @@ enum MessageParser {
         parse(g, accountId: accountId, pgp: pgp, listsAttachedMessageFiles: false).1
     }
 
+    /// The files of a message as `collectParts` finds them. The names of the
+    /// calendar files are kept apart: looking for each one in the list takes
+    /// too long when a message has thousands.
+    private struct CollectedFiles {
+        private var all: [AttachmentRow] = []
+        private var inlineCalendars = Set<String>(), calendars = Set<String>(), replaced = Set<String>()
+
+        /// Without the inline calendar parts that a file replaced.
+        var rows: [AttachmentRow] {
+            replaced.isEmpty ? all : all.filter {
+                guard AttachmentRow.isInlineCalendarId($0.gmailAttachmentId), let key = Self.calendarKey($0) else { return true }
+                return !replaced.contains(key)
+            }
+        }
+
+        /// A file, whatever its name.
+        mutating func append(_ row: AttachmentRow) {
+            if let key = Self.calendarKey(row) { calendars.insert(key) }
+            all.append(row)
+        }
+
+        /// A file, or nothing for a calendar one whose name is there already.
+        /// It takes the place of an inline calendar part of the same name.
+        mutating func appendUnique(_ row: AttachmentRow) {
+            guard let key = Self.calendarKey(row) else { return all.append(row) }
+            if inlineCalendars.contains(key) { replaced.insert(key) }
+            if calendars.insert(key).inserted { all.append(row) }
+        }
+
+        /// An inline calendar part, unless its name is there already.
+        mutating func appendInlineCalendar(_ row: AttachmentRow) {
+            guard let key = Self.calendarKey(row), !calendars.contains(key),
+                  inlineCalendars.insert(key).inserted else { return }
+            all.append(row)
+        }
+
+        private static func calendarKey(_ row: AttachmentRow) -> String? {
+            CalendarInvite.isCalendarAttachment(mimeType: row.mimeType, filename: row.filename)
+                ? CalendarInvite.calendarAttachmentDedupeKey(filename: row.filename) : nil
+        }
+    }
+
     /// `path` is the part's place in the tree (child indexes, as in
     /// `MIMEOutline`); a part in `skipping` and everything under it is
     /// neither text nor attachment.
     private static func collectParts(_ part: GMessage.Part?, messageId: String,
                                      text: inout String, html: inout String?,
-                                     attachments: inout [AttachmentRow],
+                                     attachments: inout CollectedFiles,
                                      inlineBlobs: inout [String: (mimeType: String, data: Data)],
                                      path: [Int] = [], skipping: Set<[Int]> = [],
                                      embedded: inout [EmbeddedMessage], depth: Int = 0,
@@ -382,7 +425,7 @@ enum MessageParser {
             var innerText = ""
             var innerHTML: String?
             var nested: [EmbeddedMessage] = []
-            var innerFiles: [AttachmentRow] = []
+            var innerFiles = CollectedFiles()
             // Its `cid:` images share the outer inline-image map.
             collectParts(root, messageId: messageId, text: &innerText, html: &innerHTML,
                          attachments: &innerFiles, inlineBlobs: &inlineBlobs,
@@ -393,7 +436,9 @@ enum MessageParser {
             // Its inline invite is not this message's: no card for it
             // (`inlineCalendarData` does not look inside either).
             if listsAttachedMessageFiles {
-                attachments += innerFiles.filter { !AttachmentRow.isInlineCalendarId($0.gmailAttachmentId) }
+                for row in innerFiles.rows where !AttachmentRow.isInlineCalendarId(row.gmailAttachmentId) {
+                    attachments.append(row)
+                }
             }
             let body = EmbeddedMessage.joined(text: innerText, html: innerHTML, embedded: nested)
             embedded.append(EmbeddedMessage(headers: root.headers ?? [],
@@ -425,27 +470,7 @@ enum MessageParser {
             // skip same-key duplicates so the reading pane only gets one
             // Accept card. Distinct filenames (standup.ics + retro.ics) keep
             // both rows — including mixed inline + downloadable.
-            if CalendarInvite.isCalendarAttachment(mimeType: mime, filename: name) {
-                let key = CalendarInvite.calendarAttachmentDedupeKey(filename: name)
-                attachments.removeAll {
-                    AttachmentRow.isInlineCalendarId($0.gmailAttachmentId)
-                        && CalendarInvite.isCalendarAttachment(
-                            mimeType: $0.mimeType, filename: $0.filename)
-                        && CalendarInvite.calendarAttachmentDedupeKey(
-                            filename: $0.filename) == key
-                }
-                let already = attachments.contains {
-                    CalendarInvite.isCalendarAttachment(
-                        mimeType: $0.mimeType, filename: $0.filename)
-                        && CalendarInvite.calendarAttachmentDedupeKey(
-                            filename: $0.filename) == key
-                }
-                if !already {
-                    attachments.append(row)
-                }
-            } else {
-                attachments.append(row)
-            }
+            attachments.appendUnique(row)
             // No blob capture here: attachmentId parts are resolved at render
             // time via getAttachment, session-only. Persisting their bytes as
             // data: URIs in message_body would bloat SQLCipher.
@@ -477,20 +502,11 @@ enum MessageParser {
             if isCalendarMime(mime),
                let bytes = decodeBase64URLData(data), !bytes.isEmpty {
                 let name = filename.map { MessageParser.safeFilename($0) } ?? "invite.ics"
-                let key = CalendarInvite.calendarAttachmentDedupeKey(filename: name)
-                let already = attachments.contains {
-                    CalendarInvite.isCalendarAttachment(
-                        mimeType: $0.mimeType, filename: $0.filename)
-                        && CalendarInvite.calendarAttachmentDedupeKey(
-                            filename: $0.filename) == key
-                }
-                if !already {
-                    attachments.append(AttachmentRow(
-                        id: nil, messageId: messageId,
-                        gmailAttachmentId: AttachmentRow.inlineCalendarAttachmentId,
-                        filename: name, mimeType: mime,
-                        size: bytes.count, contentId: contentId))
-                }
+                attachments.appendInlineCalendar(AttachmentRow(
+                    id: nil, messageId: messageId,
+                    gmailAttachmentId: AttachmentRow.inlineCalendarAttachmentId,
+                    filename: name, mimeType: mime,
+                    size: bytes.count, contentId: contentId))
             }
         }
         for (index, child) in (part.parts ?? []).enumerated() {
@@ -1066,9 +1082,12 @@ enum ComposeQuote {
 
     /// The start of the run of line breaks that ends at `location`. Not in
     /// the pattern: `\n+` is tried again from each line break of a long run.
+    /// Never inside a CRLF: that is one Character, and an index in the
+    /// middle of it takes `collapsed` past the start of the body.
     static func lineBreaksStart(before location: Int, in text: NSString) -> Int {
         var start = location
-        while start > 0, text.character(at: start - 1) == 0x0A { start -= 1 }
+        while start > 0, text.character(at: start - 1) == 0x0A,
+              start < 2 || text.character(at: start - 2) != 0x0D { start -= 1 }
         return start
     }
 
@@ -1292,10 +1311,28 @@ enum QuotedReply {
             + "<[^>]*",
         options: [.caseInsensitive])
 
+    /// What every `htmlMarker` has in it: the slower pattern does not run on
+    /// mail without it, nor on what comes before its tag.
+    private static let htmlMarkerHint = try! NSRegularExpression(
+        pattern: "gmail_quote|divRplyFwdMsg|<blockquote", options: .caseInsensitive)
+
     /// Where the first structured quote container starts, in UTF-16 units.
     private static func htmlMarkerStart(in html: String) -> Int? {
+        let ns = html as NSString
+        guard let hint = htmlMarkerHint.firstMatch(
+            in: html, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        /// The last of `characters` before `end`, or nil.
+        func last(_ characters: String, before end: Int) -> Int? {
+            let range = ns.rangeOfCharacter(from: CharacterSet(charactersIn: characters), options: .backwards,
+                                            range: NSRange(location: 0, length: end))
+            return range.location == NSNotFound ? nil : range.location
+        }
+        // The marker's tag has no `>` in it up to the quotation mark that
+        // opens its class, and there is none from there to `gmail_quote`.
+        let opening = last("\"'", before: hint.range.location) ?? hint.range.location
+        let from = last(">", before: opening) ?? 0
         var start: Int?
-        htmlMarker.enumerateMatches(in: html, range: NSRange(location: 0, length: (html as NSString).length)) { match, _, stop in
+        htmlMarker.enumerateMatches(in: html, range: NSRange(location: from, length: ns.length - from)) { match, _, stop in
             start = match.flatMap { match in
                 [1, 2].map { match.range(at: $0).location }.first { $0 != NSNotFound }
             }

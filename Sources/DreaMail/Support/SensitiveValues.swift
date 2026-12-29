@@ -59,9 +59,9 @@ enum SensitiveValues {
     /// "auth" but not "author" or "authority"; "otp" and "accesso" not inside
     /// "footprint" and "accessori".
     private static let signInURL = regex(#"reset|forgot|passw|pwd|sign[-_]?in|log[-_]?[io]n|magic|verif|auth(?!or(?!i[sz]))|(?<![a-z])otp(?![a-z])|accedi|accesso(?![a-z])|recuper|reimposta"#)
-    private static let tokenParameter = regex(#"[?&#;](?:[\w-]*(?:token|code|key|otp|ticket|sig|hash|secret|auth|pwd|password)|t|k|c)=[^&#]{4,}"#)
+    private static let tokenParameter = regex(#"[?&#;](?:[\w-]*(?:token|code|key|otp|ticket|sig|hash|secret|auth|pwd|password)|t|k|c)=[^&#]{4}"#)
     private static let signInWords = regex(#"\bpasswords?\b|\bsign(?:ing)?[- ]?in\b|\blog(?:ging)?[- ]?in\b|\bmagic link\b|\bacced(?:i|ere)\b|\baccesso\b"#)
-    private static let run = regex("[A-Z0-9_]{8,}")
+    private static let run = regex("[A-Z0-9_]{7}[A-Z0-9_]+")
 
     /// Every web address, without the punctuation of the sentence around it.
     static func addresses(in text: String) -> [NSRange] {
@@ -101,7 +101,11 @@ enum SensitiveValues {
 
     /// A long number the text calls something else.
     private static let orderLabel = regex(#"\b(?:order|ordine|ticket|invoice|fattura|booking|prenotazione|tracking|spedizione|pratica)\b\W*(?:(?:number|no|nr|n|numero|id)\b\W*)?(?:(?:is|è)\b\W*)?$"#)
-    private static let digitRun = regex(#"(?<![\p{L}\p{N}#+/=])[0-9](?:[ \u00A0-]?[0-9]){12,}(?!\p{L})"#)
+    /// 13 digits or more, with at most one space or hyphen between two; then,
+    /// as far as they go, more digits, spaces and hyphens (`cards` stops at two
+    /// of these in a row). A repeated group, `(?:[ -]?[0-9]){12,}`, runs out of
+    /// stack on a very long run, and then no card in the text is found.
+    private static let digitRun = regex(#"(?<![\p{L}\p{N}#+/=])(?=[0-9](?:[ \u00A0-]?[0-9]){12})[0-9 \u00A0-]*[0-9](?!\p{L})"#)
 
     /// Whole groups of a digit run that make a card number, so an expiry date
     /// or a CVV written next to it does not hide it.
@@ -118,7 +122,8 @@ enum SensitiveValues {
             while first < groups.count {
                 var digits = "", next = first + 1
                 for last in first..<groups.count {
-                    guard digits.count + groups[last].length <= 19 else { break }
+                    guard digits.count + groups[last].length <= 19,
+                          last == first || groups[last].location - NSMaxRange(groups[last - 1]) == 1 else { break }
                     digits += ns.substring(with: groups[last])
                     guard isCardNumber(digits) else { continue }
                     let range = NSUnionRange(groups[first], groups[last])
@@ -161,7 +166,7 @@ enum SensitiveValues {
     // MARK: - Passwords
 
     private static let word = #"(?<![\p{L}\p{N}])(?:passwords?|passwd|pwd|psw|passphrase|passcode|parola d['’]ordine|chiave di accesso)(?![\p{L}\p{N}])"#
-    private static let value = #"[*_`'“«(<\[]*([^\s"“”«»]{4,})"#
+    private static let value = #"[*_`'“«(<\[]*([^\s"“”«»]{3}[^\s"“”«»]+)"#
     /// "Password: x", "password temporanea = x", "password for the portal: x".
     private static let labelled = regex(word + #"([^\n:=.,;!?"]{0,40}?)[:=]\s{0,6}["]?"# + value)
     /// "Your password is x", "la password del portale è x".

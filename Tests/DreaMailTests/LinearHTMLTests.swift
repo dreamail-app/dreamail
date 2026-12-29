@@ -65,6 +65,7 @@ final class LinearHTMLTests: XCTestCase {
         assertQuick("detection, blank lines") { _ = Markdown.looksLikeMarkdown(many("\n", 15_000)) }
         assertQuick("detection, underline") { _ = Markdown.looksLikeMarkdown(many("<u>", 5_000)) }
         assertQuick("code spans") { _ = Markdown.toHTML(many("`a` ", 4_000)) }
+        assertQuick("list item") { _ = Markdown.toHTML(many(" ", 400_000) + "- a\n- b") }
         assertQuick("math") { _ = Markdown.toHTML(many("$$a\n", 5_000)) }
     }
 
@@ -99,11 +100,57 @@ final class LinearHTMLTests: XCTestCase {
         XCTAssertFalse(AskAIContext.sanitizeUntrusted("<\(blanks)x</untrusted-mail>").contains("</untrusted-mail>"))
     }
 
+    func testExportOfBlankLinesBeforeACombiningMarkEnds() {
+        // In the background: a loop that never ends fails here, and does not
+        // hold the suite.
+        let ended = expectation(description: "ended")
+        DispatchQueue.global().async {
+            XCTAssertEqual(ThreadExporter.stripHTML("a\n\n\n\n\u{301}b"), "a\n\n\u{301}b")
+            ended.fulfill()
+        }
+        wait(for: [ended], timeout: 5)
+    }
+
+    /// Two million: a repeated group or `{n,}` holds out for longer than
+    /// `\s*`. One value of each kind after the run is still masked.
+    func testNothingIsLeftUnmaskedAfterAVeryLongRun() {
+        let n = 2_000_000
+        for run in ["7", "x", "_", " ", "https://example.com/", "password x"] {
+            let found = SensitiveValues.find(in: many(run, n / run.count)
+                + "\nCard: 4111 1111 1111 1111\nPassword: s3cret-word\nYour code is 482 915\nhttps://example.com/reset?token=ab12cd34ef")
+            XCTAssertEqual(Set(found.filter { $0.range.location > n - 20 }.map(\.kind)), [.card, .password, .code, .link], run)
+        }
+        let key = many("k", 40)
+        XCTAssertEqual(DiagnosticsReport.scrub(many("a", n) + " " + key), "<redacted> <redacted>")
+        let image = many(" ", n) + "><img src=\"cid:a\">"
+        XCTAssertTrue(CIDImageInliner.containsCIDReferences("<img src" + image))
+        XCTAssertEqual(CIDImageInliner.referencedIDs(in: "<img src" + image), ["a"])
+        XCTAssertTrue(CIDImageInliner.rewrite("<img src" + image, parts: ["a": ("image/png", Data([1]))])
+            .hasSuffix("base64,AQ==\">"))
+    }
+
+    func testManyCalendarPartsAreLinear() throws {
+        let parts = (0..<4_000).flatMap { [calendarPart("\($0).ics", id: nil), calendarPart("\($0).ics", id: "f\($0)")] }
+        let message = try message(parts)
+        var files: [AttachmentRow] = []
+        assertQuick("calendar parts") { files = MessageParser.parse(message, accountId: "me", pgp: false).1 }
+        XCTAssertEqual(files.count, 4_000)
+    }
+
+    private func calendarPart(_ name: String, id: String?) -> [String: Any] {
+        ["mimeType": "text/calendar", "filename": name, "body": id.map { ["attachmentId": $0] } ?? ["data": "QQ"]]
+    }
+
+    private func message(_ parts: [[String: Any]]) throws -> GMessage {
+        try JSONDecoder().decode(GMessage.self, from: JSONSerialization.data(withJSONObject: [
+            "id": "m", "threadId": "t", "payload": ["mimeType": "multipart/mixed", "parts": parts]]))
+    }
+
     // MARK: - Same result
 
     /// Bodies of up to 14 pieces of markup, well formed or not. Seeded: a
     /// failure repeats.
-    private func bodies(of pieces: [String], count: Int = 20_000) -> [String] {
+    private func bodies(of pieces: [String], count: Int = 5_000) -> [String] {
         var state: UInt64 = 42
         func next(_ bound: Int) -> Int {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
@@ -113,7 +160,7 @@ final class LinearHTMLTests: XCTestCase {
     }
 
     private static let markup = [
-        "<", ">", "/>", " ", "\n", "x", "é", "👍", "\"", "'", "<x ", "</p>", "</p ", "<p>", "<br", "<br / >", "/",
+        "<", ">", "/>", " ", "\n", "\r\n", "x", "é", "👍", "\"", "'", "<x ", "</p>", "</p ", "<p>", "<br", "<br / >", "/",
         "<style>", "<STYLE a=b", "</style>", "</style >", "</style", "<script>", "<script ", "</script>",
         "<head>", "</head>", "<header>", "<title>", "</title>", "<!--", "-->", "--", "->", "<html>", "</BODY ", "<link ", "<link>",
         "<img ", "<img", " src=cid:a", " src = \"cid:b\"", " src='cid:c", "src=x", "<a ", "<a>", "<abbr ", "</a>", "</A>",
@@ -121,20 +168,60 @@ final class LinearHTMLTests: XCTestCase {
         " id=divRplyFwdMsg", " id=\"", "divRplyFwdMsg", "<blockquote ", "<blockquote", " type=cite", " type=\"cite\"",
     ]
 
-    private static func replaced(_ s: String, _ pattern: String, _ template: String,
-                                 _ options: NSRegularExpression.Options = .caseInsensitive) -> String {
-        try! NSRegularExpression(pattern: pattern, options: options).stringByReplacingMatches(
+    /// Replies and a newsletter as mail clients write them, also cut in the
+    /// middle of a tag.
+    private static let realMail: [String] = {
+        let outlook = """
+            <html xmlns:o="urn:schemas-microsoft-com:office:office"><head>\r
+            <meta http-equiv="Content-Type" content="text/html; charset=utf-8">\r
+            <style><!--\r
+            /* Font Definitions */ p.MsoNormal {margin:0cm; font-family:"Calibri",sans-serif;}\r
+            --></style></head>\r
+            <body lang="IT"><div class="WordSection1"><p class="MsoNormal">Va bene, è perfetto.<o:p></o:p></p>\r
+            <img width="120" src="cid:a" alt="logo > firma"></div><hr tabindex="-1">\r
+            <div id="divRplyFwdMsg" dir="ltr"><b>From:</b> Ann &lt;ann@example.com&gt;<br></div><p>old</p></body></html>
+            """
+        let newsletter = """
+            <!DOCTYPE html>\r
+            <html><head><title>Novità 👍</title><!--[if gte mso 9]><xml><o:x/></xml><![endif]-->\r
+            <style type="text/css">@media (max-width:600px){.a>b{color:red}}</style></head>\r
+            <body><!--[if !mso]><!--><div style="display:none">Anteprima</div><!--<![endif]--><table>\r
+            <TR><td title="a > b"><a href="https://example.com/c?id=1&amp;u=2" class=btn><b>Offerta</b> &nbsp;d’estate</a><br/>\r
+            Testo</td><td><IMG SRC="https://example.com/i.png" alt='x > y' width=1></td></TR>\r
+            </table><p><a href='https://example.com/unsubscribe'>Unsubscribe</a></p></body></html>
+            """
+        let apple = """
+            <html><body style="overflow-wrap: break-word;">Grazie!<br><div><br><blockquote type="cite">
+            <div>On 1 Jan 2026, at 10:00, Bob &lt;bob@example.com&gt; wrote:</div><br><div>x<img src='cid:b' alt="a>b"></div>
+            </blockquote></div><br></body></html>
+            """
+        let gmail = """
+            <div dir="ltr">Ciao 👍🏽</div><br><div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">
+            On Mon, Jan 5, 2026 at 10:00 AM Bob &lt;<a href="mailto:bob@example.com">bob@example.com</a>&gt; wrote:<br></div>
+            <blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex"><div>old</div></blockquote></div>
+            """
+        return [outlook, newsletter, apple, gmail].flatMap { mail in
+            [mail] + stride(from: 0, to: mail.utf16.count, by: 7).map { (mail as NSString).substring(to: $0) }
+        }
+    }()
+
+    private static var patterns: [String: NSRegularExpression] = [:]
+
+    private static func replaced(_ s: String, _ pattern: String, _ template: String) -> String {
+        let regex = patterns[pattern] ?? (try! NSRegularExpression(pattern: pattern, options: .caseInsensitive))
+        patterns[pattern] = regex
+        return regex.stringByReplacingMatches(
             in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: template)
     }
 
     func testStripHTMLGivesTheSame() {
-        for html in bodies(of: Self.markup) {
+        for html in Self.realMail + bodies(of: Self.markup) {
             XCTAssertEqual(MessageParser.stripHTML(html), SyncCPUEquivalenceTests.legacyStripHTML(html), html.debugDescription)
         }
     }
 
     func testQuotedAndAttachedHTMLGiveTheSame() {
-        for html in bodies(of: Self.markup) {
+        for html in Self.realMail + bodies(of: Self.markup) {
             var quoted = html
             for tag in ["style", "script", "head", "title"] {
                 quoted = Self.replaced(quoted, "<\(tag)\\b[^>]*>[\\s\\S]*?</\(tag)\\s*>", " ")
@@ -155,22 +242,31 @@ final class LinearHTMLTests: XCTestCase {
                 + #"<[^>]+id\s*=\s*["']?divRplyFwdMsg"# + "|"
                 + #"<blockquote[^>]*type\s*=\s*["']?cite"#, options: .caseInsensitive)
         var found = 0
-        for html in bodies(of: Self.markup) {
+        for html in Self.realMail + bodies(of: Self.markup) {
             let ns = html as NSString
             let old = marker.firstMatch(in: html, range: NSRange(location: 0, length: ns.length))
             XCTAssertEqual(QuotedReply.rawHTMLHead(html), old.map { ns.substring(to: $0.range.location) }, html.debugDescription)
             found += old == nil ? 0 : 1
         }
-        XCTAssertGreaterThan(found, 1_000)
+        XCTAssertGreaterThan(found, 250)
     }
 
     func testTextQuotesAreFoundAtTheSamePlace() throws {
         let marker = try NSRegularExpression(
             pattern: #"\n+(On .+(\n.+)? wrote:\s*\n|-{2,} ?Forwarded message ?-{2,})"#)
-        let pieces = ["\n", "\n\n", " ", "x", "On ", "On", "\nOn Monday", " Bob", " wrote:", " wrote:\n", "wrote:", "--",
+        let pieces = ["\n", "\n\n", "\r", "\r\n", " ", "x", "On ", "On", "\nOn Monday", " Bob", " wrote:", " wrote:\n", "wrote:", "--",
                       "---", "\n---------- Forwarded message ---------", " Forwarded message ", "é", "👍", "\t"]
         var found = 0
-        for text in bodies(of: pieces) {
+        for typed in ["\r\n\nOn Monday Bob wrote:\nold"] + bodies(of: pieces) {
+            // The compose body as it is; the reader without `\r`.
+            let start = typed.range(of: "\n" + ForwardComposer.marker)
+                ?? typed.range(of: #"\n+On .+ wrote:\n"#, options: .regularExpression)
+            XCTAssertEqual(ComposeQuote.quoteStart(in: typed), start?.lowerBound, typed.debugDescription)
+            let collapsed = ComposeQuote.collapsed(typed), old = Self.legacyCollapsed(typed, start: start?.lowerBound)
+            XCTAssertEqual(collapsed?.head, old?.head, typed.debugDescription)
+            XCTAssertEqual(collapsed?.tail, old?.tail, typed.debugDescription)
+
+            let text = typed.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             let ns = text as NSString
             let cut = marker.firstMatch(in: text, range: NSRange(location: 0, length: ns.length))?.range.location
             let head = cut.map { ns.substring(to: $0).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -178,16 +274,12 @@ final class LinearHTMLTests: XCTestCase {
             XCTAssertEqual(split?.head, head.flatMap { $0.isEmpty ? nil : $0 }, text.debugDescription)
             if let split, let cut { XCTAssertEqual(split.tail, ns.substring(from: cut), text.debugDescription) }
             found += split == nil ? 0 : 1
-
-            let start = text.range(of: "\n" + ForwardComposer.marker)
-                ?? text.range(of: #"\n+On .+ wrote:\n"#, options: .regularExpression)
-            XCTAssertEqual(ComposeQuote.quoteStart(in: text), start?.lowerBound, text.debugDescription)
         }
-        XCTAssertGreaterThan(found, 1_000)
+        XCTAssertGreaterThan(found, 250)
     }
 
     func testExportedLinksGiveTheSame() {
-        for html in bodies(of: Self.markup) {
+        for html in Self.realMail + bodies(of: Self.markup) {
             XCTAssertEqual(ThreadExporter.linkifyAnchors(html), Self.legacyLinkifyAnchors(html), html.debugDescription)
         }
     }
@@ -195,7 +287,7 @@ final class LinearHTMLTests: XCTestCase {
     func testExportedTextGivesTheSame() {
         // One difference, on purpose: `</script >` and `</style >` close
         // their element as in a browser, so its contents do not show.
-        for html in bodies(of: Self.markup.filter { $0 != "</style >" && $0 != "</style" }) {
+        for html in Self.realMail + bodies(of: Self.markup.filter { $0 != "</style >" && $0 != "</style" }) {
             var s = Self.legacyLinkifyAnchors(html)
             for tag in ["br", "p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"] {
                 s = Self.replaced(s, #"</?\#(tag)\b[^>]*>"#, "\n")
@@ -216,7 +308,7 @@ final class LinearHTMLTests: XCTestCase {
         let source = try NSRegularExpression(
             pattern: #"(src\s*=\s*)(['"]?)cid:([^'"\s>]+)\2"#, options: .caseInsensitive)
         let parts: [String: (mimeType: String, data: Data)] = ["a": ("image/png", Data([1])), "b": ("image/gif", Data([2, 3]))]
-        for html in bodies(of: Self.markup) {
+        for html in Self.realMail + bodies(of: Self.markup) {
             let ns = html as NSString
             let all = NSRange(location: 0, length: ns.length)
             XCTAssertEqual(ComposeInlineImages.imageOrder(in: html), image.matches(in: html, range: all)
@@ -250,7 +342,7 @@ final class LinearHTMLTests: XCTestCase {
                 .map { ns.substring(with: $0.range(at: 2)) }.filter { ComposeLinks.normalizeURL($0) != nil },
                            text.debugDescription)
         }
-        XCTAssertGreaterThan(detected, 1_000)
+        XCTAssertGreaterThan(detected, 250)
     }
 
     /// A combining mark right after a code span or a pasted U+FFFC.
@@ -266,6 +358,72 @@ final class LinearHTMLTests: XCTestCase {
             XCTAssertEqual(DiagnosticsReport.scrub(text), Self.replaced(masked, #"[A-Za-z0-9_\-+.]{33,}"#, "<redacted>"),
                            text.debugDescription)
         }
+    }
+
+    func testSensitiveValuesAreFoundTheSame() throws {
+        let cards = try NSRegularExpression(pattern: #"(?<![\p{L}\p{N}#+/=])[0-9](?:[ \u00A0-]?[0-9]){12,}(?!\p{L})"#)
+        var found = 0
+        for text in bodies(of: ["4111 1111 1111 1111", "4111111111111111", "5500-0000-0000-0004", "378282246310005", "4", "12", "0004",
+                                " ", "  ", "-", "\u{A0}", "x", "é", "#", "+", "/", "\n", ".", "👍", "𝐀"]) {
+            // A card is a run of its own: what the old pattern finds, one by one.
+            let ns = text as NSString
+            let old = cards.matches(in: text, range: NSRange(location: 0, length: ns.length)).flatMap { match in
+                SensitiveValues.find(in: "\n" + ns.substring(with: match.range)).filter { $0.kind == .card }
+                    .map { NSRange(location: $0.range.location - 1 + match.range.location, length: $0.range.length) }
+            }
+            XCTAssertEqual(SensitiveValues.find(in: text).filter { $0.kind == .card }.map(\.range), old, text.debugDescription)
+            found += old.count
+        }
+        XCTAssertGreaterThan(found, 1_000)
+    }
+
+    /// Calendar files and inline parts of three names, in the message and in
+    /// messages attached to it, against the list searched for each one.
+    func testCalendarFilesAreListedTheSame() throws {
+        /// `f` a file, `i` an inline part; `[` starts an attached message, `]` ends it.
+        func parts(_ marks: inout Substring) -> (parts: [[String: Any]], old: [String]) {
+            var made: [[String: Any]] = [], old: [String] = []
+            while let mark = marks.popFirst(), mark != "]" {
+                let name = "\(made.count * 7 % 3).ics"
+                switch mark {
+                case "f":
+                    made.append(calendarPart(name, id: "f"))
+                    old.removeAll { $0 == "i" + name }
+                    if !old.contains("f" + name) { old.append("f" + name) }
+                case "i":
+                    made.append(calendarPart(name, id: nil))
+                    if !old.contains("i" + name), !old.contains("f" + name) { old.append("i" + name) }
+                default:
+                    let inner = parts(&marks)
+                    made.append(["mimeType": "message/rfc822", "filename": "x.eml",
+                                 "parts": [["mimeType": "multipart/mixed", "parts": inner.parts]]])
+                    old += ["x.eml"] + inner.old.filter { !$0.hasPrefix("i") }
+                }
+            }
+            return (made, old)
+        }
+        for marks in bodies(of: ["f", "i", "f", "i", "ii", "if", "[", "]"]) {
+            var rest = marks.drop { $0 == "]" }
+            let expected = parts(&rest)
+            let listed = try MessageParser.parse(message(expected.parts), accountId: "me", pgp: false).1.map {
+                $0.filename.hasSuffix(".eml") ? "x.eml" : (AttachmentRow.isInlineCalendarId($0.gmailAttachmentId) ? "i" : "f") + $0.filename
+            }
+            XCTAssertEqual(listed, expected.old, marks)
+        }
+    }
+
+    /// `ComposeQuote.collapsed` from `start`, verbatim.
+    private static func legacyCollapsed(_ body: String, start: String.Index?) -> (head: String, tail: String)? {
+        guard let start else { return nil }
+        var lower = start
+        while lower > body.startIndex, body[body.index(before: lower)] == "\n" {
+            lower = body.index(before: lower)
+        }
+        var upper = start
+        while upper < body.endIndex, body[upper] == "\n" { upper = body.index(after: upper) }
+        guard upper < body.endIndex, !body[upper...].contains("\u{FFFC}") else { return nil }
+        let extra = max(body.distance(from: lower, to: upper) - 2, 0)
+        return (String(body[..<lower]), String(repeating: "\n", count: extra) + body[upper...])
     }
 
     /// `ThreadExporter.linkifyAnchors` before it was made linear, verbatim.

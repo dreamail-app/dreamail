@@ -39,17 +39,21 @@ enum LinearHTML {
         let range = throughLastTag(html)
         let opens = span.open.matches(in: html, range: range).map(\.range)
         guard !opens.isEmpty else { return html }
-        let closes = span.close.matches(in: html, range: range).map(\.range)
         let ns = html as NSString
-        var out = ""
-        var copied = 0, next = 0
+        // UTF-16, as the patterns read it: with other than ASCII text in a
+        // String, each pattern that runs on the result is slower.
+        let out = NSMutableString()
+        var copied = 0
         for open in opens where open.location >= copied {
-            while next < closes.count, closes[next].location < NSMaxRange(open) { next += 1 }
-            guard next < closes.count else { break }
-            out += ns.substring(with: NSRange(location: copied, length: open.location - copied)) + replacement
-            copied = NSMaxRange(closes[next])
+            let from = NSMaxRange(open)
+            guard let close = span.close.firstMatch(
+                in: html, range: NSRange(location: from, length: range.length - from)) else { break }
+            out.append(ns.substring(with: NSRange(location: copied, length: open.location - copied)))
+            out.append(replacement)
+            copied = NSMaxRange(close.range)
         }
-        return out + ns.substring(from: copied)
+        out.append(ns.substring(from: copied))
+        return out as String
     }
 
     /// The matches of `tag` replaced: a pattern from a `<` to the next `>`.

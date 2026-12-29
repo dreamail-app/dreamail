@@ -85,13 +85,13 @@ enum CIDImageInliner {
 
     /// True when the HTML references at least one `cid:` image source.
     static func containsCIDReferences(_ html: String) -> Bool {
-        html.range(of: #"src\s*=\s*(['"]?)cid:"#,
+        html.range(of: #"src[\s]*=[\s]*(['"]?)cid:"#,
                    options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Distinct normalized content IDs referenced by `img` `src="cid:…"`.
     static func referencedIDs(in html: String) -> Set<String> {
-        let pattern = #"src\s*=\s*(['"]?)cid:([^'"\s>]+)\1"#
+        let pattern = #"src[\s]*=[\s]*(['"]?)cid:([^'"\s>]+)\1"#
         guard let re = try? NSRegularExpression(
             pattern: pattern, options: [.caseInsensitive]) else { return [] }
         let ns = html as NSString
@@ -129,7 +129,7 @@ enum CIDImageInliner {
                         parts: [String: (mimeType: String, data: Data)],
                         maxOutputBytes: Int) -> String? {
         guard !parts.isEmpty, containsCIDReferences(html) else { return html }
-        let pattern = #"(src\s*=\s*)(['"]?)cid:([^'"\s>]+)\2"#
+        let pattern = #"(src[\s]*=[\s]*)(['"]?)cid:([^'"\s>]+)\2"#
         guard let re = try? NSRegularExpression(
             pattern: pattern, options: [.caseInsensitive]) else { return html }
         let ns = html as NSString
@@ -145,7 +145,7 @@ enum CIDImageInliner {
         }
         // Built in one pass: replacing in place moves the rest of the body
         // once per image.
-        var result = ""
+        let result = NSMutableString()
         var copied = 0
         for match in matches {
             guard match.numberOfRanges >= 4,
@@ -155,11 +155,12 @@ enum CIDImageInliner {
             guard let part = parts[key] else { continue }
             let uri = dataURI(mimeType: part.mimeType, data: part.data)
             let prefix = ns.substring(with: match.range(at: 1))
-            result += ns.substring(with: NSRange(location: copied, length: match.range.location - copied))
-                + "\(prefix)\"\(uri)\""
+            result.append(ns.substring(with: NSRange(location: copied, length: match.range.location - copied)))
+            result.append("\(prefix)\"\(uri)\"")
             copied = NSMaxRange(match.range)
         }
-        return result + ns.substring(from: copied)
+        result.append(ns.substring(from: copied))
+        return result as String
     }
 
     /// `data:` URI for an image part. Strips parameters from the MIME type and
