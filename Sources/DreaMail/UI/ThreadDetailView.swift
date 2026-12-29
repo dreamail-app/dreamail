@@ -3767,11 +3767,14 @@ struct MessageCard: View {
             .gridColumnAlignment(.leading)
     }
 
-    /// Full participant details: FROM / TO / CC rows with
+    /// Full participant details: FROM / REPLY-TO / TO / CC rows with
     /// one clickable participant per line, and "Show less" to tuck it back.
     private var recipientGrid: some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 5) {
             recipientRows("FROM", header: message.fromHeader)
+            if ReplyRecipients.showsReplyTo(from: message.fromHeader, replyTo: message.replyToHeader) {
+                recipientRows("REPLY-TO", header: message.replyToHeader ?? "")
+            }
             recipientRows("TO", header: message.toHeader)
             recipientRows("CC", header: message.ccHeader)
             if showsDeliveredRow { deliveredRow }
