@@ -122,6 +122,7 @@ enum SenderImpersonation {
     /// a real domain can carry a misleading name.
     static func signal(fromHeader: String, replyToHeader: String?, senderAuth: Bool?,
                        ownAddresses: Set<String>) -> Signal? {
+        let fromHeader = AddressHeader.bounded(fromHeader)
         let from = MessageParser.emailAddress(fromHeader).lowercased()
         guard let fromDomain = domain(of: from), !ownAddresses.contains(from) else { return nil }
         let site = ListUnsubscribe.registrableDomain(fromDomain)
@@ -171,12 +172,12 @@ enum SenderImpersonation {
 
     /// Gmail's wording, adapted to what DreaMail can see.
     static func detail(_ signal: Signal, fromHeader: String) -> String {
-        let from = MessageParser.emailAddress(fromHeader)
+        let from = LinkHoverLabel.displayAddress(MessageParser.emailAddress(fromHeader))
         switch signal {
         case .nameHasOtherAddress(let address):
-            return "The sender's name shows \(address), but this message was sent from \(from). It may be pretending to be someone you trust. Don't reply with personal information or open links unless you trust the sender."
+            return "The sender's name shows \(LinkHoverLabel.displayAddress(address)), but this message was sent from \(from). It may be pretending to be someone you trust. Don't reply with personal information or open links unless you trust the sender."
         case .replyToOtherDomain(let address):
-            return "Gmail could not verify that this message came from \(domain(of: from.lowercased()) ?? from), and replies would go to \(address). Don't reply with personal information or open links unless you trust the sender."
+            return "Gmail could not verify that this message came from \(domain(of: from.lowercased()) ?? from), and replies would go to \(LinkHoverLabel.displayAddress(address)). Don't reply with personal information or open links unless you trust the sender."
         }
     }
 
@@ -198,6 +199,10 @@ enum SenderImpersonation {
         return d.contains(".") ? d : nil
     }
 
+    /// Starts only where a local part can start (or right after the last
+    /// match), else one long word costs quadratic time. Not possessive
+    /// (`++`): that overflows ICU's stack on a very long word, which then
+    /// silently hides the addresses after it.
     private static let addressRegex = try! NSRegularExpression(
-        pattern: #"[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+"#, options: .caseInsensitive)
+        pattern: #"(?:\G|(?<![a-z0-9._%+-]))[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+"#, options: .caseInsensitive)
 }
