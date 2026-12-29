@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/settings-dark-contrast` | — | Unito (basso rischio): nel tema scuro il testo dei menu a comparsa e dei pulsanti di Settings, le icone senza testo, del foglio "New view" e di "Use Gmail's Order" usano il colore del testo d'accento, sopra 4,5:1 anche sui pulsanti dei riquadri con un accento scelto scuro (Indigo e Purple appena più chiari) (#709, DEC-318). |
+| — | `fix/settings-dark-contrast` | — | Unito (basso rischio): nel tema scuro il testo dei menu a comparsa e dei pulsanti di Settings, del foglio "New view" e di "Use Gmail's Order", e le icone senza testo, usano il colore del testo d'accento, sopra 4,5:1 anche sui pulsanti dei riquadri con un accento scelto scuro (Indigo e Purple appena più chiari) (#709, DEC-318). |
 
 ## docs/piano-sviluppo.md: Prove
 
