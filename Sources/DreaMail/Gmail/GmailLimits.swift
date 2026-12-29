@@ -27,6 +27,28 @@ enum GmailLimits {
 
     static func responseFits(bytes: Int) -> Bool { bytes <= maxResponseBytes }
 
+    /// `data` is JSON nested deeper than a thread with a message at
+    /// `maxMimeDepth` (two levels per part). Foundation's decoder refuses
+    /// more than 512 levels, with the same error as broken JSON.
+    static func nestsTooDeep(_ data: Data) -> Bool {
+        var depth = 0, inString = false, escaped = false
+        for byte in data {
+            if escaped { escaped = false; continue }
+            if byte == UInt8(ascii: "\"") { inString.toggle(); continue }
+            if inString { escaped = byte == UInt8(ascii: "\\"); continue }
+            switch byte {
+            case UInt8(ascii: "{"), UInt8(ascii: "["):
+                depth += 1
+                if depth > 2 * (maxMimeDepth + 2) { return true }
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                depth -= 1
+            default:
+                break
+            }
+        }
+        return false
+    }
+
     /// The first limit `message` breaks, or nil. Headers counted are the
     /// message's own (the top-level header block, as Gmail counts them);
     /// the walk never goes deeper than `maxMimeDepth` + 1 levels.
