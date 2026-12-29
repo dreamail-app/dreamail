@@ -46,11 +46,29 @@ final class UpdateChecker: ObservableObject {
     typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
     private let fetch: Fetch
 
+    /// Throws unless the bundle at the URL is a complete copy of this app, of
+    /// that version, from this app's own team. Injected because no test can
+    /// sign a bundle with a team.
+    typealias VerifyBundle = @Sendable (URL, String) throws -> Void
+    private let verifyBundle: VerifyBundle
+    /// Where this app was launched from; another program may replace it.
+    private let appURL: URL
+
     /// - Parameter runningTeamID: Team ID of the running app's signature,
     ///   `nil` for an ad-hoc build. Passed in rather than read here so tests
-    ///   can state it.
+    ///   can state it. Read at launch: signing information resolves through
+    ///   the path, so later it would be that of whatever replaced the bundle.
     init(channel: UpdateChannel?, runningTeamID: String?,
+         appURL: URL = Bundle.main.bundleURL,
+         currentVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0",
+         verifyBundle: VerifyBundle? = nil,
          fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) }) {
+        self.appURL = appURL
+        self.currentVersion = currentVersion
+        let runningID = Bundle.main.bundleIdentifier
+        self.verifyBundle = verifyBundle ?? {
+            try Self.checkBundle($0, expectedVersion: $1, runningID: runningID, runningTeam: runningTeamID)
+        }
         if let channel {
             availability = runningTeamID == nil ? .unsignedInstall : .enabled(channel)
         } else {
@@ -105,8 +123,21 @@ final class UpdateChecker: ObservableObject {
     /// Outcome of an explicit check ("You're up to date.", errors).
     @Published var status: String?
 
-    var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+    /// Version of the running process, not of the bundle now on disk.
+    let currentVersion: String
+
+    /// Version of the bundle at this app's path when something else (`brew
+    /// upgrade`) put a newer one there and it passed `verifyBundle`.
+    @Published private(set) var installedOnDisk: String?
+    /// The version a restart is enough for: shown in place of the update
+    /// notice, unless GitHub has a newer one still.
+    var restartVersion: String? {
+        guard let installedOnDisk else { return nil }
+        if let available, Self.isNewer(available.version, than: installedOnDisk) { return nil }
+        return installedOnDisk
+    }
+    nonisolated static func restartNotice(_ version: String) -> String {
+        "DreaMail \(version) is installed. Restart to use it."
     }
 
     /// Graceful-shutdown hook the app installs at launch, so an in-place
@@ -117,8 +148,27 @@ final class UpdateChecker: ObservableObject {
     /// Whether a compose window is open, for the same reason and by the same
     /// mechanism — the restart asks first when a draft is on screen.
     var hasOpenDraft: (() -> Bool)?
+    /// The restart's side effects, replaced in tests.
+    var runAlert: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+    var startRelauncher: (URL) async throws -> Void = {
+        try await UpdateInstaller.startRelauncher(appPath: $0)
+    }
+    var quit: () -> Void = {
+        // Backstop, armed *before* terminate and on a background queue, both
+        // on purpose. `terminate` can block this task in a nested AppKit
+        // event loop (a `.terminateLater` reply scheduled on the main actor
+        // can never run while this call is still on the stack), and a
+        // main-actor backstop would be stuck in that same queue. Everything
+        // is already flushed, so if quitting stalls, staying open only
+        // misleads the user — and the relauncher's wait is bounded.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { exit(0) }
+        // The relauncher is already running and watching this process; quitting
+        // is the signal for it to unquarantine the new bundle and reopen it.
+        NSApp.terminate(nil)
+    }
 
     private var timer: Timer?
+    private var activationObserver: NSObjectProtocol?
     /// Whether the hourly timer is armed. Never true without a channel.
     var isCheckingPeriodically: Bool { timer != nil }
     private static let lastCheckKey = "updates.lastCheckAt"
@@ -151,6 +201,14 @@ final class UpdateChecker: ObservableObject {
             try? await Task.sleep(nanoseconds: Self.launchCheckDelay)
             await check(quietly: true)
         }
+        // Coming back from the Terminal where `brew upgrade` ran.
+        if activationObserver == nil {
+            activationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in await self?.checkDisk() }
+            }
+        }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 3_600, repeats: true) { _ in
             Task { @MainActor in UpdateChecker.shared.checkIfDue() }
@@ -164,8 +222,72 @@ final class UpdateChecker: ObservableObject {
 
     private func checkIfDue() {
         let last = UserDefaults.standard.double(forKey: Self.lastCheckKey)
-        guard Date().timeIntervalSince1970 - last > 86_400 else { return }
+        guard Date().timeIntervalSince1970 - last > 86_400 else {
+            Task { await checkDisk() }
+            return
+        }
         Task { await check(quietly: true) }
+    }
+
+    /// Looks for a newer copy of the app at this app's own path. No network.
+    func checkDisk() async {
+        // The updater's own swap puts a newer bundle there too.
+        guard isEnabled, !installing else { return }
+        let found = await newerVersionOnDisk(alreadyVerified: installedOnDisk)
+        if !installing, installedOnDisk != found { installedOnDisk = found }
+    }
+
+    /// The newer, verified version on disk, or nil. The signature seals every
+    /// file, so a copy still being written does not pass. Normally this reads
+    /// one small file; the whole bundle only when its version is news.
+    private func newerVersionOnDisk(alreadyVerified: String?) async -> String? {
+        await Task.detached(priority: .userInitiated) { [appURL, currentVersion, verifyBundle] in
+            guard let version = Self.bundleVersion(of: appURL),
+                  Self.isNewer(version, than: currentVersion) else { return nil }
+            if version == alreadyVerified { return version }
+            do { try verifyBundle(appURL, version) } catch { return nil }
+            return version
+        }.value
+    }
+
+    /// Restart into the newer copy already on disk. Nothing is downloaded.
+    ///
+    /// The relauncher at this app's path belongs to that copy and clears its
+    /// quarantine, trusting its own Team ID: so nothing in the bundle runs
+    /// until the bundle passes, now, the checks a downloaded update passes,
+    /// against the team this process was launched with.
+    func restartToInstalledVersion() async {
+        guard isEnabled, activity == .idle, let version = restartVersion else { return }
+        activity = .installing
+        defer { activity = .idle }
+        guard confirmRestartOverOpenDraft(title: "Restart to use DreaMail \(version)?",
+                                          button: "Restart") else { return }
+        installedOnDisk = await newerVersionOnDisk(alreadyVerified: nil)
+        guard installedOnDisk != nil else {
+            showRestartFailure("The copy of DreaMail on disk changed and could not be verified. "
+                + "Install DreaMail again from its release page before you quit.")
+            return
+        }
+        do {
+            // macOS would refuse to run it, with an alert about the helper.
+            guard !UpdateInstaller.isRelauncherBlocked(inside: appURL) else {
+                throw UpdateInstaller.InstallError.relaunchFailed("macOS has not approved it yet")
+            }
+            try await startRelauncher(appURL)
+        } catch {
+            showRestartFailure("Quit DreaMail and open it again to use the new version. macOS may "
+                + "ask you to allow it in System Settings ▸ Privacy & Security.")
+            return
+        }
+        await prepareForQuit?()
+        quit()
+    }
+
+    private func showRestartFailure(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "DreaMail couldn't restart by itself"
+        alert.informativeText = message
+        _ = runAlert(alert)
     }
 
     @discardableResult
@@ -186,6 +308,7 @@ final class UpdateChecker: ObservableObject {
             activity = .idle
             lastChecked = Date()
         }
+        await checkDisk()
         do {
             var req = URLRequest(url: channel.latestReleaseURL)
             req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -222,6 +345,10 @@ final class UpdateChecker: ObservableObject {
                 return .updateFound
             } else {
                 available = nil
+                if restartVersion != nil {
+                    status = nil
+                    return .updateFound
+                }
                 if activity == .checking(quietly: false) { status = "You're up to date." }
                 return .upToDate
             }
@@ -231,7 +358,8 @@ final class UpdateChecker: ObservableObject {
         }
     }
 
-    /// What a check found, for callers that report it themselves.
+    /// What a check found, for callers that report it themselves. An update
+    /// found may be one already on disk (`restartVersion`).
     enum CheckOutcome: Equatable {
         case upToDate, updateFound
         case failed(String)
@@ -310,7 +438,7 @@ final class UpdateChecker: ObservableObject {
             status = disabledStatus
             return
         }
-        guard let available else { return }
+        guard let available, restartVersion == nil else { return }
         Task { await installOrOpenReleasePage(available) }
     }
 
@@ -334,14 +462,14 @@ final class UpdateChecker: ObservableObject {
         // own question: one answer shouldn't cover a draft that didn't exist
         // when it was given.
         let answeredWithDraftOpen = hasOpenDraft?() == true
-        guard confirmRestartOverOpenDraft(release) else {
+        guard confirmInstallOverOpenDraft(release) else {
             status = "Update cancelled."
             return
         }
         status = "Downloading DreaMail \(release.version)…"
         installStep = .downloading(percent: nil)
 
-        let runningApp = Bundle.main.bundleURL
+        let runningApp = appURL
         let verified: VerifyResult
         do {
             verified = try await Self.downloadAndVerifyApp(
@@ -370,15 +498,20 @@ final class UpdateChecker: ObservableObject {
     /// an open draft gets a say first. Compose autosaves on a debounce and
     /// termination does not flush a save that is still pending, so the last
     /// few seconds of typing genuinely can be lost.
-    private func confirmRestartOverOpenDraft(_ release: Release) -> Bool {
+    private func confirmRestartOverOpenDraft(title: String, button: String) -> Bool {
         guard hasOpenDraft?() == true else { return true }
         let alert = NSAlert()
-        alert.messageText = "Install DreaMail \(release.version) and restart?"
+        alert.messageText = title
         alert.informativeText = "You have a draft open. It saves to Gmail as you type, "
             + "but anything typed in the last moment could be lost."
-        alert.addButton(withTitle: "Install and Restart")
+        alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
-        return alert.runModal() == .alertFirstButtonReturn
+        return runAlert(alert) == .alertFirstButtonReturn
+    }
+
+    private func confirmInstallOverOpenDraft(_ release: Release) -> Bool {
+        confirmRestartOverOpenDraft(title: "Install DreaMail \(release.version) and restart?",
+                                    button: "Install and Restart")
     }
 
     /// Swap the verified bundle over the running app and restart. Up to the
@@ -409,7 +542,7 @@ final class UpdateChecker: ObservableObject {
         // The confirmation upstream is a whole download old. A draft started
         // since then never got asked, and this is the last moment where
         // saying no still costs nothing.
-        if !draftAlreadyAnswered, !confirmRestartOverOpenDraft(release) {
+        if !draftAlreadyAnswered, !confirmInstallOverOpenDraft(release) {
             status = "Update cancelled."
             Self.removeWorkDirectory(verified.workDirectory)
             return
@@ -424,8 +557,15 @@ final class UpdateChecker: ObservableObject {
         // So this failing means the update would install and then be
         // unopenable: better to leave the working app alone and hand over the
         // verified copy instead.
+        //
+        // Unless something else already replaced that bundle: then its
+        // relauncher runs only if the bundle verifies.
         do {
-            try await UpdateInstaller.startRelauncher(appPath: runningApp)
+            let onDisk = Self.bundleVersion(of: runningApp)
+            if onDisk != currentVersion {
+                try await Task.detached { [verifyBundle] in try verifyBundle(runningApp, onDisk ?? "") }.value
+            }
+            try await startRelauncher(runningApp)
         } catch {
             revealForManualInstall(
                 verified,
@@ -456,17 +596,7 @@ final class UpdateChecker: ObservableObject {
         // race a fresh launch's first writes. Re-entrant, so the terminate
         // below awaits this same shutdown rather than redoing it.
         await prepareForQuit?()
-        // Backstop, armed *before* terminate and on a background queue, both
-        // on purpose. `terminate` can block this task in a nested AppKit
-        // event loop (a `.terminateLater` reply scheduled on the main actor
-        // can never run while this call is still on the stack), and a
-        // main-actor backstop would be stuck in that same queue. Everything
-        // is already flushed, so if quitting stalls, staying open only
-        // misleads the user — and the relauncher's wait is bounded.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { exit(0) }
-        // The relauncher is already running and watching this process; quitting
-        // is the signal for it to unquarantine the new bundle and reopen it.
-        NSApp.terminate(nil)
+        quit()
     }
 
     /// Fallback when the app can't install for itself: hand the user the
@@ -636,12 +766,27 @@ final class UpdateChecker: ObservableObject {
         try? fm.removeItem(at: zipPath)
 
         guard let appURL = findApp(in: extractDir) else { throw UpdateError.noAppInArchive }
+        let trust = try checkBundle(appURL, expectedVersion: expectedVersion,
+                                    runningID: bundleIdentifier(of: runningAppURL),
+                                    runningTeam: teamIdentifier(of: runningAppURL))
+        // Deliberately not quarantined here: an in-place install has already
+        // cleared stronger checks than Gatekeeper would apply. Only the
+        // manual-install fallback tags it (see `revealForManualInstall`).
+        return VerifyResult(appURL: appURL, workDirectory: work,
+                            teamID: trust.teamID, notarized: trust.notarized)
+    }
+
+    /// What a bundle must pass before it replaces the running app, or before
+    /// DreaMail restarts into it: a complete signature, the same app, the
+    /// expected version, a macOS it runs on, the same team.
+    @discardableResult
+    nonisolated static func checkBundle(_ appURL: URL, expectedVersion: String,
+                                        runningID: String?, runningTeam: String?) throws -> TrustOutcome {
         try verifyCodeSignature(of: appURL)
         // Same app, not merely the same publisher: a team's other signed
         // apps must not be able to take this one's place (and its container
         // and Keychain items). Read after the signature check, which seals
         // Info.plist.
-        let runningID = bundleIdentifier(of: runningAppURL)
         let updateID = bundleIdentifier(of: appURL)
         guard let runningID, updateID == runningID else {
             throw UpdateError.bundleIdentifierMismatch(expected: runningID, found: updateID)
@@ -666,12 +811,7 @@ final class UpdateChecker: ObservableObject {
            !runs(minimumSystemVersion: minimum, on: ProcessInfo.processInfo.operatingSystemVersion) {
             throw UpdateError.requiresNewerMacOS(minimum: minimum)
         }
-        let trust = try evaluateTrust(updateApp: appURL, runningApp: runningAppURL)
-        // Deliberately not quarantined here: an in-place install has already
-        // cleared stronger checks than Gatekeeper would apply. Only the
-        // manual-install fallback tags it (see `revealForManualInstall`).
-        return VerifyResult(appURL: appURL, workDirectory: work,
-                            teamID: trust.teamID, notarized: trust.notarized)
+        return try evaluateTrust(updateApp: appURL, runningTeam: runningTeam)
     }
 
     // MARK: - Scratch directory
@@ -1015,8 +1155,7 @@ final class UpdateChecker: ObservableObject {
     ///   publisher satisfies it (F-01). `UpdateChecker` is already inert for
     ///   such a build; this is the same rule at the trust layer.
     /// - Apple Development builds retain Team ID continuity.
-    nonisolated static func evaluateTrust(updateApp: URL, runningApp: URL) throws -> TrustOutcome {
-        let runningTeam = teamIdentifier(of: runningApp)
+    nonisolated static func evaluateTrust(updateApp: URL, runningTeam: String?) throws -> TrustOutcome {
         let updateTeam = teamIdentifier(of: updateApp)
         let notarized = isNotarized(updateApp)
         let developerID = isDeveloperID(updateApp)
