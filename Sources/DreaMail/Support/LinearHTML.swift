@@ -63,7 +63,8 @@ enum LinearHTML {
 
     /// From the start through the last `>`: no tag ends after it.
     static func throughLastTag(_ html: String) -> NSRange {
-        let last = (html as NSString).range(of: ">", options: [.backwards, .literal])
-        return NSRange(location: 0, length: last.location == NSNotFound ? 0 : NSMaxRange(last))
+        // In UTF-8: NSString reads other than ASCII text backwards slowly.
+        let last = html.utf8.lastIndex(of: UInt8(ascii: ">"))
+        return NSRange(location: 0, length: last.map { $0.utf16Offset(in: html) + 1 } ?? 0)
     }
 }

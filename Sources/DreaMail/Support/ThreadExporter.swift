@@ -174,7 +174,7 @@ enum ThreadExporter {
         guard lastClose.location != NSNotFound else { return html }
         let end = NSMaxRange(LinearHTML.throughLastTag(ns.substring(to: lastClose.location)))
 
-        var result = ""
+        let result = NSMutableString() // UTF-16, as in `LinearHTML.replacing`
         var cursor = 0
         var from = 0
         while from < end, let match = anchorOpen.firstMatch(
@@ -183,7 +183,7 @@ enum ThreadExporter {
             guard match.range(at: 2).location != NSNotFound else { continue }
             let close = ns.range(of: "</a>", options: [.literal, .caseInsensitive],
                                  range: NSRange(location: from, length: ns.length - from))
-            result += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            result.append(ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor)))
             let href = ns.substring(with: match.range(at: 2)).decodingHTMLEntities()
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             // Strip nested tags from the label only.
@@ -192,18 +192,18 @@ enum ThreadExporter {
                 .decodingHTMLEntities()
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if href.isEmpty {
-                result += label
+                result.append(label)
             } else if label.isEmpty {
-                result += href
+                result.append(href)
             } else {
-                result += "[\(label)](\(href))"
+                result.append("[\(label)](\(href))")
             }
             cursor = NSMaxRange(close)
             from = cursor
         }
         if cursor < ns.length {
-            result += ns.substring(from: cursor)
+            result.append(ns.substring(from: cursor))
         }
-        return result
+        return result as String
     }
 }

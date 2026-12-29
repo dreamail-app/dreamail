@@ -383,7 +383,7 @@ enum MessageParser {
         /// It takes the place of an inline calendar part of the same name.
         mutating func appendUnique(_ row: AttachmentRow) {
             guard let key = Self.calendarKey(row) else { return all.append(row) }
-            if inlineCalendars.contains(key) { replaced.insert(key) }
+            replaced.insert(key)
             if calendars.insert(key).inserted { all.append(row) }
         }
 
