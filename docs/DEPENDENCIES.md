@@ -126,7 +126,9 @@ table (DEC-051 must be updated with them).
    `Package.swift`, and the binary checksum it declares, cannot change
    without a change to `project.yml`.
 2. **SwiftPM enforces the manifest's checksum on download.** It refuses a
-   binary archive whose SHA-256 differs from the declared checksum.
+   binary archive whose SHA-256 differs from the declared checksum. A failed
+   download is tried up to four times before the build
+   (`scripts/resolve-packages.sh`); the checksum is checked every time.
 3. **CI and release builds always download.** The unit job deletes the
    restored `build/dd.noindex/SourcePackages` before building, and
    `make release` deletes `build/ddship.noindex/SourcePackages`, so neither

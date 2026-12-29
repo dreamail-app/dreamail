@@ -64,6 +64,8 @@ insert_after("ThreadDetailView.swift", "Text(PlainTextLinks.attributed(text))",
 
 PY
 xcodegen generate
+"$root/scripts/resolve-packages.sh" "$RUNNER_TEMP/mail-benchmark-packages" \
+    -project "$product.xcodeproj" -scheme "$product" -derivedDataPath "$work/build"
 action="test"
 else
     cd "$work"

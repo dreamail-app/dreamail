@@ -113,9 +113,10 @@ everyone." This doc is about `make release`.
    directory — **not** `build/dd.noindex`, which holds the arm64-only
    `make install` build).
 
-4. **Cut the release.** `make release` runs the full test suite first, then
-   builds Release, zips the app, packs the installer DMG, writes
-   **SHA256SUMS** (both files), and creates the GitHub release. It will refuse to proceed if tests fail.
+4. **Cut the release.** `make release` runs the full test suite and builds
+   Release while it waits for CI, then zips the app, packs the installer DMG,
+   writes **SHA256SUMS** (both files), and creates the GitHub release. It
+   refuses to proceed if anything fails.
    ```sh
    make release ACCEPT_SIGNER_ADDRESS=1
    ```
@@ -126,18 +127,27 @@ everyone." This doc is about `make release`.
    refuses, and it never prints the name. A certificate whose name contains
    no e-mail address needs no flag.
 
-   This runs, in order:
-   - `make test` (gate — must pass)
+   This first runs `scripts/release-parts.sh`: the CI gate next to the local
+   tests and then the Release build (DEC-327). Each part has its log in
+   `build/release-logs/`, and its last lines are printed when it ends. A
+   failure, or Ctrl-C, stops the other parts and publishes nothing; the CI
+   run goes on on GitHub, and the next `make release` picks it up.
    - `make ui-test-ci` (gate — must pass): the CI workflow on GitHub for the
      pushed commit, UI smoke tests included (four shards, as four parallel
      jobs). A run that already passed in full on that commit counts, usually
      the run of the push to `main`. So do several push and manual runs of
      that commit together, when runners were too few for one run to finish:
      each job's newest result must be a pass, and the log names its run
-     (DEC-319). Otherwise it starts a manual run and waits for the result:
-     about fifteen minutes, plus the time the macOS runners take to start.
-   - `xcodebuild ... -configuration Release` into `build/ddship.noindex`
+     (DEC-319). Otherwise it waits for a run of that commit still going, or
+     re-runs only the failed jobs of a red one: once for a job that failed (a
+     second failure ends the release and names the job), again for a job that
+     never got a runner. With no such run it starts a manual one: about
+     fifteen minutes, plus the time the macOS runners take to start.
+   - `make test` (gate — must pass)
+   - `make ship-build`: `xcodebuild ... -configuration Release` into `build/ddship.noindex`
      (with Distribution entitlements, via `DREAMAIL_APP_ENTITLEMENTS`)
+
+   Only when all three passed, in order:
    - artifact checks, which stop the release before anything is published:
      the embedded relauncher exists, is signed, and is not sandboxed; the
      app passes `codesign --verify --deep --strict`; its
@@ -154,9 +164,16 @@ everyone." This doc is about `make release`.
      the zip. The DMG is not signed or notarized (DEC-211, until #406);
      `make dmg` packs the `make build` app the same way, without releasing.
    - `shasum -a 256 DreaMail-<version>.zip DreaMail-<version>.dmg > SHA256SUMS`
-   - `gh release create v<version> DreaMail-<version>.zip DreaMail-<version>.dmg SHA256SUMS --generate-notes`
+   - a last check that HEAD, the clean tree and `origin/main` are still the
+     commit the release started from, and that no tag `v<version>` is on
+     another commit
+   - `gh release create v<version> --target <that commit> DreaMail-<version>.zip DreaMail-<version>.dmg SHA256SUMS --generate-notes`
    - `make tap-bump`: commits the new cask to a local clone of the Homebrew
      tap (step 6). It does not push.
+
+   The release starts a CI run on the tag. It skips the macOS jobs when the
+   same gate finds that commit of `main` already green, and runs everything
+   in any other case.
 
 5. **Verify.**
    ```sh
