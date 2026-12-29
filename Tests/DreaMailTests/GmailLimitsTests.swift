@@ -84,6 +84,17 @@ final class GmailLimitsTests: XCTestCase {
         XCTAssertNil(GmailLimits.violation(in: m))
     }
 
+    /// Foundation decodes no JSON nested deeper than 512 levels, so the walk
+    /// above never sees such a message.
+    func testNestingIsCountedOnTheRawJSON() {
+        XCTAssertFalse(GmailLimits.nestsTooDeep(Data(
+            #"{"messages":[{"payload":\#(nestedPayload(depth: GmailLimits.maxMimeDepth))}]}"#.utf8)))
+        XCTAssertTrue(GmailLimits.nestsTooDeep(Data(#"{"payload":\#(nestedPayload(depth: 256))}"#.utf8)))
+        let text = String(repeating: #"{[\""#, count: 300)
+        XCTAssertFalse(GmailLimits.nestsTooDeep(Data(#"{"snippet":"\#(text)"}"#.utf8)), "text is not nesting")
+        XCTAssertFalse(GmailLimits.nestsTooDeep(Data("<html>{}</html>".utf8)))
+    }
+
     // MARK: - Over a limit: skipped, logged redacted, never fatal to the sync
 
     func testOverLimitIsAPerMessageSkip() {
@@ -115,6 +126,12 @@ final class GmailLimitsTests: XCTestCase {
         let accepted = try await client.getMessages(ids: ["m1"])
         XCTAssertEqual(accepted.messages.map(\.id), ["m1"])
         XCTAssertTrue(accepted.skippedIds.isEmpty)
+
+        LimitsStubProtocol.body = Data(
+            #"{"id":"m1","threadId":"t1","payload":\#(nestedPayload(depth: 300))}"#.utf8)
+        let deep = try await client.getMessages(ids: ["m1"])
+        XCTAssertEqual(deep.skippedIds, ["m1"])
+        XCTAssertTrue(deep.retryExhaustedIds.isEmpty, "too deep to decode is a skip too")
     }
 
     /// Every new message over a limit: Gmail delivered them, so the account
@@ -141,6 +158,30 @@ final class GmailLimitsTests: XCTestCase {
         XCTAssertTrue(refused.skippedIds.isEmpty)
     }
 
+    /// Skipped from the batch answer, not downloaded a second time alone
+    /// (the stub's multipart body would not decode as one message).
+    func testBatchPartOverTheLimitIsSkippedAtOnce() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [LimitsStubProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = GmailClient(accountEmail: "ada@example.com",
+                                 testSession: session, testAccessToken: "test-token")
+
+        let big = flatPayload(parts: GmailLimits.maxMimeParts + 1)
+        let parts = ["m1", "m2"].enumerated().map { index, id in
+            "--b\r\nContent-Type: application/http\r\nContent-ID: <response-item\(index)>\r\n\r\n"
+                + "HTTP/1.1 200 OK\r\n\r\n" + #"{"id":"\#(id)","threadId":"t1","payload":\#(big)}"# + "\r\n"
+        }
+        LimitsStubProtocol.body = Data((parts.joined() + "--b--").utf8)
+        LimitsStubProtocol.contentType = "multipart/mixed; boundary=b"
+        defer { LimitsStubProtocol.contentType = "application/json" }
+        let report = try await client.getMessages(ids: ["m1", "m2"])
+        XCTAssertEqual(Set(report.skippedIds), ["m1", "m2"])
+        XCTAssertTrue(report.overLimit)
+        XCTAssertTrue(report.retryExhaustedIds.isEmpty)
+    }
+
     func testGetThreadDropsOnlyTheMessageOverTheLimit() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [LimitsStubProtocol.self]
@@ -162,13 +203,14 @@ final class GmailLimitsTests: XCTestCase {
 final class LimitsStubProtocol: URLProtocol {
     nonisolated(unsafe) static var body = Data()
     nonisolated(unsafe) static var status = 200
+    nonisolated(unsafe) static var contentType = "application/json"
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         let response = HTTPURLResponse(url: request.url!, statusCode: Self.status,
-                                       httpVersion: "HTTP/1.1", headerFields: nil)!
+                                       httpVersion: "HTTP/1.1", headerFields: ["Content-Type": Self.contentType])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Self.body)
         client?.urlProtocolDidFinishLoading(self)

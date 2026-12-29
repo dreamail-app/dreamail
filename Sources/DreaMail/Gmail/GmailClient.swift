@@ -748,16 +748,15 @@ actor GmailClient {
     /// One whole conversation, bodies included (`format=full`).
     /// Decoded off the actor, as `getMessage`: a thread can be megabytes.
     /// A message over `GmailLimits` is left out (and logged); the rest of
-    /// the conversation is kept.
+    /// the conversation is kept. Nested too deep even to decode, the whole
+    /// conversation throws `overLimit`.
     func getThread(id: String) async throws -> GThread {
-        let data = try await requestData(
-            "GET", "/threads/\(Self.pathSegment(id))", query: [.init(name: "format", value: "full")])
-        let thread = try await Task.detached(priority: .userInitiated) {
-            try JSONDecoder().decode(GThread.self, from: data)
-        }.value
+        let path = "/threads/\(Self.pathSegment(id))"
+        let data = try await requestData("GET", path, query: [.init(name: "format", value: "full")])
+        let thread = try await decodeOffActor(GThread.self, from: data, path: path)
         let kept = thread.messages?.filter { message in
             guard let kind = GmailLimits.violation(in: message) else { return true }
-            _ = overLimit(kind, method: "GET", path: "/threads/\(Self.pathSegment(id))")
+            _ = overLimit(kind, method: "GET", path: path)
             return false
         }
         return GThread(id: thread.id, messages: kept)
@@ -772,11 +771,22 @@ actor GmailClient {
     /// Decoded off the actor, then held to `GmailLimits`: a message over one
     /// throws `overLimit`, which the multi-get skips like a permanent 4xx.
     private func decodeMessage(_ data: Data, path: String) async throws -> GMessage {
-        let message = try await Self.decodeMessageOffActor(data)
+        let message = try await decodeOffActor(GMessage.self, from: data, path: path)
         if let kind = GmailLimits.violation(in: message) {
             throw overLimit(kind, method: "GET", path: path)
         }
         return message
+    }
+
+    /// JSON nested too deep to decode throws `overLimit`: as a plain decoding
+    /// error it would be retried on every pass, with the history id held.
+    private func decodeOffActor<T: Decodable & Sendable>(_ type: T.Type, from data: Data,
+                                                         path: String) async throws -> T {
+        do {
+            return try await Self.decodeOffActor(type, from: data)
+        } catch is DecodingError where GmailLimits.nestsTooDeep(data) {
+            throw overLimit(.mimeDepth, method: "GET", path: path)
+        }
     }
 
     /// Logs the refusal (redacted) and returns the error to throw.
@@ -792,7 +802,7 @@ actor GmailClient {
         struct Raw: Decodable { let raw: String }
         let data = try await requestData("GET", "/messages/\(Self.pathSegment(id))", query: [.init(name: "format", value: "raw")])
         // Up to ~47 MB of JSON and base64: decoded off the actor, like
-        // `decodeMessageOffActor`.
+        // `decodeOffActor`.
         let bytes = await Task.detached(priority: .userInitiated) { () -> Data? in
             guard let raw = try? JSONDecoder().decode(Raw.self, from: data) else { return nil }
             return MessageParser.decodeBase64URLData(raw.raw)
@@ -1068,14 +1078,17 @@ actor GmailClient {
                 for result in results {
                     guard !result.id.isEmpty else { continue }
                     if let message = result.message, result.isSuccess {
-                        if GmailLimits.violation(in: message) == nil {
+                        if let kind = GmailLimits.violation(in: message) {
+                            _ = overLimit(kind, method: "GET", path: "/messages/\(result.id)")
+                            report.skippedIds.append(result.id)
+                            report.overLimit = true
+                        } else {
                             report.messages.append(message)
                         }
                         continue
                     }
                     // 2xx with an undecodable body, or no status line at all:
-                    // leave the id unhandled so the caller retries it singly
-                    // (as one over `GmailLimits` above: the single get skips it).
+                    // leave the id unhandled so the caller retries it singly.
                     if result.statusCode == 0 || (200..<300).contains(result.statusCode) {
                         continue
                     }
@@ -1211,8 +1224,10 @@ actor GmailClient {
     /// quota state; the 8 concurrent single-message fetches and batch chunks
     /// now decode in parallel instead of one at a time behind the actor.
     /// `GMessage` and `GmailBatch.PartResult` are Sendable value types.
-    nonisolated private static func decodeMessageOffActor(_ data: Data) async throws -> GMessage {
-        try JSONDecoder().decode(GMessage.self, from: data)
+    nonisolated private static func decodeOffActor<T: Decodable & Sendable>(
+        _ type: T.Type, from data: Data
+    ) async throws -> T {
+        try JSONDecoder().decode(type, from: data)
     }
 
     nonisolated private static func parseBatchOffActor(
