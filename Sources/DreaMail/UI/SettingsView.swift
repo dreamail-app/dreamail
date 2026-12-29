@@ -803,12 +803,14 @@ struct GmailFiltersSettings: View {
             .disabled(store.demoMode || filter.action?.forward != nil)
             .help(filter.action?.forward != nil ? "Filters that forward mail are edited in Gmail"
                                                 : "Edit filter")
+            .accentTextTint()
             Button {
                 deleting = GmailFilterEditTarget(accountId: accountId, original: filter)
             } label: { Image(systemName: "trash") }
             .buttonStyle(.borderless)
             .disabled(store.demoMode)
             .help("Delete filter")
+            .accentTextTint()
         }
     }
 

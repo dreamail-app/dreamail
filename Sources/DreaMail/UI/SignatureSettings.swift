@@ -153,6 +153,7 @@ struct SignatureSettings: View {
                             .buttonStyle(.borderless)
                             .help("Delete")
                             .accessibilityLabel("Delete \(signature.name)")
+                            .accentTextTint()
                         }
                         .padding(.vertical, 6)
                         Divider()

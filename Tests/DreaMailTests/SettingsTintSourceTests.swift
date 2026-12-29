@@ -8,12 +8,10 @@ import XCTest
 /// same tint. A destructive button draws its title in the tint too.
 final class SettingsTintSourceTests: XCTestCase {
 
-    private static let files = [
-        "SettingsView", "AccountIdentitySettings", "CalendarAccountSettings", "ChatAccountSettings",
-        "ComposeSpellLanguageSettings", "ContactsAccountSettings", "ExternalSenderSettings",
-        "InstantMailSettings", "PGPKeySettings", "ShortcutsSettings", "SignatureSettings",
+    /// Scanned besides every `*Settings*.swift`: the sheets and rows the
+    /// panes are built from, and the two sheets of the sidebar.
+    private static let others = [
         "ViewEditor", "LabelOrganizer", "GmailFilterEditorSheet",
-        // Rows and links the panes are built from.
         "DockBadgeStatusRow", "MailNotificationStatusRow", "SupportLinks", "SyncWindowPicker",
     ]
 
@@ -25,10 +23,13 @@ final class SettingsTintSourceTests: XCTestCase {
 
     func testTintedSettingsControlsTakeTheTextTint() throws {
         let ui = ForkIdentityTests.repoRoot.appendingPathComponent("Sources/DreaMail/UI")
-        for name in Self.files {
-            let source = try String(contentsOf: ui.appendingPathComponent("\(name).swift"), encoding: .utf8)
+        let settings = try FileManager.default.contentsOfDirectory(atPath: ui.path)
+            .filter { $0.contains("Settings") && $0.hasSuffix(".swift") }
+        XCTAssertTrue(settings.contains("SettingsView.swift"))
+        for file in (settings + Self.others.map { "\($0).swift" }).sorted() {
+            let source = try String(contentsOf: ui.appendingPathComponent(file), encoding: .utf8)
             for line in Self.untinted(in: source) {
-                XCTFail("\(name).swift:\(line): add .accentTextTint()")
+                XCTFail("\(file):\(line): add .accentTextTint()")
             }
         }
     }
@@ -43,8 +44,10 @@ final class SettingsTintSourceTests: XCTestCase {
             .accentTextTint()
         x.confirmationDialog("E", isPresented: $e) { Button("in a dialog") {} }
             .sheet(item: $f) { _ in Toggle("F", isOn: $g); Button("after a dialog") {} }
+        Button("G") { HStack { Text("q").accentTextTint() } }
+        Button { h() } label: { Image(systemName: "trash") }
         """
-        XCTAssertEqual(Self.untinted(in: source), [1, 4, 8])
+        XCTAssertEqual(Self.untinted(in: source), [1, 4, 8, 9, 10])
     }
 
     /// Line numbers of the controls in `source` that have no exemption.
@@ -108,10 +111,9 @@ final class SettingsTintSourceTests: XCTestCase {
 
         return matches(#"\b(Picker|Menu|Button)\b(?=\s*[({])"#).compactMap { match in
             guard !drawnBySystem.contains(where: { $0.contains(match.start) }) else { return nil }
-            let call = String(text[match.start..<end(of: match.after)])
-            // An icon-only button is a glyph, not text (3:1).
-            guard !exempt.contains(where: call.contains),
-                  call.range(of: #"label: \{\s*Image\("#, options: .regularExpression) == nil else { return nil }
+            // Only the control's own modifiers, not what its closures hold.
+            let modifiers = String(text[end(of: match.after, chain: false)..<end(of: match.after)])
+            guard !exempt.contains(where: modifiers.contains) else { return nil }
             return text[..<match.start].filter(\.isNewline).count + 1
         }
     }
