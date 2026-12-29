@@ -51,13 +51,19 @@ final class UpdateChecker: ObservableObject {
     /// sign a bundle with a team.
     typealias VerifyBundle = @Sendable (URL, String) throws -> Void
     private let verifyBundle: VerifyBundle
+    /// What identifies this app, read at launch: later the path may hold
+    /// another program's bundle, which must not vouch for itself.
+    struct Identity {
+        let bundleID: String?
+        let team: String?
+    }
+    private let running: Identity
     /// Where this app was launched from; another program may replace it.
     private let appURL: URL
 
     /// - Parameter runningTeamID: Team ID of the running app's signature,
     ///   `nil` for an ad-hoc build. Passed in rather than read here so tests
-    ///   can state it. Read at launch: signing information resolves through
-    ///   the path, so later it would be that of whatever replaced the bundle.
+    ///   can state it.
     init(channel: UpdateChannel?, runningTeamID: String?,
          appURL: URL = Bundle.main.bundleURL,
          currentVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0",
@@ -65,9 +71,10 @@ final class UpdateChecker: ObservableObject {
          fetch: @escaping Fetch = { try await URLSession.shared.data(for: $0) }) {
         self.appURL = appURL
         self.currentVersion = currentVersion
-        let runningID = Bundle.main.bundleIdentifier
+        let running = Identity(bundleID: Bundle.main.bundleIdentifier, team: runningTeamID)
+        self.running = running
         self.verifyBundle = verifyBundle ?? {
-            try Self.checkBundle($0, expectedVersion: $1, runningID: runningID, runningTeam: runningTeamID)
+            try Self.checkBundle($0, expectedVersion: $1, running: running)
         }
         if let channel {
             availability = runningTeamID == nil ? .unsignedInstall : .enabled(channel)
@@ -169,6 +176,7 @@ final class UpdateChecker: ObservableObject {
 
     private var timer: Timer?
     private var activationObserver: NSObjectProtocol?
+    private var scanningDisk = false
     /// Whether the hourly timer is armed. Never true without a channel.
     var isCheckingPeriodically: Bool { timer != nil }
     private static let lastCheckKey = "updates.lastCheckAt"
@@ -201,20 +209,23 @@ final class UpdateChecker: ObservableObject {
             try? await Task.sleep(nanoseconds: Self.launchCheckDelay)
             await check(quietly: true)
         }
-        // Coming back from the Terminal where `brew upgrade` ran.
-        if activationObserver == nil {
-            activationObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in await self?.checkDisk() }
-            }
-        }
+        observeActivation()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 3_600, repeats: true) { _ in
             Task { @MainActor in UpdateChecker.shared.checkIfDue() }
         }
         timer?.tolerance = TimerTolerance.forInterval(
             3_600, cap: TimerTolerance.updateCheckCap)
+    }
+
+    /// Coming back from the Terminal where `brew upgrade` ran.
+    func observeActivation() {
+        guard activationObserver == nil else { return }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.checkDisk() }
+        }
     }
 
     /// 30 s after the first frame.
@@ -232,9 +243,14 @@ final class UpdateChecker: ObservableObject {
     /// Looks for a newer copy of the app at this app's own path. No network.
     func checkDisk() async {
         // The updater's own swap puts a newer bundle there too.
-        guard isEnabled, !installing else { return }
+        guard isEnabled, !installing, !scanningDisk else { return }
+        scanningDisk = true
+        defer { scanningDisk = false }
         let found = await newerVersionOnDisk(alreadyVerified: installedOnDisk)
-        if !installing, installedOnDisk != found { installedOnDisk = found }
+        guard !installing, installedOnDisk != found else { return }
+        installedOnDisk = found
+        // "You're up to date." no longer holds.
+        if found != nil { status = nil }
     }
 
     /// The newer, verified version on disk, or nil. The signature seals every
@@ -260,6 +276,7 @@ final class UpdateChecker: ObservableObject {
         guard isEnabled, activity == .idle, let version = restartVersion else { return }
         activity = .installing
         defer { activity = .idle }
+        let answeredWithDraftOpen = hasOpenDraft?() == true
         guard confirmRestartOverOpenDraft(title: "Restart to use DreaMail \(version)?",
                                           button: "Restart") else { return }
         installedOnDisk = await newerVersionOnDisk(alreadyVerified: nil)
@@ -268,6 +285,9 @@ final class UpdateChecker: ObservableObject {
                 + "Install DreaMail again from its release page before you quit.")
             return
         }
+        // A draft opened during the check was never asked about: the notice
+        // stays, for another click.
+        if !answeredWithDraftOpen, hasOpenDraft?() == true { return }
         do {
             // macOS would refuse to run it, with an alert about the helper.
             guard !UpdateInstaller.isRelauncherBlocked(inside: appURL) else {
@@ -476,7 +496,7 @@ final class UpdateChecker: ObservableObject {
                 from: assetURL,
                 checksumURL: release.checksumURL,
                 expectedVersion: release.version,
-                runningAppURL: runningApp,
+                running: running,
                 onStep: { step in await MainActor.run { self.installStep = step } }
             )
         } catch UpdateError.requiresNewerMacOS(let minimum) {
@@ -558,14 +578,8 @@ final class UpdateChecker: ObservableObject {
         // unopenable: better to leave the working app alone and hand over the
         // verified copy instead.
         //
-        // Unless something else already replaced that bundle: then its
-        // relauncher runs only if the bundle verifies.
         do {
-            let onDisk = Self.bundleVersion(of: runningApp)
-            if onDisk != currentVersion {
-                try await Task.detached { [verifyBundle] in try verifyBundle(runningApp, onDisk ?? "") }.value
-            }
-            try await startRelauncher(runningApp)
+            try await startVerifiedRelauncher()
         } catch {
             revealForManualInstall(
                 verified,
@@ -597,6 +611,16 @@ final class UpdateChecker: ObservableObject {
         // below awaits this same shutdown rather than redoing it.
         await prepareForQuit?()
         quit()
+    }
+
+    /// Something else may have replaced the bundle at this app's path since
+    /// launch, even with one of the same version, so its relauncher runs only
+    /// if the bundle verifies.
+    func startVerifiedRelauncher() async throws {
+        try await Task.detached { [appURL, verifyBundle] in
+            try verifyBundle(appURL, Self.bundleVersion(of: appURL) ?? "")
+        }.value
+        try await startRelauncher(appURL)
     }
 
     /// Fallback when the app can't install for itself: hand the user the
@@ -671,7 +695,7 @@ final class UpdateChecker: ObservableObject {
         from zipURL: URL,
         checksumURL: URL?,
         expectedVersion: String,
-        runningAppURL: URL,
+        running: Identity,
         onStep: @Sendable (InstallStep) async -> Void = { _ in }
     ) async throws -> VerifyResult {
         // Anything left over from an install that crashed or was abandoned in
@@ -696,7 +720,7 @@ final class UpdateChecker: ObservableObject {
             assetName: zipURL.lastPathComponent,
             checksumURL: checksumURL,
             expectedVersion: expectedVersion,
-            runningAppURL: runningAppURL)
+            running: running)
     }
 
     /// Everything after the download: stage the zip in a fresh work directory,
@@ -708,7 +732,7 @@ final class UpdateChecker: ObservableObject {
         assetName: String,
         checksumURL: URL?,
         expectedVersion: String,
-        runningAppURL: URL,
+        running: Identity,
         workRoot: URL = FileManager.default.temporaryDirectory
     ) async throws -> VerifyResult {
         let fm = FileManager.default
@@ -718,7 +742,7 @@ final class UpdateChecker: ObservableObject {
         do {
             return try await verify(downloadedZip: tempFile, in: work, assetName: assetName,
                                     checksumURL: checksumURL, expectedVersion: expectedVersion,
-                                    runningAppURL: runningAppURL)
+                                    running: running)
         } catch {
             removeWorkDirectory(work)
             throw error
@@ -731,7 +755,7 @@ final class UpdateChecker: ObservableObject {
         assetName: String,
         checksumURL: URL?,
         expectedVersion: String,
-        runningAppURL: URL
+        running: Identity
     ) async throws -> VerifyResult {
         let fm = FileManager.default
         let zipPath = work.appendingPathComponent("release.zip")
@@ -766,9 +790,7 @@ final class UpdateChecker: ObservableObject {
         try? fm.removeItem(at: zipPath)
 
         guard let appURL = findApp(in: extractDir) else { throw UpdateError.noAppInArchive }
-        let trust = try checkBundle(appURL, expectedVersion: expectedVersion,
-                                    runningID: bundleIdentifier(of: runningAppURL),
-                                    runningTeam: teamIdentifier(of: runningAppURL))
+        let trust = try checkBundle(appURL, expectedVersion: expectedVersion, running: running)
         // Deliberately not quarantined here: an in-place install has already
         // cleared stronger checks than Gatekeeper would apply. Only the
         // manual-install fallback tags it (see `revealForManualInstall`).
@@ -781,15 +803,15 @@ final class UpdateChecker: ObservableObject {
     /// expected version, a macOS it runs on, the same team.
     @discardableResult
     nonisolated static func checkBundle(_ appURL: URL, expectedVersion: String,
-                                        runningID: String?, runningTeam: String?) throws -> TrustOutcome {
+                                        running: Identity) throws -> TrustOutcome {
         try verifyCodeSignature(of: appURL)
         // Same app, not merely the same publisher: a team's other signed
         // apps must not be able to take this one's place (and its container
         // and Keychain items). Read after the signature check, which seals
         // Info.plist.
         let updateID = bundleIdentifier(of: appURL)
-        guard let runningID, updateID == runningID else {
-            throw UpdateError.bundleIdentifierMismatch(expected: runningID, found: updateID)
+        guard let runningID = running.bundleID, updateID == runningID else {
+            throw UpdateError.bundleIdentifierMismatch(expected: running.bundleID, found: updateID)
         }
         // Signatures prove identity, not freshness. Every past release is
         // public and carries the same Team ID, so whoever controls the GitHub
@@ -811,7 +833,7 @@ final class UpdateChecker: ObservableObject {
            !runs(minimumSystemVersion: minimum, on: ProcessInfo.processInfo.operatingSystemVersion) {
             throw UpdateError.requiresNewerMacOS(minimum: minimum)
         }
-        return try evaluateTrust(updateApp: appURL, runningTeam: runningTeam)
+        return try evaluateTrust(updateApp: appURL, runningTeam: running.team)
     }
 
     // MARK: - Scratch directory
@@ -1031,7 +1053,8 @@ final class UpdateChecker: ObservableObject {
 
     private nonisolated static func infoValue(_ key: String, of appURL: URL) -> String? {
         let plist = appURL.appendingPathComponent("Contents/Info.plist")
-        guard let data = try? Data(contentsOf: plist),
+        guard (try? plist.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? .max < 1_000_000,
+              let data = try? Data(contentsOf: plist),
               let info = try? PropertyListSerialization.propertyList(
                 from: data, options: [], format: nil) as? [String: Any]
         else { return nil }

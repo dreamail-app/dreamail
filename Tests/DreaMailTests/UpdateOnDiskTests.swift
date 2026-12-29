@@ -58,11 +58,13 @@ final class UpdateOnDiskTests: XCTestCase {
     func testActivationFindsAndForgetsTheNewerBundle() async throws {
         let app = try makeApp(version: "1.0.0")
         let verified = Counter()
+        let fetched = Counter()
         let checker = UpdateChecker(
             channel: UpdateChannel("example/app"), runningTeamID: "ABCDE12345",
             appURL: app, currentVersion: "1.0.0", verifyBundle: { _, _ in verified.add() },
-            fetch: { _ in XCTFail("no network on activation"); throw URLError(.notConnectedToInternet) })
-        checker.startPeriodicChecks()
+            fetch: { _ in fetched.add(); throw URLError(.notConnectedToInternet) })
+        // Not `startPeriodicChecks`: its launch check would outlive the test.
+        checker.observeActivation()
 
         try writeInfo(version: "1.1.0", to: app)
         try await activate(until: { checker.restartVersion == "1.1.0" })
@@ -71,6 +73,42 @@ final class UpdateOnDiskTests: XCTestCase {
 
         try writeInfo(version: "1.0.0", to: app)
         try await activate(until: { checker.restartVersion == nil })
+        XCTAssertEqual(fetched.count, 0, "no network on activation")
+    }
+
+    func testANewNoticeClearsAnOlderStatus() async throws {
+        let app = try makeApp(version: "1.0.0")
+        let checker = UpdateChecker(
+            channel: UpdateChannel("example/app"), runningTeamID: "ABCDE12345",
+            appURL: app, currentVersion: "1.0.0", verifyBundle: { _, _ in }, fetch: Self.fetch(.release("1.0.0")))
+        await checker.check()
+        XCTAssertEqual(checker.status, "You're up to date.")
+        try writeInfo(version: "1.1.0", to: app)
+        await checker.checkDisk()
+        XCTAssertEqual(checker.restartVersion, "1.1.0")
+        XCTAssertNil(checker.status)
+    }
+
+    func testDiskScansDoNotOverlap() async throws {
+        let scans = Counter()
+        let checker = UpdateChecker(
+            channel: UpdateChannel("example/app"), runningTeamID: "ABCDE12345",
+            appURL: try makeApp(version: "1.1.0"), currentVersion: "1.0.0",
+            verifyBundle: { _, _ in scans.add(); Thread.sleep(forTimeInterval: 0.2) })
+        async let first: Void = checker.checkDisk()
+        async let second: Void = checker.checkDisk()
+        _ = await (first, second)
+        XCTAssertEqual(scans.count, 1)
+        XCTAssertEqual(checker.restartVersion, "1.1.0")
+    }
+
+    func testAnOversizedInfoPlistIsNotRead() throws {
+        let app = try makeApp(version: "1.1.0")
+        let handle = try FileHandle(forWritingTo: app.appendingPathComponent("Contents/Info.plist"))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(repeating: 0x20, count: 1_000_000))
+        try handle.close()
+        XCTAssertNil(UpdateChecker.bundleVersion(of: app))
     }
 
     func testAdHocCopyIgnoresTheDisk() async throws {
@@ -109,6 +147,46 @@ final class UpdateOnDiskTests: XCTestCase {
         answer = .alertFirstButtonReturn
         await checker.restartToInstalledVersion()
         XCTAssertEqual(log.events, [question, "relauncher", "prepareForQuit", "quit"])
+    }
+
+    /// One opened while the bundle is verified: no restart, notice kept.
+    func testDraftOpenedAfterTheClickStopsTheRestart() async throws {
+        let draftOpen = Flag(false)
+        let clicked = Flag(false)
+        let (checker, log) = try await checkerReadyToRestart(verify: { _, _ in
+            if clicked.value { draftOpen.value = true }
+        })
+        checker.hasOpenDraft = { draftOpen.value }
+        clicked.value = true
+        await checker.restartToInstalledVersion()
+        XCTAssertEqual(log.events, [])
+        XCTAssertEqual(checker.restartVersion, "1.1.0")
+        XCTAssertEqual(checker.activity, .idle)
+    }
+
+    /// The normal update starts the relauncher of the bundle on disk too:
+    /// replaced by a newer version or by the same one, it must verify first.
+    func testUpdateNeverStartsAnUnverifiedRelauncher() async throws {
+        for version in ["1.1.0", "1.0.0"] {
+            for valid in [false, true] {
+                var started = 0
+                let checker = UpdateChecker(
+                    channel: UpdateChannel("example/app"), runningTeamID: "ABCDE12345",
+                    appURL: try makeApp(version: version), currentVersion: "1.0.0",
+                    verifyBundle: { _, found in
+                        XCTAssertEqual(found, version)
+                        if !valid { throw UpdateChecker.UpdateError.adHocDowngrade }
+                    })
+                checker.startRelauncher = { _ in started += 1 }
+                do {
+                    try await checker.startVerifiedRelauncher()
+                    XCTAssertTrue(valid, version)
+                } catch {
+                    XCTAssertEqual(error as? UpdateChecker.UpdateError, .adHocDowngrade)
+                }
+                XCTAssertEqual(started, valid ? 1 : 0, version)
+            }
+        }
     }
 
     /// The bundle is verified again at the click, not trusted from the notice.
@@ -158,7 +236,7 @@ final class UpdateOnDiskTests: XCTestCase {
         try sign(app)
         try tag(app, flags: "0181")
         let check = { try UpdateChecker.checkBundle(
-            app, expectedVersion: "1.1.0", runningID: "com.example.app", runningTeam: "ABCDE12345") }
+            app, expectedVersion: "1.1.0", running: .init(bundleID: "com.example.app", team: "ABCDE12345")) }
         XCTAssertThrowsError(try check()) {
             XCTAssertEqual($0 as? UpdateChecker.UpdateError, .adHocDowngrade)
         }

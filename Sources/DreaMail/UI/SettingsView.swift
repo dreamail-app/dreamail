@@ -317,7 +317,9 @@ struct UpdatesSettings: View {
                     LabeledContent("Current version", value: updates.currentVersion)
                     if let version = updates.restartVersion {
                         LabeledContent(UpdateChecker.restartNotice(version)) {
-                            Button("Restart") { Task { await updates.restartToInstalledVersion() } }
+                            Button(updates.installing ? "Restarting…" : "Restart") {
+                                Task { await updates.restartToInstalledVersion() }
+                            }
                                 .buttonStyle(.borderedProminent)
                                 .disabled(updates.activity != .idle)
                         }

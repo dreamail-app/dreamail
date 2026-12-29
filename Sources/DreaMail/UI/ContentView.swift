@@ -2528,7 +2528,9 @@ struct Sidebar: View {
                         .font(.system(size: 12.5, weight: .medium))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Restart") { Task { await updates.restartToInstalledVersion() } }
+                    Button(updates.installing ? "Restarting…" : "Restart") {
+                        Task { await updates.restartToInstalledVersion() }
+                    }
                         .buttonStyle(.borderless)
                         .accentTextTint()
                         .disabled(updates.activity != .idle)
