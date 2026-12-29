@@ -1116,7 +1116,8 @@ class RunCIResumeTests(TempFiles):
                 "attempts": [[self.job(run_id, name, results.get(name, "success"), second) for name in self.NAMES]]}
 
     def run_ci(self, *runs: dict, mode: str = "--reuse", sha: str = HEAD, heads: list[str] | None = None,
-               auto: int = 0, dispatch: list[dict] = (), broken: list[str] = (), cwd: str | None = None):
+               auto: int = 0, dispatch: list[dict] = (), broken: list[str] = (), cwd: str | None = None,
+               ref: str = "main"):
         root = Path(self._dir.name)
         (root / "calls.log").write_text("")
         for name, text in (("gh", STATEFUL_GH), ("sleep", "#!/bin/sh\n")):
@@ -1126,7 +1127,7 @@ class RunCIResumeTests(TempFiles):
             "runs": [{"sha": sha, **run} for run in runs], "heads": heads or [self.HEAD], "auto": auto, "dispatch": list(dispatch),
             "broken": list(broken), "names": self.NAMES, "clock": 0}))
         env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(root)}
-        result = subprocess.run(["bash", str(HERE / "run-ci.sh"), mode, "main", sha],
+        result = subprocess.run(["bash", str(HERE / "run-ci.sh"), mode, ref, sha],
                                 capture_output=True, text=True, env=env, timeout=120, cwd=cwd)
         calls = (root / "calls.log").read_text()
         return result, calls.count("rerun-failed-jobs"), calls.count("workflow run")
@@ -1243,6 +1244,18 @@ class RunCIResumeTests(TempFiles):
         self.assertEqual((result.returncode, reruns, started), (1, 1, 1), result.stderr)
         self.assertEqual(result.stdout.strip(), "900")
 
+    def test_a_detached_checkout_stands_for_main(self):
+        # `make ui-test-ci` passes HEAD there, a name no run can be started on.
+        failed = self.red({self.SHARD: "failure"}, [{}])
+        for label, runs, heads, expected in (("main moved", [failed], ["b" * 40], (2, 0, 0)),
+                                             ("nothing to resume", [], None, (0, 0, 1)),
+                                             ("a red run", [failed], None, (0, 1, 0))):
+            with self.subTest(label):
+                result, reruns, started = self.run_ci(*runs, heads=heads, dispatch=[{}], ref="HEAD")
+                self.assertEqual((result.returncode, reruns, started), expected, result.stderr)
+                if started:
+                    self.assertIn("workflow run ci.yml --ref main\n", (Path(self._dir.name) / "calls.log").read_text())
+
     # --check: the verdict for a release run.
     def repository(self) -> tuple[str, dict[str, str]]:
         """A checkout whose origin/main has a merge commit; its commits by name."""
@@ -1293,10 +1306,11 @@ class RunCIResumeTests(TempFiles):
                  ("a tag on a merged branch's commit", commits["merged"], [self.red({})], [], 1),
                  ("not a commit id", "main", [self.red({})], [], 1)]
         for label, sha, runs, broken, expected in cases:
-            with self.subTest(label):
-                result, reruns, started = self.run_ci(*runs, mode="--check", sha=sha, broken=broken,
-                                                      dispatch=[{}], cwd=repo)
-                self.assertEqual((result.returncode, reruns, started), (expected, 0, 0), result.stderr)
+            for ref in ("main", "HEAD"):
+                with self.subTest(label, ref=ref):
+                    result, reruns, started = self.run_ci(*runs, mode="--check", sha=sha, broken=broken,
+                                                          dispatch=[{}], cwd=repo, ref=ref)
+                    self.assertEqual((result.returncode, reruns, started), (expected, 0, 0), result.stderr)
 
 
 class CIWorkflowShapeTests(unittest.TestCase):

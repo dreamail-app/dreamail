@@ -32,6 +32,8 @@ case "${1:-}" in
 esac
 ref=${1:?usage: run-ci.sh [--reuse|--check] REF SHA}
 sha=${2:?usage: run-ci.sh [--reuse|--check] REF SHA}
+# A detached checkout, as `make release` runs in: only main's head is accepted.
+[ "$ref" != HEAD ] || ref=main
 
 runs() {
   gh run list --workflow ci.yml --event workflow_dispatch --commit "$sha" --limit 50 \
@@ -97,8 +99,7 @@ own_runs() {
 # Whether CI passed on SHA (see the top); prints the run id.
 gate() {
   local candidates id proof own proved pull_request=pull_request
-  # HEAD: a detached checkout, as `make release` may run in.
-  case "$ref" in main|HEAD) pull_request="" ;; esac
+  [ "$ref" != main ] || pull_request=""
   candidates=$(gh run list --workflow ci.yml --commit "$sha" --limit 50 \
     --json databaseId,event,status,conclusion \
     --jq '.[] | select((.event == "'"$pull_request"'" or .event == "push" or .event == "workflow_dispatch")
