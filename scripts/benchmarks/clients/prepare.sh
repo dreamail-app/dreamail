@@ -11,6 +11,8 @@ if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
     echo "Use the Inbox latency workflow: this changes the machine it runs on." >&2
     exit 1
 fi
+RELEASE=v0.14.6
+RELEASE_COMMIT=fd01fa80f0c66524d9bd63d44fd5a22200a8853b
 here=$(cd "$(dirname "$0")" && pwd)
 work=$2
 mkdir -p "$work/bin" "$work/out"
@@ -55,7 +57,10 @@ build)
     [[ -d "$work/DreaMailBench.app" ]] && exit 0
     tree="$work/tree"
     mkdir -p "$tree"
-    git archive HEAD | tar -x -C "$tree"
+    # The released source, so that this build and the released app are one version.
+    git fetch --quiet --depth=1 https://github.com/dreamail-app/dreamail.git "refs/tags/$RELEASE"
+    test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$RELEASE_COMMIT"
+    git archive FETCH_HEAD | tar -x -C "$tree"
     python3 "$here/mailbox.py" patch "$tree" "$work/mail.json"
     cd "$tree"
     # The flags of `make release`, with an ad-hoc signature.

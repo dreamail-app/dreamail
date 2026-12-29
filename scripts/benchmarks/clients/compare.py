@@ -37,15 +37,15 @@ CLICKS = [1, 2, 3, 4, 5, 6, 0, 3, 1, 5, 2, 4]
 GITHUB = "https://github.com"
 
 APPS = {
-    "dreamail": {"name": "DreaMail (this commit)", "app": "/Applications/DreaMailBench.app", "signposts": True, "seconds": 7, "env": ["DREAMAIL_DEMO=1"]},
+    "dreamail": {"name": "DreaMail (v0.14.6 source, same mailbox)", "app": "/Applications/DreaMailBench.app", "signposts": True, "seconds": 7, "env": ["DREAMAIL_DEMO=1"]},
     "dreamail-release": {
-        "name": "DreaMail 0.14.5 (released, demo mailbox)", "app": "/Applications/DreaMail.app", "env": ["DREAMAIL_DEMO=1"],
+        "name": "DreaMail (released app, demo mailbox)", "app": "/Applications/DreaMail.app", "env": ["DREAMAIL_DEMO=1"],
         # Its own demo mail: the released app cannot open the benchmark's.
         "subjects": ["Re: Design review Monday", "Draft ready for your review", "[dreamail] CI passed on main", "Your receipt from Anthropic",
                      "The State of Local AI", "Reminder: Board sync at 2pm", "Hacker Newsletter #742", "Your invoice from the App Store",
                      "Dinner Saturday?", "Garden plot rota", "Documents for the quarterly review"],
         "html": "[dreamail] CI passed on main",
-        "url": f"{GITHUB}/dreamail-app/dreamail/releases/download/v0.14.5/DreaMail-0.14.5.dmg", "sha256": "7d9cb9327883264cdb6ff936b4c2de42a45fe17458c60b8cb228705a2205324a"},
+        "url": f"{GITHUB}/dreamail-app/dreamail/releases/download/v0.14.6/DreaMail-0.14.6.dmg", "sha256": "bbb8847878479b5fdbcbad6e07d376602b84f94adefcc0d32a4bcfd009dabfb3"},
     "thunderbird": {
         "name": "Thunderbird", "app": "/Applications/Thunderbird.app", "gecko": True,
         "url": "https://download-installer.cdn.mozilla.net/pub/thunderbird/releases/162.0/mac/en-US/Thunderbird%20162.0.dmg",

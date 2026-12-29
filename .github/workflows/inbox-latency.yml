@@ -43,7 +43,7 @@ jobs:
             /Users/Shared/clients/Maildir
             /Users/Shared/clients/mail.json
             /Users/Shared/clients/DreaMailBench.app
-          key: clients-${{ hashFiles('Sources/**', 'project.yml', 'Config/**', 'scripts/benchmarks/clients/BenchMailbox.swift', 'scripts/benchmarks/clients/mailbox.py') }}
+          key: clients-${{ hashFiles('scripts/benchmarks/clients/prepare.sh', 'scripts/benchmarks/clients/BenchMailbox.swift', 'scripts/benchmarks/clients/mailbox.py') }}
       - name: Mailbox and mail server
         run: |
           bash scripts/benchmarks/clients/prepare.sh mailbox "$WORK"
