@@ -114,7 +114,7 @@ struct SettingsView: View {
             }
             .listItemTint(.monochrome)
             .environment(\.sidebarRowSelected, pane == p)
-            if p == .updates, updates.available != nil {
+            if p == .updates, updates.available != nil || updates.restartVersion != nil {
                 Spacer()
                 Circle().fill(.accentForeground).frame(width: 7, height: 7)
             }
@@ -317,7 +317,15 @@ struct UpdatesSettings: View {
             Form {
                 Section {
                     LabeledContent("Current version", value: updates.currentVersion)
-                    if let release = updates.available {
+                    if let version = updates.restartVersion {
+                        LabeledContent(UpdateChecker.restartNotice(version)) {
+                            Button(updates.installing ? "Restarting…" : "Restart") {
+                                Task { await updates.restartToInstalledVersion() }
+                            }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(updates.activity != .idle)
+                        }
+                    } else if let release = updates.available {
                         LabeledContent("Latest version", value: release.version)
                         if !release.notes.isEmpty {
                             Text(release.notes)
