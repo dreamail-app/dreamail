@@ -239,6 +239,20 @@ final class AccentColorTests: XCTestCase {
         XCTAssertLessThan(yellow.text.luminance, yellow.foreground.luminance)
     }
 
+    /// Settings in dark: a form row is #252525 and a bordered button on it
+    /// up to #2e2e30, both lighter than the app's other surfaces (#709).
+    func testDarkTextReachesFourAndAHalfOnAGroupedFormAndItsButtons() {
+        let darkPicks: [(String, UInt32)] = [("dark purple", 0x4A148C), ("dark navy", 0x0D2A6B)]
+        let presets = AccentPreference.presets.map { ($0.name, LabelRGB(hexString: $0.hex)!) }
+        for (name, accent) in presets + (spread + darkPicks).map({ ($0.0, LabelRGB(hex: $0.1)) }) {
+            let text = AccentPalette.resolve(accent, appearance: .dark).text
+            for surface in [LabelRGB(hex: 0x252525), LabelRGB(hex: 0x2E2E30)] {
+                XCTAssertGreaterThanOrEqual(text.contrast(with: surface), 4.49,
+                                            "\(name) on \(surface.hexString): \(text.hexString)")
+            }
+        }
+    }
+
     func testControlTintKeepsTheSystemsWhiteLabelReadable() {
         // Bordered-prominent buttons draw a white label on `.tint`.
         for (name, hex) in spread {

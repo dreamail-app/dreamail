@@ -39,6 +39,7 @@ struct ShortcutsSettings: View {
                             bindings.resetToDefaults()
                             warning = nil
                         }
+                            .accentTextTint()
                         Spacer()
                         if let warning {
                             Label(warning, systemImage: "exclamationmark.triangle")
