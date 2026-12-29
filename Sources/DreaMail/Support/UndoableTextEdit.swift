@@ -33,7 +33,8 @@ enum UndoableTextEdit {
     /// automatic group stays open until the next event is over: the next key
     /// joined it, and one ⌘Z undid both. That group cannot be closed by hand
     /// (the end of the event then raises), so none is opened: the edit gets
-    /// its own. Inside an event, or a group opened by hand, nothing changes.
+    /// its own. When a group is already open (an earlier edit in the same
+    /// event, an undo in progress), nothing changes.
     static func asOneStep(in textView: NSTextView, _ edit: () -> Bool) -> Bool {
         guard let undo = textView.undoManager, undo.groupsByEvent, undo.groupingLevel == 0 else {
             return edit()

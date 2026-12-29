@@ -23,6 +23,32 @@ final class ChatComposeTests: XCTestCase {
         return (new as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
     }
 
+    /// The conversion runs just after the key's event: what is typed next is
+    /// another undo step, and the next ⌘Z gives the typed ":)" back.
+    func testTypingAfterAnEmoticonIsItsOwnUndoStep() throws {
+        let textView = NSTextView()
+        textView.allowsUndo = true
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = textView
+        textView.string = ":) "
+        textView.setSelectedRange(NSRange(location: 3, length: 0))
+        let shell = ChatShell(demo: true)
+        shell.drafts["s"] = ":) "
+        let edit = try XCTUnwrap(ChatCompose.emoticon(old: ":)", new: ":) ", caret: 3))
+        shell.convertEmoticon(edit, in: "s", typed: ":) ", textView: textView)
+        XCTAssertEqual(textView.string, "🙂 ")
+        textView.insertText("x", replacementRange: textView.selectedRange())
+        XCTAssertEqual(textView.string, "🙂 x")
+        let undo = try XCTUnwrap(textView.undoManager)
+        undo.undo()
+        XCTAssertEqual(textView.string, "🙂 ")
+        undo.undo()
+        XCTAssertEqual(textView.string, ":) ")
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 3, length: 0))
+    }
+
     func testEveryEmoticonBecomesItsEmojiAtABoundary() {
         let table: [(String, String)] = [
             (":)", "🙂"), (":-)", "🙂"), (":(", "🙁"), (":-(", "🙁"), (":D", "😀"), (":-D", "😀"),
