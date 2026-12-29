@@ -48,10 +48,12 @@ struct ContactsAccountSettings: View {
                 .disabled(busy)
                 .help("Suggest your saved Google contacts and \"Other contacts\" when you type an address.")
                 .accessibilityIdentifier("settings.contacts.connect")
+                .accentTextTint()
             }
             if status != .notConnected {
                 Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
                     .disabled(busy)
+                    .accentTextTint()
             }
         }
         .confirmationDialog("Disconnect Google Contacts?", isPresented: $confirmingDisconnect) {

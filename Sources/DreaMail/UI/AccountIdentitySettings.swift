@@ -92,6 +92,7 @@ struct AccountIdentitySettings: View {
                 .help("Use the account's default color")
                 .accessibilityLabel("Default label color")
                 .accessibilityIdentifier("accountLabelColorDefault.\(account.id)")
+                .accentTextTint()
         }
     }
 }
