@@ -159,8 +159,9 @@ enum DiagnosticsReport {
         return kept.reversed()
     }
 
+    /// Tried once per run of address characters, from its start.
     private static let addressPattern = try! NSRegularExpression(
-        pattern: #"[^\s<>"'(),;:=]+@[^\s<>"'(),;:=]+"#)
+        pattern: #"(?<![^\s<>"'(),;:=])[^\s<>"'(),;:=]+@[^\s<>"'(),;:=]+"#)
     /// A long run of token characters: an OAuth token, a key. `/` and `=`
     /// end a run so API paths and `key=value` pairs stay readable.
     private static let secretPattern = try! NSRegularExpression(

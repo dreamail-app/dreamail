@@ -194,10 +194,11 @@ enum TextDirection: Equatable {
             return $0.range.location < $1.range.location
         }
         var accepted: [IsolateSpan] = []
+        var taken = IndexSet() // a scan of `accepted` per span is slow with thousands of links
         for span in sorted {
-            if accepted.contains(where: { rangesOverlap($0.range, span.range) }) {
-                continue
-            }
+            let range = span.range.location..<NSMaxRange(span.range)
+            guard !taken.intersects(integersIn: range) else { continue }
+            taken.insert(integersIn: range)
             accepted.append(span)
         }
         return accepted.sorted { $0.range.location < $1.range.location }
@@ -244,12 +245,6 @@ enum TextDirection: Equatable {
 
     private static func digitCount(in s: String) -> Int {
         s.unicodeScalars.filter { CharacterSet.decimalDigits.contains($0) }.count
-    }
-
-    private static func rangesOverlap(_ a: NSRange, _ b: NSRange) -> Bool {
-        let aEnd = a.location + a.length
-        let bEnd = b.location + b.length
-        return a.location < bEnd && b.location < aEnd
     }
 
     // MARK: - Paragraph / blank-line blocks (HTML dir + spacing)

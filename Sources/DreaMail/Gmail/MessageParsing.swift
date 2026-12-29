@@ -626,9 +626,9 @@ enum MessageParser {
     /// be made lazy — `bodyText` is persisted to `message_body` and read by
     /// export, MCP, Gmail filter matching and compose quoting.
     ///
-    /// The patterns and options below are exactly the ones the String API
-    /// used, and no replacement template contains `$` or `\`, so the output
-    /// is byte-identical (pinned by `SyncCPUEquivalenceTests`).
+    /// The output is byte-identical to that of the String API with one
+    /// pattern per step (pinned by `SyncCPUEquivalenceTests`); `LinearHTML`
+    /// keeps the steps that need a closing tag linear.
     /// NSRegularExpression is documented thread-safe, which matters now that
     /// sync parses a page of messages concurrently.
     private static func stripRegex(_ pattern: String,
@@ -637,14 +637,9 @@ enum MessageParser {
         try! NSRegularExpression(pattern: pattern,
                                  options: caseInsensitive ? [.caseInsensitive] : [])
     }
-    private static let stripNonContentTags: [NSRegularExpression] =
-        ["style", "script", "head", "title"].map {
-            stripRegex("<\($0)\\b[^>]*>[\\s\\S]*?</\($0)\\s*>", caseInsensitive: true)
-        }
-    private static let stripComments = stripRegex("<!--[\\s\\S]*?-->")
-    private static let stripBreaks = stripRegex("<br\\s*/?\\s*>", caseInsensitive: true)
+    private static let stripBreaks = stripRegex("<br[\\s]*(?:/[\\s]*)?>", caseInsensitive: true)
     private static let stripBlockClosers = stripRegex(
-        "</(p|div|li|ul|ol|h[1-6]|tr|table|blockquote|pre|section|article|header|footer)\\s*>",
+        "</(p|div|li|ul|ol|h[1-6]|tr|table|blockquote|pre|section|article|header|footer)[\\s]*>",
         caseInsensitive: true)
     private static let stripAnyTag = stripRegex("<[^>]+>")
     private static let stripHorizontalSpace = stripRegex("[ \\t\\r\u{00A0}]+")
@@ -659,16 +654,15 @@ enum MessageParser {
     static func stripHTML(_ html: String) -> String {
         var s = html
         // Tags whose contents are not message text: drop tag AND contents.
-        for regex in stripNonContentTags {
-            s = replacing(regex, in: s, with: " ")
+        for span in [LinearHTML.style, LinearHTML.script, LinearHTML.head, LinearHTML.title, LinearHTML.comment] {
+            s = LinearHTML.replacing(span, in: s, with: " ")
         }
-        s = replacing(stripComments, in: s, with: " ")
         // Structure → newlines, before the tags themselves are stripped.
         // Closing tags only: open+close both breaking would leave a blank
         // line between every adjacent paragraph/list item.
         s = replacing(stripBreaks, in: s, with: "\n")
         s = replacing(stripBlockClosers, in: s, with: "\n")
-        s = replacing(stripAnyTag, in: s, with: "")
+        s = LinearHTML.replacing(stripAnyTag, in: s, with: "")
         s = decodeEntities(s)
         // Tidy: collapse horizontal whitespace per line, trim line edges,
         // and allow at most one blank line between paragraphs.
@@ -1064,9 +1058,18 @@ enum ComposeQuote {
     /// Where a quoted original starts in a compose body: a forwarded block
     /// or a reply attribution line. Nil when the body has none.
     static func quoteStart(in body: String) -> String.Index? {
-        (body.range(of: "\n" + ForwardComposer.marker)
-            ?? body.range(of: #"\n+On .+ wrote:\n"#, options: .regularExpression))?
-            .lowerBound
+        if let forward = body.range(of: "\n" + ForwardComposer.marker) { return forward.lowerBound }
+        guard let reply = body.range(of: #"\nOn .+ wrote:\n"#, options: .regularExpression) else { return nil }
+        let start = lineBreaksStart(before: reply.lowerBound.utf16Offset(in: body), in: body as NSString)
+        return String.Index(utf16Offset: start, in: body)
+    }
+
+    /// The start of the run of line breaks that ends at `location`. Not in
+    /// the pattern: `\n+` is tried again from each line break of a long run.
+    static func lineBreaksStart(before location: Int, in text: NSString) -> Int {
+        var start = location
+        while start > 0, text.character(at: start - 1) == 0x0A { start -= 1 }
+        return start
     }
 
     /// A compose body split at its quoted original into the editor's head
@@ -1132,20 +1135,21 @@ enum ComposeQuote {
     /// quoted CSS restyle the authored head in some clients.
     static func sanitizeQuotedHTML(_ html: String) -> String {
         var s = html
-        for tag in ["style", "script", "head", "title"] {
-            s = s.replacingOccurrences(
-                of: "<\(tag)\\b[^>]*>[\\s\\S]*?</\(tag)\\s*>",
-                with: " ", options: [.regularExpression, .caseInsensitive])
+        for span in [LinearHTML.style, LinearHTML.script, LinearHTML.head, LinearHTML.title] {
+            s = LinearHTML.replacing(span, in: s, with: " ")
         }
-        s = s.replacingOccurrences(
-            of: "</?(html|body)\\b[^>]*>",
-            with: "", options: [.regularExpression, .caseInsensitive])
-        // Whole <img … src="cid:…"> tags (and single-quoted / unquoted variants).
-        s = s.replacingOccurrences(
-            of: #"<img\b[^>]*\bsrc\s*=\s*(['"]?)cid:[^'"\s>]*\1[^>]*/?>"#,
-            with: "", options: [.regularExpression, .caseInsensitive])
-        return s
+        s = LinearHTML.replacing(documentTag, in: s, with: "")
+        return LinearHTML.replacing(cidImage, in: s, with: "$2")
     }
+
+    private static let documentTag = try! NSRegularExpression(
+        pattern: #"</?(html|body)\b[^>]*>"#, options: .caseInsensitive)
+    /// Whole <img … src="cid:…"> tags (and single-quoted / unquoted
+    /// variants). Any other <img is group 2, kept: taken whole, so that one
+    /// with many `<img` in it is read once.
+    private static let cidImage = try! NSRegularExpression(
+        pattern: #"<img\b[^>]*\bsrc[\s]*=[\s]*(['"]?)cid:[^'"\s>]*\1[^>]*>|(<img\b[^>]*)"#,
+        options: .caseInsensitive)
 }
 
 /// Builds the quoted trail for replies — plain `> ` lines in the compose
@@ -1265,17 +1269,40 @@ enum QuotedReply {
     // "On …, Full Name <address> wrote:" lines), hence the optional `\n.+`.
     // One alternation, not a pattern list — the split must happen at the
     // EARLIEST marker, not at the first pattern that matches anywhere.
+    // From the last line break before it: `textMarkerStart` adds the others.
     private static let textMarker = try! NSRegularExpression(
-        pattern: #"\n+(On .+(\n.+)? wrote:\s*\n|-{2,} ?Forwarded message ?-{2,})"#)
+        pattern: #"\n(On .+(\n.+)? wrote:[\s]*\n|-{2,} ?Forwarded message ?-{2,})"#)
+
+    /// Where the first attribution or forward marker starts, with every line
+    /// break before it, in UTF-16 units.
+    private static func textMarkerStart(in body: String) -> Int? {
+        let ns = body as NSString
+        return textMarker.firstMatch(in: body, range: NSRange(location: 0, length: ns.length))
+            .map { ComposeQuote.lineBreaksStart(before: $0.range.location, in: ns) }
+    }
 
     /// Structured quote containers emitted by Gmail (`gmail_quote` class on
     /// any element, single- or double-quoted), Outlook's reply-header div, and
-    /// Apple Mail's cite blockquotes.
+    /// Apple Mail's cite blockquotes. The marker is group 1 or 2. The last
+    /// alternative takes any other tag up to its `>`, so that one with many
+    /// `<` in it is read once; `(?>…)` finds only its first `<blockquote`.
     private static let htmlMarker = try! NSRegularExpression(
-        pattern: #"<[^>]+class\s*=\s*["'][^"']*gmail_quote"# + "|"
-            + #"<[^>]+id\s*=\s*["']?divRplyFwdMsg"# + "|"
-            + #"<blockquote[^>]*type\s*=\s*["']?cite"#,
+        pattern: #"(<[^>]+(?:class[\s]*=[\s]*["'][^"']*gmail_quote|id[\s]*=[\s]*["']?divRplyFwdMsg))"# + "|"
+            + #"(?=<)(?>[^>]*?(?=<blockquote))(<blockquote[^>]*type[\s]*=[\s]*["']?cite)"# + "|"
+            + "<[^>]*",
         options: [.caseInsensitive])
+
+    /// Where the first structured quote container starts, in UTF-16 units.
+    private static func htmlMarkerStart(in html: String) -> Int? {
+        var start: Int?
+        htmlMarker.enumerateMatches(in: html, range: NSRange(location: 0, length: (html as NSString).length)) { match, _, stop in
+            start = match.flatMap { match in
+                [1, 2].map { match.range(at: $0).location }.first { $0 != NSNotFound }
+            }
+            if start != nil { stop.pointee = true }
+        }
+        return start
+    }
 
     /// Splits a plain-text body at the earliest quoted trail so the thread
     /// card can collapse history behind "…". Boundaries (earliest wins):
@@ -1301,11 +1328,8 @@ enum QuotedReply {
         }
         var cut: String.Index?
 
-        let ns = body as NSString
-        if let match = textMarker.firstMatch(
-            in: body, range: NSRange(location: 0, length: ns.length)),
-           let range = Range(match.range, in: body) {
-            cut = range.lowerBound
+        if let start = textMarkerStart(in: body) {
+            cut = String.Index(utf16Offset: start, in: body)
         }
         if let gt = greaterThanBlockStart(in: body) {
             cut = cut.map { min($0, gt) } ?? gt
@@ -1466,12 +1490,10 @@ enum QuotedReply {
             sample = html
             matchLocationLimit = nil
         }
-        let ns = sample as NSString
-        guard let match = htmlMarker.firstMatch(
-            in: sample, range: NSRange(location: 0, length: ns.length)),
-              matchLocationLimit.map({ match.range.location < $0 }) ?? true
+        guard let start = htmlMarkerStart(in: sample),
+              matchLocationLimit.map({ start < $0 }) ?? true
         else { return nil }
-        return ns.substring(to: match.range.location)
+        return (sample as NSString).substring(to: start)
     }
 
     /// Authored markup before the first quote container. The reading pane
@@ -1532,10 +1554,8 @@ enum QuotedReply {
     /// authored content.
     static func isQuoteOnlyText(_ body: String) -> Bool {
         let body = normalizeNewlines(body)
-        let ns = body as NSString
-        if let match = textMarker.firstMatch(
-            in: body, range: NSRange(location: 0, length: ns.length)) {
-            return ns.substring(to: match.range.location)
+        if let start = textMarkerStart(in: body) {
+            return (body as NSString).substring(to: start)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .isEmpty
         }
@@ -1550,10 +1570,8 @@ enum QuotedReply {
     /// quote-only (or blank).
     private static func htmlAuthoredHead(_ html: String?) -> String {
         guard let html, !html.isEmpty else { return "" }
-        let ns = html as NSString
-        if let match = htmlMarker.firstMatch(
-            in: html, range: NSRange(location: 0, length: ns.length)) {
-            return MessageParser.stripHTML(ns.substring(to: match.range.location))
+        if let start = htmlMarkerStart(in: html) {
+            return MessageParser.stripHTML((html as NSString).substring(to: start))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return MessageParser.stripHTML(html)

@@ -14,7 +14,7 @@ final class SyncCPUEquivalenceTests: XCTestCase {
         return Data(base64Encoded: b64)
     }
 
-    private static func legacyStripHTML(_ html: String) -> String {
+    static func legacyStripHTML(_ html: String) -> String {
         var s = html
         for tag in ["style", "script", "head", "title"] {
             s = s.replacingOccurrences(
