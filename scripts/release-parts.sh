@@ -29,9 +29,21 @@ part() {
 
 lanes=""
 stop() {
-  local pid
+  local status=$?
   trap - EXIT
   trap '' INT TERM HUP
+  stop_lanes
+  # Last: with the terminal or a pipe closed, this can end the script. Also
+  # after Ctrl-C in a terminal: it reaches only the `sleep` below, in a group
+  # of its own, and its status ends the script without the INT trap.
+  if [ "$status" -gt 128 ]; then
+    echo "Release interrupted: nothing published." >&2
+  elif [ "$status" != 0 ]; then
+    echo "Release stopped: nothing published." >&2
+  fi
+}
+stop_lanes() {
+  local pid
   for pid in $lanes; do kill -TERM -- "-$pid" 2> /dev/null || true; done
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     for pid in $lanes; do
@@ -42,7 +54,7 @@ stop() {
   for pid in $lanes; do kill -KILL -- "-$pid" 2> /dev/null || true; done
 }
 trap stop EXIT
-trap 'echo "Release interrupted: nothing published." >&2; exit 130' INT TERM HUP
+trap 'exit 130' INT TERM HUP
 
 part ui-test-ci &
 lanes=$!
@@ -56,7 +68,6 @@ while [ -n "$left" ]; do
     if kill -0 "$pid" 2> /dev/null; then
       running="$running $pid"
     elif ! wait "$pid"; then
-      echo "Stopping the release: nothing published." >&2
       exit 1
     fi
   done

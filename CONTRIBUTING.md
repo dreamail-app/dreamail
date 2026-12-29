@@ -52,7 +52,8 @@ a cancelled run never counts. `make ui-test-ci` reuses a run that already
 passed in full on the commit, or several push and manual runs whose jobs
 add up (DEC-319: there the jobs a cancelled run did pass count), instead of
 starting another. On `main`'s head it waits for a run still going and re-runs
-only the failed jobs of a red one, once per job (DEC-327); `make release` calls it on `main`, where the push run
+only the failed jobs of a red one, once per job (DEC-327), and a pull request
+run does not count there; `make release` calls it on `main`, where the push run
 usually is one. A newer push to the
 same branch cancels the run it replaces; runs on `main` and for a release are
 never cancelled. The app it

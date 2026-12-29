@@ -636,7 +636,8 @@ ship-build: require-stable-signing gen
 # down the tests that measure time. Nothing below the parts runs, so nothing
 # is notarized or published, unless all of them passed; right before
 # publishing, HEAD, the clean tree and origin/main must still be the commit
-# this started from, and a tag that already exists must be on it.
+# this started from, a tag that already exists must be on it, and the built
+# app must carry it (DreaMailCommit, a short hash of any length from 7).
 release: RELEASE_SHA := $(shell git rev-parse HEAD)
 release: require-pushed gen
 	@if [ -z "$(TEAM)" ] || [ "$(VALID_SIGNING_IDENTITY)" != "yes" ]; then \
@@ -687,6 +688,11 @@ release: require-pushed gen
 		echo "the commit whose checks passed."; \
 		exit 1; \
 	fi
+	@built=$$(plutil -extract DreaMailCommit raw "$(SHIP_APP)/Contents/Info.plist" 2>/dev/null); \
+	case "$(RELEASE_SHA)" in "$$built"*) [ "$${#built}" -ge 7 ] ;; *) false ;; esac || { \
+		echo "Refusing release: the app was built from commit '$$built', not from $(RELEASE_SHA)."; \
+		exit 1; \
+	}
 	gh release create v$(VERSION) --target $(RELEASE_SHA) \
 		$(SHIP_DIR)/$(ZIP_NAME) \
 		$(SHIP_DIR)/$(DMG_NAME) \

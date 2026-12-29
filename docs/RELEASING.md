@@ -142,7 +142,8 @@ everyone." This doc is about `make release`.
      re-runs only the failed jobs of a red one: once for a job that failed (a
      second failure ends the release and names the job), again for a job that
      never got a runner. With no such run it starts a manual one: about
-     fifteen minutes, plus the time the macOS runners take to start.
+     fifteen minutes, plus the time the macOS runners take to start. If `main`
+     moved on meanwhile, or its head cannot be read, it starts nothing and stops.
    - `make test` (gate — must pass)
    - `make ship-build`: `xcodebuild ... -configuration Release` into `build/ddship.noindex`
      (with Distribution entitlements, via `DREAMAIL_APP_ENTITLEMENTS`)
@@ -165,8 +166,8 @@ everyone." This doc is about `make release`.
      `make dmg` packs the `make build` app the same way, without releasing.
    - `shasum -a 256 DreaMail-<version>.zip DreaMail-<version>.dmg > SHA256SUMS`
    - a last check that HEAD, the clean tree and `origin/main` are still the
-     commit the release started from, and that no tag `v<version>` is on
-     another commit
+     commit the release started from, that the built app carries that commit
+     (`DreaMailCommit`), and that no tag `v<version>` is on another commit
    - `gh release create v<version> --target <that commit> DreaMail-<version>.zip DreaMail-<version>.dmg SHA256SUMS --generate-notes`
    - `make tap-bump`: commits the new cask to a local clone of the Homebrew
      tap (step 6). It does not push.
@@ -308,6 +309,11 @@ path regardless of signing.
 
 - **`make release` stops at tests** — a test failed; the release is aborted
   before anything is published. Fix, commit, re-run.
+- **"CI failed …: failed again after its re-run"** — a job failed twice on
+  this commit, and every later `make release` on it stops there too. If the
+  code is at fault, fix it and push. If not (a flaky runner), re-run the failed
+  jobs by hand with the command the message gives, `gh run rerun <id> --failed`,
+  then run `make release` again: it waits for that run.
 - **"There is no XCFramework found at …" pointing at an old path** — the
   DerivedData cache went stale (e.g. the repo directory was moved/renamed).
   Fix: `rm -rf build/dd.noindex build/ddship.noindex` and re-run; packages

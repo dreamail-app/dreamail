@@ -5,11 +5,16 @@ all of them passed on the commit the release started from.
     python3 -m unittest discover -s scripts/tests -v
 """
 
+from __future__ import annotations  # the unit tests run this under Python 3.9
+
+import fcntl
 import os
+import pty
 import shutil
 import signal
 import subprocess
 import tempfile
+import termios
 import time
 import unittest
 from pathlib import Path
@@ -33,6 +38,7 @@ STUBS = {
   *-resolvePackageDependencies*) mkdir -p build/dd.noindex/SourcePackages build/ddship.noindex/SourcePackages ;;
   test*) part test ;;
   build*"-configuration Release"*) part build
+    for arg; do case "$arg" in DREAMAIL_COMMIT=*) echo "${arg#*=}" > "$STUBS/commit" ;; esac; done
     helper=build/ddship.noindex/Build/Products/Release/DreaMail.app/Contents/Library/DreaMailRelauncher.app/Contents/MacOS
     mkdir -p "$helper"; echo x > "$helper/DreaMailRelauncher"; chmod +x "$helper/DreaMailRelauncher" ;;
 esac
@@ -42,6 +48,7 @@ esac
     "plutil": """case "$2" in
   CFBundleShortVersionString) awk '/MARKETING_VERSION:/ {print $2; exit}' project.yml ;;
   DreaMailUpdateChannel) echo example/app ;;
+  DreaMailCommit) cat "$STUBS/commit" ;;
   *) echo YES ;;
 esac
 """,
@@ -98,11 +105,13 @@ class ReleaseTests(unittest.TestCase):
     def do(self, part: str, text: str) -> None:
         (self.stubs / f"{part}.do").write_text(text)
 
-    def start(self) -> subprocess.Popen:
+    def start(self, terminal: int | None = None) -> subprocess.Popen:
         return subprocess.Popen(
             ["make", "release", "TEAM=TEAM123456", "VALID_SIGNING_IDENTITY=yes", "VALID_DEVELOPER_IDENTITY="],
-            cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            start_new_session=True)
+            cwd=self.repo, env=self.env, stdin=terminal, stdout=terminal or subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True,
+            start_new_session=True,
+            preexec_fn=None if terminal is None else lambda: fcntl.ioctl(terminal, termios.TIOCSCTTY, 0))
 
     def release(self) -> tuple[int, str]:
         process = self.start()
@@ -129,6 +138,17 @@ class ReleaseTests(unittest.TestCase):
         else:
             self.fail(f"{part} is still running")
         self.assertNotIn(f"{part} end", self.events())
+
+    @staticmethod
+    def screen(keyboard: int) -> str:
+        """What is written to the terminal until every program has closed it."""
+        out = b""
+        try:
+            while chunk := os.read(keyboard, 4096):
+                out += chunk
+        except OSError:  # how Linux says the same
+            pass
+        return out.decode()
 
     def endless(self, part: str) -> None:
         self.do(part, f'echo $$ > "$STUBS/{part}.pid"; echo "{part} waits" >> "$STUBS/events"; sleep 300')
@@ -167,20 +187,39 @@ class ReleaseTests(unittest.TestCase):
                 self.assert_stopped("gate")
 
     def test_an_interruption_stops_every_part_and_publishes_nothing(self):
-        for sent in (signal.SIGINT, signal.SIGTERM):
-            with self.subTest(sent.name):
+        for sent in ("Ctrl-C", "closed", signal.SIGINT, signal.SIGTERM):
+            with self.subTest(sent):
                 (self.stubs / "events").write_text("")
                 self.endless("gate")
                 self.endless("test")
-                process = self.start()
+                keyboard, terminal = pty.openpty()
+                self.addCleanup(os.close, keyboard)
+                process = self.start(terminal if sent == "Ctrl-C" else None)
+                os.close(terminal)
                 for _ in range(300):
                     if {"gate waits", "test waits"} <= set(self.events()):
                         break
                     time.sleep(0.1)
-                # As a terminal does: to make and the script, not to the parts' own groups.
-                os.killpg(process.pid, sent)
-                out, _ = process.communicate(timeout=60)
+                if sent == "Ctrl-C":
+                    # The terminal sends it to its foreground group, which is the
+                    # script's `sleep` most of the time, not make or the script.
+                    os.write(keyboard, b"\x03")
+                    out = self.screen(keyboard)
+                    process.wait(timeout=60)
+                elif sent == "closed":
+                    # Nobody reads the output any more: its last message fails.
+                    process.stdout.close()
+                    os.killpg(process.pid, signal.SIGHUP)
+                    self.assertNotEqual(process.wait(timeout=60), 0)
+                    self.assertEqual(self.published(), [])
+                    self.assert_stopped("gate")
+                    self.assert_stopped("test")
+                    continue
+                else:
+                    os.killpg(process.pid, sent)  # make and the script, not the parts' own groups
+                    out, _ = process.communicate(timeout=60)
                 self.assert_refused(out, process.returncode)
+                self.assertIn("Release interrupted: nothing published.", out)
                 self.assert_stopped("gate")
                 self.assert_stopped("test")
 
@@ -196,17 +235,28 @@ class ReleaseTests(unittest.TestCase):
             "the tag is on another commit": f"cd {repo}; {commit}; git push -q origin HEAD:refs/tags/v$(awk "
                                             "'/MARKETING_VERSION:/ {print $2; exit}' project.yml); git reset -q --hard HEAD~1",
         }
+        def refused(why: str = "Refusing release") -> None:
+            status, out = self.release()
+            self.assert_refused(out, status)
+            self.assertIn(why, out)
+            self.assertIn("ship-build: passed", out)
+
         for label, change in cases.items():
             with self.subTest(label):
                 self.do("gate", f"( {change} )")
-                status, out = self.release()
-                self.assert_refused(out, status)
-                self.assertIn("Refusing release", out)
-                self.assertIn("ship-build: passed", out)
+                refused()
             if Path(f"{origin}.gone").exists():
                 Path(f"{origin}.gone").rename(origin)
             self.git("reset", "-q", "--hard", self.sha)
             self.git("push", "-q", "-f", "origin", "HEAD:main")
+        # That tag alone would refuse the next one.
+        self.git("push", "-q", "origin", "--delete", self.git("ls-remote", "--tags", "origin").split("\t")[1])
+        with self.subTest("HEAD moved for the build and moved back"):
+            self.do("gate", "true")
+            self.do("test", commit)
+            self.do("build", "git reset -q --hard HEAD~1")
+            refused("Refusing release: the app was built from commit")
+            self.assertEqual(self.git("rev-parse", "HEAD"), self.sha)
 
 
 if __name__ == "__main__":

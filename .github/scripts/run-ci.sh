@@ -11,6 +11,9 @@
 # (DEC-319): see green_across_runs. While SHA is main's head, a red run there
 # is resumed (only its failed jobs run again) instead of starting a new one
 # (DEC-327): see resume.
+# A pull request run counts only for another REF: it tests a merge with its
+# base, not SHA, and main publishes SHA. A new run on main starts only while
+# SHA is its head: a run is started on a branch, never on a commit.
 # With --check, only that verdict: nothing is started or re-run, and SHA must
 # be on the first-parent line of origin/REF in this checkout.
 # Used by the Integrate dreamail-openpgp workflow for main (the baseline)
@@ -93,10 +96,12 @@ own_runs() {
 
 # Whether CI passed on SHA (see the top); prints the run id.
 gate() {
-  local candidates id proof own proved
+  local candidates id proof own proved pull_request=pull_request
+  # HEAD: a detached checkout, as `make release` may run in.
+  case "$ref" in main|HEAD) pull_request="" ;; esac
   candidates=$(gh run list --workflow ci.yml --commit "$sha" --limit 50 \
     --json databaseId,event,status,conclusion \
-    --jq '.[] | select((.event == "pull_request" or .event == "push" or .event == "workflow_dispatch")
+    --jq '.[] | select((.event == "'"$pull_request"'" or .event == "push" or .event == "workflow_dispatch")
                        and .status == "completed" and .conclusion == "success") | .databaseId') || return 1
   for id in $candidates; do
     if full_run "$id"; then
@@ -128,21 +133,21 @@ gate() {
   return 1
 }
 
+main_head() {
+  gh api "repos/{owner}/{repo}/git/ref/heads/main" --jq .object.sha
+}
+
 # Whether SHA is main's head right now: a re-run of an older push run on main
 # would cancel the newest commit's run (they share a concurrency group).
 is_main_head() {
-  [ "$(gh api "repos/{owner}/{repo}/git/ref/heads/main" --jq .object.sha)" = "$sha" ]
-}
-
-attempt_of() {
-  gh run view "$1" --json attempt --jq .attempt
+  [ "$(main_head)" = "$sha" ]
 }
 
 # Waits up to $3 times 5 seconds for run $1 to have a newer attempt than $2.
 new_attempt() {
   local now
   for _ in $(seq 1 "$3"); do
-    now=$(attempt_of "$1") || now=""
+    now=$(gh run view "$1" --json attempt --jq .attempt) || now=""
     if [ -n "$now" ] && [ "$now" != "$2" ]; then
       return 0
     fi
@@ -165,10 +170,11 @@ follow() {
 # Status 1 when there is nothing to resume, or in any doubt: the caller
 # starts a new run. One re-run per job: a job that failed twice on SHA, on a
 # runner, ends the script as a failure. A cancelled job that had a runner
-# counts as failed (a job over its time limit ends that way too); one that
-# never got a runner does not.
+# counts as failed (a job over its time limit ends that way too), unless the
+# unit tests failed in that attempt: stop-on-unit-failure cancelled it. One
+# that never got a runner does not count.
 resume() {
-  local newest id attempt status conclusion own all twice
+  local newest id attempt status conclusion own all twice tries
   is_main_head || return 1
   newest=$(gh run list --workflow ci.yml --branch main --commit "$sha" --limit 50 \
     --json databaseId,event,attempt,status,conclusion \
@@ -187,34 +193,28 @@ resume() {
   # shellcheck disable=SC2086  # ids, one word each
   all=$(all_jobs $own) || return 1
   # An attempt that did not repeat a job lists it again, with its old runner
-  # and start time: one result, not two.
-  twice=$(jq -rs "$job_results"' by_job | map(select(.last.conclusion != "success")
-      | select([.results[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")]
-               | unique_by([.runner_id, .started_at]) | length >= 2) | .name) | join(", ")' <<< "$all") || return 1
+  # and start time: one result, not two, and its first attempt is the real one.
+  twice=$(jq -rs "$job_results"'
+      map(select(.name == "Unit tests & build" and .conclusion == "failure") | [.run_id, .run_attempt]) as $stopped
+      | by_job | map(select(.last.conclusion != "success")
+      | select(.results | sort_by(.run_attempt) | unique_by([.runner_id, .started_at])
+               | map(select(.conclusion == "failure" or .conclusion == "timed_out" or (.conclusion == "cancelled"
+                            and ([.run_id, .run_attempt] as $attempt | any($stopped[]; . == $attempt) | not))))
+               | length >= 2) | .name) | join(", ")' <<< "$all") || return 1
   run=$id
   if [ -n "$twice" ]; then
     echo "CI failed on $ref ($sha): failed again after its re-run: $twice." >&2
+    echo "If that is not the code's fault, re-run it by hand and start again: gh run rerun $id --failed" >&2
     exit_red
-  fi
-  # When no job failed on a runner, rerun-unacquired.yml re-runs the first
-  # attempt by itself: give it two minutes before doing it here.
-  if [ "$attempt" = 1 ] && [ "$conclusion" = failure ] \
-      && jq -es "$job_results"' map(select(.run_id == '"$id"' and .name != "CI result"
-          and (.conclusion | . != "success" and . != "skipped" and . != "neutral")))
-          | length > 0 and all(no_runner)' <<< "$all" > /dev/null \
-      && new_attempt "$id" "$attempt" 24; then
-    echo "CI on $ref: run $id, its jobs without a runner are being re-run." >&2
-    follow "$id"
-    return 0
   fi
   is_main_head || return 1
   echo "CI on $ref: run $id ended red, re-running its failed jobs." >&2
-  # Refused when someone else re-ran it meanwhile: then follow that attempt.
-  if ! gh api -X POST "repos/{owner}/{repo}/actions/runs/$id/rerun-failed-jobs" > /dev/null \
-      && [ "$(attempt_of "$id")" = "$attempt" ]; then
-    return 1
-  fi
-  if ! new_attempt "$id" "$attempt" 60; then
+  # Refused when another re-run started first (rerun-unacquired.yml, or a
+  # person): then that attempt shows up in a moment, and is followed.
+  tries=60
+  gh api -X POST "repos/{owner}/{repo}/actions/runs/$id/rerun-failed-jobs" > /dev/null || tries=12
+  if ! new_attempt "$id" "$attempt" "$tries"; then
+    [ "$tries" = 60 ] || return 1
     echo "CI run $id: its re-run did not start." >&2
     exit 2
   fi
@@ -241,7 +241,14 @@ fi
 # Starts a manual run on REF and finds it. The dispatch returns no run id:
 # the new run is the one that was not there before (no clock comparison).
 start() {
-  local before
+  local before head
+  if [ "$ref" = main ]; then
+    head=$(main_head) || head="an unknown commit (failed lookup)"
+    if [ "$head" != "$sha" ]; then
+      echo "main is at $head, not at $sha: a run started now would not test $sha. None started." >&2
+      exit 2
+    fi
+  fi
   before=$(runs '[.[].databaseId] | map(tostring) | join(" ")') || exit 2
   gh workflow run ci.yml --ref "$ref" >&2 || exit 2
   run=""

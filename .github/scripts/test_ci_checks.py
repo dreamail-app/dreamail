@@ -840,7 +840,7 @@ class RunCIReuseTests(TempFiles):
     SCRIPT = HERE / "run-ci.sh"
 
     def run_ci(self, runs: list[dict], jobs: dict[int, list[tuple[str, str]]],
-               events: dict[int, str] | None = None):
+               events: dict[int, str] | None = None, ref: str = "topic"):
         root = Path(self._dir.name)
         gh = root / "gh"
         gh.write_text(FAKE_GH)
@@ -852,7 +852,7 @@ class RunCIReuseTests(TempFiles):
                  "event": (events or {}).get(run_id, "push"), "status": "completed",
                  "conclusion": "success"}))
         env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(root)}
-        result = subprocess.run(["bash", str(self.SCRIPT), "--reuse", "main", "a" * 40],
+        result = subprocess.run(["bash", str(self.SCRIPT), "--reuse", ref, "a" * 40],
                                 capture_output=True, text=True, env=env, timeout=60)
         calls = (root / "calls.log").read_text()
         return result, "workflow run" in calls
@@ -1002,12 +1002,14 @@ class RunCIReuseTests(TempFiles):
                 self.assertTrue(dispatched, f"{label}: counted as green")
                 self.assertEqual(result.returncode, 2)
 
-    def test_pull_request_run_is_reused(self):
-        result, dispatched = self.run_ci(
-            [{**self.green(11, "pull_request"), "conclusion": "failure"}, self.green(12, "pull_request")],
-            {11: self.FULL, 12: self.FULL})
-        self.assertEqual(result.stdout.strip(), "12")
-        self.assertFalse(dispatched)
+    def test_pull_request_run_is_reused_but_not_for_main(self):
+        # It tests a merge with its base, not the commit itself.
+        for ref, reused in (("topic", "12"), ("main", ""), ("HEAD", "")):
+            with self.subTest(ref=ref):
+                result, _ = self.run_ci(
+                    [{**self.green(11, "pull_request"), "conclusion": "failure"}, self.green(12, "pull_request")],
+                    {11: self.FULL, 12: self.FULL}, ref=ref)
+                self.assertEqual(result.stdout.strip(), reused)
 
 
 # A gh with a memory, for the runs of one commit: each run has its attempts
@@ -1038,14 +1040,15 @@ def clock():
 
 def job(run, name, conclusion):
     ran = conclusion is not None
-    return {"name": name, "run_id": run["id"], "conclusion": conclusion or "cancelled",
+    return {"name": name, "run_id": run["id"], "run_attempt": len(run["attempts"]) + 1, "conclusion": conclusion or "cancelled",
             "steps": [{"name": "Test"}] if ran else [], "runner_id": 7 if ran else 0,
             "started_at": clock(), "completed_at": clock()}
 
 def rerun(run):
     results = run["next"].pop(0)
     # As GitHub does, the jobs that passed are listed again as they were.
-    run["attempts"].append([old if old["conclusion"] == "success" else job(run, old["name"], results.get(old["name"], "success"))
+    attempt = len(run["attempts"]) + 1
+    run["attempts"].append([{**old, "run_attempt": attempt} if old["conclusion"] == "success" else job(run, old["name"], results.get(old["name"], "success"))
                             for old in run["attempts"][-1]])
     run["status"] = "in_progress"
 
@@ -1063,13 +1066,14 @@ if args[:2] == ["workflow", "run"]:
     if not state["dispatch"]:
         sys.exit(1)
     run = {"id": 900 + len(state["runs"]), "event": "workflow_dispatch", "branch": "main", "status": "in_progress",
-           "next": state["dispatch"], "attempts": []}
+           "sha": state["heads"][0], "next": state["dispatch"], "attempts": []}
     results = state["dispatch"].pop(0)
     run["attempts"].append([job(run, name, results.get(name, "success")) for name in state["names"]])
     state["runs"].insert(0, run)
     finish()
 if args[:2] == ["run", "list"]:
-    finish([view(r) for r in state["runs"] if option("--event") in (None, r["event"]) and option("--branch") in (None, r["branch"])])
+    finish([view(r) for r in state["runs"] if option("--commit") in (None, r["sha"])
+            and option("--event") in (None, r["event"]) and option("--branch") in (None, r["branch"])])
 if "/git/ref/heads/main" in line:
     finish({"object": {"sha": state["heads"].pop(0) if len(state["heads"]) > 1 else state["heads"][0]}})
 run = next(r for r in state["runs"] if str(r["id"]) in re.split("[ /]", line))
@@ -1101,7 +1105,7 @@ class RunCIResumeTests(TempFiles):
 
     def job(self, run_id: int, name: str, conclusion: str | None, second: int) -> dict:
         """CONCLUSION None: the job never got a runner."""
-        return {"name": name, "run_id": run_id, "conclusion": conclusion or "cancelled",
+        return {"name": name, "run_id": run_id, "run_attempt": 1, "conclusion": conclusion or "cancelled",
                 "steps": [{"name": "Test"}] if conclusion else [], "runner_id": 5 if conclusion else 0,
                 "started_at": f"2026-12-28T00:00:{second:02d}Z", "completed_at": f"2026-12-28T01:00:{second:02d}Z"}
 
@@ -1119,7 +1123,7 @@ class RunCIResumeTests(TempFiles):
             (root / name).write_text(text)
             (root / name).chmod(0o755)
         (root / "state.json").write_text(json.dumps({
-            "runs": list(runs), "heads": heads or [self.HEAD], "auto": auto, "dispatch": list(dispatch),
+            "runs": [{"sha": sha, **run} for run in runs], "heads": heads or [self.HEAD], "auto": auto, "dispatch": list(dispatch),
             "broken": list(broken), "names": self.NAMES, "clock": 0}))
         env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(root)}
         result = subprocess.run(["bash", str(HERE / "run-ci.sh"), mode, "main", sha],
@@ -1128,25 +1132,40 @@ class RunCIResumeTests(TempFiles):
         return result, calls.count("rerun-failed-jobs"), calls.count("workflow run")
 
     def test_jobs_without_a_runner_are_rerun_not_the_whole_ci(self):
-        # The automatic re-run never comes: after its two minutes, one here.
         result, reruns, started = self.run_ci(self.red({self.CHAT: None}, [{}]))
         self.assertEqual((result.returncode, reruns, started), (0, 1, 0), result.stderr)
         self.assertEqual(result.stdout.strip(), "50")
 
-    def test_the_automatic_rerun_is_left_alone_and_followed(self):
-        result, reruns, started = self.run_ci(self.red({self.CHAT: None}, [{}]), auto=3)
-        self.assertEqual((result.returncode, reruns, started), (0, 0, 0), result.stderr)
-
     def test_a_rerun_refused_because_another_one_started_is_followed(self):
-        # The automatic re-run starts between the last look and ours.
-        result, reruns, started = self.run_ci(self.red({self.CHAT: None}, [{}]), auto=25,
+        # The automatic re-run came first and shows up at the third look.
+        result, reruns, started = self.run_ci(self.red({self.CHAT: None}, [{}]), auto=3,
                                               broken=["rerun-failed-jobs"])
         self.assertEqual((result.returncode, reruns, started), (0, 1, 0), result.stderr)
 
-    def test_one_real_failure_is_rerun_once_without_waiting(self):
-        result, reruns, started = self.run_ci(self.red({self.SHARD: "failure"}, [{}]), auto=99)
+    def test_one_real_failure_is_rerun_once(self):
+        result, reruns, started = self.run_ci(self.red({self.SHARD: "failure"}, [{}]))
         self.assertEqual((result.returncode, reruns, started), (0, 1, 0), result.stderr)
-        self.assertNotIn("without a runner", result.stderr)
+
+    UNIT = "Unit tests & build"
+
+    def test_a_job_stopped_by_a_unit_failure_did_not_fail(self):
+        # stop-on-unit-failure cancels the UI jobs: the shard's own first failure comes later.
+        stopped = {self.UNIT: "failure", self.SHARD: "cancelled", self.CHAT: "cancelled"}
+        result, reruns, started = self.run_ci(self.red(stopped, [{self.SHARD: "failure"}, {}]))
+        self.assertEqual((result.returncode, reruns, started), (0, 2, 0), result.stderr)
+        # Its second one is final, and so is the unit tests' second one.
+        for second, third, named in (({self.SHARD: "failure"}, {self.SHARD: "failure"}, self.SHARD),
+                                     ({**stopped}, {}, self.UNIT)):
+            with self.subTest(named=named):
+                result, _, _ = self.run_ci(self.red(stopped, [second, third, {}]))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"failed again after its re-run: {named}.", result.stderr)
+        # An attempt that lists it again, next to unit tests that passed, does not make it a failure.
+        run = self.red(stopped, [{self.SHARD: "failure"}, {}])
+        run["attempts"].append([{**(self.job(50, self.UNIT, "success", 9) if j["name"] == self.UNIT else j),
+                                 "run_attempt": 2} for j in run["attempts"][0]])
+        result, _, _ = self.run_ci(run)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_second_real_failure_ends_as_a_failure_and_names_the_job(self):
         for first, second in (("failure", "failure"), ("cancelled", "failure"), ("failure", "timed_out")):
@@ -1155,6 +1174,7 @@ class RunCIResumeTests(TempFiles):
                     self.red({self.SHARD: first}, [{self.SHARD: second}, {}]))
                 self.assertEqual((result.returncode, reruns, started), (1, 1, 0), result.stderr)
                 self.assertIn(f"failed again after its re-run: {self.SHARD}.", result.stderr)
+                self.assertIn("gh run rerun 50 --failed", result.stderr)
                 self.assertEqual(result.stdout.strip(), "50")
 
     def test_a_failure_in_two_runs_of_the_commit_is_a_second_failure(self):
@@ -1183,16 +1203,19 @@ class RunCIResumeTests(TempFiles):
         result, reruns, started = self.run_ci(self.red({}, status="in_progress"))
         self.assertEqual((result.returncode, reruns, started), (0, 0, 0), result.stderr)
 
-    def test_an_older_commit_is_never_rerun(self):
-        # Also when main moves during the wait for the automatic re-run.
+    def test_an_older_commit_is_never_rerun_and_starts_nothing(self):
+        # A run started on main would test its new head. Also when main moves meanwhile.
         for label, heads, results in (("before", ["b" * 40], {self.SHARD: "failure"}),
-                                      ("meanwhile", [self.HEAD, "b" * 40], {self.SHARD: None})):
+                                      ("meanwhile", [self.HEAD, "b" * 40], {self.SHARD: None}),
+                                      ("unknown", None, {self.SHARD: "failure"})):
             with self.subTest(label):
-                result, reruns, started = self.run_ci(self.red(results, [{}]), heads=heads, dispatch=[{}])
-                self.assertEqual((result.returncode, reruns, started), (0, 0, 1), result.stderr)
+                result, reruns, started = self.run_ci(self.red(results, [{}]), heads=heads, dispatch=[{}],
+                                                      broken=[] if heads else ["git/ref/heads/main"])
+                self.assertEqual((result.returncode, reruns, started), (2, 0, 0), result.stderr)
+                self.assertIn("None started", result.stderr)
 
     def test_a_failed_lookup_starts_the_whole_ci(self):
-        for broken in ("git/ref/heads/main", "--branch main", "runs/50/jobs", "rerun-failed-jobs"):
+        for broken in ("--branch main", "runs/50/jobs", "rerun-failed-jobs"):
             with self.subTest(broken=broken):
                 result, _, started = self.run_ci(self.red({self.SHARD: "failure"}, [{}]), broken=[broken],
                                                  dispatch=[{}])
@@ -1261,6 +1284,7 @@ class RunCIResumeTests(TempFiles):
                  ("a job without a runner", commits["head"], [self.red({self.SHARD: None}, [{}])], [], 1),
                  ("a run still going", commits["head"], [self.red({self.SHARD: None}, status="in_progress")], [], 1),
                  ("a missing shard", commits["head"], [partial], [], 1),
+                 ("only a pull request run", commits["head"], [self.red({}, event="pull_request")], [], 1),
                  ("only a release run", commits["head"], [self.red({}, event="release")], [], 1),
                  ("no run", commits["head"], [], [], 1),
                  ("an API error", commits["head"], [self.red({})], ["run list"], 1),
