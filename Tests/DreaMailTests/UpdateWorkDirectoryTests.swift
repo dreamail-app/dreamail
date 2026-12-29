@@ -120,7 +120,7 @@ final class UpdateWorkDirectoryTests: XCTestCase {
                 assetName: "DreaMail-1.0.0.zip",
                 checksumURL: try UpdateVerifySmokeTests.checksumFile(for: notAZip, assetName: "DreaMail-1.0.0.zip"),
                 expectedVersion: "1.0.0",
-                runningAppURL: Bundle.main.bundleURL,
+                running: .init(bundleID: nil, team: nil),
                 workRoot: root)
             XCTFail("a corrupt archive should not verify")
         } catch {}
@@ -150,7 +150,7 @@ final class UpdateWorkDirectoryTests: XCTestCase {
                 assetName: "DreaMail-99.99.99.zip",
                 checksumURL: try UpdateVerifySmokeTests.checksumFile(for: zip, assetName: "DreaMail-99.99.99.zip"),
                 expectedVersion: "99.99.99",
-                runningAppURL: app,
+                running: .init(bundleID: UpdateChecker.bundleIdentifier(of: app), team: nil),
                 workRoot: root)
             XCTFail("a version-mismatched update should not verify")
         } catch {}

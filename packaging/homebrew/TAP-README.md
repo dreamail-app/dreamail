@@ -29,6 +29,7 @@ it, macOS says it cannot verify the app: click **Done**, open
 DreaMail updates itself: an **Update app** button appears in the sidebar
 when a new version is out. The cask is marked `auto_updates`, so
 `brew upgrade` leaves it alone; `brew upgrade --greedy` also works.
+If DreaMail is open during the upgrade, it then asks you to restart it.
 
 ## Uninstall
 
