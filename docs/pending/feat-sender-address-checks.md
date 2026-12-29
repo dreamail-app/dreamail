@@ -19,6 +19,8 @@
   Domains such as `münchen.de` stay readable, and copying, replying and
   blocking still use the real address. Links follow the same, wider rule, and
   Chinese, Japanese and Korean domains in links now stay readable too.
+- **A crafted sender can no longer freeze DreaMail.** A very long word or run
+  of accents in the sender's name could hang the list or an opened message.
 
 ## docs/registro-decisioni.md: Decisioni
 

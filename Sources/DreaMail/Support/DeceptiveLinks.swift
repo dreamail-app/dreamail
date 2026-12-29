@@ -199,6 +199,10 @@ enum SenderImpersonation {
         return d.contains(".") ? d : nil
     }
 
+    /// Starts only where a local part can start (or right after the last
+    /// match), else one long word costs quadratic time. Not possessive
+    /// (`++`): that overflows ICU's stack on a very long word, which then
+    /// silently hides the addresses after it.
     private static let addressRegex = try! NSRegularExpression(
-        pattern: #"[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+"#, options: .caseInsensitive)
+        pattern: #"(?:\G|(?<![a-z0-9._%+-]))[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+"#, options: .caseInsensitive)
 }
