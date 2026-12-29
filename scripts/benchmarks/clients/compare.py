@@ -778,13 +778,15 @@ def main():
     # The job ends after 60 minutes, and a job that is cut off uploads nothing.
     started = float((work / "started").read_text()) if (work / "started").exists() else time.time()
     signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("took too long, stopped")))
+    finish = min(started + 57 * 60, float(os.environ.get("FINISH_BY") or "inf"))
     for key in keys:
-        if mode == "measure" and time.time() - started > 49 * 60:
+        # One app takes about eight minutes to measure.
+        if finish - time.time() < (8 if mode == "measure" else 1) * 60:
             failed[key] = "no time left in this job"
             continue
         print(f"::group::{mode} {key}", flush=True)
         app = App(work, key)
-        left = started + 57 * 60 - time.time()
+        left = finish - time.time()
         # One app that hangs may not take the time of the others.
         signal.alarm(max(1, int(min(left, (7 if mode == "setup" else 14) * 60))))
         try:

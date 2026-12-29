@@ -10,6 +10,10 @@ on:
         description: "Instead: compare with other mail clients, e.g. dreamail thunderbird betterbird flectar"
         required: false
         default: ''
+      finish_by:
+        description: "With clients: finish by this time, in seconds since 1970 (default: 57 minutes after the start)"
+        required: false
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -21,6 +25,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       WORK: /Users/Shared/clients
+      FINISH_BY: ${{ inputs.finish_by }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
