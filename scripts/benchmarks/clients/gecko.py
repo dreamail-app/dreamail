@@ -2,33 +2,21 @@
 """A Thunderbird or Betterbird profile with one IMAP account on localhost
 (docs/performance.md, "Other mail clients").
 
-  gecko.py PROFILE NSS_LIBRARY PORT USER PASSWORD
+  gecko.py PROFILE PORT USER
 
 Everything but the account and the first-run pages keeps its default. The
-password goes in the profile the way the app itself stores it, encrypted by
-the app's own NSS library; it opens a server that listens on localhost only.
-The account is written first: without the password the app asks for it.
+password comes from gecko-login.json, in the form the app itself stores it.
 """
 import base64
-import ctypes
+import gzip
 import json
 import sys
 import time
-import uuid
 from pathlib import Path
 
-profile, library, port, user, password = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
-
-
-class Item(ctypes.Structure):
-    _fields_ = [("type", ctypes.c_uint), ("data", ctypes.c_char_p), ("len", ctypes.c_uint)]
-
-
-class Out(ctypes.Structure):
-    _fields_ = [("type", ctypes.c_uint), ("data", ctypes.c_void_p), ("len", ctypes.c_uint)]
-
-
+profile, port, user = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
 profile.mkdir(parents=True, exist_ok=True)
+
 prefs = {
     # The account.
     "mail.accountmanager.accounts": "account1,account2", "mail.accountmanager.defaultaccount": "account1",
@@ -52,28 +40,11 @@ prefs = {
 }
 (profile / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in prefs.items()))
 
-nss = ctypes.CDLL(library)
-nss.PK11_GetInternalKeySlot.restype = ctypes.c_void_p
-nss.PK11_InitPin.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
-nss.PK11_NeedUserInit.argtypes = [ctypes.c_void_p]
-nss.PK11SDR_Encrypt.argtypes = [ctypes.POINTER(Item), ctypes.POINTER(Item), ctypes.POINTER(Out), ctypes.c_void_p]
-if nss.NSS_InitReadWrite(b"sql:" + str(profile).encode()):
-    sys.exit("NSS did not open the profile")
-slot = nss.PK11_GetInternalKeySlot()
-if nss.PK11_NeedUserInit(slot) and nss.PK11_InitPin(slot, None, b""):
-    sys.exit("NSS did not start the key store")
-
-
-def encrypted(value):
-    data, out = value.encode(), Out()
-    if nss.PK11SDR_Encrypt(Item(0, b"", 0), Item(0, data, len(data)), out, None):
-        sys.exit("NSS did not encrypt")
-    return base64.b64encode(ctypes.string_at(out.data, out.len)).decode()
-
-
+stored = json.loads((Path(__file__).resolve().parent / "gecko-login.json").read_text())
+(profile / "key4.db").write_bytes(gzip.decompress(base64.b64decode(stored["key4"])))
 now = int(time.time() * 1000)
 (profile / "logins.json").write_text(json.dumps({"nextId": 2, "version": 3, "potentiallyVulnerablePasswords": [], "dismissedBreachAlertsByLoginGUID": {}, "logins": [{
     "id": 1, "hostname": "imap://localhost", "httpRealm": "imap://localhost", "formSubmitURL": None,
-    "usernameField": "", "passwordField": "", "encryptedUsername": encrypted(user), "encryptedPassword": encrypted(password),
-    "guid": "{%s}" % uuid.uuid4(), "encType": 1, "timeCreated": now, "timeLastUsed": now, "timePasswordChanged": now, "timesUsed": 1}]}))
-nss.NSS_Shutdown()
+    "usernameField": "", "passwordField": "", "encryptedUsername": stored["user"], "encryptedPassword": stored["password"],
+    "guid": "{6f1c2a9e-0b7d-4c3e-9a51-2d8f7e4b1c00}", "encType": 1, "timeCreated": now, "timeLastUsed": now, "timePasswordChanged": now,
+    "timesUsed": 1}]}))

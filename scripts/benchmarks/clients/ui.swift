@@ -10,7 +10,9 @@
 //   ui press PID REGEX                   presses the first button-like element that matches
 //   ui fields PID                        the text fields, as JSON
 //   ui fill PID INDEX TEXT               types TEXT into the INDEXth text field
-//   ui click X Y | ui type TEXT | ui key CODE [cmd]
+//   ui click X Y | ui type TEXT | ui key CODE [cmd] | ui scroll X Y LINES
+//   ui bounds PID                        the biggest window's frame, without touching the app
+//   ui decline [SECONDS]                 answers "Don't Allow" to a privacy question of macOS
 import AppKit
 import ApplicationServices
 
@@ -103,6 +105,18 @@ func isField(_ element: AXUIElement) -> Bool {
     ["AXTextField", "AXTextArea", "AXComboBox", "AXSecureTextField"].contains(text(element, kAXRoleAttribute))
 }
 
+/// Every window on the screen, front to back, as the window server has it.
+func screenWindows() -> [(pid: pid_t, owner: String, layer: Int, box: CGRect)] {
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+    return list.map { window in
+        let bounds = (window["kCGWindowBounds"] as? [String: Any]) ?? [:]
+        func side(_ name: String) -> Double { (bounds[name] as? NSNumber)?.doubleValue ?? 0 }
+        return (pid_t((window["kCGWindowOwnerPID"] as? NSNumber)?.int32Value ?? 0), (window["kCGWindowOwnerName"] as? String) ?? "",
+                (window["kCGWindowLayer"] as? NSNumber)?.intValue ?? 0,
+                CGRect(x: side("X"), y: side("Y"), width: side("Width"), height: side("Height")))
+    }
+}
+
 func number(_ string: String) -> Int { Int(string) ?? 0 }
 
 @main
@@ -180,7 +194,7 @@ struct UI {
             }
         case "press":
             let pid = pid_t(number(args[0]))
-            let roles = ["AXButton", "AXRadioButton", "AXCheckBox", "AXLink", "AXMenuItem", "AXPopUpButton", "AXCell", "AXRow", "AXTab"]
+            let roles = ["AXButton", "AXRadioButton", "AXCheckBox", "AXLink", "AXMenuItem", "AXPopUpButton", "AXTab"]
             for (_, element) in elements(pid) where roles.contains(text(element, kAXRoleAttribute)) {
                 let name = label(element)
                 guard name.range(of: args[1], options: [.regularExpression, .caseInsensitive]) != nil,
@@ -210,8 +224,49 @@ struct UI {
             usleep(200_000)
             key(0, .maskCommand)  // select all
             type(args[2])
-            usleep(200_000)
+            usleep(300_000)
+            if text(field, kAXValueAttribute).isEmpty {
+                print("set by accessibility:", AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, args[2] as CFString).rawValue)
+                usleep(200_000)
+            }
             print("now:", text(field, kAXValueAttribute))
+        case "scroll":
+            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: number(args[0]), y: number(args[1])),
+                    mouseButton: .left)?.post(tap: .cghidEventTap)
+            usleep(150_000)
+            for _ in 0..<10 {
+                CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(number(args[2]) / 10), wheel2: 0, wheel3: 0)?
+                    .post(tap: .cghidEventTap)
+                usleep(30_000)
+            }
+        case "bounds":
+            let mine = screenWindows().filter { $0.pid == pid_t(number(args[0])) && $0.layer == 0 }
+            guard let box = mine.map({ $0.box }).max(by: { $0.width * $0.height < $1.width * $1.height }) else { fail("no window") }
+            print(Int(box.minX), Int(box.minY), Int(box.width), Int(box.height))
+        case "decline":
+            // The question is a small window of a system process.
+            let end = Date().addingTimeInterval(Double(args.first ?? "") ?? 1)
+            repeat {
+                for window in screenWindows() where window.layer > 0 && (200...400).contains(window.box.width) && (150...400).contains(window.box.height) {
+                    print("small window of \(window.owner):", window.box)
+                    let known = window.owner == "UserNotificationCenter" || (abs(window.box.width - 260) < 30 && abs(window.box.height - 234) < 60)
+                    let refuse = elements(window.pid).first {
+                        text($0.element, kAXRoleAttribute) == "AXButton"
+                            && label($0.element).range(of: "^don.t allow", options: [.regularExpression, .caseInsensitive]) != nil
+                    }
+                    if let refuse, AXUIElementPerformAction(refuse.element, kAXPressAction as CFString) == .success {
+                        print("declined")
+                    } else if !known {
+                        continue
+                    } else {
+                        // "Don't Allow" is the left of the two buttons at the bottom.
+                        click(CGPoint(x: window.box.minX + window.box.width * 0.27, y: window.box.minY + window.box.height * 0.87))
+                        print("declined with a click")
+                    }
+                    return
+                }
+                usleep(500_000)
+            } while Date() < end
         case "click":
             click(CGPoint(x: number(args[0]), y: number(args[1])))
         case "type":

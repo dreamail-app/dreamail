@@ -4,7 +4,7 @@
 //   screen shot OUT.png [X,Y,W,H]
 //   screen text IN.png                    the text on a picture, as JSON (Vision)
 //   screen diff A.png B.png X,Y,W,H       the box of what differs in the area, as X Y W H
-//   screen start X,Y,W,H --list X,Y,W,H --words a,b,c [--seconds N] [--save DIR] -- APP [K=V ...] [-- ARG ...]
+//   screen start X,Y,W,H --list X,Y,W,H [--seconds N] [--save DIR] -- APP [K=V ...] [-- ARG ...]
 //   screen clicks X,Y,W,H --points X,Y;X,Y;... [--seconds N] [--save DIR]
 // Areas and points are in points of the main display. Times are in ms from
 // just before the launch request or the mouse press.
@@ -70,6 +70,45 @@ struct Picture {
             }
         }
         return count
+    }
+}
+
+/// The text of an area as it is on the final picture: which pixels are ink,
+/// how much they stand out from the background, and the rest.
+struct Text {
+    private var ink: [(at: Int, contrast: Int)] = [], paper: [(at: Int, shade: Int)] = []
+    private let ground: Int
+
+    static func shade(_ p: [UInt8], _ i: Int) -> Int { (Int(p[i]) * 11 + Int(p[i + 1]) * 59 + Int(p[i + 2]) * 30) / 100 }
+
+    init(_ picture: Picture, in area: CGRect) {
+        var places: [Int] = [], count = [Int](repeating: 0, count: 256)
+        for y in max(0, Int(area.minY))..<min(picture.height, Int(area.maxY)) {
+            for x in max(0, Int(area.minX))..<min(picture.width, Int(area.maxX)) {
+                let i = (y * picture.width + x) * 4
+                places.append(i)
+                count[Text.shade(picture.pixels, i)] += 1
+            }
+        }
+        ground = count.indices.max { count[$0] < count[$1] } ?? 255
+        for i in places {
+            let shade = Text.shade(picture.pixels, i)
+            if abs(shade - ground) > 60 { ink.append((i, shade - ground)) } else { paper.append((i, shade)) }
+        }
+    }
+
+    var pixels: Int { ink.count }
+
+    /// Four fifths of the ink has at least 40% of its strength, on the
+    /// background it has in the end: the text can be read.
+    func isReadable(on picture: Picture) -> Bool {
+        guard !ink.isEmpty else { return false }
+        let strong = ink.filter { spot in
+            let now = Text.shade(picture.pixels, spot.at) - ground
+            return spot.contrast > 0 ? now * 10 >= spot.contrast * 4 : now * 10 <= spot.contrast * 4
+        }.count
+        let quiet = paper.filter { abs(Text.shade(picture.pixels, $0.at) - $0.shade) <= 40 }.count
+        return strong * 5 >= ink.count * 4 && quiet * 5 >= paper.count * 4
     }
 }
 
@@ -139,16 +178,25 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 }
 
 func read(_ image: CGImage) -> [(text: String, box: CGRect)] {
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = false
-    try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-    let width = Double(image.width), height = Double(image.height)
-    return (request.results ?? []).compactMap { line in
-        guard let best = line.topCandidates(1).first else { return nil }
-        let b = line.boundingBox
-        return (best.string, CGRect(x: b.minX * width, y: (1 - b.maxY) * height, width: b.width * width, height: b.height * height))
+    // A virtual machine may lack what the accurate model runs on.
+    for (level, onlyCPU) in [(VNRequestTextRecognitionLevel.accurate, false), (.accurate, true), (.fast, true)] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = level
+        request.usesLanguageCorrection = false
+        if onlyCPU, request.responds(to: NSSelectorFromString("setUsesCPUOnly:")) { request.setValue(true, forKey: "usesCPUOnly") }
+        do { try VNImageRequestHandler(cgImage: image, options: [:]).perform([request]) } catch {
+            FileHandle.standardError.write(Data("text recognition: \(error)\n".utf8))
+            continue
+        }
+        let width = Double(image.width), height = Double(image.height)
+        let lines = (request.results ?? []).compactMap { line -> (text: String, box: CGRect)? in
+            guard let best = line.topCandidates(1).first else { return nil }
+            let b = line.boundingBox
+            return (best.string, CGRect(x: b.minX * width, y: (1 - b.maxY) * height, width: b.width * width, height: b.height * height))
+        }
+        if !lines.isEmpty { return lines }
     }
+    return []
 }
 
 func save(_ image: CGImage?, _ path: String) {
@@ -223,7 +271,6 @@ struct Screen {
 
     @MainActor static func start(_ args: [String], _ option: (String) -> String?) async throws {
         let area = rect(args[0]), list = rect(option("--list") ?? "").offsetBy(dx: -area.minX, dy: -area.minY)
-        let words = Set((option("--words") ?? "").lowercased().split(separator: ",").map(String.init))
         let seconds = Double(option("--seconds") ?? "") ?? 12
         var rest = Array(args[(args.firstIndex(of: "--")! + 1)...])
         let app = URL(fileURLWithPath: rest.removeFirst())
@@ -252,31 +299,18 @@ struct Screen {
         // A window covers far more than 2% of its own area as soon as it shows.
         let least = Int(area.width * area.height * 0.02)
         let window = after.first { $0.changed(from: before, in: CGRect(origin: .zero, size: area.size), enough: least) >= least }
-        // The words of the first rows that can be read on a picture.
-        func readable(_ picture: Picture) -> Int {
-            guard let image = picture.image()?.cropping(to: list) else { return 0 }
-            let seen = read(image).flatMap { $0.text.lowercased().split { !$0.isLetter }.map(String.init) }
-            return words.intersection(seen).count
-        }
-        // Only pictures on which the first rows changed can be the one.
-        var steps: [Picture] = []
-        for picture in after where picture.changed(from: steps.last ?? before, in: list, enough: 1) > 0 { steps.append(picture) }
-        let final = steps.last.map(readable) ?? 0
-        let needed = max(1, (final * 3 + 3) / 4)
-        var low = 0, high = steps.count - 1
-        while low < high {
-            let middle = (low + high) / 2
-            if readable(steps[middle]) >= needed { high = middle } else { low = middle + 1 }
-        }
-        let rows = steps.indices.contains(low) && final > 0 ? steps[low] : nil
+        // The first rows as they are in the end, and the first picture that has them.
+        let text = after.last.map { Text($0, in: list) }
+        let at = text.flatMap { text in after.firstIndex { text.isReadable(on: $0) } }
+        let rows = at.map { after[$0] }
         if let directory = option("--save") {
             save(rows?.image(), "\(directory)/list-shown.png")
-            if low > 0 { save(steps[low - 1].image(), "\(directory)/list-before.png") }
+            if let at, at > 0 { save(after[at - 1].image(), "\(directory)/list-before.png") }
             save(window?.image(), "\(directory)/window-first.png")
             save(after.last?.image(), "\(directory)/launch-end.png")
         }
         printJSON(["pid": Int(running.processIdentifier), "window_ms": orNull(window.map(ms)), "list_ms": orNull(rows.map(ms)),
-                   "words_read": final, "words_needed": needed, "pictures": after.count, "dropped": recorder.dropped,
+                   "ink_pixels": text?.pixels ?? 0, "pictures": after.count, "dropped": recorder.dropped,
                    "last_change_ms": orNull(after.last.map(ms))] as [String: Any])
     }
 
@@ -315,10 +349,9 @@ struct Screen {
                     complete = picture
                 }
             }
-            let title = after.last?.image().map { read($0).prefix(12).map(\.text).joined(separator: " / ") } ?? ""
-            if let directory = option("--save") { save(after.last?.image(), "\(directory)/click-\(index).png") }
+            if let directory = option("--save") { save((after.last ?? before).image(), String(format: "%@/click-%02d.png", directory, index)) }
             results.append(["first_ms": orNull(first.map(ms)), "complete_ms": orNull(first == nil ? nil : complete.map(ms)),
-                            "pictures": after.count, "text": title])
+                            "pictures": after.count, "changes_ms": after.prefix(12).map(ms)])
         }
         await recorder.stop()
         printJSON(results)

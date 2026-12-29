@@ -5,7 +5,7 @@
 #   prepare.sh display WORK   a display that holds a 1320 x 800 window
 #   prepare.sh mailbox WORK   Flectar's test mailbox, from its own repository
 #   prepare.sh build WORK     DreaMail, Release, with every switch the release has, on that mailbox
-#   prepare.sh server WORK    Dovecot and an SMTP sink on localhost, their certificate trusted
+#   prepare.sh server WORK    an IMAP server and an SMTP sink on localhost, their certificate trusted
 set -euo pipefail
 if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
     echo "Use the Inbox latency workflow: this changes the machine it runs on." >&2
@@ -73,7 +73,7 @@ build)
     rm -rf "$work/dd" "$tree"
     ;;
 server)
-    sudo PATH="${JAVA_HOME_21_arm64:-/usr}/bin:$PATH" IMAP_PORT=143 IMAPS_PORT=993 MAIL_USER="$(id -un)" bash "$here/dovecot.sh" start "$work/dovecot" "$work/Maildir" "$work/mailserver"
+    sudo PATH="${JAVA_HOME_21_arm64:-/usr}/bin:$PATH" IMAP_PORT=143 IMAPS_PORT=993 bash "$here/greenmail.sh" "$work/Maildir" "$work/mailserver"
     sudo chmod 644 "$work/mailserver/key.pem"
     sudo nohup python3 "$here/smtp-sink.py" "$work/mailserver/cert.pem" "$work/mailserver/key.pem" 587 465 > "$work/out/smtp.log" 2>&1 &
     sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$work/mailserver/cert.pem" \

@@ -2,12 +2,12 @@
 """Memory, speed and use at rest of DreaMail and other mail clients on one
 macOS machine (docs/performance.md, "Other mail clients").
 
-  compare.py WORK probe APP...     sets each app up, takes pictures, measures nothing
-  compare.py WORK measure APP...   sets up and measures each app, one after the other
+  compare.py WORK setup APP...     installs each app, adds the account, finds the rows
+  compare.py WORK measure APP...   measures each app, after its set-up if it had none
   compare.py WORK report           the tables of WORK/results.json
 
 WORK holds the tools and inputs that .github/workflows/inbox-latency.yml
-prepares: bin/ui, bin/screen, Maildir, nothing else. Throwaway CI runners
+prepares: bin/ui, bin/screen and Maildir. Throwaway CI runners
 only: it installs apps, trusts a certificate and drives the desktop.
 """
 import ctypes
@@ -36,7 +36,7 @@ CLICKS = [1, 2, 3, 4, 5, 6, 0, 3, 1, 5, 2, 4]
 GITHUB = "https://github.com"
 
 APPS = {
-    "dreamail": {"name": "DreaMail (this commit)", "app": "/Applications/DreaMailBench.app", "signposts": True, "env": ["DREAMAIL_DEMO=1"]},
+    "dreamail": {"name": "DreaMail (this commit)", "app": "/Applications/DreaMailBench.app", "signposts": True, "seconds": 7, "env": ["DREAMAIL_DEMO=1"]},
     "dreamail-release": {
         "name": "DreaMail 0.14.5 (released, demo mailbox)", "app": "/Applications/DreaMail.app", "env": ["DREAMAIL_DEMO=1"],
         # Its own demo mail: the released app cannot open the benchmark's.
@@ -54,7 +54,7 @@ APPS = {
         "url": "https://www.betterbird.eu/downloads/MacDiskImage/betterbird-153.9.0esr-bb15.en-US.mac-arm64.dmg",
         "sha256": "9b6302babbdd0988145fa3e9d099d1149aab7e9e12ad57ebcd725ca4c9ad5a0f"},
     "flectar": {
-        "name": "Flectar Mail", "app": "/Applications/Flectar Mail.app", "wizard": True,
+        "name": "Flectar Mail", "seconds": 7, "app": "/Applications/Flectar Mail.app", "wizard": True,
         "url": f"{GITHUB}/flectar/mail/releases/download/v0.1.0-beta.2/flectar-mail-0.1.0-beta.2-macos-arm64.dmg",
         "sha256": "ca80791a798d38ac5fdbd873afa88eb45fb40ba91da8f4c6416cbdf583d4d110"},
     "nimbra": {
@@ -215,12 +215,15 @@ class App:
         self.version = run("plutil", "-extract", "CFBundleShortVersionString", "raw", info)
         print(f"  {self.name}: version {self.version}, build {run('plutil', '-extract', 'CFBundleVersion', 'raw', info, check=False)}")
         if self.spec.get("gecko"):
-            libraries = f"{self.path}/Contents/MacOS"
-            try:
-                run(sys.executable, HERE / "gecko.py", self.work / "profiles" / self.key, f"{libraries}/libnss3.dylib", IMAP, USER, PASSWORD,
-                    env={**os.environ, "DYLD_LIBRARY_PATH": libraries})
-            except RuntimeError as error:
-                print("  the password is not in the profile, the app will ask for it:", error)
+            run(sys.executable, HERE / "gecko.py", self.work / "profiles" / self.key, IMAP, USER)
+
+    def labels(self, on):
+        """Gecko builds its accessibility tree only for some clients: always
+        for finding the rows, never different from the default when timed."""
+        if self.spec.get("gecko"):
+            settings = self.work / "profiles" / self.key / "user.js"
+            lines = [line for line in settings.read_text().splitlines() if "accessibility.force_disabled" not in line]
+            settings.write_text("\n".join([*lines, f'user_pref("accessibility.force_disabled", {-1 if on else 0});', ""]))
 
     def launch(self):
         self.pid = int(self.ui("launch", self.path, *self.arguments))
@@ -246,6 +249,16 @@ class App:
         self.pid = None
         time.sleep(2)
 
+    def bounds(self):
+        return tuple(map(int, self.ui("bounds", self.pid).split()))
+
+    def ensure_place(self):
+        """The window at its place. Asks the window server, not the app: an
+        app that is asked by an accessibility client may load more code."""
+        if self.bounds() != WINDOW:
+            print("  the window is at", self.bounds(), "and is moved")
+            self.place()
+
     def place(self):
         for _ in range(40):
             try:
@@ -267,38 +280,41 @@ class App:
         their accessibility labels. It never accepts terms or licences and
         never signs up for anything: those pages stop it."""
         values = [(r"smtp.*port|outgoing.*port", str(SMTPS)), (r"imap.*port|incoming.*port", str(IMAPS)),
-                  (r"smtp|outgoing", "localhost"), (r"imap|incoming", "localhost"),
-                  (r"password", PASSWORD), (r"user", USER), (r"mail|address", USER), (r"name", "Test User")]
-        ports = [str(IMAPS), str(SMTPS)]
-        for step in range(9):
+                  (r"smtp|outgoing", "localhost"), (r"imap|incoming|^(host|server)", "localhost"),
+                  (r"password", PASSWORD), (r"user|login", USER), (r"mail|address", USER), (r"name", "Test User")]
+        go = r"^(connect account|connect|continue|next|add account|sign in|log in|check|save|finish|done|start)\b"
+        for step in range(14):
             time.sleep(3)
-            self.shot(f"setup-{step}")
+            self.ui("decline", 0, check=False)
+            self.shot(f"setup-{step:02d}")
             tree = self.ui("tree", self.pid, check=False)
-            (self.out / f"setup-{step}.txt").write_text(tree)
-            if self.find_rows(f"setup-{step}-rows", quiet=True):
+            (self.out / f"setup-{step:02d}.txt").write_text(tree)
+            if len(self.rows_in(tree)) >= 3:
                 print(f"  the mail list shows after {step} set-up steps")
                 return
-            fields, port = json.loads(self.ui("fields", self.pid) or "[]"), 0
+            fields, ports = json.loads(self.ui("fields", self.pid, check=False) or "[]"), [str(IMAPS), str(SMTPS)]
             for field in fields:
-                name, value = field["label"].lower(), None
-                if name.strip(" *:") == "port":
-                    value, port = ports[min(port, 1)], port + 1
+                name, value = field["label"].lower().strip(" *:"), None
+                if re.fullmatch(r"port( \| port)*", name):
+                    value = ports.pop(0) if ports else None
                 else:
                     value = next((v for pattern, v in values if re.search(pattern, name)), None)
                     if field["secure"]:
                         value = PASSWORD
-                if value is not None and field["value"] != value:
+                # A password reads as dots of its length.
+                if value is not None and field["value"] != value and not (value == PASSWORD and len(field["value"]) == len(PASSWORD)):
                     print(f"  field {field['index']} [{field['label']}] = {value}:", self.ui("fill", self.pid, field["index"], value, check=False)[-60:])
-            order = ([] if fields else [r"another provider|other provider|^other|imap|manual"]) + [
-                r"^(connect account|connect|continue|next|add account|sign in|log in|check|save|finish|done|start)\b",
-                r"manual|set up yourself|enter .*server|imap", r"get started|add .*account|skip|not now|later"]
-            for pattern in order:
-                pressed = self.ui("press", self.pid, pattern, check=False)
-                if pressed:
-                    print(f"  step {step}: {pressed}")
-                    break
-            else:
-                print(f"  step {step}: nothing to press")
+            pressed = self.ui("press", self.pid, go, check=False) if fields else ""
+            if fields and not pressed:
+                # The button may be below the edge of the window.
+                left, top, width, height = self.bounds()
+                self.ui("scroll", left + width // 2, top + height // 2, -100)
+                time.sleep(1)
+                pressed = self.ui("press", self.pid, go, check=False)
+            for pattern in (r"another provider|other provider|another address|^other|^imap", go, r"manual|set up yourself|enter .*server|imap",
+                            r"get started|add .*account|skip|not now|later"):
+                pressed = pressed or self.ui("press", self.pid, pattern, check=False)
+            print(f"  step {step}: {pressed or 'nothing to press'}")
         raise RuntimeError("the set-up pages did not lead to the mail list")
 
     def answer_password(self):
@@ -319,65 +335,113 @@ class App:
         pages = [message.get_body(("html",)) for message in inbox]
         return [(message["Subject"], bool(page and 'class="wrap"' in page.get_content())) for message, page in zip(inbox, pages)]
 
-    def find_rows(self, name, quiet=False):
-        """The rows of the newest messages: [{subject, html, x, y}, ...]."""
-        lines = self.read(name)
+    def rows_in(self, tree):
+        """The rows by their accessibility labels."""
+        spots = []
+        for line in tree.splitlines():
+            found = re.search(r"@(-?\d+),(-?\d+) (\d+)x(\d+)$", line)
+            if found:
+                spots.append((line, *map(int, found.groups())))
         rows = []
         for subject, newsletter in self.targets():
+            mine = [spot for spot in spots if subject[:32] in spot[0] and spot[3] > 20 and 8 < spot[4] < 160
+                    and WINDOW[1] + 40 < spot[2] < WINDOW[1] + WINDOW[3] - 20]
+            if mine:
+                # The list is left of the reading pane; a row holds its texts.
+                _, x, y, width, height = min(mine, key=lambda spot: (spot[1] > min(m[1] for m in mine) + 60, -spot[3]))
+                rows.append({"subject": subject, "newsletter": newsletter, "x": x, "y": y, "width": width, "height": height, "by": "accessibility"})
+        return rows
+
+    def rows_on(self, name):
+        """The rows by the text on a picture, for an app without labels."""
+        lines, rows = self.read(name), []
+        (self.out / f"{name}-text.json").write_text(json.dumps(lines))
+        for subject, newsletter in self.targets():
             best = None
-            forms = [subject, subject.split(": ", 1)[-1]]
             for line in lines:
                 seen = line["text"].strip()
                 if len(seen) < 10 or line["y"] < WINDOW[1] + 40:
                     continue
-                for form in forms:
+                for form in (subject, subject.split(": ", 1)[-1]):
                     size = min(len(seen), len(form))
                     score = difflib.SequenceMatcher(None, seen[:size].lower(), form[:size].lower()).ratio()
-                    # The list is left of the reading pane, which may show the same subject.
                     if size >= 10 and score > 0.86 and (best is None or line["x"] < best["x"] - 20):
                         best = line
             if best:
-                rows.append({"subject": subject, "newsletter": newsletter,
-                             "x": best["x"], "y": best["y"], "width": best["width"], "height": best["height"]})
-        if not quiet:
-            for row in rows:
-                print(f"  row at {row['x']:.0f},{row['y']:.0f}: {row['subject']}")
-        return sorted(rows, key=lambda row: row["y"]) if len(rows) >= 3 else []
+                rows.append({"subject": subject, "newsletter": newsletter, "x": best["x"], "y": best["y"], "width": best["width"],
+                             "height": best["height"], "by": "picture"})
+        return rows
+
+    def find_rows(self, name):
+        """The rows of the newest messages, from the top: [{subject, x, y, ...}, ...]."""
+        self.ui("tree", self.pid, check=False)  # some apps build their tree only once somebody asks
+        time.sleep(2)
+        tree = self.ui("tree", self.pid, check=False)
+        (self.out / f"{name}.txt").write_text(tree)
+        rows = max(self.rows_in(tree), self.rows_on(name), key=len)
+        return sorted(rows, key=lambda row: row["y"])
+
+    def click_inbox(self):
+        """Opens the Inbox of an app that starts elsewhere."""
+        tree = self.ui("tree", self.pid, check=False)
+        (self.out / "folders.txt").write_text(tree)
+        for line in tree.splitlines():
+            found = re.search(r"(?:\[|= |\| )Inbox\b.*@(-?\d+),(-?\d+) (\d+)x(\d+)$", line)
+            if found:
+                x, y, width, height = map(int, found.groups())
+                if x < 400 and y > WINDOW[1] + 40 and 8 < height < 80:
+                    self.ui("click", x + width // 2, y + height // 2)
+                    return "accessibility"
+        for line in self.read("folders"):
+            if line["text"].strip().lower().startswith("inbox") and line["x"] < 400:
+                self.ui("click", int(line["x"] + 20), int(line["y"] + line["height"] / 2))
+                return "picture"
+        return "not found"
 
     def setup(self):
         self.install()
+        self.labels(True)
         self.launch()
+        print(self.ui("decline", 30 if self.spec.get("gecko") else 2, check=False))
         self.place()
         if self.spec.get("wizard"):
             self.wizard()
         time.sleep(5)
         if self.spec.get("gecko"):
             self.answer_password()
-        wait_quiet(self.pid)
-        if self.spec.get("gecko"):
-            inbox = next((line for line in self.read("folders") if line["text"].strip().lower().startswith("inbox") and line["x"] < 400), None)
-            if inbox:
-                self.ui("click", int(inbox["x"] + 20), int(inbox["y"] + inbox["height"] / 2))
-            time.sleep(5)
             wait_quiet(self.pid)
+            print("  Inbox opened by:", self.click_inbox())
+            time.sleep(5)
+        wait_quiet(self.pid)
         self.frame = self.place()
         self.rows = self.find_rows("inbox")
-        if len(self.rows) < 7:
-            raise RuntimeError(f"only {len(self.rows)} of the seven messages found in the list")
+        for row in self.rows:
+            print(f"  row at {row['x']:.0f},{row['y']:.0f} {row['width']:.0f}x{row['height']:.0f} by {row['by']}: {row['subject']}")
+        if len(self.rows) < 5:
+            raise RuntimeError(f"only {len(self.rows)} of the messages found in the list")
+        self.rows = self.rows[:7]
+        self.find_pane()
+        (self.out / "state.json").write_text(json.dumps({key: getattr(self, key) for key in ("version", "frame", "rows", "pane", "newsletter")}))
 
+    def load(self):
+        state = json.loads((self.out / "state.json").read_text())
+        for key, value in state.items():
+            setattr(self, key, value)
 
     # ------------------------------------------------------ measurements
 
     def center(self, index):
         row = self.rows[index]
-        return int(row["x"] + min(row["width"], 80) / 2), int(row["y"] + row["height"] / 2)
+        # The middle: a row has its star and its check box at the ends.
+        return int(row["x"] + row["width"] * 0.55), int(row["y"] + row["height"] / 2)
 
     def find_pane(self):
         """Where the message shows: what differs between two messages below
         the seven rows, where the list stays as it is. The last 20 points are
         left out: scroll bars live there."""
-        newsletter = next((i for i in range(7) if self.rows[i]["newsletter"]), 0)
-        other = next((i for i in range(7) if not self.rows[i]["newsletter"]), 1)
+        count = len(self.rows)
+        newsletter = next((i for i in range(count) if self.rows[i]["newsletter"]), 0)
+        other = next((i for i in range(count) if not self.rows[i]["newsletter"]), 1)
         self.newsletter = newsletter
         shots = []
         for index in (other, newsletter):
@@ -385,8 +449,9 @@ class App:
             time.sleep(4)
             shots.append(self.shot(f"message-{index}"))
         left, top, width, height = self.frame
-        below = int(self.rows[6]["y"] + self.rows[6]["height"] + 30)
-        box = self.screen("diff", *shots, f"{left},{below},{width},{top + height - 10 - below}").split()
+        below = int(self.rows[-1]["y"] + self.rows[-1]["height"] + 30)
+        edge = int(max(row["x"] + row["width"] for row in self.rows)) + 4
+        box = self.screen("diff", *shots, f"{edge},{below},{left + width - edge},{top + height - 10 - below}").split()
         x, wide = int(box[0]), int(box[2])
         self.pane = (x, top + 90, wide - 20, height - 100)
         print("  reading pane:", self.pane)
@@ -398,46 +463,48 @@ class App:
         result.update(app=self.name, version=self.version, window=self.frame, pane=self.pane, rows=self.rows)
         self.quit()
         # Where the window and its list come back after a quit; not timed.
+        self.labels(True)
         self.launch()
         time.sleep(self.spec.get("seconds", 10))
-        opened = tuple(map(int, self.ui("frame", self.pid).split()))
-        rows = self.find_rows("reopened", quiet=True)
-        if opened != self.frame:
-            print(f"  the window comes back at {opened}, not {self.frame}")
+        opened = self.bounds()
+        rows = self.find_rows("reopened")
+        print(f"  the window comes back at {opened}, {len(rows)} rows found")
         if len(rows) < 3:
             raise RuntimeError("the app does not open with the mail list")
         self.quit()
+        self.labels(False)
         first = rows[:3]
         x, y = min(row["x"] for row in first) - 10, first[0]["y"] - 24
         rows_area = (x, y, max(row["x"] + row["width"] for row in first) + 10 - x, first[2]["y"] + first[2]["height"] + 24 - y)
-        words = {word for row in first for word in re.findall(r"[a-z]+", row["subject"].lower()) if len(word) > 3}
         result["launches"] = []
         for number in range(LAUNCHES):
             saved = ["--save", self.out] if number == 0 else []
-            launch = json.loads(self.screen("start", self.area(opened), "--list", self.area(rows_area), "--words", ",".join(sorted(words)),
+            launch = json.loads(self.screen("start", self.area(opened), "--list", self.area(rows_area),
                                             "--seconds", self.spec.get("seconds", 10), *saved, "--", self.path, *self.arguments))
             self.pid = launch["pid"]
-            launch["frame"] = self.ui("frame", self.pid, check=False)
+            launch["frame"] = self.bounds()
             print("  launch:", json.dumps(launch))
             result["launches"].append(launch)
             if number < LAUNCHES - 1:
                 self.quit()
-        self.place()
+        self.ensure_place()
         wait_quiet(self.pid, limit=60)
-        points = [self.center(i) for i in [0, *range(7), *CLICKS]]
+        count = len(self.rows)
+        sequence = CLICKS if count == 7 else [(number + 1) % count for number in range(len(CLICKS))]
+        order = [0, *range(count), *sequence]
+        points = [self.center(i) for i in order]
         clicks = json.loads(self.screen("clicks", self.area(self.pane), "--save", self.out, "--points", ";".join(f"{x},{y}" for x, y in points)))
-        for index, click in zip([0, *range(7), *CLICKS], clicks):
+        for index, click in zip(order, clicks):
             click["row"] = index
-            print(f"  click on row {index}: {click['first_ms']} / {click['complete_ms']} ms, {click['pictures']} pictures: {click['text'][:110]}")
-        result["clicks"] = clicks[-len(CLICKS):]
+            print(f"  click on row {index}: {click['first_ms']} / {click['complete_ms']} ms, pictures at {click['changes_ms']}")
+        result["clicks"] = clicks[-len(sequence):]
         self.quit()
         result["memory"], result["rest"] = [], []
         for number in range(MEMORY_RUNS):
             began = time.monotonic()
             self.launch()
-            time.sleep(8)
-            self.place()
-            time.sleep(3)
+            time.sleep(10)
+            self.ensure_place()
             self.ui("click", *self.center(self.newsletter))
             time.sleep(max(0, 60 - (time.monotonic() - began)))
             sample = memory(self.pid, self.out / f"memory-{number}")
@@ -457,7 +524,7 @@ class App:
         self.pid = pid
         time.sleep(8)
         clicked = []
-        for index in range(7):
+        for index in range(len(self.rows)):
             clicked.append(time.time() - began)
             self.ui("click", *self.center(index))
             time.sleep(2)
@@ -517,36 +584,40 @@ def main():
     seen = (after.user_time + after.system_time - before.user_time - before.system_time) * tick_seconds()
     print(f"check of the CPU clock: 1 s of work reads as {seen:.3f} s")
     failed = {}
-    # The job ends after 60 minutes; one app takes about ten.
+    # The job ends after 60 minutes, and a job that is cut off uploads nothing.
     started = float((work / "started").read_text()) if (work / "started").exists() else time.time()
+    signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("no time left in this job")))
+    signal.alarm(max(1, int(started + 57 * 60 - time.time())))
     for key in keys:
-        if mode == "measure" and time.time() - started > 46 * 60:
+        if mode == "measure" and time.time() - started > 49 * 60:
             failed[key] = "no time left in this job"
             continue
-        print(f"::group::{key}", flush=True)
+        print(f"::group::{mode} {key}", flush=True)
         app = App(work, key)
         try:
-            app.setup()
-            app.find_pane()
-            if mode == "probe":
-                print(json.dumps(memory(app.pid, app.out / "memory"), indent=1))
-                print(json.dumps(at_rest(app.pid, 10)))
-                app.quit()
+            if mode == "setup" or not (app.out / "state.json").exists():
+                if mode == "measure" and (app.out / "failed.png").exists():
+                    raise RuntimeError("its set-up failed")
+                app.setup()
             else:
+                app.load()
+            if mode == "measure":
                 result = {}
                 try:
                     app.measure(result)
                 finally:
                     results.append(result)
                     store.write_text(json.dumps(results, indent=1))
-            if app.spec.get("signposts"):
-                app.signposts()
+                if app.spec.get("signposts"):
+                    app.signposts()
         except Exception as error:  # one app that fails must not stop the others
             failed[key] = str(error)
             print("FAILED:", error)
             try:
-                app.shot("failed")
-                (app.out / "failed.txt").write_text(app.ui("tree", app.pid, check=False))
+                if not (app.out / "failed.png").exists():
+                    app.shot("failed")
+                if app.pid:
+                    (app.out / "failed.txt").write_text(app.ui("tree", app.pid, check=False))
             except Exception as again:
                 print("no picture of it:", again)
         finally:
@@ -556,7 +627,7 @@ def main():
                 print("quit:", error)
         print("::endgroup::", flush=True)
     for key, why in failed.items():
-        print(f"::warning::{key} not measured: {why[:400]}")
+        print(f"::warning::{key} {'not set up' if mode == 'setup' else 'not measured'}: {why[:400]}")
 
 
 if __name__ == "__main__":

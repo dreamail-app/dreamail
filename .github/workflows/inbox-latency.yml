@@ -7,7 +7,7 @@ on:
         required: true
         default: v0.6.0
       clients:
-        description: "Instead: compare with other mail clients (probe or measure, then the apps)"
+        description: "Instead: compare with other mail clients, e.g. dreamail thunderbird betterbird flectar"
         required: false
         default: ''
 permissions:
@@ -34,45 +34,30 @@ jobs:
       - name: Display and screen capture
         continue-on-error: true
         run: bash scripts/benchmarks/clients/prepare.sh display "$WORK"
-      # The mailbox, Dovecot and the app, kept between runs of one branch.
-      - name: Restore what an earlier run built
-        id: built
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            /Users/Shared/clients/Maildir
-            /Users/Shared/clients/dovecot
-            /Users/Shared/clients/DreaMailBench.app
-          key: clients-${{ hashFiles('Sources/**', 'project.yml', 'Config/**', 'scripts/benchmarks/clients/BenchMailbox.swift', 'scripts/benchmarks/clients/mailbox.py', 'scripts/benchmarks/clients/dovecot.sh') }}
-      - name: Build the mailbox, Dovecot and DreaMail
-        id: build
-        if: steps.built.outputs.cache-hit != 'true'
+      - name: Mailbox and mail server
         run: |
           bash scripts/benchmarks/clients/prepare.sh mailbox "$WORK"
-          bash scripts/benchmarks/clients/dovecot.sh build "$WORK/dovecot" || echo "::warning::Dovecot did not build"
-          mkdir -p "$WORK/dovecot"
-          bash .github/scripts/install-xcodegen.sh
-          bash scripts/benchmarks/clients/prepare.sh build "$WORK" || echo "::warning::DreaMail did not build"
-          [[ -x "$WORK/dovecot/sbin/dovecot" && -d "$WORK/DreaMailBench.app" ]] && echo "complete=true" >> "$GITHUB_OUTPUT"
-          true
-      - name: Keep them for the next run
-        if: steps.build.outputs.complete == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            /Users/Shared/clients/Maildir
-            /Users/Shared/clients/dovecot
-            /Users/Shared/clients/DreaMailBench.app
-          key: ${{ steps.built.outputs.cache-primary-key }}
-      - name: Mail server
-        run: bash scripts/benchmarks/clients/prepare.sh server "$WORK"
-      - name: Compare
+          bash scripts/benchmarks/clients/prepare.sh server "$WORK"
+      # Setting the other apps up is not timed, so the build may run beside it.
+      - name: Build DreaMail, set the other apps up
         env:
           CLIENTS: ${{ inputs.clients }}
         run: |
+          bash .github/scripts/install-xcodegen.sh
+          bash scripts/benchmarks/clients/prepare.sh build "$WORK" > "$WORK/out/build.log" 2>&1 &
+          build=$!
+          read -r -a apps <<< "$CLIENTS"
+          others=()
+          for app in "${apps[@]}"; do [[ "$app" == dreamail ]] || others+=("$app"); done
+          python3 -u scripts/benchmarks/clients/compare.py "$WORK" setup "${others[@]}"
+          wait "$build" || { tail -40 "$WORK/out/build.log"; echo "::warning::DreaMail did not build"; }
           ditto "$WORK/DreaMailBench.app" /Applications/DreaMailBench.app || true
-          read -r -a words <<< "$CLIENTS"
-          python3 -u scripts/benchmarks/clients/compare.py "$WORK" "${words[@]}"
+      - name: Measure
+        env:
+          CLIENTS: ${{ inputs.clients }}
+        run: |
+          read -r -a apps <<< "$CLIENTS"
+          python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure "${apps[@]}"
       - name: Report
         if: always()
         run: python3 scripts/benchmarks/clients/compare.py "$WORK" report | tee -a "$GITHUB_STEP_SUMMARY"
@@ -84,7 +69,7 @@ jobs:
           path: |
             /Users/Shared/clients/out
             /Users/Shared/clients/results.json
-            /Users/Shared/clients/mailserver/dovecot.log
+            /Users/Shared/clients/mailserver/greenmail.log
           retention-days: 14
   compare:
     if: inputs.clients == ''
