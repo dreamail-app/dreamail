@@ -82,10 +82,12 @@ struct PGPKeySettings: View {
                         sendPermission = false
                     }
                     .accessibilityIdentifier("settings.openPGP.removeSendPermission")
+                    .accentTextTint()
                 } else {
                     Button("Allow…") { allowSending() }
                         .disabled(askingSendPermission || accountId.isEmpty)
                         .accessibilityIdentifier("settings.openPGP.allowSendPermission")
+                        .accentTextTint()
                 }
             }
             Text(sendPermission ? SMTPSendAuthorization.removeNote
@@ -113,6 +115,7 @@ struct PGPKeySettings: View {
             .frame(maxWidth: 360)
             .disabled(accountId.isEmpty)
             .accessibilityIdentifier("settings.openPGP.composeDefault")
+            .accentTextTint()
             Text("Applies to new messages from this account. Replies to encrypted mail stay encrypted.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
             // No sending address has a key to sign with yet.
@@ -140,8 +143,10 @@ struct PGPKeySettings: View {
                 }
                 .frame(maxWidth: 360)
                 .accessibilityIdentifier("settings.openPGP.rememberPassphrase")
+                .accentTextTint()
                 Button("Forget now") { store.openPGP.forgetPassphrasesNow() }
                     .accessibilityIdentifier("settings.openPGP.forgetPassphrases")
+                    .accentTextTint()
             }
             Toggle("Forget when the Mac locks or sleeps", isOn: $forgetOnLock)
                 .accessibilityIdentifier("settings.openPGP.forgetOnLock")
@@ -185,14 +190,18 @@ struct PGPKeySettings: View {
                             }
                             .frame(maxWidth: 360)
                             .accessibilityIdentifier("settings.openPGP.account")
+                            .accentTextTint()
                         }
                         HStack {
                             Button("Generate key…") { generating = true }
                                 .accessibilityIdentifier("settings.openPGP.generate")
+                                .accentTextTint()
                             Button("Import public key…") { startImport(.publicKeys) }
                                 .accessibilityIdentifier("settings.openPGP.importPublic")
+                                .accentTextTint()
                             Button("Import your secret key…") { startImport(.secretKeys) }
                                 .accessibilityIdentifier("settings.openPGP.importSecret")
+                                .accentTextTint()
                         }
                         passphraseRow
                         sendPermissionRow
@@ -370,10 +379,12 @@ struct PGPKeySettings: View {
                                 if PGPVerifyConfirmation.confirm(key.key) { Task { await setVerified(key.key, true) } }
                             }
                                 .accessibilityIdentifier("settings.openPGP.key.markVerified")
+                                .accentTextTint()
                         }
                     case .verifiedByYou:
                         Button("Remove verification") { Task { await setVerified(key.key, false) } }
                             .accessibilityIdentifier("settings.openPGP.key.removeVerification")
+                            .accentTextTint()
                     }
                     if let algorithm = PGPKeyAlgorithms.text(for: key) {
                         Text(algorithm)
@@ -683,6 +694,7 @@ private struct PGPImportReviewSheet: View {
                 }
                 .disabled(pending.needsPassphrase && (passphrase.isEmpty || passphrase != confirmation))
                 .accessibilityIdentifier("settings.openPGP.review.import")
+                .accentTextTint()
             }
         }
         .padding(20)
@@ -762,6 +774,7 @@ private struct PGPKeyGenerationSheet: View {
                     ForEach(addresses, id: \.self) { Text($0).tag($0) }
                 }
                 .accessibilityIdentifier("settings.openPGP.generate.address")
+                .accentTextTint()
             } else {
                 LabeledContent("Address", value: address)
             }
@@ -775,6 +788,7 @@ private struct PGPKeyGenerationSheet: View {
                     ForEach(versions, id: \.self) { Text(PGPKeyProfile.versionTitle($0)).tag($0) }
                 }
                 .accessibilityIdentifier("settings.openPGP.generate.version")
+                .accentTextTint()
             }
             let types = (profiles ?? []).filter { $0.keyVersion == profile.keyVersion }
             if types.count > 1 {
@@ -782,6 +796,7 @@ private struct PGPKeyGenerationSheet: View {
                     ForEach(types, id: \.self) { Text($0.title).tag($0) }
                 }
                 .accessibilityIdentifier("settings.openPGP.generate.profile")
+                .accentTextTint()
             } else if let only = types.first {
                 LabeledContent("Key type", value: only.title)
             } else if profiles != nil {
@@ -880,6 +895,7 @@ private struct PGPKeyGenerationSheet: View {
             Button(title, action: action)
                 .disabled(working)
                 .accessibilityIdentifier("settings.openPGP.generate.save.\(id)")
+                .accentTextTint()
             if saved {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
