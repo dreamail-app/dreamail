@@ -39,9 +39,10 @@ final class SuggestedRepliesTests: XCTestCase {
     }
 
     private func offersButton(automatic: Bool = false, eligible: Bool = true,
-                              textIsEmpty: Bool = true, stripShown: Bool = false) -> Bool {
+                              textIsEmpty: Bool = true, stripShown: Bool = false,
+                              drafting: Bool = false) -> Bool {
         SuggestedReplies.offersButton(automatic: automatic, eligible: eligible,
-                                      textIsEmpty: textIsEmpty, stripShown: stripShown)
+                                      textIsEmpty: textIsEmpty, stripShown: stripShown, drafting: drafting)
     }
 
     func testTheButtonShowsOverEmptyTextOnlyWithTheSettingOff() {
@@ -49,6 +50,7 @@ final class SuggestedRepliesTests: XCTestCase {
         XCTAssertFalse(offersButton(automatic: true))
         XCTAssertFalse(offersButton(textIsEmpty: false))
         XCTAssertFalse(offersButton(stripShown: true))
+        XCTAssertFalse(offersButton(drafting: true), "Help me write is writing")
     }
 
     /// Off by default, on its own key: the older one was on by default.

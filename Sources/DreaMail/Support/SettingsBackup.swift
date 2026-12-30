@@ -120,6 +120,8 @@ enum SettingsBackup {
         NotificationActions.deleteAfterCopyKey: "deleting code mails after copying",
         KeyBindings.defaultsKey: "keyboard shortcuts",
         AIWritingPreferences.storageKey: "AI writing instructions",
+        SuggestedReplies.automaticKey: "automatic AI reply suggestions",
+        InlineSuggestions.settingKey: "AI writing suggestions",
         "rememberPassphraseDuration": "how long passphrases are remembered",
         "forgetPassphraseOnLockOrSleep": "forgetting passphrases when the Mac locks or sleeps",
     ]

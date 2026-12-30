@@ -498,6 +498,8 @@ final class PGPComposeEncryptionTests: XCTestCase {
                        "Help me write, Polish and the suggestions, gated; the footer goes through toolbarItems")
         let suggestions = try XCTUnwrap(compose.range(of: "private var suggestionsEligible: Bool {"))
         XCTAssertTrue(compose[suggestions.upperBound...].prefix(300).contains("&& !encryptsOutgoing"))
+        XCTAssertTrue(compose[suggestions.upperBound...].prefix(400)
+            .contains("&& !encryptedOriginal && !holdsDecryptedContent\n    }"), "Encrypt off by hand, automatic or not")
         // Button, "Suggest again" and automatic start: one way in, which waits
         // for the key lookup (SuggestedRepliesTests).
         XCTAssertEqual(compose.components(separatedBy: " suggestReplies()").count - 1, 2,
