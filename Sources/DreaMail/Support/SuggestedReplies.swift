@@ -11,7 +11,7 @@ enum SuggestedReplies {
     enum Step: Equatable { case nothing, wait, send }
 
     /// - asked: the user pressed the button (now, or before the lookup ended).
-    /// - eligible: a reply in clear text, with the AI compose tool visible.
+    /// - eligible: a reply in clear text to a message in clear text, with the AI compose tool visible.
     /// - lookupPending: the From key lookup may still turn Encrypt on (DEC-106).
     static func step(asked: Bool, automatic: Bool, eligible: Bool,
                      textIsEmpty: Bool, lookupPending: Bool) -> Step {
@@ -20,7 +20,9 @@ enum SuggestedReplies {
     }
 
     /// With the automatic start on there is no button: the strip comes alone.
-    static func offersButton(automatic: Bool, eligible: Bool, textIsEmpty: Bool, stripShown: Bool) -> Bool {
-        !automatic && eligible && textIsEmpty && !stripShown
+    /// None while Help me write writes: a chosen reply would make it refuse its draft.
+    static func offersButton(automatic: Bool, eligible: Bool, textIsEmpty: Bool,
+                             stripShown: Bool, drafting: Bool) -> Bool {
+        !automatic && eligible && textIsEmpty && !stripShown && !drafting
     }
 }

@@ -3476,8 +3476,8 @@ struct ComposeView: View {
             && request.restore == nil
             && composeToolVisible(.ai)
             && !encryptsOutgoing
-            // Encrypt turned off by hand on an encrypted conversation: no button.
-            && (suggestAutomatically || !(encryptedOriginal || holdsDecryptedContent))
+            // Not even with Encrypt turned off by hand.
+            && !encryptedOriginal && !holdsDecryptedContent
     }
 
     private var authoredHeadIsEmpty: Bool {
@@ -3494,7 +3494,8 @@ struct ComposeView: View {
 
     private var suggestButtonShown: Bool {
         SuggestedReplies.offersButton(automatic: suggestAutomatically, eligible: suggestionsEligible,
-                                      textIsEmpty: authoredHeadIsEmpty, stripShown: suggestionsStripVisible)
+                                      textIsEmpty: authoredHeadIsEmpty, stripShown: suggestionsStripVisible,
+                                      drafting: drafting)
     }
 
     /// As the reply opens, and again when the key lookup ends: the automatic

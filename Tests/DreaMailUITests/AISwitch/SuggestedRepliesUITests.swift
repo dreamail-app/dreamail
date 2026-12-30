@@ -1,7 +1,7 @@
 import XCTest
 
 /// Suggested replies (#694) in a build with the AI switch on (`make ui-test
-/// UI_AI=1`). The UI-test build answers with its fake model
+/// UI_CHAT=1`). The UI-test build answers with its fake model
 /// (DemoLLM.quickReplies): no provider, no network.
 final class SuggestedRepliesUITests: XCTestCase {
     // The first of DemoLLM.quickReplies (the app's, not linked into this target).
@@ -64,12 +64,13 @@ final class SuggestedRepliesUITests: XCTestCase {
 
         app.buttons.matching(NSPredicate(format: "label == 'Hide suggested replies'")).firstMatch.click()
         XCTAssertTrue(button.appears(timeout: 5), "after Hide the button is back")
-        XCTAssertFalse(chip(app).exists)
+        XCTAssertTrue(chip(app).waitForNonExistence(timeout: 5), "the suggestions fade out")
 
         button.click()
         XCTAssertTrue(chip(app).appears(timeout: 5))
         chip(app).click()
-        XCTAssertTrue(button.waitForNonExistence(timeout: 5), "with text there is no button")
+        XCTAssertTrue(chip(app).waitForNonExistence(timeout: 5), "the chosen reply hides the suggestions")
+        XCTAssertFalse(button.exists, "with text there is no button")
         // The caret is at the end of the inserted text.
         app.typeKey(.upArrow, modifierFlags: [.command, .shift])
         app.typeKey(.delete, modifierFlags: [])
