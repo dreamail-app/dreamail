@@ -2,7 +2,7 @@
 """A Thunderbird or Betterbird profile with one IMAP account on localhost
 (docs/performance.md, "Other mail clients").
 
-  gecko.py PROFILE PORT USER
+  gecko.py PROFILE PORT USER [PREF=JSON ...]
 
 Everything but the account and the first-run pages keeps its default. The
 password comes from gecko-login.json, in the form the app itself stores it.
@@ -38,6 +38,7 @@ prefs = {
     # conversation as a summary, not as a message.
     "mailnews.default_view_flags": 0, "mailnews.default_sort_type": 18, "mailnews.default_sort_order": 2,
 }
+prefs.update((name, json.loads(value)) for name, value in (extra.split("=", 1) for extra in sys.argv[4:]))
 (profile / "user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n" for k, v in prefs.items()))
 
 stored = json.loads((Path(__file__).resolve().parent / "gecko-login.json").read_text())

@@ -111,8 +111,9 @@ self-compare passes. A failure still deserves a second look.
 GitHub macOS runner, after the method of Flectar Mail's own
 [performance page](https://github.com/flectar/mail/blob/main/docs/performance.md).
 Start it by hand on a branch: workflow "Inbox latency", input `clients`, for
-example `dreamail thunderbird flectar betterbird`. **No figures yet:** no run
-has measured an app so far. A run that measures none ends red.
+example `dreamail thunderbird flectar betterbird`. A run that measures none
+ends red. **No comparison yet:** WebKit paints no HTML message on the virtual
+runner, so what was measured there of DreaMail with a newsletter open is void.
 
 - Mailbox: Flectar's generator at a pinned commit, 860 messages. The IMAP
   clients get them from GreenMail on localhost. DreaMail has no IMAP: a
@@ -129,3 +130,30 @@ has measured an app so far. A run that measures none ends red.
 - At rest: CPU time and wakeups from `proc_pid_rusage` over 60 s.
 - The runner is a virtual Mac without a GPU of its own. Compare apps within
   one run only.
+
+### On a Mac in daily use
+
+`scripts/benchmarks/clients/mac.py` measures DreaMail, Thunderbird and
+Betterbird on a real Mac, HTML messages included. In this order:
+
+1. `make bench-mac-preflight` changes nothing and says what is missing.
+2. `make bench-mac-prepare` downloads and builds. The Mac stays usable.
+3. `make bench-mac-measure` takes about 36 minutes and needs the Mac left
+   alone. A moved mouse or a pressed key ends it and keeps what is measured.
+4. `make bench-mac-clean` lists what is left; with `YES=1` it removes that.
+
+Everything is in `~/DreaMailBench.noindex` (`BENCH_MAC=` for another folder),
+except what macOS keeps for an app that runs, which `clean` lists.
+
+- No sudo, no system setting, no certificate, no Keychain item, nothing in
+  /Applications. Only processes it started are ended.
+- The measured DreaMail has its own bundle identifier, so its own container,
+  database, settings and Keychain services. `isolate.py` removes what that
+  does not separate: link schemes, update helper, updates, the notification
+  question and the local Ollama. An app that still has one is refused.
+- Thunderbird and Betterbird get a profile of their own, but share
+  `~/Library/Thunderbird`: on a Mac that has it already they are left out.
+- Pictures hold the measured app's windows only. It clicks only while that app
+  is in front and its window is under the pointer.
+- Memory is `phys_footprint` from `proc_pid_rusage`, as `footprint` needs
+  sudo. Never put these figures in one table with those of a CI run.

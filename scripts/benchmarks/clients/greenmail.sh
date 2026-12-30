@@ -22,23 +22,4 @@ nohup java -Dgreenmail.imap.hostname=127.0.0.1 -Dgreenmail.imap.port="${IMAP_POR
     -Dgreenmail.users=testuser:bench@bench.test -Dgreenmail.users.login=email \
     -jar "$dir/greenmail.jar" > "$dir/greenmail.log" 2>&1 &
 sleep 5
-python3 - "$maildir" "${IMAP_PORT:-1143}" <<'PY'
-import imaplib
-import sys
-from pathlib import Path
-
-box = imaplib.IMAP4("127.0.0.1", int(sys.argv[2]))
-box.login("testuser@bench.test", "bench")
-for folder, name in (("", "INBOX"), (".Archive", "Archive"), (".Sent", "Sent"), (".Drafts", "Drafts"), (".Trash", "Trash"), (".Junk", "Junk")):
-    if folder:
-        box.create(name)
-        box.subscribe(name)
-    for path in sorted((Path(sys.argv[1]) / folder / "cur").glob("*")):
-        letters = path.name.rsplit(",", 1)[-1]
-        flags = " ".join(flag for letter, flag in (("S", "\\Seen"), ("F", "\\Flagged")) if letter in letters)
-        status, answer = box.append(name, f"({flags})" if flags else None, imaplib.Time2Internaldate(path.stat().st_mtime),
-                                    path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
-        if status != "OK":
-            sys.exit(f"{path}: {answer}")
-box.logout()
-PY
+python3 "$(dirname "$0")/fill_imap.py" "$maildir" "${IMAP_PORT:-1143}"

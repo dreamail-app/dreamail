@@ -1,6 +1,8 @@
 // Drives other apps for the mail client comparison (docs/performance.md):
 // starts and quits them, sizes their window, reads their accessibility tree,
-// clicks and types. Runs only on a throwaway CI runner.
+// clicks and types. On a throwaway CI runner, or on a Mac in use through
+// mac.py: with BENCH_PID set it posts no event unless that process is the
+// frontmost app and the point is on its window; else it exits with 77.
 //   ui info
 //   ui mode W H                          the display's best mode of at least W x H
 //   ui launch APP [K=V ...] [-- ARG ...] prints the PID
@@ -15,6 +17,8 @@
 //   ui state PID                         is it frontmost, is its window on the screen, is the display asleep?
 //   ui release                           lets go of every modifier key
 //   ui bounds PID                        the biggest window's frame, without touching the app
+//   ui watch PID                         sends SIGUSR1 to PID when a person touches the mouse or a key
+//   ui handler                           the app that opens mailto: links
 //   ui decline [SECONDS]                 answers "Don't Allow" to a privacy question of macOS
 import AppKit
 import ApplicationServices
@@ -74,22 +78,46 @@ func windows(_ pid: pid_t) -> [AXUIElement] {
     (attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement]) ?? []
 }
 
+/// Marks the events of these tools, so that `watch` can tell them from a person's.
+let ours: Int64 = 0xBE7C4
+
+/// See the top of the file. Does nothing on CI, where BENCH_PID is not set.
+func checkTarget(_ point: CGPoint? = nil) {
+    guard let wanted = ProcessInfo.processInfo.environment["BENCH_PID"] else { return }
+    func refuse(_ why: String) -> Never {
+        FileHandle.standardError.write(Data("refused: \(why)\n".utf8))
+        exit(77)
+    }
+    guard let pid = pid_t(wanted) else { refuse("no app to act on") }
+    let front = NSWorkspace.shared.frontmostApplication
+    guard front?.processIdentifier == pid else { refuse("\(front?.localizedName ?? "no app") is in front, not the measured app") }
+    if let point, screenWindows().first(where: { $0.layer == 0 && $0.box.contains(point) })?.pid != pid {
+        refuse("the point \(Int(point.x)),\(Int(point.y)) is not on the measured app's window")
+    }
+}
+
 func click(_ point: CGPoint) {
-    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    checkTarget(point)
+    let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)
+    move?.setIntegerValueField(.eventSourceUserData, value: ours)
+    move?.post(tap: .cghidEventTap)
     usleep(150_000)
     print("mouse down at", String(format: "%.3f", Date().timeIntervalSince1970))
     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
         let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
         event?.flags = []  // else a modifier key of an earlier event still counts
+        event?.setIntegerValueField(.eventSourceUserData, value: ours)
         event?.post(tap: .cghidEventTap)
         usleep(40_000)
     }
 }
 
 func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
+    checkTarget()
     for down in [true, false] {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
         event?.flags = flags
+        event?.setIntegerValueField(.eventSourceUserData, value: ours)
         event?.post(tap: .cghidEventTap)
         usleep(20_000)
     }
@@ -97,25 +125,66 @@ func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
 
 /// Lets go of every modifier key.
 func release() {
+    checkTarget()
     for code in [55, 54, 56, 60, 58, 61, 59, 62] as [CGKeyCode] {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
         event?.flags = []
+        event?.setIntegerValueField(.eventSourceUserData, value: ours)
         event?.post(tap: .cghidEventTap)
     }
     usleep(50_000)
 }
 
 func type(_ string: String) {
+    checkTarget()
     for character in string {
         let units = Array(String(character).utf16)
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
             event?.flags = []
+            event?.setIntegerValueField(.eventSourceUserData, value: ours)
             event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             event?.post(tap: .cghidEventTap)
             usleep(12_000)
         }
     }
+}
+
+/// How far a person has moved the mouse, in points.
+var movedByHand = 0.0
+var watchedParent: pid_t = 0
+var watchTap: CFMachPort?
+
+/// Listens for the mouse and the keyboard until a person uses them. It keeps
+/// nothing of what is typed: that something was typed is all it looks at.
+func watch(_ parent: pid_t) {
+    // Asking for a tap without the permission would show a question.
+    guard AXIsProcessTrusted() || CGPreflightListenEventAccess() else { fail("not allowed to listen for input") }
+    watchedParent = parent
+    let kinds: [CGEventType] = [.mouseMoved, .leftMouseDragged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown, .flagsChanged]
+    let mask = kinds.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
+    watchTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, eventsOfInterest: mask,
+                                 callback: { _, type, event, _ in
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap = watchTap { CGEvent.tapEnable(tap: tap, enable: true) }
+        } else if event.getIntegerValueField(.eventSourceUserData) != ours {
+            if type == .mouseMoved || type == .leftMouseDragged {
+                // A table that shakes is not a person.
+                movedByHand += abs(event.getDoubleValueField(.mouseEventDeltaX)) + abs(event.getDoubleValueField(.mouseEventDeltaY))
+            } else { movedByHand = 1000 }
+            if movedByHand > 10 {
+                kill(watchedParent, SIGUSR1)
+                exit(0)
+            }
+        }
+        return Unmanaged.passUnretained(event)
+    }, userInfo: nil)
+    guard let tap = watchTap else { fail("the system gave no way to listen for input") }
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+    CGEvent.tapEnable(tap: tap, enable: true)
+    print("watching")
+    fflush(stdout)
+    CFRunLoopRun()
 }
 
 func isField(_ element: AXUIElement) -> Bool {
@@ -248,13 +317,21 @@ struct UI {
                 usleep(200_000)
             }
             print("now:", text(field, kAXValueAttribute))
+        case "watch":
+            watch(pid_t(number(args[0])))
+        case "handler":
+            print(NSWorkspace.shared.urlForApplication(toOpen: URL(string: "mailto:probe@example.com")!)?.path ?? "none")
         case "scroll":
-            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: number(args[0]), y: number(args[1])),
-                    mouseButton: .left)?.post(tap: .cghidEventTap)
+            checkTarget(CGPoint(x: number(args[0]), y: number(args[1])))
+            let over = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: number(args[0]), y: number(args[1])),
+                               mouseButton: .left)
+            over?.setIntegerValueField(.eventSourceUserData, value: ours)
+            over?.post(tap: .cghidEventTap)
             usleep(150_000)
             for _ in 0..<10 {
-                CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(number(args[2]) / 10), wheel2: 0, wheel3: 0)?
-                    .post(tap: .cghidEventTap)
+                let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(number(args[2]) / 10), wheel2: 0, wheel3: 0)
+                event?.setIntegerValueField(.eventSourceUserData, value: ours)
+                event?.post(tap: .cghidEventTap)
                 usleep(30_000)
             }
         case "bounds":

@@ -75,8 +75,19 @@ APPS = {
 }
 
 
+class OwnerIsBack(BaseException):
+    """A person uses the Mac again (mac.py): everything stops, whatever is
+    being done. Not an Exception, so that no step takes it for a failure."""
+
+
+# mac.py: `footprint` needs sudo, which a Mac in use is not asked for.
+USE_FOOTPRINT_TOOL = True
+
+
 def run(*command, check=True, timeout=180, **options):
     result = subprocess.run([str(part) for part in command], capture_output=True, text=True, timeout=timeout, **options)
+    if result.returncode == 77 and "BENCH_PID" in (options.get("env") or {}):
+        raise OwnerIsBack(result.stderr.strip() or "the measured app is not in front")
     if check and result.returncode:
         raise RuntimeError(f"{' '.join(map(str, command))[:300]}: {result.stderr.strip()[-600:] or result.stdout.strip()[-600:]}")
     return result.stdout.strip()
@@ -134,14 +145,15 @@ def totals(main):
 def memory(main, raw):
     """MB (a million bytes, as Flectar counts them) over every process."""
     found = totals(main)
-    out = raw.with_suffix(".json")
-    run("sudo", "footprint", "-j", out, *found, check=False)
-    tool = {}
+    out, tool = raw.with_suffix(".json"), {}
+    if USE_FOOTPRINT_TOOL:
+        run("sudo", "footprint", "-j", out, *found, check=False)
+        raw.with_suffix(".txt").write_text(run("sudo", "footprint", *found, check=False))
     try:
         tool = {p["pid"]: p["footprint"] / 1e6 for p in json.loads(out.read_text())["processes"]}
     except (OSError, ValueError, KeyError) as error:
-        print("footprint gave no JSON:", error)
-    raw.with_suffix(".txt").write_text(run("sudo", "footprint", *found, check=False))
+        if USE_FOOTPRINT_TOOL:
+            print("footprint gave no JSON:", error)
     parts = [{"pid": pid, "name": name, "footprint": tool.get(pid), "rusage_footprint": u.phys_footprint / 1e6, "rss": u.resident_size / 1e6}
              for pid, (name, u) in found.items()]
     return {"footprint": sum(p["footprint"] or 0 for p in parts) if len(tool) == len(parts) else None,
@@ -209,7 +221,7 @@ class App:
                 run("ditto", "-x", "-k", package, "/Applications")
             else:
                 mount = self.work / f"mount-{self.key}"
-                run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, package, input="Y\n")
+                run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, package, stdin=subprocess.DEVNULL)
                 try:
                     run("ditto", next(mount.glob("*.app")), self.path)
                 finally:
@@ -290,6 +302,7 @@ class App:
         raise RuntimeError(f"no window to place: {last}")
 
     def read(self, name):
+        # On a file this tool wrote itself: no need for the guards of screen().
         done = subprocess.run([str(self.work / "bin/screen"), "text", str(self.shot(name))], capture_output=True, text=True, timeout=120)
         if done.stderr.strip():
             print("  ", done.stderr.strip()[:300].replace("\n", " / "))
@@ -357,11 +370,14 @@ class App:
     # ---------------------------------------------------------- the rows
 
     def targets(self):
-        """[(subject, is it an HTML newsletter)], newest first."""
+        """[(subject, is it an HTML newsletter)], newest first. Also
+        fills self.plain: the subjects of the messages without HTML."""
         if "subjects" in self.spec:
+            self.plain = set()
             return [(subject, subject == self.spec["html"]) for subject in self.spec["subjects"]]
         inbox = [message for _, message, labels in mailbox.read_maildir(self.work / "Maildir") if "INBOX" in labels][:16]
         pages = [message.get_body(("html",)) for message in inbox]
+        self.plain = {message["Subject"] for message, page in zip(inbox, pages) if page is None}
         return [(message["Subject"], bool(page and 'class="wrap"' in page.get_content())) for message, page in zip(inbox, pages)]
 
     def rows_in(self, tree):
@@ -418,11 +434,11 @@ class App:
             found = re.search(r"(?:\[|= |\| )Inbox\b.*@(-?\d+),(-?\d+) (\d+)x(\d+)$", line)
             if found:
                 x, y, width, height = map(int, found.groups())
-                if x < 400 and y > WINDOW[1] + 40 and 8 < height < 80:
+                if x < WINDOW[0] + 400 and y > WINDOW[1] + 40 and 8 < height < 80:
                     self.ui("click", x + width // 2, y + height // 2)
                     return "accessibility"
         for line in self.read("folders"):
-            if line["text"].strip().lower().startswith("inbox") and line["x"] < 400:
+            if line["text"].strip().lower().startswith("inbox") and line["x"] < WINDOW[0] + 400:
                 self.ui("click", int(line["x"] + 20), int(line["y"] + line["height"] / 2))
                 return "picture"
         return "not found"
@@ -448,13 +464,17 @@ class App:
             print(f"  row at {row['x']:.0f},{row['y']:.0f} {row['width']:.0f}x{row['height']:.0f} by {row['by']}: {row['subject']}")
         if len(self.rows) < 5:
             raise RuntimeError(f"only {len(self.rows)} of the messages found in the list")
+        # Seven to click, as in Flectar's method, and the plain-text ones
+        # further down that this window shows.
+        self.plain_rows = [row for row in self.rows if row["subject"] in self.plain][:2]
         self.rows = self.rows[:7]
         self.find_pane()
-        (self.out / "state.json").write_text(json.dumps({key: getattr(self, key) for key in ("version", "frame", "rows", "pane", "newsletter")}))
+        (self.out / "state.json").write_text(json.dumps({key: getattr(self, key) for key in ("version", "frame", "rows", "plain_rows", "pane", "newsletter")}))
         self.try_out()
 
     def load(self):
         state = json.loads((self.out / "state.json").read_text())
+        self.targets()  # fills self.plain
         for key, value in state.items():
             setattr(self, key, value)
 
@@ -476,7 +496,7 @@ class App:
     # ------------------------------------------------------ measurements
 
     def center(self, index):
-        row = self.rows[index]
+        row = index if isinstance(index, dict) else self.rows[index]
         # The middle: a row has its star and its check box at the ends.
         return int(row["x"] + row["width"] * 0.55), int(row["y"] + row["height"] / 2)
 
@@ -540,9 +560,11 @@ class App:
         points = ";".join("{},{}".format(*self.center(index)) for index in order)
         clicks = json.loads(self.screen("clicks", self.area(self.pane), "--save", self.out, "--points", points))
         for index, click in zip(order, clicks):
-            click["row"] = index
-            print(f"  click on row {index}: {click['first_ms']} / {click['complete_ms']} ms, pictures at {click['changes_ms']}, {click['body']}", flush=True)
-            if not self.has_body(self.rows[index], click["body"]):
+            row = index if isinstance(index, dict) else self.rows[index]
+            click["row"] = row["subject"]
+            click["newsletter"], click["plain"] = row["newsletter"], row["subject"] in self.plain
+            print(f"  click on {row['subject'][:40]}: {click['first_ms']} / {click['complete_ms']} ms, pictures at {click['changes_ms']}, {click['body']}", flush=True)
+            if not self.has_body(row, click["body"]):
                 print("    no message on the screen: no figure")
                 click["first_ms"], click["complete_ms"], click["no_body"] = None, None, True
         return clicks
@@ -582,6 +604,9 @@ class App:
         count = len(self.rows)
         sequence = CLICKS if count == 7 else [(number + 1) % count for number in range(len(CLICKS))]
         result["clicks"] = self.time_clicks([0, *range(count), *sequence])[-len(sequence):]
+        result["plain_clicks"] = []
+        if len(self.plain_rows) == 2:  # two, in turn: a click on the open message changes nothing
+            result["plain_clicks"] = self.time_clicks([*self.plain_rows, *(self.plain_rows * (len(CLICKS) // 2))])[2:]
         self.quit()
         result["memory"], result["rest"] = [], []
         for number in range(MEMORY_RUNS):
@@ -609,7 +634,7 @@ class App:
         """DreaMail only, and never in a table with other apps: what its own
         timers say about one more launch and seven clicks."""
         began = time.time()
-        pid = int(self.ui("launch", self.path, *self.arguments, "DREAMAIL_PERF=1"))
+        pid = int(self.ui("launch", self.path, "DREAMAIL_PERF=1", *self.arguments))
         self.pid = pid
         time.sleep(8)
         clicked = []
@@ -761,16 +786,22 @@ def spread(values, digits=0):
 
 
 def report(results):
-    lines = ["### Memory, MB (a million bytes), every process of the app", "",
+    how = ("`footprint`" if all(m["footprint"] is not None for r in results for m in r["memory"])
+           else "phys_footprint from `proc_pid_rusage`, not the `footprint` tool")
+    lines = [f"### Memory, MB (a million bytes), every process of the app, {how}", "",
              "| App | Footprint | RSS, summed | Processes |", "|---|---:|---:|---:|"]
     for r in results:
-        lines.append(f"| {r['app']} {r['version']} | {spread([m['footprint'] for m in r['memory']], 1)} | {spread([m['rss'] for m in r['memory']], 1)} "
+        lines.append(f"| {r['app']} {r['version']} | {spread([m['footprint'] if m['footprint'] is not None else m['rusage_footprint'] for m in r['memory']], 1)} | {spread([m['rss'] for m in r['memory']], 1)} "
                      f"| {spread([m['processes'] for m in r['memory']])} |")
     lines += ["", "### Speed, ms, median (fastest – slowest, samples)", "",
-              "| App | Launch to window | Launch to list | Click to first change | Click to whole message |", "|---|---:|---:|---:|---:|"]
+              "| App | Launch to window | Launch to list | HTML: click to first change | HTML: click to whole message "
+             "| Plain text: click to first change | Plain text: click to whole message |", "|---|---:|---:|---:|---:|---:|---:|"]
     for r in results:
+        html = [x for x in r["clicks"] if not x["plain"]]
+        plain = r.get("plain_clicks", [])
         lines.append(f"| {r['app']} | {spread([x['window_ms'] for x in r['launches']])} | {spread([x['list_ms'] for x in r['launches']])} "
-                     f"| {spread([x['first_ms'] for x in r['clicks']])} | {spread([x['complete_ms'] for x in r['clicks']])} |")
+                     f"| {spread([x['first_ms'] for x in html])} | {spread([x['complete_ms'] for x in html])} "
+                     f"| {spread([x['first_ms'] for x in plain])} | {spread([x['complete_ms'] for x in plain])} |")
     lines += ["", "### At rest, per second over 60 s", "", "| App | CPU, ms | Wakeups | Idle wakeups |", "|---|---:|---:|---:|"]
     for r in results:
         lines.append(f"| {r['app']} | {spread([x['cpu_ms_per_s'] for x in r['rest']], 2)} | {spread([x['wakeups_per_s'] for x in r['rest']], 1)} "
