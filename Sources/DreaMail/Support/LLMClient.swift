@@ -183,7 +183,14 @@ actor LLMClient {
         AsyncThrowingStream { continuation in
             let streamTask = Task {
                 if self.enabled { _ = await Ollama.knowsOrigin(config, model: model, transport: self.transport) }
-                let mask = LLMRemotePolicy.hidesSensitiveValues(config, model: model) ? mask : nil
+                let hosted = LLMRemotePolicy.hidesSensitiveValues(config, model: model)
+                let mask = hosted ? mask : nil
+                let messages = messages.map { message in
+                    var message = message
+                    if !hosted, let text = message.onThisMac { message.text = text }
+                    message.onThisMac = nil
+                    return message
+                }
                 do {
                     let sent = mask?.masked(messages) ?? messages
                     let restorer = mask.map(MaskRestorer.init)

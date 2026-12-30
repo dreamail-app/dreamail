@@ -2454,6 +2454,8 @@ struct AISettings: View {
     @AppStorage(SuggestedReplies.automaticKey) private var suggestAutomatically = false
     @AppStorage(InlineSuggestions.settingKey) private var writingSuggestions = false
     @AppStorage(AIWritingPreferences.storageKey) private var writingInstructions = ""
+    @AppStorage(WritingStyle.settingKey) private var writeLikeMe = false
+    @State private var showsWritingHabits = false
     @AppStorage(ThreadSummaryPolicy.autoSummarizeKey) private var autoSummarizeLocal = false
     @State private var providers: [LLMProviderConfig] = LLMProviderStore.load()
     private enum ProviderEditor: Identifiable {
@@ -2722,6 +2724,18 @@ struct AISettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
+                Section {
+                    Toggle("Write like me", isOn: $writeLikeMe)
+                        .accessibilityIdentifier("settings.aiWriteLikeMe")
+                    Button("See what is sent…") { showsWritingHabits = true }
+                        .buttonStyle(.borderless)
+                        .accentTextTint()
+                        .accessibilityIdentifier("settings.aiSeeWhatIsSent")
+                } footer: {
+                    Text("Help me write and writing suggestions follow your messages to the same people; this adds your other sent messages when those are few. A hosted model gets only a description of your habits, never your earlier messages.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
                 if ollamaOn {
                     Section {
                         Toggle("Summarize long threads on this Mac", isOn: $autoSummarizeLocal)
@@ -2749,6 +2763,7 @@ struct AISettings: View {
                 MCPSettingsSection()
             }
             .formStyle(.grouped)
+            .sheet(isPresented: $showsWritingHabits) { WritingHabitsSheet() }
             .sheet(item: $providerEditor) { editor in
                 ProviderEditSheet(provider: editor.provider, onSave: { _ in
                     providers = LLMProviderStore.load()
@@ -3547,6 +3562,64 @@ private struct ProviderEditSheet: View {
             dismiss()
         } catch {
             status = error.localizedDescription
+        }
+    }
+}
+
+/// "See what is sent": the description of the user's writing habits exactly
+/// as a hosted model would get it for a new message (DEC-330). Sends nothing.
+private struct WritingHabitsSheet: View {
+    @Environment(MailStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(WritingStyle.settingKey) private var writeLikeMe = false
+    @State private var accountId = ""
+    @State private var recipient = ""
+    @State private var language = Locale.preferredLanguages.first?.hasPrefix("it") == true ? "Italian" : "English"
+    @State private var text: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("What a hosted model is told about how you write").font(.headline)
+            Text("Worked out on this Mac when you write and not saved. The draft and the conversation you answer are sent too.")
+                .font(.caption).foregroundStyle(.secondary)
+            Form {
+                if store.accounts.count > 1 {
+                    Picker("From", selection: $accountId) {
+                        ForEach(store.accounts) { Text($0.id).tag($0.id) }
+                    }
+                    .accentTextTint()
+                }
+                TextField("To", text: $recipient, prompt: Text("name@example.com"))
+                    .accessibilityIdentifier("settings.writingHabits.to")
+                Picker("Language", selection: $language) {
+                    Text("English").tag("English")
+                    Text("Italian").tag("Italian")
+                }
+                .accentTextTint()
+            }
+            ScrollView {
+                Text(text ?? (writeLikeMe
+                    ? "Nothing: no sent messages to describe."
+                    : "Nothing: no sent messages to this address. Turn on Write like me to use your other messages."))
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("settings.writingHabits.text")
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520, height: 420)
+        .onAppear { accountId = store.accounts.first?.id ?? "" }
+        .task(id: [accountId, recipient, language]) {
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            let found = await WritingStyle.preview(from: store.db, accountId: accountId, recipient: recipient,
+                                                   language: language, beyond: writeLikeMe)
+            if !Task.isCancelled { text = found }
         }
     }
 }

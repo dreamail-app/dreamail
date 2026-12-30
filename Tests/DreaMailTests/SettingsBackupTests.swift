@@ -161,6 +161,14 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertTrue(plan.summary[1].hasPrefix("Also changes 9 settings"))
     }
 
+    func testWriteLikeMeTravels() throws {
+        let source = makeDefaults(), target = makeDefaults(), q = try makeDB()
+        source.set(true, forKey: WritingStyle.settingKey)
+        _ = try importInto(try q.read { try SettingsBackup.export(defaults: source, db: $0) },
+                           defaults: target, db: q)
+        XCTAssertEqual(target.object(forKey: WritingStyle.settingKey) as? Bool, true)
+    }
+
     /// The automatic start of suggested replies travels; the older key (on by
     /// default) in a file saved before #694 is skipped, never carried over.
     func testSuggestRepliesAutomaticallyTravelsAndTheOlderKeyDoesNot() throws {

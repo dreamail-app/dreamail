@@ -97,6 +97,7 @@ enum SettingsBackup {
         p[AITriage.autoClassifyKey] = .bool
         p[SuggestedReplies.automaticKey] = .bool
         p[InlineSuggestions.settingKey] = .bool
+        p[WritingStyle.settingKey] = .bool
         p[AIWritingPreferences.storageKey] = .string(maxLength: AIWritingPreferences.characterLimit)
         p[ThreadSummaryPolicy.autoSummarizeKey] = .bool
         p[AskAIModelMenu.floorKey] = short
