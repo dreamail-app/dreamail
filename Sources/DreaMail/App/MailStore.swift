@@ -4947,10 +4947,11 @@ struct ComposeRequest: Identifiable {
 
     /// Payloads the repository already produced, held on the main actor.
     ///
-    /// Sized for the neighbourhood the user is navigating: current, prev,
-    /// next, plus the one they just left (a `k` straight back).
+    /// As many as the repository keeps. Each open can store three (itself,
+    /// prev and next), so ten hold about the last three opens, wherever they
+    /// are in the list; four held little more than the current one.
     /// Not observed, as `contentRevisions`: a cache, never a view's trigger.
-    @ObservationIgnored private var payloadMirror = ThreadDetailMirror(capacity: 4)
+    @ObservationIgnored private var payloadMirror = ThreadDetailMirror()
 
     /// System memory-pressure response (warning or critical), called from
     /// the app delegate's dispatch source alongside the WebView pool drain.
@@ -5984,6 +5985,18 @@ struct ComposeRequest: Identifiable {
                     suppressing: suppressed)
             }
         }
+    }
+
+    /// The mouse went down on a row that a click would open: load its local
+    /// payload now, so the release finds it (`warmThreadDetail`) and the pane
+    /// does not hold the previous conversation meanwhile. The load an open
+    /// makes and nothing else: no selection, no network, no image marked used.
+    /// Does not cancel the neighbour prefetch; they take turns on the
+    /// repository.
+    func warmPressedThread(_ id: String) {
+        guard !isShuttingDown, openedThreadId != id,
+              !opensTrashReader(threadId: id), warmThreadDetail(threadId: id) == nil else { return }
+        Task { _ = await threadDetailPayload(threadId: id) }
     }
 
     /// `AppStorage("fontScale")` default is `AppFontScale.defaultValue`; UserDefaults yields 0 when unset.

@@ -65,6 +65,24 @@ final class ThreadDetailMirrorTests: XCTestCase {
         XCTAssertNotNil(mirror.payload(for: "t3", revision: revision, suppressing: []))
     }
 
+    /// As many conversations as the repository, within its byte budget.
+    func testKeepsTenConversationsWithinTheByteBudget() {
+        let revision = ThreadContentRevision(epoch: 0, local: 0)
+        func kept(_ payload: ThreadDetailPayload) -> [Int] {
+            var mirror = ThreadDetailMirror()
+            for n in 0..<11 {
+                mirror.store(payload, for: "t\(n)", revision: revision, current: revision, suppressing: [])
+            }
+            return (0..<11).filter {
+                mirror.payload(for: "t\($0)", revision: revision, suppressing: []) != nil
+            }
+        }
+        XCTAssertEqual(kept(payload(["m"])), Array(1...10))
+        var large = payload(["m"])
+        large.messages[0].bodyText = String(repeating: "x", count: ThreadDetailRepository.cacheByteBudget / 3)
+        XCTAssertEqual(kept(large), [8, 9, 10])
+    }
+
     private func payload(_ ids: [String]) -> ThreadDetailPayload {
         ThreadDetailPayload(
             messages: ids.map {
