@@ -397,7 +397,7 @@ enum ListUnsubscribe {
 
     static func normalizedLinkText(_ inner: String) -> String {
         let text = MessageParser.decodeEntities(
-            replacing(tagRegex, in: inner, with: " "))
+            LinearHTML.replacing(tagRegex, in: inner, with: " "))
         let visible = String(String.UnicodeScalarView(text.unicodeScalars.filter {
             !zeroWidth.contains($0.value)
         }))
@@ -533,13 +533,6 @@ enum ListUnsubscribe {
             if name.isEmpty && value == nil { i += 1 }
         }
         return nil
-    }
-
-    private static func replacing(_ regex: NSRegularExpression, in s: String,
-                                  with template: String) -> String {
-        regex.stringByReplacingMatches(
-            in: s, range: NSRange(location: 0, length: (s as NSString).length),
-            withTemplate: template)
     }
 
     private static let tagRegex = try! NSRegularExpression(pattern: "<[^>]*>")
