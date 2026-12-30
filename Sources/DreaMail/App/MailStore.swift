@@ -3745,6 +3745,17 @@ struct ComposeRequest: Identifiable {
         threadReloadFinishedGeneration < threadReloadGeneration || loadMoreTask != nil
     }
 
+    /// The list on screen now.
+    var currentList: ThreadListIdentity {
+        ThreadListIdentity(view: selectedView,
+                           search: committedSearch.trimmingCharacters(in: .whitespaces),
+                           chips: chips, account: activeAccountId)
+    }
+    /// The list of the last local read that ended, even if it failed.
+    private(set) var lastReadList: ThreadListIdentity?
+    /// The rows of the list on screen are still being read.
+    var listReadPending: Bool { lastReadList != currentList }
+
     func reloadThreadsDebounced() {
         guard !isShuttingDown else { return }
         chipReloadTask?.cancel()
@@ -3782,6 +3793,7 @@ struct ComposeRequest: Identifiable {
         let generation = threadReloadGeneration
         // Capture everything the query needs up front so the pool read never
         // touches MainActor state mid-flight.
+        let readList = currentList
         let view = selectedView
         let search = committedSearch.trimmingCharacters(in: .whitespaces)
         let serverIds = serverSearchMatches?.query == search ? serverSearchMatches?.ids ?? [] : []
@@ -3918,7 +3930,16 @@ struct ComposeRequest: Identifiable {
             } else {
                 totalInterval.end(extraMeta: "cancelled_or_error")
             }
-            guard let payload, !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return }
+            guard let payload else {
+                // A failed read ends the wait too, or the pane stays blank.
+                await MainActor.run {
+                    guard let self, generation == self.threadReloadGeneration,
+                          self.lastReadList != readList else { return }
+                    self.lastReadList = readList
+                }
+                return
+            }
 
             let applied = await MainActor.run { () -> Bool in
                 guard let self, generation == self.threadReloadGeneration else { return false }
@@ -3952,6 +3973,7 @@ struct ComposeRequest: Identifiable {
                 // poll that changed nothing would otherwise re-run the list's
                 // layout pass, the sidebar badges and the paging footer.
                 if list != self.threads { self.threads = list }
+                if self.lastReadList != readList { self.lastReadList = readList }
                 if mixesAccounts != self.threadsMixAccounts { self.threadsMixAccounts = mixesAccounts }
                 self.applyPendingThreadRestore(in: list)
                 if payload.trashProjected != self.trashViewProjectedIds {
@@ -4163,8 +4185,10 @@ struct ComposeRequest: Identifiable {
     /// The list has shown every cached row and Gmail may have older ones.
     /// Not under filter chips: the Gmail page is the view's, not the
     /// filtered list's, so most of it would be stored and never shown.
+    /// Not before the list's own read: paging starts from its last row.
     private var canLoadOlderFromGmail: Bool {
         committedSearch.trimmingCharacters(in: .whitespaces).isEmpty
+            && !listReadPending
             && olderMail.phase != .exhausted
             && chips == FilterChips.initial(for: selectedView)
             && storageState.allowsWrites
