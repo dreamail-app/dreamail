@@ -125,5 +125,10 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
         for effect in ["selectThread", "openDetail", "setRead", "noteUsed"] {
             XCTAssertFalse(body.contains(effect), effect)
         }
+        // The two ends of the hook, which the List test does not reach.
+        XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ListScrollToTop.swift")
+            .contains("self?.press(event)"))
+        XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ThreadListView.swift")
+            .contains("store.warmPressedThread(id)"))
     }
 }
