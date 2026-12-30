@@ -17,7 +17,9 @@ struct BlockedSendersSettings: View {
                      subtitle: "New mail from these addresses goes to Spam, in all accounts in DreaMail.") {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    TextField("Block an address: email@example.com", text: $typed)
+                    // Verbatim: in a localized string the address becomes a blue link.
+                    TextField("Block an address", text: $typed,
+                              prompt: Text(verbatim: "Block an address: email@example.com"))
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: typed) { refusal = nil }
                         .onSubmit(ask)

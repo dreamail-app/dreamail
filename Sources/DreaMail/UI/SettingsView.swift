@@ -2130,7 +2130,9 @@ private struct VIPManager: View {
             }
 
             HStack(spacing: 8) {
-                TextField("Add a sender: email@example.com", text: $newVIP)
+                // Verbatim: in a localized string the address becomes a blue link.
+                TextField("Add a sender", text: $newVIP,
+                          prompt: Text(verbatim: "Add a sender: email@example.com"))
                     .textFieldStyle(.roundedBorder)
                     .focused($addFieldFocused)
                     .onChange(of: newVIP) { highlighted = 0 }
