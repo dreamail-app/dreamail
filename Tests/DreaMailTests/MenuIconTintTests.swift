@@ -44,20 +44,41 @@ final class MenuIconTintTests: XCTestCase {
         XCTAssertGreaterThan(try ink(account).greenComponent, 0.9)
     }
 
+    /// "Spell check" in Compose: wider than the box, it was cut on both sides.
+    func testAWideSymbolShrinksInsteadOfBeingCut() throws {
+        let symbol = try XCTUnwrap(NSImage(systemSymbolName: "textformat.abc.dottedunderline",
+                                           accessibilityDescription: nil))
+        symbol.isTemplate = false
+        let icon = try XCTUnwrap(MenuIconTint.untinted(symbol))
+        XCTAssertGreaterThan(symbol.size.width, icon.size.width)
+        let rep = try bitmap(icon, NSSize(width: 160, height: 10 * icon.size.height))
+        for x in [0, rep.pixelsWide - 1] {
+            for y in 0..<rep.pixelsHigh {
+                XCTAssertEqual(rep.colorAt(x: x, y: y)?.alphaComponent ?? 0, 0, accuracy: 0.05, "ink on the edge")
+            }
+        }
+    }
+
     private func icon(_ title: String, in menu: NSMenu) throws -> NSImage {
         try XCTUnwrap(menu.item(withTitle: title)?.image, title)
     }
 
     /// The colour of the most opaque pixel.
     private func ink(_ image: NSImage) throws -> NSColor {
-        let rep = try XCTUnwrap(NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        image.draw(in: NSRect(x: 0, y: 0, width: 32, height: 32))
-        NSGraphicsContext.restoreGraphicsState()
+        let rep = try bitmap(image, NSSize(width: 32, height: 32))
         let pixels = (0..<32).flatMap { x in (0..<32).compactMap { rep.colorAt(x: x, y: $0) } }
         return try XCTUnwrap(pixels.max { $0.alphaComponent < $1.alphaComponent })
+    }
+
+    private func bitmap(_ image: NSImage, _ size: NSSize) throws -> NSBitmapImageRep {
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep
     }
 }

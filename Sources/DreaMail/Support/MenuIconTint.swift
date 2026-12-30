@@ -34,12 +34,13 @@ enum MenuIconTint {
         guard !image.isTemplate,
               image.representations.contains(where: { $0.className == "NSSymbolImageRep" }) else { return nil }
         // The size AppKit gives a menu's own symbols, in a box as wide for
-        // every icon: the titles start in one column.
+        // every icon: the titles start in one column. A wider symbol shrinks.
         let symbol = image.withSymbolConfiguration(.init(scale: .small)) ?? image
-        let box = NSSize(width: boxWidth, height: symbol.size.height)
-        let shape = NSImage(size: box, flipped: false) { rect in
-            symbol.draw(at: NSPoint(x: (rect.width - symbol.size.width) / 2, y: 0),
-                        from: .zero, operation: .sourceOver, fraction: 1)
+        let size = symbol.size
+        let scale = min(1, boxWidth / size.width)
+        let shape = NSImage(size: NSSize(width: boxWidth, height: size.height), flipped: false) { rect in
+            symbol.draw(in: rect.insetBy(dx: (rect.width - size.width * scale) / 2,
+                                         dy: (rect.height - size.height * scale) / 2))
             NSColor.black.setFill()
             rect.fill(using: .sourceIn)
             return true
