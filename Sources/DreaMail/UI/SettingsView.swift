@@ -2451,7 +2451,7 @@ struct AISettings: View {
     @State private var contextTokens: Int = Ollama.contextTokens
     @State private var ollamaOn = Ollama.isEnabled()
     @AppStorage(MailStore.autoClassifyKey) private var autoClassify = true
-    @AppStorage(MailStore.suggestRepliesKey) private var suggestReplies = true
+    @AppStorage(SuggestedReplies.automaticKey) private var suggestAutomatically = false
     @AppStorage(InlineSuggestions.settingKey) private var writingSuggestions = false
     @AppStorage(AIWritingPreferences.storageKey) private var writingInstructions = ""
     @AppStorage(ThreadSummaryPolicy.autoSummarizeKey) private var autoSummarizeLocal = false
@@ -2732,9 +2732,9 @@ struct AISettings: View {
                 }
 
                 Section {
-                    Toggle("Suggest replies when you reply", isOn: $suggestReplies)
+                    Toggle("Suggest replies automatically when you reply", isOn: $suggestAutomatically)
                 } footer: {
-                    Text("Shows up to three suggested responses in the compose card, from the Triage model.")
+                    Text("Sends the conversation to the Triage model at each reply, never while Encrypt is on. When off, use Suggest replies in the reply.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
