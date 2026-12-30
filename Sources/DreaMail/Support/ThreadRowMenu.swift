@@ -86,7 +86,8 @@ enum ThreadRowMenuItem: String, CaseIterable, Hashable {
 
 /// A sender the user asked to block, from one account, or from all of them
 /// when typed in Settings (`accountId` nil): confirmed first
-/// (`blockSenderConfirmation`), then `MailStore.blockSender`.
+/// (`blockSenderConfirmation`), then `MailStore.blockSender`, or
+/// `blockTypedSender` for a typed one.
 struct BlockTarget: Equatable {
     let email: String
     let accountId: String?

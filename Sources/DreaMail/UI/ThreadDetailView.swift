@@ -2012,7 +2012,7 @@ extension View {
             Button("Block Sender", role: .destructive) { block(value) }
             Button("Cancel", role: .cancel) {}
         } message: { value in
-            Text("Mail from \(LinkHoverLabel.displayAddress(value.email)) in the Inbox, or snoozed, moves to Spam now. New mail from them goes to Spam too.")
+            Text("Conversations with mail from \(LinkHoverLabel.displayAddress(value.email)) in the Inbox, or snoozed, move to Spam now. New mail from them goes to Spam too.")
         }
     }
 }
