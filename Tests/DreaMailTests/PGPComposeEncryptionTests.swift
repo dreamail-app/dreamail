@@ -513,9 +513,9 @@ final class PGPComposeEncryptionTests: XCTestCase {
         }
         let start = try XCTUnwrap(compose.range(of: "private func startAIProposal("))
         let starts = compose[start.upperBound...].prefix(2_000)
-        XCTAssertTrue(starts.prefix(400).contains("guard !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"))
+        XCTAssertTrue(starts.prefix(500).contains("guard !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"))
         // Checked again after the earlier messages are read, before the request.
-        let resumed = try XCTUnwrap(starts.range(of: "await helpMeWritePastMessages(excluding: ids)"))
+        let resumed = try XCTUnwrap(starts.range(of: "await writingStyle(excluding: ids, resolved: resolved, hint: hint)"))
         let send = try XCTUnwrap(starts.range(of: "LLMTaskRunner.stream("))
         XCTAssertTrue(starts[resumed.upperBound..<send.lowerBound]
             .contains("!encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"))
@@ -538,7 +538,7 @@ final class PGPComposeEncryptionTests: XCTestCase {
         XCTAssertTrue(gateText.contains("isAvailable: {"), "read when used, not a snapshot")
         // Checked again after the earlier messages are read, before the request.
         let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
-        let read = try XCTUnwrap(editor.range(of: "let context = await source.context()"))
+        let read = try XCTUnwrap(editor.range(of: "let context = await source.context(prefix)"))
         XCTAssertTrue(editor[read.upperBound...].prefix(200).contains(
             "guard self.suggestionSource?.isAvailable() == true else { return nil }"))
         XCTAssertTrue(gateText.contains(
