@@ -1542,10 +1542,36 @@ final class MailStore {
         guard cacheAcceptsWrites() else { return }
         let e = email.trimmingCharacters(in: .whitespaces).lowercased()
         guard e.contains("@") else { return }
-        try? db.write { try BlockedSender(email: e).save($0) }
+        if !saveBlock(e) { showNotice(Self.blockNotSaved) }
+    }
+
+    /// Settings → Blocked senders: blocks a typed address as `blockSender`
+    /// does, but refuses the own addresses of every account: no message says
+    /// which one it is blocked from. Returns why not; nil once blocked.
+    func blockTypedSender(_ typed: String) -> String? {
+        let own = ownEmailAddresses
+        guard let checked = try? db.read({ try TypedBlock.check($0, typed, own: own) }) else {
+            return Self.blockNotSaved
+        }
+        switch checked {
+        case .failure(let refusal): return refusal.rawValue
+        case .success(let email):
+            guard !demoMode else { return "Blocking is disabled in the demo inbox" }
+            if let refusal = storageState.writeRefusal { return refusal }
+            return saveBlock(email) ? nil : Self.blockNotSaved
+        }
+    }
+
+    private static let blockNotSaved = "The block could not be saved"
+
+    private func saveBlock(_ email: String) -> Bool {
+        do {
+            try db.write { try BlockedSender(email: email).save($0) }
+        } catch { return false }
         loadBlocked()
-        Task { await moveToSpam(from: e) }
-        showNotice("Blocked \(LinkHoverLabel.displayAddress(e)) — their mail goes to Spam")
+        Task { await moveToSpam(from: email) }
+        showNotice("Blocked \(LinkHoverLabel.displayAddress(email)) — their mail goes to Spam")
+        return true
     }
 
     func unblockOffer(for threads: [MailThread]) -> UnblockOffer? {

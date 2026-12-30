@@ -390,7 +390,8 @@ enum AddressHeader {
         return "\(phrase(name)) <\(address)>"
     }
 
-    private static func renderAddress(_ address: String) -> String {
+    /// `address` with its domain in ASCII, as headers carry it.
+    static func renderAddress(_ address: String) -> String {
         guard let at = address.lastIndex(of: "@"),
               let domain = asciiDomain(String(address[address.index(after: at)...])) else {
             return address

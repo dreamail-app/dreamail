@@ -531,6 +531,30 @@ final class SettingsWindowUITests: XCTestCase {
         }
     }
 
+    /// Settings → Blocked senders on the demo inbox: the empty list, and the
+    /// reason under the field for each address it refuses.
+    func testBlockedSendersRefusesInvalidAndOwnAddresses() {
+        let app = launch(extra: ["-settingsPane", "blockedSenders"])
+        let settings = openSettings(app)
+        func shows(_ text: String) -> Bool {
+            settings.staticTexts.matching(NSPredicate(
+                format: "label CONTAINS %@ OR value CONTAINS %@", text, text)).firstMatch.appears(timeout: 5)
+        }
+        XCTAssertTrue(shows("No blocked senders"))
+        let field = element("settings.blocked.address", in: settings)
+        XCTAssertTrue(field.appears(timeout: 5))
+        for (typed, reason) in [("not an address", "Enter one valid email address"),
+                                ("Me <YOU@example.com>", "one of your own addresses"),
+                                ("someone@example.org", "disabled in the demo inbox")] {
+            field.click()
+            app.typeKey("a", modifierFlags: .command)
+            app.typeText(typed)
+            XCTAssertFalse(element("settings.blocked.refusal", in: settings).exists, "typing clears the reason")
+            app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+            XCTAssertTrue(shows(reason), typed)
+        }
+    }
+
     /// Settings → Support: the three buttons and the three links, all present.
     /// Nothing is clicked: the links open external pages.
     func testSupportPaneShowsItsButtons() {
