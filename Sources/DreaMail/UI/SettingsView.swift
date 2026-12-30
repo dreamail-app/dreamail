@@ -9,7 +9,7 @@ struct SettingsView: View {
     @Environment(MailStore.self) var store
 
     enum Pane: String, Identifiable {
-        case accounts, googleAPI, filters, snippets, signatures, openPGP, general, appearance, shortcuts, ai, updates, diagnostics, support
+        case accounts, googleAPI, filters, snippets, blockedSenders, signatures, openPGP, general, appearance, shortcuts, ai, updates, diagnostics, support
 
         var id: String { rawValue }
 
@@ -19,6 +19,7 @@ struct SettingsView: View {
             case .googleAPI: return "Google API"
             case .filters: return "Gmail filters"
             case .snippets: return "Snippets"
+            case .blockedSenders: return "Blocked senders"
             case .signatures: return "Signatures"
             case .openPGP: return "OpenPGP keys"
             case .general: return "General"
@@ -37,6 +38,7 @@ struct SettingsView: View {
             case .googleAPI: return "key"
             case .filters: return "line.3.horizontal.decrease"
             case .snippets: return "curlybraces"
+            case .blockedSenders: return MessageActions.symbol(.blockSender)
             case .signatures: return "signature"
             case .openPGP: return "key.horizontal"
             case .general: return "gearshape"
@@ -71,6 +73,7 @@ struct SettingsView: View {
                 Section("App") {
                     row(.googleAPI)
                     row(.snippets)
+                    row(.blockedSenders)
                     row(.general)
                     row(.appearance)
                     row(.shortcuts)
@@ -132,6 +135,7 @@ struct SettingsView: View {
         case .googleAPI: GoogleAPISettings()
         case .filters: GmailFiltersSettings()
         case .snippets: SnippetsSettings()
+        case .blockedSenders: BlockedSendersSettings()
         case .signatures: SignatureSettings()
         case .openPGP:
             // A pane remembered from a build with OpenPGP shows Accounts.
