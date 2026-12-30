@@ -175,6 +175,8 @@ final class MailStore {
             readStateKeepIds.removeAll()
             starStateKeepIds.removeAll()
             allConversations = nil
+            // Here, not in ContentView: the view also changes with no window.
+            if selectedView != oldValue { resetChips() }
             resetListWindow()
         }
     }

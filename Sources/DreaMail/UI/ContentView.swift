@@ -369,7 +369,6 @@ struct ContentView: View {
         .onChange(of: store.selectedView) {
             store.clearSelection()
             store.clearCheckedThreads()
-            store.resetChips()
             // Sidebar click (or any selectedView write) should land on the
             // real mailbox, not keep a committed `/` search overlay. goTo
             // clears search first; this covers the List selection binding.
