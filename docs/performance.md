@@ -136,8 +136,27 @@ favours it at rest, and perhaps at launch.
 | Wakeups at rest, per s | 2 | 0.04 (0.03 – 0.05) | 1.75 (1.18 – 2.31) | 1.06 (1.00 – 1.12) |
 
 DreaMail opens a plain-text message in about 2.3 times the time of the other
-two. Why is open: the run recorded none of DreaMail's own signposts, and its
-stack sample holds no click. Flectar Mail, Hyperbox and Nimbra have no figures
+two. The cause was found afterwards on a real Mac, not in this run: the main
+thread is busy for nearly the whole click, first with a screen update that
+still shows the old message while the text loads, then with creating, laying
+out and drawing the new reading pane once. The steps and their times are in
+[#737](https://github.com/dreamail-app/dreamail/issues/737); they come from
+another machine and method, so they do not belong in this table.
+
+**Launch, the earlier run.** Run 52531291234, 29 December 2026, measured the
+launch of the same versions on the same kind of runner, in a window of
+1320 x 800 points. Median (lowest – highest) of 5 launches:
+
+| | DreaMail | Thunderbird 162.0 | Betterbird 153.9.0 |
+|---|---:|---:|---:|
+| Launch to window, ms | 1306 (1165 – 1758) | 1510 (1351 – 1610) | 1365 (1251 – 1473) |
+| Launch to list, ms | 1839 (1748 – 2067) | 2410 (2268 – 2715) | 2190 (2099 – 2389) |
+
+DreaMail showed its list before Thunderbird in both runs. Against Betterbird
+it was faster in this one and slower in the later one, so the two runs name no
+winner there.
+
+Flectar Mail, Hyperbox and Nimbra have no figures
 because the benchmark's own script failed on them, not the apps: it did not
 recognise Flectar's subjects without "Re:" (and only one of the four messages
 was wholly in sight there), did not find Hyperbox's password
