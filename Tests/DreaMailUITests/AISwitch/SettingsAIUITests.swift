@@ -125,7 +125,7 @@ final class SettingsAIUITests: XCTestCase {
         to.click()
         to.typeText("priya@example.edu")
         let text = app.staticTexts.matching(NSPredicate(
-            format: "value BEGINSWITH 'How the user usually writes' OR label BEGINSWITH 'How the user usually writes'")).firstMatch
+            format: "value CONTAINS 'How the user usually writes' OR label CONTAINS 'How the user usually writes'")).firstMatch
         XCTAssertTrue(text.appears(timeout: 5), "the description for an address the user wrote to")
         shot(app, settings, "AI, See what is sent")
     }

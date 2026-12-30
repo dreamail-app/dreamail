@@ -74,12 +74,13 @@ enum HelpMeWrite {
         Set(recipients.map { MessageParser.emailAddress($0).lowercased() }.filter { $0.contains("@") })
     }
 
-    /// A sent, unencrypted message, not a draft and not in Spam or Trash,
+    /// A sent, unencrypted message, not a draft, not in Spam or Trash and
+    /// not one whose send can still be undone (`SentEcho`),
     /// with one of `addresses` as a whole To or Cc address ("ann@x" never
     /// matches "joann@x"); nil: to anyone.
     static func isStyleSample(_ message: Message, to addresses: Set<String>?) -> Bool {
         let labels = Set(message.labelIds.split(separator: " "))
-        guard message.isEncrypted != true, labels.contains("SENT"),
+        guard message.isEncrypted != true, !SentEcho.isEcho(message), labels.contains("SENT"),
               labels.isDisjoint(with: ["DRAFT", "SPAM", "TRASH"]) else { return false }
         guard let addresses else { return true }
         return MessageParser.splitAddresses(message.toHeader + "," + message.ccHeader).contains {

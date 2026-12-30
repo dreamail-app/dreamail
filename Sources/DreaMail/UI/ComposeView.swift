@@ -196,7 +196,7 @@ struct ComposeView: View {
     @State private var aiStopNotice: String?
     /// The habits (no text) of the account's earlier messages, keyed by From,
     /// chips, exclusions and "Write like me". Gone with this window.
-    @State private var writingStyleCache: (key: [String], style: WritingStyle)?
+    @State private var writingStyleCache: [[String]: WritingStyle] = [:]
     @AppStorage(WritingStyle.settingKey) private var writeLikeMe = false
     @State private var aiTask: Task<Void, Never>?
     @State private var aiGeneration = 0
@@ -3715,12 +3715,12 @@ struct ComposeView: View {
                               hint: (HelpMeWrite.Past) -> HelpMeWrite.StyleHint) async -> StyleContext {
         let recipients = toTokens + ccTokens
         let key = [fromAccountId, "\(writeLikeMe)"] + HelpMeWrite.addresses(recipients).sorted() + ids.sorted()
-        let style = await WritingStyle.read(
+        let read = try? await WritingStyle.read(
             from: store.db, accountId: fromAccountId, recipients: recipients, excluding: ids,
-            beyond: writeLikeMe, cached: writingStyleCache?.key == key ? writingStyleCache?.style : nil,
-            hint: hint)
-        // A cancelled read (typing went on) is empty: read again next time.
-        if !Task.isCancelled { writingStyleCache = (key, style) }
+            beyond: writeLikeMe, cached: writingStyleCache[key], hint: hint)
+        // A failed or cancelled read (typing went on) is not kept.
+        if let read { writingStyleCache[key] = read }
+        let style = read ?? writingStyleCache[key] ?? WritingStyle()
         let hint = hint(style.past)
         let texts = await LLMTaskRunner.staysOnThisMac(resolved)
             ? await WritingStyle.texts(from: store.db, ids: style.sampleIDs(for: hint)) : []

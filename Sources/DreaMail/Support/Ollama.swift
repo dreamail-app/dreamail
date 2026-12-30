@@ -111,11 +111,24 @@ enum Ollama {
     /// gates that case. Cached: /api/show costs a round-trip per turn otherwise.
     static func supportsThinking(model: String, transport: LLMTransport = .live) async -> Bool {
         if let known = await Capabilities.shared.thinking(model) { return known }
+        // Unreachable Ollama: assume no, so the chat still runs.
+        return await show(model, transport: transport)?.thinking ?? false
+    }
+
+    /// Whether `model` runs on this Mac by Ollama's answer now, not by an
+    /// earlier one: a model can be replaced under the same name. False when
+    /// Ollama does not say. The answer is recorded in `origins`.
+    static func runsHereNow(model: String, transport: LLMTransport = .live) async -> Bool {
+        await show(model, transport: transport)?.remote == false
+    }
+
+    /// /api/show, recording what it says of the model.
+    private static func show(_ model: String, transport: LLMTransport) async -> (remote: Bool, thinking: Bool)? {
         let base = LLMEndpoint.trimmedBase(baseURL)
         guard let url = URL(string: "\(base)/api/show"),
               (try? validateEndpoint(url)) != nil,
               let body = try? JSONSerialization.data(withJSONObject: ["model": model])
-        else { return false }
+        else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 5
@@ -124,12 +137,13 @@ enum Ollama {
         guard let (data, response) = try? await send(request, transport: transport),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["error"] == nil
-        else { return false } // unreachable Ollama: assume no, so the chat still runs
-        origins.record(model: model, remote: ModelOrigins.isRemote(object))
+              object["error"] == nil, object["capabilities"] != nil || object["details"] != nil
+        else { return nil }
+        let remote = ModelOrigins.isRemote(object)
+        origins.record(model: model, remote: remote)
         let supported = (object["capabilities"] as? [String] ?? []).contains("thinking")
         await Capabilities.shared.record(model: model, thinking: supported)
-        return supported
+        return (remote, supported)
     }
 
     /// Whether each model runs in Ollama's cloud (`remote_host`), as the

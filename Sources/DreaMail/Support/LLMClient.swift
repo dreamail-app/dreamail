@@ -183,9 +183,18 @@ actor LLMClient {
         AsyncThrowingStream { continuation in
             let streamTask = Task {
                 if self.enabled { _ = await Ollama.knowsOrigin(config, model: model, transport: self.transport) }
-                let hosted = LLMRemotePolicy.hidesSensitiveValues(config, model: model)
+                var hosted = LLMRemotePolicy.hidesSensitiveValues(config, model: model)
+                // Text of earlier messages needs an answer of now. It also
+                // tells whether the model thinks, so nothing asks Ollama
+                // again between this choice and the request.
+                if !hosted, config.kind == .ollama, messages.contains(where: { $0.onThisMac != nil }) {
+                    let here = self.enabled
+                        ? await Ollama.runsHereNow(model: model, transport: self.transport) : false
+                    hosted = !here || LLMRemotePolicy.hidesSensitiveValues(config, model: model)
+                        || LLMEndpoint.trimmedBase(config.baseURL) != LLMEndpoint.trimmedBase(Ollama.baseURL)
+                }
                 let mask = hosted ? mask : nil
-                let messages = messages.map { message in
+                let messages = messages.map { [hosted] message in
                     var message = message
                     if !hosted, let text = message.onThisMac { message.text = text }
                     message.onThisMac = nil

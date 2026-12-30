@@ -124,15 +124,7 @@ enum InlineSuggestions {
     }
 
     /// Closings, compared lowercased with the start of a line.
-    static let closings: Set<String> = [
-        "ciao", "grazie", "grazie mille", "grazie ancora", "saluti", "cari saluti",
-        "un saluto", "un caro saluto", "cordiali saluti", "distinti saluti", "cordialmente",
-        "grazie in anticipo", "a presto", "a dopo", "un abbraccio", "baci", "buona giornata",
-        "buona serata", "best", "best regards", "kind regards", "regards", "warm regards",
-        "best wishes", "thanks", "thank you", "many thanks", "thanks again", "thanks in advance",
-        "cheers", "sincerely",
-        "yours sincerely", "yours", "all the best", "talk soon", "take care", "love",
-    ]
+    static let closings = Set(WritingHabits.Closing.allCases.flatMap(\.forms))
 
     /// True when the text ends with a dash and a name ("- F", "-- Fabio",
     /// "— F."), or with a closing and at most three short lines after it

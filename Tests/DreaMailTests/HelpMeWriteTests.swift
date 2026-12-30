@@ -66,12 +66,12 @@ final class HelpMeWriteTests: XCTestCase {
         let fetch = try XCTUnwrap(compose.range(of: "private func writingStyle(excluding ids: Set<String>"))
         let body = compose[fetch.upperBound...].prefix(1_200)
         XCTAssertTrue(body.contains("let recipients = toTokens + ccTokens"), "chips only, never half-typed text")
-        XCTAssertTrue(body.contains("cached: writingStyleCache?.key == key ? writingStyleCache?.style : nil"))
-        XCTAssertTrue(body.contains("await WritingStyle.read("))
+        XCTAssertTrue(body.contains("cached: writingStyleCache[key]"))
+        XCTAssertTrue(body.contains("try? await WritingStyle.read("))
         // The text of earlier messages is read only for a model on this Mac, never kept.
         XCTAssertTrue(body.contains("await LLMTaskRunner.staysOnThisMac(resolved)\n            ? await WritingStyle.texts("))
         XCTAssertEqual(compose.components(separatedBy: "WritingStyle.texts(").count - 1, 1)
-        XCTAssertTrue(compose.contains("private var writingStyleCache: (key: [String], style: WritingStyle)?"))
+        XCTAssertTrue(compose.contains("private var writingStyleCache: [[String]: WritingStyle] = [:]"))
     }
 
     // MARK: Earlier messages to the recipients
@@ -98,6 +98,9 @@ final class HelpMeWriteTests: XCTestCase {
             XCTAssertFalse(HelpMeWrite.isStyleSample(sent(to: "ann@example.com", labels: "SENT \(label)"), to: ann), label)
         }
         XCTAssertTrue(HelpMeWrite.isStyleSample(sent(to: "bob@example.com"), to: nil), "to anyone")
+        var echo = sent(to: "ann@example.com")
+        echo.gmailId = SentEcho.idPrefix + "1"
+        XCTAssertFalse(HelpMeWrite.isStyleSample(echo, to: ann), "its send can still be undone")
     }
 
     // MARK: Polish

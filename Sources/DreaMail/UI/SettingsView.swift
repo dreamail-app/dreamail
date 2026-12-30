@@ -2732,7 +2732,7 @@ struct AISettings: View {
                         .accentTextTint()
                         .accessibilityIdentifier("settings.aiSeeWhatIsSent")
                 } footer: {
-                    Text("Help me write and writing suggestions follow your messages to the same people; this adds your other sent messages when those are few. A hosted model gets only a description of your habits, never your earlier messages.")
+                    Text("Help me write and writing suggestions follow your messages to the same people; this adds your other sent messages when those are few. A hosted model gets a description of your habits in place of those messages.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -3566,8 +3566,8 @@ private struct ProviderEditSheet: View {
     }
 }
 
-/// "See what is sent": the description of the user's writing habits exactly
-/// as a hosted model would get it for a new message (DEC-330). Sends nothing.
+/// "See what is sent": the style lines a hosted model would get for a new
+/// message with no draft and no conversation (DEC-330). Sends nothing.
 private struct WritingHabitsSheet: View {
     @Environment(MailStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -3575,12 +3575,26 @@ private struct WritingHabitsSheet: View {
     @State private var accountId = ""
     @State private var recipient = ""
     @State private var language = Locale.preferredLanguages.first?.hasPrefix("it") == true ? "Italian" : "English"
-    @State private var text: String?
+    @State private var shown = Shown.reading
+
+    private enum Shown { case reading, needsAddress, nothing, failed, text(String) }
+
+    private var message: String {
+        switch shown {
+        case .reading: return "Reading your sent messages…"
+        case .needsAddress: return "Enter an address, or turn on Write like me to use your other sent messages."
+        case .nothing where writeLikeMe: return "Nothing: no sent messages to describe."
+        case .nothing: return "Nothing: no sent messages to this address. Turn on Write like me to use your other messages."
+        case .failed: return "Your sent messages could not be read. Close this window and try again."
+        case .text(let text): return text
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("What a hosted model is told about how you write").font(.headline)
-            Text("Worked out on this Mac when you write and not saved. The draft and the conversation you answer are sent too.")
+            Text("Worked out on this Mac when you write and not saved. This is for a new message: the language and tone of your draft and of the conversation, which are sent too, can change which messages are used.")
+                .fixedSize(horizontal: false, vertical: true)
                 .font(.caption).foregroundStyle(.secondary)
             Form {
                 if store.accounts.count > 1 {
@@ -3591,16 +3605,14 @@ private struct WritingHabitsSheet: View {
                 }
                 TextField("To", text: $recipient, prompt: Text("name@example.com"))
                     .accessibilityIdentifier("settings.writingHabits.to")
-                Picker("Language", selection: $language) {
+                Picker("Language, if earlier messages to them don't show it", selection: $language) {
                     Text("English").tag("English")
                     Text("Italian").tag("Italian")
                 }
                 .accentTextTint()
             }
             ScrollView {
-                Text(text ?? (writeLikeMe
-                    ? "Nothing: no sent messages to describe."
-                    : "Nothing: no sent messages to this address. Turn on Write like me to use your other messages."))
+                Text(message)
                     .font(.system(size: 12, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -3616,10 +3628,19 @@ private struct WritingHabitsSheet: View {
         .frame(width: 520, height: 420)
         .onAppear { accountId = store.accounts.first?.id ?? "" }
         .task(id: [accountId, recipient, language]) {
+            guard writeLikeMe || !HelpMeWrite.addresses([recipient]).isEmpty else {
+                shown = .needsAddress
+                return
+            }
+            shown = .reading
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-            let found = await WritingStyle.preview(from: store.db, accountId: accountId, recipient: recipient,
-                                                   language: language, beyond: writeLikeMe)
-            if !Task.isCancelled { text = found }
+            do {
+                let found = try await WritingStyle.preview(from: store.db, accountId: accountId, recipient: recipient,
+                                                           language: language, beyond: writeLikeMe)
+                if !Task.isCancelled { shown = found.map(Shown.text) ?? .nothing }
+            } catch {
+                if !Task.isCancelled { shown = .failed }
+            }
         }
     }
 }
