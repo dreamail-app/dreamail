@@ -78,7 +78,13 @@ struct ThreadListView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if !store.committedSearch.trimmingCharacters(in: .whitespaces).isEmpty {
+        switch ThreadListEmptyState.resolve(
+            readPending: store.listReadPending, searching: isSearching,
+            filtersActive: filtersAreActive, hasAccounts: !store.accounts.isEmpty,
+            firstSyncRunning: isFirstSyncRunning, loadingOlder: store.isLoadingMore) {
+        case .waiting:
+            EmptyView()
+        case .noSearchMatches:
             ContentUnavailableView {
                 Label("No local matches", systemImage: "magnifyingglass")
             } description: {
@@ -91,43 +97,49 @@ struct ThreadListView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(store.serverSearching)
             }
-        } else if filtersAreActive {
+        case .noFilterMatches:
             ContentUnavailableView {
                 Label("No conversations match these filters", systemImage: "line.3.horizontal.decrease.circle")
             } actions: {
                 Button("Clear filters") { store.resetChips() }
                 .buttonStyle(.borderedProminent)
             }
-        } else if store.accounts.isEmpty {
+        case .noAccounts:
             ContentUnavailableView(
                 "No accounts connected",
                 systemImage: "person.crop.circle.badge.plus",
                 description: Text("Add a Google account from the account menu to get started.")
             )
-        } else if isFirstSyncRunning {
+        case .firstSync:
             VStack(spacing: 10) {
                 ProgressView()
                 Text("Syncing \(store.selectedView.title)…")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
             }
-        } else if store.isLoadingMore {
+        case .loadingOlder:
             VStack(spacing: 10) {
                 ProgressView()
                 Text("Loading older messages…")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
             }
-        } else {
+        case .emptyView:
             let title = emptyViewTitle
-            ContentUnavailableView(
-                title.0,
-                systemImage: title.1,
-                description: Text(title.2)
-            )
+            ContentUnavailableView {
+                Label(title.0, systemImage: title.1)
+            } description: {
+                Text(title.2)
+            } actions: {
+                if store.olderMailFailed {
+                    Button("Load older conversations") { store.loadMoreThreads() }
+                }
+            }
             // Nothing cached here (a label whose mail is all older than the
             // window): ask Gmail, as at the end of a list (DEC-124).
-            .onAppear { if store.hasMoreThreads { store.loadMoreThreads() } }
+            .onChange(of: store.asksForOlderMailItself, initial: true) {
+                if store.asksForOlderMailItself { store.loadMoreThreads(automatic: true) }
+            }
         }
     }
 
@@ -152,6 +164,13 @@ struct ThreadListView: View {
         default:
             return ("Nothing in \(store.selectedView.title)", "tray", "You're all caught up.")
         }
+    }
+
+    /// The store's rows this list shows, before any layout pass.
+    private var visibleThreads: [MailThread] {
+        store.selectedView == .drafts
+            ? store.threads.filter { !store.suppressedDraftThreadIds.contains($0.id) }
+            : store.threads
     }
 
     /// Cached grouping — rebuilt only when inputs change, not every body pass.
@@ -237,9 +256,7 @@ struct ThreadListView: View {
     /// of Priority, scroll it into view at its new place.
     private func recomputeLayout(scrollProxy: ScrollViewProxy? = nil) {
         PerfMetrics.measure(.listGroup, meta: "n=\(store.threads.count)") {
-            let visibleThreads = store.selectedView == .drafts
-                ? store.threads.filter { !store.suppressedDraftThreadIds.contains($0.id) }
-                : store.threads
+            let visibleThreads = visibleThreads
             var display: [String: ThreadRowDisplay] = [:]
             display.reserveCapacity(visibleThreads.count)
             let seals = store.openPGP.listSeals
@@ -507,7 +524,8 @@ struct ThreadListView: View {
         // The view glyph next to the title is declared in ContentView
         // (`listColumnWithSearch`), after the sidebar button.
         .overlay {
-            if groupedThreadCount == 0 && !showsEncryptedDrafts {
+            // The rows, not `grouped`: that one follows a layout pass later.
+            if visibleThreads.isEmpty && !showsEncryptedDrafts {
                 emptyState
             }
         }
@@ -1031,7 +1049,7 @@ private struct ThreadListSections: View, Equatable {
                 .accessibilityIdentifier("threadListOlderFooter")
                 // Near-end auto-load so deep scroll feels continuous: the
                 // cache first, then Gmail (DEC-124).
-                .onAppear { if !Self.uiTestNoAutoLoad { store.loadMoreThreads() } }
+                .onAppear { if !Self.uiTestNoAutoLoad { store.loadMoreThreads(automatic: true) } }
             }
         }
     }

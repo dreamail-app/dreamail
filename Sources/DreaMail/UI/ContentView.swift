@@ -369,7 +369,6 @@ struct ContentView: View {
         .onChange(of: store.selectedView) {
             store.clearSelection()
             store.clearCheckedThreads()
-            store.resetChips()
             // Sidebar click (or any selectedView write) should land on the
             // real mailbox, not keep a committed `/` search overlay. goTo
             // clears search first; this covers the List selection binding.
@@ -386,6 +385,9 @@ struct ContentView: View {
         .onAppear {
             // The Dock menu reopens the window through it (`MainWindow`).
             MainWindow.openAction = openWindow
+            // The view or filters changed with no window open, so no
+            // `onChange` above read the new list.
+            if store.requestedList != store.currentList { store.reloadThreads() }
             store.readingPaneHiddenForCompose = effectivePaneHidden
             // No `openDetail(selectedThreadId)` here: an open conversation is
             // already in the store (`openedThreadId`), and a selection that

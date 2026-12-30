@@ -139,8 +139,8 @@ enum OlderMail {
     /// The footer after a fetch. No network: `.offline`, and nothing asks
     /// again until a sync succeeds (`MailStore.isOffline` going false puts
     /// it back to `.idle`), so a dead network cannot start a retry loop.
-    /// Any other failure: `.idle`, the error is shown and the footer's
-    /// button tries again.
+    /// Any other failure: `.idle`, the error is shown and only the button
+    /// (in the footer or under the empty text) tries again (`Paging.failed`).
     static func phase(after failure: Error?, allDone: Bool) -> Phase {
         if let failure { return OfflinePolicy.shouldDefer(failure) ? .offline : .idle }
         return allDone ? .exhausted : .idle
@@ -159,6 +159,20 @@ enum OlderMail {
         /// bound stays fixed for the whole scroll; page tokens carry it.
         var before: Date?
         var started = false
+        /// The last try failed with the network up. The list does not ask
+        /// again by itself, only when the user does.
+        private(set) var failed = false
+
+        /// Whether a fetch may start; `automatic`: not asked by the user.
+        func mayStart(automatic: Bool) -> Bool {
+            phase == .idle && !(automatic && failed)
+        }
+
+        /// A fetch ended: with `failure`, or with its page stored.
+        mutating func finish(failure: Error?, allDone: Bool) {
+            phase = OlderMail.phase(after: failure, allDone: allDone)
+            failed = failure != nil && phase != .offline
+        }
 
         /// Records one account's page: its next token, or no more pages.
         mutating func record(account: String, nextPageToken: String?) {

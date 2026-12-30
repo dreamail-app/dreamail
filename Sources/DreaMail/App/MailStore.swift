@@ -175,6 +175,8 @@ final class MailStore {
             readStateKeepIds.removeAll()
             starStateKeepIds.removeAll()
             allConversations = nil
+            // Here, not in ContentView: the view also changes with no window.
+            if selectedView != oldValue { resetChips() }
             resetListWindow()
         }
     }
@@ -2793,6 +2795,8 @@ struct ComposeRequest: Identifiable {
         }
         demoMode = true
         lastError = nil
+        // Same list, other mail: the read made without accounts is void.
+        lastReadList = nil
         // The whole mailbox was just replaced under the cache.
         applyThreadContentChange(.everything)
         accountsNeedingReauth.removeAll()
@@ -3745,6 +3749,21 @@ struct ComposeRequest: Identifiable {
         threadReloadFinishedGeneration < threadReloadGeneration || loadMoreTask != nil
     }
 
+    /// The list on screen now.
+    var currentList: ThreadListIdentity {
+        ThreadListIdentity(view: selectedView,
+                           search: committedSearch.trimmingCharacters(in: .whitespaces),
+                           chips: chips, account: activeAccountId)
+    }
+    /// The list of the last local read that ended, even if it failed.
+    private var lastReadList: ThreadListIdentity?
+    /// That read failed: `threads` may still hold another list's rows.
+    private var lastReadFailed = false
+    /// The list the newest `reloadThreads` asked for.
+    @ObservationIgnored private(set) var requestedList: ThreadListIdentity?
+    /// The rows of the list on screen are still being read.
+    var listReadPending: Bool { lastReadList != currentList }
+
     func reloadThreadsDebounced() {
         guard !isShuttingDown else { return }
         chipReloadTask?.cancel()
@@ -3782,6 +3801,8 @@ struct ComposeRequest: Identifiable {
         let generation = threadReloadGeneration
         // Capture everything the query needs up front so the pool read never
         // touches MainActor state mid-flight.
+        let readList = currentList
+        requestedList = readList
         let view = selectedView
         let search = committedSearch.trimmingCharacters(in: .whitespaces)
         let serverIds = serverSearchMatches?.query == search ? serverSearchMatches?.ids ?? [] : []
@@ -3918,7 +3939,16 @@ struct ComposeRequest: Identifiable {
             } else {
                 totalInterval.end(extraMeta: "cancelled_or_error")
             }
-            guard let payload, !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return }
+            guard let payload else {
+                // A failed read ends the wait too, or the pane stays blank.
+                await MainActor.run {
+                    guard let self, generation == self.threadReloadGeneration else { return }
+                    if self.lastReadList != readList { self.lastReadList = readList }
+                    if !self.lastReadFailed { self.lastReadFailed = true }
+                }
+                return
+            }
 
             let applied = await MainActor.run { () -> Bool in
                 guard let self, generation == self.threadReloadGeneration else { return false }
@@ -3952,6 +3982,8 @@ struct ComposeRequest: Identifiable {
                 // poll that changed nothing would otherwise re-run the list's
                 // layout pass, the sidebar badges and the paging footer.
                 if list != self.threads { self.threads = list }
+                if self.lastReadList != readList { self.lastReadList = readList }
+                if self.lastReadFailed { self.lastReadFailed = false }
                 if mixesAccounts != self.threadsMixAccounts { self.threadsMixAccounts = mixesAccounts }
                 self.applyPendingThreadRestore(in: list)
                 if payload.trashProjected != self.trashViewProjectedIds {
@@ -4037,6 +4069,12 @@ struct ComposeRequest: Identifiable {
     var isLoadingMore: Bool { loadMoreTask != nil || olderMail.phase == .loading }
     /// The last try for older mail on Gmail had no network.
     var olderMailOffline: Bool { listCursor == nil && olderMail.phase == .offline }
+    /// The last try for older mail failed: the empty list offers a button.
+    var olderMailFailed: Bool { canLoadOlderFromGmail && olderMail.failed }
+    /// An empty list may ask for older mail without a click.
+    var asksForOlderMailItself: Bool {
+        listCursor != nil || (canLoadOlderFromGmail && olderMail.mayStart(automatic: true))
+    }
     /// Older mail on Gmail for the current list (DEC-124).
     private(set) var olderMail = OlderMail.Paging()
     private var olderMailTask: Task<Void, Never>?
@@ -4063,12 +4101,13 @@ struct ComposeRequest: Identifiable {
 
     /// Append the next page of threads older than the current window.
     /// No-op when `hasMoreThreads` is false, search is active, or a load is in flight.
-    func loadMoreThreads() {
+    /// `automatic`: the list asks by itself, so not again after a failure.
+    func loadMoreThreads(automatic: Bool = false) {
         guard !isShuttingDown else { return }
         let search = committedSearch.trimmingCharacters(in: .whitespaces)
         guard search.isEmpty, loadMoreTask == nil else { return }
         guard let cursor = listCursor else {
-            loadOlderFromGmail()
+            loadOlderFromGmail(automatic: automatic)
             return
         }
         let generation = threadReloadGeneration
@@ -4112,7 +4151,7 @@ struct ComposeRequest: Identifiable {
                 await MainActor.run {
                     guard let self, generation == self.threadReloadGeneration else { return }
                     self.listCursor = nil
-                    self.loadOlderFromGmail()
+                    self.loadOlderFromGmail(automatic: automatic)
                 }
                 return
             }
@@ -4153,7 +4192,7 @@ struct ComposeRequest: Identifiable {
                 self.listCursor = split.hasMore
                     ? ThreadListPaging.nextCursor(after: page) : nil
                 // The cache is used up at the list's end: Gmail next.
-                if !split.hasMore { self.loadOlderFromGmail() }
+                if !split.hasMore { self.loadOlderFromGmail(automatic: automatic) }
             }
         }
     }
@@ -4163,8 +4202,10 @@ struct ComposeRequest: Identifiable {
     /// The list has shown every cached row and Gmail may have older ones.
     /// Not under filter chips: the Gmail page is the view's, not the
     /// filtered list's, so most of it would be stored and never shown.
+    /// Not before the list's own read: paging starts from its last row.
     private var canLoadOlderFromGmail: Bool {
         committedSearch.trimmingCharacters(in: .whitespaces).isEmpty
+            && !listReadPending && !lastReadFailed
             && olderMail.phase != .exhausted
             && chips == FilterChips.initial(for: selectedView)
             && storageState.allowsWrites
@@ -4193,8 +4234,8 @@ struct ComposeRequest: Identifiable {
     /// each chunk lands. One fetch at a time. Offline stops until a sync
     /// succeeds (no retry loop). A page with nothing to download (all
     /// cached) moves on to the next, up to `OlderMail.maxSkippedPages`.
-    private func loadOlderFromGmail() {
-        guard !isShuttingDown, olderMailTask == nil, olderMail.phase == .idle,
+    private func loadOlderFromGmail(automatic: Bool) {
+        guard !isShuttingDown, olderMailTask == nil, olderMail.mayStart(automatic: automatic),
               canLoadOlderFromGmail, let spec = olderMailSpec else { return }
         let candidates = OlderMail.targets(
             spec: spec, activeAccount: activeAccountId, accounts: accounts.map(\.id),
@@ -4271,10 +4312,9 @@ struct ComposeRequest: Identifiable {
             }
             self.olderMailTask = nil
             let allDone = candidates.allSatisfy { self.olderMail.exhausted.contains($0) }
-            let phase = OlderMail.phase(after: failure, allDone: allDone)
-            if phase == .offline { self.isOffline = true }
-            if let failure, phase != .offline { self.lastError = failure.localizedDescription }
-            self.olderMail.phase = phase
+            self.olderMail.finish(failure: failure, allDone: allDone)
+            if self.olderMail.phase == .offline { self.isOffline = true }
+            if let failure, self.olderMail.failed { self.lastError = failure.localizedDescription }
             self.reloadThreads()
         }
     }
