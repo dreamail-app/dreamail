@@ -198,7 +198,10 @@ extension WritingHabits.OfMessage {
     private static func closing(in lines: [String]) -> (WritingHabits.Closing, line: Int)? {
         var onlySignature = true
         for index in lines.indices.dropFirst().suffix(6).reversed() {
-            if let found = match(lines[index], \.forms, where: { _, rest in rest.isEmpty || rest == "," })?.0
+            if let found = match(lines[index], \.forms, where: { _, rest in
+                // "Grazie,\nti mando il resto domani" goes on below.
+                (rest.isEmpty || rest == ",") && (onlySignature || lines[index + 1].first?.isLowercase != true)
+            })?.0
                 ?? (onlySignature ? closing(lines[index]) : nil) { return (found, index) }
             onlySignature = onlySignature && isSignatureLine(lines[index])
         }
@@ -225,11 +228,12 @@ extension WritingHabits.OfMessage {
         }?.0
     }
 
-    /// The mail stops with a sentence. False when its last lines may be a
-    /// signature or a sign-off that is not in the list ("Con affetto,\nTeo").
+    /// The mail stops with a sentence. False when it may have a signature, a
+    /// closing `closing(in:)` did not take, or a sign-off that is not in the
+    /// list ("Con affetto,\nTeo").
     private static func endsInProse(_ lines: [String]) -> Bool {
         guard let last = lines.last, !isSignatureLine(last) else { return false }
-        return !lines.dropFirst().suffix(6).contains { $0.hasSuffix(",") && HelpMeWrite.wordCount($0) <= 3 }
+        return !lines.dropFirst().contains { ($0.hasSuffix(",") && HelpMeWrite.wordCount($0) <= 3) || closing($0) != nil }
     }
 
     /// A short first line that ends as a greeting does but is not in the

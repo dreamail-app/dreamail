@@ -185,6 +185,16 @@ final class WritingStyleTests: XCTestCase {
             ("Ciao Anna,\nil file è pronto.\nCon affetto\nTeo\nInviato da Outlook per Android", "Italian", .ciao, .firstName, nil, nil),
             ("Hi Bob,\nthe file is ready.\nBest regards,\nTeo Rossi\nSenior Vice President of Research and Product Development, Example\nwww.example.com",
              "English", .hi, .firstName, .bestRegards, nil),
+            ("Ciao Marco,\nil file va bene.\nGrazie!\nTeo Rossi\nQuesto messaggio è riservato ai soli destinatari indicati.",
+             "Italian", .ciao, .firstName, nil, nil),
+            ("Ciao Marco,\nil file va bene.\nCordiali saluti.\nTeo Rossi\nQuesto messaggio è riservato ai soli destinatari indicati.",
+             "Italian", .ciao, .firstName, nil, nil),
+            ("Ciao Marco,\nil file va bene.\nGrazie Marco\nTeo Rossi\nQuesto messaggio è riservato ai soli destinatari indicati.",
+             "Italian", .ciao, .firstName, nil, nil),
+            ("Hi Bob,\nthe file is ready.\nKind regards,\nTeo Rossi\nHead of Design\nExample Ltd\n+00 000 0001\n+00 000 0002\nwww.example.com\n"
+                + "This email and any attachments are confidential.", "English", .hi, .firstName, nil, nil),
+            ("Ciao Marco,\nil file va bene.\nGrazie,\nti mando il resto domani appena posso.", "Italian", .ciao, .firstName, nil, .tu),
+            ("Ciao Marco,\nil file va bene.\nGrazie,\nTeo\nPS: ricordati di portare il contratto", "Italian", .ciao, .firstName, .grazie, nil),
             // Thanks that open the mail are not its closing.
             ("Hi Tom,\nThanks!\nSee attached.\nBob", "English", .hi, .firstName, nil, nil),
             ("Ciao Marco,\nGrazie mille!\nTi chiamo domani.\nTeo", "Italian", .ciao, .firstName, nil, .tu),
