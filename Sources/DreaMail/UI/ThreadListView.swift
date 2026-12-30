@@ -978,7 +978,7 @@ private struct ThreadListSections: View, Equatable {
                                     .font(.system(size: 9 * fontScale))
                                     .accessibilityHidden(true)
                             }
-                            Text(title)
+                            Text(LinkHoverLabel.displayAddress(title))
                         }
                         .font(.system(size: 12 * fontScale, weight: .semibold))
                         .foregroundStyle(.primary)
@@ -1174,7 +1174,8 @@ private struct ThreadRowMenuItems: View {
             })
         let groups = ThreadRowMenu.groups(state)
         // Once per menu, not per item.
-        let sender = SenderSearch.displayName(thread.fromDisplay, address: address ?? "")
+        let sender = SenderSearch.displayName(
+            LinkHoverLabel.displayAddress(thread.fromDisplay), address: LinkHoverLabel.displayAddress(address ?? ""))
         let ids = bulk ? targets.map(\.id) : []
         ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
             if index > 0 { Divider() }
@@ -1322,7 +1323,7 @@ struct RowBlockMenuItem: View {
     var body: some View {
         if let header = store.rowBlockSender(thread) {
             let email = MessageParser.emailAddress(header)
-            let name = store.participantDisplayName(fromHeader: header)
+            let name = LinkHoverLabel.displayAddress(store.participantDisplayName(fromHeader: header))
             if store.isBlocked(email) {
                 Button { store.unblockSender(email) } label: {
                     Label(MessageActions.title(.unblockSender, senderName: name),
@@ -2049,8 +2050,8 @@ struct FilterBar: View {
                             HStack(spacing: 6) {
                                 FaviconView(email: contact.email)
                                 Text.concat(
-                                    Text(contact.name.isEmpty ? contact.email : contact.name),
-                                    Text(contact.name.isEmpty ? "" : "  \(contact.email)")
+                                    Text(LinkHoverLabel.displayAddress(contact.name.isEmpty ? contact.email : contact.name)),
+                                    Text(contact.name.isEmpty ? "" : "  \(LinkHoverLabel.displayAddress(contact.email))")
                                         .foregroundColor(.secondary))
                                     .font(.system(size: 12)).lineLimit(1)
                                 Spacer(minLength: 0)
@@ -2938,9 +2939,7 @@ struct ThreadRow: View, Equatable {
         ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
         && ProcessInfo.processInfo.environment["DREAMAIL_UI_ROW_BUTTONS"] == "1"
 
-    private var participantsDisplay: String {
-        thread.participants.isEmpty ? thread.fromDisplay : thread.participants
-    }
+    private var participantsDisplay: String { model.display.participants }
 
     /// Gmail-style draft cue in the sender column: an orange "Draft"
     /// marker leads the participants ("Draft, Alice"); a thread whose only

@@ -29,7 +29,7 @@ struct UnblockOffer: Equatable {
     }
 
     var text: String {
-        let who = senders.count == 1 ? "\(senders[0]) is still blocked" : "\(senders.count) senders are still blocked"
+        let who = senders.count == 1 ? "\(LinkHoverLabel.displayAddress(senders[0])) is still blocked" : "\(senders.count) senders are still blocked"
         return "\(who): new mail goes to Spam"
     }
 }

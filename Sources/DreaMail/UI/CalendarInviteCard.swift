@@ -132,11 +132,11 @@ struct CalendarInviteCard: View {
                             .textSelection(.enabled)
                     }
                     if !invite.organizerEmail.isEmpty {
-                        let email = CalendarInvite.displaySafe(
-                            invite.organizerEmail, limit: 254)
+                        let email = LinkHoverLabel.displayAddress(CalendarInvite.displaySafe(
+                            invite.organizerEmail, limit: 254))
                         let who = invite.organizerName.isEmpty
                             ? email
-                            : "\(invite.organizerName) <\(email)>"
+                            : "\(LinkHoverLabel.displayAddress(invite.organizerName)) <\(email)>"
                         Text("Organizer · \(who)")
                             .font(PMFont.caption(fontScale))
                             .foregroundStyle(.secondary)
@@ -236,10 +236,12 @@ struct CalendarInviteCard: View {
     private func replyRecipientNote(_ invite: CalendarInvite) -> some View {
         let sender = MessageParser.emailAddress(message.fromHeader)
         let from = store.rsvpIdentity(for: message, invite: invite).email
+        let organizer = LinkHoverLabel.displayAddress(invite.organizerEmail)
+        let shownSender = LinkHoverLabel.displayAddress(CalendarInvite.displaySafe(sender, limit: 254))
         let route = answerRoute(invite)
         if route != .emailOnly {
             let note = CalendarAnswerNote.text(route: route, accountId: message.accountId,
-                                               from: from, organizer: invite.organizerEmail)
+                                               from: from, organizer: organizer)
             if invite.organizerIsSender(senderEmail: sender) {
                 Text(note)
                     .font(PMFont.caption(fontScale))
@@ -247,7 +249,7 @@ struct CalendarInviteCard: View {
                     .lineLimit(2)
                     .textSelection(.enabled)
             } else {
-                let warning = "\(note). The organizer \(invite.organizerEmail) is not the sender \(CalendarInvite.displaySafe(sender, limit: 254))."
+                let warning = "\(note). The organizer \(organizer) is not the sender \(shownSender)."
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(PMFont.caption(fontScale))
                     .foregroundStyle(.orange)
@@ -255,14 +257,14 @@ struct CalendarInviteCard: View {
                     .textSelection(.enabled)
             }
         } else if invite.organizerIsSender(senderEmail: sender) {
-            Text("Reply from \(from) goes to \(invite.organizerEmail)")
+            Text("Reply from \(from) goes to \(organizer)")
                 .font(PMFont.caption(fontScale))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
         } else {
-            Label("Reply from \(from) goes to \(invite.organizerEmail), not to the sender \(CalendarInvite.displaySafe(sender, limit: 254))",
+            Label("Reply from \(from) goes to \(organizer), not to the sender \(shownSender)",
                   systemImage: "exclamationmark.triangle")
                 .font(PMFont.caption(fontScale))
                 .foregroundStyle(.orange)
@@ -425,7 +427,7 @@ struct CalendarInviteCard: View {
 
     private func helpText(for status: CalendarInvite.RSVP,
                           invite: CalendarInvite) -> String {
-        let org = invite.organizerEmail.isEmpty ? "the organizer" : invite.organizerEmail
+        let org = invite.organizerEmail.isEmpty ? "the organizer" : LinkHoverLabel.displayAddress(invite.organizerEmail)
         switch answerRoute(invite) {
         case .calendar: return "\(status.buttonTitle) in Google Calendar, which lets \(org) know"
         case .emailOnly, .notAnswerable: return "\(status.buttonTitle) and email \(org)"

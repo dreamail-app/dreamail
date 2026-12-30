@@ -3352,13 +3352,14 @@ struct ComposeView: View {
 
     private func forwardContextLabel(from original: Message) -> String {
         if request.forward {
-            let who = MessageParser.displayName(fromHeader: original.fromHeader)
+            let who = LinkHoverLabel.displayAddress(MessageParser.displayName(fromHeader: original.fromHeader))
             let head = request.forwardAll
                 ? "Forwarding conversation"
                 : "Forwarding message from \(who)"
             return "\(head) · Starts a new conversation"
         }
-        return "Replying to \(MessageParser.displayName(fromHeader: original.fromHeader))"
+        let who = LinkHoverLabel.displayAddress(MessageParser.displayName(fromHeader: original.fromHeader))
+        return "Replying to \(who)"
     }
 
     /// The messages of `messages` that have files, as not loaded yet.
