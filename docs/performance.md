@@ -159,8 +159,8 @@ winner there.
 Flectar Mail, Hyperbox and Nimbra have no figures
 because the benchmark's own script failed on them, not the apps: it did not
 recognise Flectar's subjects without "Re:" (and only one of the four messages
-was wholly in sight there), did not find Hyperbox's password
-field, and typed a server name into Nimbra's port field.
+was wholly in sight there), did not recognise Hyperbox's password
+field, which has no name, and typed a server name into Nimbra's port field.
 
 - Mailbox: Flectar's generator at a pinned commit, 860 messages. The IMAP
   clients get them from GreenMail on localhost. DreaMail has no IMAP: a
@@ -174,6 +174,13 @@ field, and typed a server name into Nimbra's port field.
   points that shows them all. Each is opened once, then ten times more for 40
   clicks: median, fastest, slowest and number of samples. A click, a memory or
   an at-rest sample without the message's text on the screen gives no figure.
+- After run 52724932153 the four messages are others, all from the ninth row
+  on: where rows are tall the list is scrolled until they are in sight, and the
+  text must be as long as that message's was when first opened.
+- Nimbra and Hyperbox replace themselves with a newer version when they quit.
+  On the runner they cannot reach it, and an app whose version changed during
+  the run has no figures.
+- By default Hyperbox keeps the mail of the last 14 days, not all 860 messages.
 - Memory: `footprint` and RSS 60 s after launch with one of these messages
   open, summed over the app, its descendants and every process macOS holds it
   responsible for (WebKit's).

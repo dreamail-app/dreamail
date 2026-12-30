@@ -421,8 +421,6 @@ def measure(work, keys):
                             app.measure(result)
                         finally:
                             results.append(result)
-                        if app.spec.get("signposts"):
-                            app.signposts()
                 except Exception as error:  # one app that fails must not stop the others
                     failed[key] = f"{step}: {error}"
                     print("FAILED:", error)

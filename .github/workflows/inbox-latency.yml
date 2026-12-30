@@ -10,10 +10,18 @@ on:
         description: "Instead: compare with other mail clients, of dreamail thunderbird betterbird flectar hyperbox nimbra"
         required: false
         default: ''
-      finish_by:
-        description: "With clients: finish by this time, in seconds since 1970 (default: 56 minutes after the start)"
+      dreamail_ref:
+        description: "With clients: the commit of DreaMail to build, 40 characters (default: v0.14.6). Without dreamail in clients it is only built, for the next run"
         required: false
         default: ''
+      quick:
+        description: "With clients: only the set-up, two launches and a few clicks"
+        type: boolean
+        default: false
+      minutes:
+        description: "With clients: minutes the job may take"
+        required: false
+        default: '60'
 permissions:
   contents: read
 jobs:
@@ -21,11 +29,13 @@ jobs:
   clients:
     if: inputs.clients != ''
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: ${{ fromJSON(inputs.minutes || '60') }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       WORK: /Users/Shared/clients
-      FINISH_BY: ${{ inputs.finish_by }}
+      JOB_MINUTES: ${{ inputs.minutes }}
+      QUICK: ${{ inputs.quick }}
+      DREAMAIL_REF: ${{ inputs.dreamail_ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,10 +58,8 @@ jobs:
             /Users/Shared/clients/Maildir
             /Users/Shared/clients/mail.json
             /Users/Shared/clients/DreaMailBench.app
-          key: clients-${{ hashFiles('scripts/benchmarks/clients/prepare.sh', 'scripts/benchmarks/clients/BenchMailbox.swift', 'scripts/benchmarks/clients/mailbox.py') }}
-          # Built by run 52531291234 from the same source, mailbox and flags;
-          # since then only the other steps of prepare.sh have changed.
-          restore-keys: clients-b10f59c9335a342959992c638bcb98074ab863082c874ce894fbf82e0d94a6eb
+            /Users/Shared/clients/dreamail-ref
+          key: clients-${{ inputs.dreamail_ref || 'v0.14.6' }}-${{ hashFiles('scripts/benchmarks/clients/prepare.sh', 'scripts/benchmarks/clients/BenchMailbox.swift', 'scripts/benchmarks/clients/mailbox.py') }}
       - name: Mailbox and mail server
         continue-on-error: true  # DreaMail needs no server
         run: |
@@ -60,7 +68,7 @@ jobs:
       # Only if no earlier run kept it. Setting the other apps up is not
       # timed, so the build may run beside it.
       - name: Build DreaMail, set the other apps up
-        id: build
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' dreamail ') }}
         continue-on-error: true
         env:
           CLIENTS: ${{ inputs.clients }}
@@ -77,18 +85,7 @@ jobs:
           for app in "${apps[@]}"; do [[ "$app" == dreamail ]] || others+=("$app"); done
           python3 -u scripts/benchmarks/clients/compare.py "$WORK" setup "${others[@]}"
           wait "$build" || { tail -40 "$WORK/out/build.log"; echo "::warning::DreaMail did not build"; }
-          ditto "$WORK/DreaMailBench.app" /Applications/DreaMailBench.app && echo "app=true" >> "$GITHUB_OUTPUT"
-          true
-      - name: Keep the build for the next run
-        if: steps.build.outputs.app == 'true' && steps.built.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            /Users/Shared/clients/Maildir
-            /Users/Shared/clients/mail.json
-            /Users/Shared/clients/DreaMailBench.app
-          key: ${{ steps.built.outputs.cache-primary-key }}
+          ditto "$WORK/DreaMailBench.app" /Applications/DreaMailBench.app
       # The most important first. Each one is kept as soon as it is measured,
       # and one that fails or hangs takes nothing from the others.
       - name: Measure DreaMail
@@ -181,6 +178,27 @@ jobs:
             /Users/Shared/clients/out/nimbra
             /Users/Shared/clients/results.json
           retention-days: 14
+      - name: Build DreaMail for the next run
+        if: ${{ !cancelled() && inputs.dreamail_ref != '' && !contains(format(' {0} ', inputs.clients), ' dreamail ') }}
+        continue-on-error: true
+        run: |
+          bash .github/scripts/install-xcodegen.sh
+          bash scripts/benchmarks/clients/prepare.sh build "$WORK" > "$WORK/out/build.log" 2>&1 || { tail -40 "$WORK/out/build.log"; exit 1; }
+      - name: Is there a build to keep?
+        id: build
+        if: ${{ !cancelled() && steps.built.outputs.cache-hit != 'true' }}
+        run: if [[ -d "$WORK/DreaMailBench.app" ]]; then echo "app=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Keep the build for the next run
+        if: ${{ !cancelled() && steps.build.outputs.app == 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /Users/Shared/clients/Maildir
+            /Users/Shared/clients/mail.json
+            /Users/Shared/clients/DreaMailBench.app
+            /Users/Shared/clients/dreamail-ref
+          key: ${{ steps.built.outputs.cache-primary-key }}
       - name: Report
         if: always()
         run: |

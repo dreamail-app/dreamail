@@ -11,8 +11,9 @@ if [[ "${GITHUB_ACTIONS:-}" != true ]]; then
     echo "Use the Inbox latency workflow: this changes the machine it runs on." >&2
     exit 1
 fi
-RELEASE=v0.14.6
-RELEASE_COMMIT=fd01fa80f0c66524d9bd63d44fd5a22200a8853b
+# The commit of DreaMail to measure; v0.14.6 if none is given.
+ref=${DREAMAIL_REF:-fd01fa80f0c66524d9bd63d44fd5a22200a8853b}
+[[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::DREAMAIL_REF is not a full commit id" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 work=$2
 mkdir -p "$work/bin" "$work/out"
@@ -58,9 +59,8 @@ build)
     [[ -d "$work/DreaMailBench.app" ]] && exit 0
     tree="$work/tree"
     mkdir -p "$tree"
-    # The released source, so that this build and the released app are one version.
-    git fetch --quiet --depth=1 https://github.com/dreamail-app/dreamail.git "refs/tags/$RELEASE"
-    test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$RELEASE_COMMIT"
+    git fetch --quiet --depth=1 https://github.com/dreamail-app/dreamail.git "$ref"
+    test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$ref"
     git archive FETCH_HEAD | tar -x -C "$tree"
     python3 "$here/mailbox.py" patch "$tree" "$work/mail.json"
     cd "$tree"
@@ -72,6 +72,7 @@ build)
         DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements \
         DREAMAIL_AI_FEATURES=YES DREAMAIL_PGP=YES DREAMAIL_CALENDAR=YES DREAMAIL_CHAT=YES
     ditto "$work/dd/Build/Products/Release/DreaMail.app" "$work/DreaMailBench.app"
+    echo "$ref" > "$work/dreamail-ref"
     codesign -dv --entitlements - "$work/DreaMailBench.app" 2>&1 | head -40 || true
     rm -rf "$work/dd" "$tree"
     ;;

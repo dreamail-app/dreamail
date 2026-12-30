@@ -21,7 +21,6 @@ import statistics
 import subprocess
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -36,15 +35,18 @@ LAUNCHES, MEMORY_RUNS = 5, 2
 CLICKS = [1, 2, 3, 4, 5, 6, 0, 3, 1, 5, 2, 4]
 # Plain-text messages only: WebKit paints no HTML message on the virtual Macs
 # of GitHub (runs 52531291234 and 52631984611). main() turns it on. The four
-# are the same for every app: the newest whose rows every window shows.
+# are the same for every app: the first ones from the ninth row on, which are
+# close enough to be in sight together where the rows are tall.
 PLAIN, PLAIN_WINDOW = False, (0, 40, 1320, 1120)
-PLAIN_MESSAGES = 4
+PLAIN_MESSAGES, PLAIN_FROM = 4, 8
+# A short run (QUICK=1) proves the set-up and the clicks: no memory, no rest.
+QUICK = os.environ.get("QUICK") == "true"
 # Each was opened once before; then ten times each, never twice in a row.
 PLAIN_CLICKS = [0, 1, 2, 3, 1, 0, 3, 2] * 5
 GITHUB = "https://github.com"
 
 APPS = {
-    "dreamail": {"name": "DreaMail (v0.14.6 source, same mailbox)", "app": "/Applications/DreaMailBench.app", "signposts": True, "seconds": 7, "env": ["DREAMAIL_DEMO=1"]},
+    "dreamail": {"name": "DreaMail (v0.14.6 source, same mailbox)", "app": "/Applications/DreaMailBench.app", "seconds": 7, "env": ["DREAMAIL_DEMO=1"]},
     "dreamail-release": {
         "name": "DreaMail (released app, demo mailbox)", "app": "/Applications/DreaMail.app", "env": ["DREAMAIL_DEMO=1"],
         # Its own demo mail: the released app cannot open the benchmark's.
@@ -66,11 +68,14 @@ APPS = {
         "url": f"{GITHUB}/flectar/mail/releases/download/v0.1.0-beta.2/flectar-mail-0.1.0-beta.2-macos-arm64.dmg",
         "sha256": "ca80791a798d38ac5fdbd873afa88eb45fb40ba91da8f4c6416cbdf583d4d110"},
     "nimbra": {
-        "name": "Nimbra", "app": "/Applications/Nimbra.app", "wizard": True,
+        # It would replace itself with a newer version when it quits, so
+        # between two samples: it is given a feed where nothing answers.
+        "name": "Nimbra", "app": "/Applications/Nimbra.app", "wizard": True, "env": ["NIMBRA_UPDATE_FEED=http://127.0.0.1:9/none"],
         "url": f"{GITHUB}/nimbra-mail/desktop/releases/download/v0.1.89/Nimbra-0.1.89.dmg",
         "sha256": "4b1981f173eab89abb0b5ebd13718dc5ffbf1b775cdde68b1d76b357e21f7d33"},
     "hyperbox": {
-        "name": "Hyperbox", "app": "/Applications/Hyperbox.app", "wizard": True,
+        # The same: it asks this host for a newer version at each start.
+        "name": "Hyperbox", "app": "/Applications/Hyperbox.app", "wizard": True, "no_host": "api.github.com",
         "url": f"{GITHUB}/daedlock/hyperbox/releases/download/v0.1.85/Hyperbox-0.1.85-macos-arm64.dmg",
         "sha256": "c3400cdbb5fe53b2b22b2f6c3d14df30ab5b69bc079c8657fb265819e2214956"},
     "mailspring": {
@@ -196,9 +201,13 @@ class App:
     def __init__(self, work, key):
         self.work, self.key, self.spec = Path(work), key, APPS[key]
         self.path, self.name = self.spec["app"], self.spec["name"]
+        built = self.work / "dreamail-ref"
+        if key == "dreamail" and built.exists():
+            self.name = f"DreaMail ({built.read_text().strip()[:8]} source, same mailbox)"
         self.out = self.work / "out" / key
         self.out.mkdir(parents=True, exist_ok=True)
         self.pid = None
+        self.scrolls, self.bodies, self.data = 0, {}, None  # with PLAIN only
         self.arguments = list(self.spec.get("env", []))
         if self.spec.get("gecko"):
             self.arguments += ["--", "-profile", str(self.work / "profiles" / key)]
@@ -231,11 +240,38 @@ class App:
                     run("ditto", next(mount.glob("*.app")), self.path)
                 finally:
                     run("hdiutil", "detach", "-force", mount, check=False)
-        info = f"{self.path}/Contents/Info.plist"
-        self.version = run("plutil", "-extract", "CFBundleShortVersionString", "raw", info)
-        print(f"  {self.name}: version {self.version}, build {run('plutil', '-extract', 'CFBundleVersion', 'raw', info, check=False)}")
+        self.version = self.installed_version()
+        print(f"  {self.name}: version {self.version}")
         if self.spec.get("gecko"):
             run(sys.executable, HERE / "gecko.py", self.work / "profiles" / self.key, IMAP, USER)
+
+    def installed_version(self):
+        return run("plutil", "-extract", "CFBundleShortVersionString", "raw", f"{self.path}/Contents/Info.plist")
+
+    def reachable(self, yes):
+        """For an app that updates itself, its update host on this throwaway
+        machine: gone while the app is measured, back afterwards."""
+        host = self.spec.get("no_host")
+        if host:
+            run("sudo", "sed", "-i", "", f"/ {re.escape(host)}$/d", "/etc/hosts")
+            if not yes:
+                run("sudo", "sh", "-c", f"echo '127.0.0.1 {host}' >> /etc/hosts")
+
+    def downloaded(self):
+        """How much mail the app has put on the disk: its bigger data files,
+        and the rows of those that are SQLite. Only folders named after the
+        app are looked into: others may make macOS ask a question."""
+        found, home = {}, Path.home()
+        folders = [folder for parent in (home, home / "Library/Application Support", home / ".local/share", self.work / "profiles") if parent.is_dir()
+                   for folder in parent.iterdir() if self.key in folder.name.lower()]
+        for file in [file for folder in folders for file in folder.rglob("*") if file.is_file() and file.stat().st_size > 99_000]:
+            found[str(file)] = {"bytes": file.stat().st_size}
+            if file.suffix in (".db", ".sqlite", ".sqlite3"):
+                ask = lambda query: run("sqlite3", "-readonly", file, query, check=False, timeout=20)
+                found[str(file)]["rows"] = {table: ask(f'SELECT count(*) FROM "{table}"') for table in
+                                            ask("SELECT name FROM sqlite_master WHERE type='table'").split() if re.search(r"mail|message|thread|envelope", table, re.I)}
+        print("  on the disk:", json.dumps(found)[:3000])
+        return found
 
     def labels(self, on):
         """Gecko builds its accessibility tree only for some clients: always
@@ -316,12 +352,12 @@ class App:
         """Adds the IMAP account through the app's own set-up pages, found by
         their accessibility labels. It never accepts terms or licences and
         never signs up for anything: those pages stop it."""
-        values = [(r"smtp.*port|outgoing.*port", str(SMTPS)), (r"imap.*port|incoming.*port", str(IMAPS)),
+        values = [(r"smtp.*port|outgoing.*port|port.*(smtp|outgoing)", str(SMTPS)), (r"imap.*port|incoming.*port|port.*(imap|incoming)", str(IMAPS)),
                   (r"smtp|outgoing", "localhost"), (r"imap|incoming|^(host|server)", "localhost"),
                   (r"password", PASSWORD), (r"user|login", USER), (r"mail|address", USER), (r"name", "Test User")]
         go = (r"^(connect account|connect|continue|next|add account|add|sign in|log in|check settings|save|finish|done|start|"
               r"trust this certificate|type settings)( \||$)")
-        by_hand = False
+        by_hand, typed = False, set()
         for step in range(14):
             time.sleep(3)
             self.ui("decline", 0, check=False)
@@ -336,18 +372,20 @@ class App:
                 if by_hand:
                     print(f"  step {step}: set up manually")
                     continue
-            fields, ports = json.loads(self.ui("fields", self.pid, check=False) or "[]"), [str(IMAPS), str(SMTPS)]
-            for field in fields:
-                name, value = field["label"].lower().strip(" *:"), None
-                if re.fullmatch(r"port( \| port)*", name):
-                    value = ports.pop(0) if ports else None
-                else:
-                    value = next((v for pattern, v in values if re.search(pattern, name)), None)
-                    if field["secure"]:
-                        value = PASSWORD
-                # A password reads as dots of its length.
-                if value is not None and field["value"] != value and not (value == PASSWORD and len(field["value"]) == len(PASSWORD)):
+            fields = json.loads(self.ui("fields", self.pid, check=False) or "[]")
+            for _ in range(2):  # the second time only what the first left wrong
+                # A password that reads as nothing even when typed is typed once.
+                wrong = [(field, value) for field, value in self.answers(fields, values)
+                         if not self.is_filled(field, value) and (field["x"], field["y"]) not in typed]
+                for field, value in wrong:
+                    if value == PASSWORD:
+                        typed.add((field["x"], field["y"]))
                     print(f"  field {field['index']} [{field['label']}] = {value}:", self.ui("fill", self.pid, field["index"], value, check=False)[-60:])
+                if not wrong:
+                    break
+                fields = json.loads(self.ui("fields", self.pid, check=False) or "[]")
+            for field, value in self.answers(fields, values):
+                print(f"  now [{field['label']}] holds [{field['value']}]{'' if self.is_filled(field, value) else f', expected {value}'}")
             pressed = self.ui("press", self.pid, go, check=False) if fields else ""
             if fields and not pressed:
                 # The button may be below the edge of the window.
@@ -360,6 +398,27 @@ class App:
                 pressed = pressed or self.ui("press", self.pid, pattern, check=False)
             print(f"  step {step}: {pressed or 'nothing to press'}")
         raise RuntimeError("the set-up pages did not lead to the mail list")
+
+    @staticmethod
+    def answers(fields, values):
+        """[(field, what belongs in it)], for the fields whose name says it."""
+        ports, found = [str(IMAPS), str(SMTPS)], []
+        names = [field["label"].lower().strip(" *:") for field in fields]
+        for field, name in zip(fields, names):
+            if re.fullmatch(r"port( \| port)*", name):
+                value = ports.pop(0) if ports else None
+            elif field["secure"] or (not name and any(re.search(r"user|login", other) for other in names)):
+                value = PASSWORD  # Hyperbox gives its password field no name
+            else:
+                value = next((v for pattern, v in values if re.search(pattern, name)), None)
+            if value is not None:
+                found.append((field, value))
+        return found
+
+    @staticmethod
+    def is_filled(field, value):
+        # A password reads as dots of its length.
+        return field["value"] == value or (value == PASSWORD and len(field["value"]) == len(PASSWORD))
 
     def answer_password(self):
         secure = [field for field in json.loads(self.ui("fields", self.pid, check=False) or "[]") if field["secure"]]
@@ -391,7 +450,9 @@ class App:
                 spots.append((line, *map(int, found.groups())))
         rows = []
         for subject, newsletter in self.targets():
-            mine = [spot for spot in spots if subject[:32] in spot[0] and spot[3] > 20 and 8 < spot[4] < 160
+            # Flectar shows a subject without its "Re:".
+            text = re.sub(r"^(re|fwd?): ", "", subject, flags=re.I)[:32]
+            mine = [spot for spot in spots if text in spot[0] and spot[3] > 20 and 8 < spot[4] < 160
                     and WINDOW[1] + 40 < spot[2] and spot[2] + spot[4] < WINDOW[1] + WINDOW[3] - 20]
             if mine:
                 # The list is left of the reading pane; a row holds its texts.
@@ -448,6 +509,7 @@ class App:
 
     def setup(self):
         self.install()
+        self.reachable(False)
         self.labels(True)
         self.launch()
         print(self.ui("decline", 30 if self.spec.get("gecko") else 2, check=False))
@@ -468,11 +530,10 @@ class App:
         if len(self.rows) < 5:
             raise RuntimeError(f"only {len(self.rows)} of the messages found in the list")
         if PLAIN:
-            wanted = [subject for subject, _ in self.targets() if subject in self.plain][:PLAIN_MESSAGES]
-            self.rows, self.plain_rows = [row for row in self.rows if row["subject"] in wanted], []
-            if len(self.rows) < 2:
-                raise RuntimeError(f"only {len(self.rows)} of the plain-text messages in sight")
+            self.bring_in_sight()
             self.find_pane()
+            self.learn_bodies()
+            self.data = self.downloaded()
             self.keep_state()
             self.quit()
             return
@@ -484,8 +545,47 @@ class App:
         self.keep_state()
         self.try_out()
 
+    def bring_in_sight(self):
+        """The messages to click, after as many turns of the wheel as the
+        list of this app needs to show all of them."""
+        wanted = [subject for subject, _ in self.targets()[PLAIN_FROM:] if subject in self.plain][:PLAIN_MESSAGES]
+        rows, self.wheel_at = self.rows, self.center(self.rows[len(self.rows) // 2])
+        for self.scrolls in range(16):
+            found = [row for row in rows if row["subject"] in wanted]
+            if len(found) == len(wanted):
+                break
+            self.wheel(1)
+            tree = self.ui("tree", self.pid, check=False)
+            (self.out / "scrolled.txt").write_text(tree)
+            rows = sorted(self.rows_in(tree), key=lambda row: row["y"])
+        self.shot("scrolled")
+        if len(found) < 2:
+            raise RuntimeError(f"only {len(found)} of the plain-text messages in sight")
+        self.rows, self.plain_rows = found, []
+        print(f"  {len(found)} of {len(wanted)} messages in sight after {self.scrolls} turns of the wheel:")
+        for row in found:
+            print(f"    at {row['x']:.0f},{row['y']:.0f} {row['width']:.0f}x{row['height']:.0f}: {row['subject']}")
+
+    def wheel(self, turns):
+        for _ in range(turns):
+            self.ui("scroll", *self.wheel_at, -10)
+            time.sleep(1)
+
+    def learn_bodies(self):
+        """Opens each message once and remembers how much dark text it shows:
+        later a click counts only if it shows as much, so the right message."""
+        self.bodies = {}
+        for index, row in enumerate(self.rows):
+            self.ui("click", *self.center(index))
+            time.sleep(3)
+            seen = json.loads(self.screen("body", self.shot(f"message-{index}"), self.area(self.pane)))
+            print(f"  message {index}: {seen}")
+            if not self.has_body(row, seen):
+                raise RuntimeError(f"the text of message {index} is not on the screen: no figure can be taken")
+            self.bodies[row["subject"]] = seen["dark_pixels"]
+
     def keep_state(self):
-        (self.out / "state.json").write_text(json.dumps({key: getattr(self, key) for key in ("version", "frame", "rows", "plain_rows", "pane", "shown")}))
+        (self.out / "state.json").write_text(json.dumps({key: getattr(self, key) for key in ("version", "frame", "rows", "plain_rows", "pane", "shown", "scrolls", "bodies", "data")}))
 
     def load(self):
         state = json.loads((self.out / "state.json").read_text())
@@ -500,11 +600,13 @@ class App:
             return not row["newsletter"] or seen["dark_pixels"] >= 1000
         if row["newsletter"]:
             return seen["newsletter_pixels"] >= 5000
+        expected = self.bodies.get(row["subject"])
+        if expected and abs(seen["dark_pixels"] - expected) > expected * 0.01:
+            return False
         return seen["dark_pixels"] >= 1500
 
-    def body_on_screen(self, name, index, again=True):
-        picture = self.shot(name) if again else self.out / f"{name}.png"
-        seen = json.loads(self.screen("body", picture, self.area(self.pane)))
+    def body_on_screen(self, name, index):
+        seen = json.loads(self.screen("body", self.shot(name), self.area(self.pane)))
         there = self.has_body(self.rows[index], seen)
         print(f"  {name}: message {'on the screen' if there else 'NOT on the screen'} {seen}")
         return there
@@ -519,12 +621,12 @@ class App:
     def find_pane(self):
         """Where the message shows: what differs between two messages where the
         list stays as it is: below the seven rows, or, for plain text, too
-        short for that, between the two rows clicked. The last 20 points are
+        short for that, above the rows clicked. The last 20 points are
         left out: scroll bars live there. self.shown is the message that is
         open for memory and at rest."""
         count = len(self.rows)
         newsletter = next((i for i in range(count) if self.rows[i]["newsletter"]), 0)
-        other = 1 if PLAIN else next((i for i in range(count) if not self.rows[i]["newsletter"]), 1)
+        other = count - 1 if PLAIN else next((i for i in range(count) if not self.rows[i]["newsletter"]), 1)
         self.shown = newsletter
         shots = []
         for index in (other, newsletter):
@@ -541,15 +643,14 @@ class App:
         else:
             end = top + height - 10
             if PLAIN:
-                upper, lower = sorted((self.rows[other], self.rows[newsletter]), key=lambda row: row["y"])
-                below, end = int(upper["y"] + upper["height"] + 40), int(lower["y"] - 40)
+                below, end = top + 90, int(self.rows[0]["y"] - 40)
+                if end - below < 150:
+                    below, end = int(self.rows[-1]["y"] + self.rows[-1]["height"] + 40), top + height - 10
             x, _, wide, _ = map(int, self.screen("diff", *shots, f"{edge},{below},{left + width - edge},{end - below}").split())
             self.pane = (x, top + 90, wide - 20, height - 100)
         print("  reading pane:", self.pane)
         if self.pane[2] < 300 or self.pane[3] < 200:
             raise RuntimeError(f"no reading pane found: {self.pane}")
-        if PLAIN and not all([self.body_on_screen(f"message-{index}", index, again=False) for index in (other, newsletter)]):
-            raise RuntimeError("the message is not on the screen: no figure can be taken")
 
     def area(self, box):
         return ",".join(str(int(part)) for part in box)
@@ -559,7 +660,7 @@ class App:
         self.quit()
         self.labels(True)
         self.launch()
-        time.sleep(self.spec.get("seconds", 10))
+        time.sleep((7 if PLAIN else self.spec.get("seconds", 10)))
         self.opened = self.bounds()
         rows = self.find_rows("reopened")
         print(f"  the window comes back at {self.opened}, {len(rows)} rows found")
@@ -574,7 +675,7 @@ class App:
     def time_launch(self, save):
         saved = ["--save", self.out] if save else []
         launch = json.loads(self.screen("start", self.area(self.opened), "--list", self.area(self.first_rows),
-                                        "--seconds", self.spec.get("seconds", 10), *saved, "--", self.path, *self.arguments))
+                                        "--seconds", (7 if PLAIN else self.spec.get("seconds", 10)), *saved, "--", self.path, *self.arguments))
         self.pid = launch["pid"]
         launch["frame"] = self.bounds()
         print("  launch:", json.dumps(launch), flush=True)
@@ -582,7 +683,7 @@ class App:
 
     def time_clicks(self, order):
         points = ";".join("{},{}".format(*self.center(index)) for index in order)
-        clicks = json.loads(self.screen("clicks", self.area(self.pane), "--save", self.out, "--seconds", 2 if PLAIN else 3, "--points", points, timeout=300))
+        clicks = json.loads(self.screen("clicks", self.area(self.pane), "--save", self.out, "--seconds", 1.5 if PLAIN else 3, "--points", points, timeout=300))
         for index, click in zip(order, clicks):
             row = index if isinstance(index, dict) else self.rows[index]
             click["row"] = row["subject"]
@@ -617,20 +718,23 @@ class App:
 
     def plain_order(self):
         count = len(self.rows)
-        return PLAIN_CLICKS if count == PLAIN_MESSAGES else [number % count for number in range(len(PLAIN_CLICKS))]
+        order = PLAIN_CLICKS if count == PLAIN_MESSAGES else [number % count for number in range(len(PLAIN_CLICKS))]
+        return order[:8] if QUICK else order
 
     def measure(self, result):
-        result.update(clicks=[], app=self.name, version=self.version, window=self.frame, pane=self.pane, rows=self.rows)
+        result.update(clicks=[], data=self.data, app=self.name, version=self.version, window=self.frame, pane=self.pane, rows=self.rows)
         self.reopen()
         result["launches"] = []
-        for number in range(LAUNCHES):
+        launches = 2 if QUICK else LAUNCHES
+        for number in range(launches):
             result["launches"].append(self.time_launch(number == 0))
-            if number < LAUNCHES - 1:
+            if number < launches - 1:
                 self.quit()
         self.ensure_place()
         wait_quiet(self.pid, limit=60)
         count = len(self.rows)
         if PLAIN:
+            self.wheel(self.scrolls)
             try:
                 clicks = self.time_clicks([*range(count), *self.plain_order()])
                 result["first_opens"], result["clicks"] = clicks[:count], clicks[count:]
@@ -642,9 +746,11 @@ class App:
         result["plain_clicks"] = []
         if len(self.plain_rows) == 2:  # two, in turn: a click on the open message changes nothing
             result["plain_clicks"] = self.time_clicks([*self.plain_rows, *(self.plain_rows * (len(CLICKS) // 2))])[2:]
+        if QUICK:  # which processes it has, and what each uses right now
+            print("  not a figure:", json.dumps(memory(self.pid, self.out / "quick-memory")))
         self.quit()
         result["memory"], result["rest"] = [], []
-        for number in range(MEMORY_RUNS):
+        for number in range(0 if QUICK else MEMORY_RUNS):
             try:
                 sample, rest = self.rest_with_message(number)
                 result["memory"].append(sample)
@@ -661,6 +767,8 @@ class App:
         self.launch()
         time.sleep(10)
         self.ensure_place()
+        if PLAIN:
+            self.wheel(self.scrolls)
         self.ui("click", *self.center(self.shown))
         time.sleep(12)
         if not self.body_on_screen(f"body-{number}", self.shown):
@@ -678,41 +786,6 @@ class App:
         if not self.body_on_screen(f"memory-{number}", self.shown):
             raise RuntimeError("the message left the screen: no memory figure")
         return sample, rest
-
-    def signposts(self):
-        """DreaMail only, and never in a table with other apps: what its own
-        timers say about the same clicks, beside what the screen showed, and
-        where its time goes during a few more."""
-        self.pid = int(self.ui("launch", self.path, "DREAMAIL_PERF=1", *self.arguments))
-        time.sleep(8)
-        self.ensure_place()
-        order = [*range(len(self.rows)), *(self.plain_order()[:16] if PLAIN else CLICKS)]
-        clicks = self.time_clicks([index for index in order if index < len(self.rows)])
-        lines = run("log", "show", "--info", "--style", "ndjson", "--last", "3m", "--predicate",
-                    f'processID == {self.pid} AND subsystem == "io.github.bateman.DreaMail.perf"', check=False).splitlines()
-        marks = []
-        for line in lines:
-            try:
-                entry = json.loads(line)
-                marks.append((datetime.strptime(entry["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp(), entry.get("eventMessage", "")))
-            except (ValueError, KeyError):
-                continue
-        text = ["Each click, with the signposts of the two seconds after it: ms after the mouse press, when the step ended, how long it took."]
-        for click in clicks:
-            text.append(f"{click['row']}: on the screen first {click['first_ms']}, whole {click['complete_ms']} ms")
-            text += [f"    +{(at - click['at']) * 1000:.0f} {message}" for at, message in marks if 0 <= at - click["at"] < 2]
-        (self.out / "signposts.txt").write_text("\n".join(text))
-        print("\n".join(text))
-        if PLAIN:
-            with subprocess.Popen(["sudo", "sample", str(self.pid), "10", "2", "-mayDie", "-file", str(self.out / "sample.txt")],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as sampler:
-                self.time_clicks(self.plain_order()[:4])
-                try:
-                    sampler.wait(60)
-                except subprocess.TimeoutExpired:
-                    run("sudo", "kill", sampler.pid, check=False)
-            run("sudo", "chmod", "a+r", self.out / "sample.txt", check=False)
-        self.quit()
 
 
 def spread(values, digits=0):
@@ -781,10 +854,10 @@ def main():
     seen = (after.user_time + after.system_time - before.user_time - before.system_time) * tick_seconds()
     print(f"check of the CPU clock: 1 s of work reads as {seen:.3f} s")
     failed = {}
-    # The job ends after 60 minutes, and a job that is cut off uploads nothing.
+    # A job that is cut off uploads nothing of the app it is at.
     started = float((work / "started").read_text()) if (work / "started").exists() else time.time()
     signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError("took too long, stopped")))
-    finish = min(started + 56 * 60, float(os.environ.get("FINISH_BY") or "inf"))
+    finish = started + (int(os.environ.get("JOB_MINUTES") or 60) - 4) * 60
     for spec in APPS.values():  # a step that was cut off may have left its app running
         for pid in run("pgrep", "-f", f"^{re.escape(spec['app'])}/", check=False).split():
             run("kill", "-9", pid, check=False)
@@ -807,15 +880,17 @@ def main():
                 app.load()
             if mode == "measure":
                 result = {}
+                app.reachable(False)
                 try:
                     app.measure(result)
+                    if app.installed_version() != app.version:
+                        result["launches"] = []  # so that no table has it
+                        raise RuntimeError(f"it replaced itself: {app.version} became {app.installed_version()} during the run")
                 finally:
                     results.append(result)
                     store.write_text(json.dumps(results, indent=1))
                     if result.get("launches"):
                         print(report([result]), flush=True)
-                if app.spec.get("signposts"):
-                    app.signposts()
         except Exception as error:  # one app that fails must not stop the others
             failed[key] = str(error)
             print("FAILED:", error)
@@ -828,10 +903,11 @@ def main():
                 print("no picture of it:", again)
         finally:
             signal.alarm(90)
-            try:
-                app.clean_up()
-            except Exception as error:
-                print("clean up:", error)
+            for tidy in (app.clean_up, lambda: app.reachable(True)):
+                try:
+                    tidy()
+                except Exception as error:
+                    print("clean up:", error)
             signal.alarm(0)
         print("::endgroup::", flush=True)
     for key, why in failed.items():
