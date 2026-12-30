@@ -255,7 +255,8 @@ struct ComposeView: View {
     @State private var decryptingQuote = false
     /// Suggested replies for an empty reply body (chips above the quote pill).
     private enum ReplySuggestions: Equatable {
-        case idle, loading([String]), ready([String]), failed(String), dismissed
+        /// `waiting`: asked for, held until the From key lookup ends (DEC-106).
+        case idle, waiting, loading([String]), ready([String]), failed(String), dismissed
 
         var replies: [String] {
             switch self {
@@ -263,7 +264,12 @@ struct ComposeView: View {
             default: return []
             }
         }
-        var loading: Bool { if case .loading = self { return true }; return false }
+        var loading: Bool {
+            switch self {
+            case .waiting, .loading: return true
+            default: return false
+            }
+        }
         var error: String? { if case .failed(let error) = self { return error }; return nil }
     }
     @State private var suggestions: ReplySuggestions = .idle
@@ -272,7 +278,7 @@ struct ComposeView: View {
     /// Captured when a generation starts — resolving per render would re-read
     /// and re-decode the provider list from UserDefaults on every keystroke.
     @State private var suggestionsModelName: String?
-    @AppStorage(MailStore.suggestRepliesKey) private var suggestRepliesEnabled = true
+    @AppStorage(SuggestedReplies.automaticKey) private var suggestAutomatically = false
     @AppStorage(InlineSuggestions.settingKey) private var writingSuggestions = false
     @State private var inlineRepliedCache: Message?
     /// Body focus is a plain Bool (not FocusState) because the body is an
@@ -1981,7 +1987,7 @@ struct ComposeView: View {
                     modelName: suggestionsModelName,
                     error: suggestions.error,
                     pick: { insertSuggestedReply($0) },
-                    regenerate: { suggestReplies() },
+                    regenerate: { startSuggestions(asked: true) },
                     dismiss: {
                         withAnimation(.spring(duration: 0.25, bounce: 0)) {
                             dismissSuggestions()
@@ -2001,8 +2007,9 @@ struct ComposeView: View {
 
             // The quoted original stays collapsed behind this pill (Gmail's
             // "…"). Clicking inlines it into the editor for viewing/editing.
-            // Polish shares the pill's row (more room for the text); alone when there is no pill.
-            if quotePillShown || polishChipShown {
+            // Polish and Suggest replies (never both) share the pill's row (more
+            // room for the text); alone when there is no pill.
+            if quotePillShown || polishChipShown || suggestButtonShown {
                 HStack(spacing: 8) {
                     if !quotedTail.isEmpty {
                         Button {
@@ -2039,6 +2046,9 @@ struct ComposeView: View {
                     }
                     if polishChipShown {
                         PolishChip { helpMeWrite(.polish) }
+                    }
+                    if suggestButtonShown {
+                        SuggestRepliesChip { startSuggestions(asked: true) }
                     }
                     Spacer(minLength: 0)
                 }
@@ -3464,9 +3474,10 @@ struct ComposeView: View {
     private var suggestionsEligible: Bool {
         replyTo != nil && !request.forward && editingDraft == nil
             && request.restore == nil
-            && suggestRepliesEnabled
             && composeToolVisible(.ai)
             && !encryptsOutgoing
+            // Encrypt turned off by hand on an encrypted conversation: no button.
+            && (suggestAutomatically || !(encryptedOriginal || holdsDecryptedContent))
     }
 
     private var authoredHeadIsEmpty: Bool {
@@ -3481,15 +3492,40 @@ struct ComposeView: View {
                 || suggestions.error != nil)
     }
 
-    /// Auto-start on open for a fresh reply — the chips appear where the reply
-    /// is written, so there's no separate button to find (or wait on).
+    private var suggestButtonShown: Bool {
+        SuggestedReplies.offersButton(automatic: suggestAutomatically, eligible: suggestionsEligible,
+                                      textIsEmpty: authoredHeadIsEmpty, stripShown: suggestionsStripVisible)
+    }
+
+    /// As the reply opens, and again when the key lookup ends: the automatic
+    /// start (only by choice, DEC-328), or a press that was waiting.
     private func suggestRepliesIfEligible() {
-        guard suggestionsEligible, suggestions == .idle,
-              request.prefillBody == nil, authoredHeadIsEmpty else { return }
-        // Wait for From and its key lookup (DEC-106): the OpenPGP default
-        // may turn Encrypt on. The lookup's end asks again.
-        guard !PGPFeatures.isEnabled || (pgpLookupSettled && !fromEmail.isEmpty) else { return }
-        suggestReplies()
+        if suggestions == .waiting {
+            startSuggestions(asked: true)
+        } else if suggestions == .idle, request.prefillBody == nil {
+            startSuggestions(asked: false)
+        }
+    }
+
+    /// The only way to a request. It waits for From and its key lookup
+    /// (DEC-106): the OpenPGP default may turn Encrypt on. The lookup's end
+    /// asks again.
+    private func startSuggestions(asked: Bool) {
+        switch SuggestedReplies.step(
+            asked: asked, automatic: suggestAutomatically, eligible: suggestionsEligible,
+            textIsEmpty: authoredHeadIsEmpty,
+            lookupPending: PGPFeatures.isEnabled && (!pgpLookupSettled || fromEmail.isEmpty)) {
+        case .send:
+            suggestReplies()
+        case .wait where asked:
+            dismissSuggestions()
+            suggestions = .waiting
+        case .nothing where suggestions == .waiting:
+            // Text typed or Encrypt on meanwhile: the press is dropped.
+            dismissSuggestions()
+        case .wait, .nothing:
+            break
+        }
     }
 
     /// The message the chips answer: the newest inbound in the thread. Reply
@@ -4577,7 +4613,8 @@ struct ComposeView: View {
         let held = holdsPlaintextForPGPDefault
         defer {
             pgpLookupSettled = true
-            // What waited for the lookup: suggested replies, and a save the
+            // What waited for the lookup: suggested replies (automatic or
+            // asked for with the button), and a save the
             // gate held (also when the default ended with Encrypt off).
             suggestRepliesIfEligible()
             if held && hasContent { scheduleAutosave() }

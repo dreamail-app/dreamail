@@ -95,7 +95,7 @@ enum SettingsBackup {
         p[KeyBindings.defaultsKey] = .stringMap
         // AI preferences (not providers, models or keys)
         p[AITriage.autoClassifyKey] = .bool
-        p[AITriage.suggestRepliesKey] = .bool
+        p[SuggestedReplies.automaticKey] = .bool
         p[InlineSuggestions.settingKey] = .bool
         p[AIWritingPreferences.storageKey] = .string(maxLength: AIWritingPreferences.characterLimit)
         p[ThreadSummaryPolicy.autoSummarizeKey] = .bool

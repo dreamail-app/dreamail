@@ -498,6 +498,13 @@ final class PGPComposeEncryptionTests: XCTestCase {
                        "Help me write, Polish and the suggestions, gated; the footer goes through toolbarItems")
         let suggestions = try XCTUnwrap(compose.range(of: "private var suggestionsEligible: Bool {"))
         XCTAssertTrue(compose[suggestions.upperBound...].prefix(300).contains("&& !encryptsOutgoing"))
+        // Button, "Suggest again" and automatic start: one way in, which waits
+        // for the key lookup (SuggestedRepliesTests).
+        XCTAssertEqual(compose.components(separatedBy: " suggestReplies()").count - 1, 2,
+                       "its declaration and the call in startSuggestions")
+        XCTAssertTrue(compose.contains("case .send:\n            suggestReplies()"))
+        XCTAssertTrue(compose.contains(
+            "lookupPending: PGPFeatures.isEnabled && (!pgpLookupSettled || fromEmail.isEmpty)"))
         for entry in ["private func helpMeWrite(_ edit: LLMPrompts.InlineEdit?) {"] {
             let at = try XCTUnwrap(compose.range(of: entry), entry)
             XCTAssertTrue(compose[at.upperBound...].prefix(200).contains("guard !drafting, !didFinish, !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"), entry)

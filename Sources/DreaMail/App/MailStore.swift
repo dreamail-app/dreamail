@@ -906,8 +906,6 @@ final class MailStore {
     /// or unreachable — and backs off ten minutes after a failure so a down
     /// server isn't retried on every 60-second sync tick.
     static let autoClassifyKey = AITriage.autoClassifyKey
-    /// Compose shows auto-generated reply chips for fresh replies (default on).
-    static let suggestRepliesKey = AITriage.suggestRepliesKey
     @ObservationIgnored
     var autoClassifyPausedUntil: Date?
 
