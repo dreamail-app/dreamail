@@ -12,8 +12,8 @@ import SwiftUI
 /// the List (`ThreadRow`).
 struct ListScrollToTop: NSViewRepresentable {
     let token: Int
-    /// The table row, the point's x in it, its width and the modifier keys.
-    let onPress: (Int, Double, Double, NSEvent.ModifierFlags) -> Void
+    /// The table row under a press that can become a plain click.
+    let onPress: (Int) -> Void
 
     func makeNSView(context: Context) -> ScrollerView {
         let view = ScrollerView()
@@ -32,7 +32,7 @@ struct ListScrollToTop: NSViewRepresentable {
 
     final class ScrollerView: NSView {
         var token = 0
-        var onPress: (Int, Double, Double, NSEvent.ModifierFlags) -> Void = { _, _, _, _ in }
+        var onPress: (Int) -> Void = { _ in }
         private var pressMonitor: Any?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -49,17 +49,18 @@ struct ListScrollToTop: NSViewRepresentable {
 
         deinit { if let pressMonitor { NSEvent.removeMonitor(pressMonitor) } }
 
-        private func press(_ event: NSEvent) {
-            // Not through a pinned header, a sheet or a panel over the list.
-            guard let window, event.window === window,
-                  let table = configured?.window === window ? configured : findTable(),
+        /// Nothing for a click that selects several rows or opens a menu.
+        func press(_ event: NSEvent) {
+            guard event.modifierFlags.isDisjoint(with: [.command, .shift, .control]),
+                  let window, event.window === window,
+                  let table = configured?.window === window ? configured : findTable() else { return }
+            let point = table.convert(event.locationInWindow, from: nil)
+            // Not through a pinned header or a panel over the list.
+            guard table.visibleRect.contains(point),
                   let hit = window.contentView?.superview?.hitTest(event.locationInWindow),
                   hit.isDescendant(of: table) else { return }
-            let point = table.convert(event.locationInWindow, from: nil)
             let row = table.row(at: point)
-            guard row >= 0 else { return }
-            let frame = table.rect(ofRow: row)
-            onPress(row, point.x - frame.minX, frame.width, event.modifierFlags)
+            if row >= 0 { onPress(row) }
         }
 
         /// The table configured last: layout runs on every frame of a resize,

@@ -4903,9 +4903,9 @@ struct ComposeRequest: Identifiable {
 
     /// Payloads the repository already produced, held on the main actor.
     ///
-    /// As many as the repository keeps: current, prev and next, the row being
-    /// pressed, and the conversations just left, so going back to one of them
-    /// does not wait. At four, the neighbours alone pushed those out.
+    /// As many as the repository keeps. Each open can store three (itself,
+    /// prev and next), so ten hold about the last three opens, wherever they
+    /// are in the list; four held little more than the current one.
     /// Not observed, as `contentRevisions`: a cache, never a view's trigger.
     @ObservationIgnored private var payloadMirror = ThreadDetailMirror()
 
@@ -5947,7 +5947,8 @@ struct ComposeRequest: Identifiable {
     /// payload now, so the release finds it (`warmThreadDetail`) and the pane
     /// does not hold the previous conversation meanwhile. The load an open
     /// makes and nothing else: no selection, no network, no image marked used.
-    /// Beside the neighbour prefetch, which it neither cancels nor delays.
+    /// Does not cancel the neighbour prefetch; they take turns on the
+    /// repository.
     func warmPressedThread(_ id: String) {
         guard !isShuttingDown, openedThreadId != id,
               !opensTrashReader(threadId: id), warmThreadDetail(threadId: id) == nil else { return }

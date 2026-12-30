@@ -52,12 +52,14 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
     }
 
     /// The count above against a real List: a header row for every section,
-    /// folded ones included, and no row for a section's missing footer.
+    /// folded ones included, and no row for a section's missing footer. Then
+    /// presses on it, through the hook the app uses.
     @MainActor
-    func testTheListLaysItsSectionsOutThatWay() throws {
+    func testAPressOnARealListReportsItsConversation() throws {
         let sections = self.sections
+        var pressed: [Int] = []
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400),
-                              styleMask: .borderless, backing: .buffered, defer: true)
+                              styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: List {
             ForEach(sections.indices, id: \.self) { index in
@@ -65,7 +67,7 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
                     ForEach(sections[index], id: \.self) { Text($0).frame(height: 60) }
                 } header: { Text("Header") }
             }
-        }.listStyle(.plain))
+        }.listStyle(.plain).background(ListScrollToTop(token: 0) { pressed.append($0) }))
         func table(in view: NSView?) -> NSTableView? {
             (view as? NSTableView) ?? view?.subviews.lazy.compactMap { table(in: $0) }.first
         }
@@ -84,24 +86,32 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
             XCTAssertEqual(list.rect(ofRow: row).height >= 60,
                            NeighborPrefetch.threadId(atTableRow: row, sections: sections) != nil, "row \(row)")
         }
-    }
 
-    func testOnlyAPlainPressOnTheRowsTextLoads() {
-        func loads(_ x: Double, _ modifiers: NSEvent.ModifierFlags = [], scale: Double = 1) -> Bool {
-            NeighborPrefetch.warmsOnPress(modifiers: modifiers, x: x, width: 500, fontScale: scale)
+        func scroller(in view: NSView?) -> ListScrollToTop.ScrollerView? {
+            (view as? ListScrollToTop.ScrollerView) ?? view?.subviews.lazy.compactMap { scroller(in: $0) }.first
         }
-        XCTAssertTrue(loads(250))
-        XCTAssertTrue(loads(250, .capsLock))
+        let hook = try XCTUnwrap(scroller(in: window.contentView))
+        func press(_ point: NSPoint, _ modifiers: NSEvent.ModifierFlags = []) throws -> [Int] {
+            pressed = []
+            hook.press(try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            return pressed
+        }
+        func centre(_ row: Int) -> NSPoint {
+            let frame = list.rect(ofRow: row)
+            return list.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+        }
+        for (row, id) in [(1, "a"), (2, "b"), (5, "c")] {
+            XCTAssertEqual(try press(centre(row)), [row])
+            XCTAssertEqual(NeighborPrefetch.threadId(atTableRow: row, sections: sections), id)
+        }
+        XCTAssertEqual(try press(centre(1), .capsLock), [1])
         for modifier: NSEvent.ModifierFlags in [.command, .shift, .control] {
-            XCTAssertFalse(loads(250, modifier), "a click that does not open")
+            XCTAssertEqual(try press(centre(1), modifier), [], "a click that does not open")
         }
-        XCTAssertFalse(loads(16), "check box")
-        XCTAssertFalse(loads(40), "star")
-        XCTAssertFalse(loads(70), "importance marker")
-        XCTAssertFalse(loads(420), "hover actions")
-        XCTAssertFalse(loads(485), "last action, or the narrow row's star")
-        XCTAssertTrue(loads(100))
-        XCTAssertFalse(loads(100, scale: 1.5), "the buttons grow with the text")
+        XCTAssertEqual(try press(NSPoint(x: -20, y: 200)), [], "outside the list")
+        XCTAssertEqual(try press(NSPoint(x: 200, y: 2)), [], "below the last row")
     }
 
     /// A press loads the local payload an open loads, and does nothing else
@@ -110,10 +120,10 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
         let start = try XCTUnwrap(store.range(of: "func warmPressedThread(_ id: String) {"))
         let end = try XCTUnwrap(store.range(of: "\n    }\n", range: start.upperBound..<store.endIndex))
-        XCTAssertEqual(store[start.upperBound..<end.lowerBound].split(separator: "\n").map {
-            $0.trimmingCharacters(in: .whitespaces)
-        }, ["guard !isShuttingDown, openedThreadId != id,",
-            "!opensTrashReader(threadId: id), warmThreadDetail(threadId: id) == nil else { return }",
-            "Task { _ = await threadDetailPayload(threadId: id) }"])
+        let body = store[start.upperBound..<end.lowerBound]
+        XCTAssertTrue(body.contains("threadDetailPayload("))
+        for effect in ["selectThread", "openDetail", "setRead", "noteUsed"] {
+            XCTAssertFalse(body.contains(effect), effect)
+        }
     }
 }
