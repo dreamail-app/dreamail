@@ -81,7 +81,7 @@ CI runs on every pull request, drafts included, and not on branch pushes:
 a session therefore does not open its pull request. Simple changes stay out
 of trains, and so do branches allowed to edit the shared documents
 (`docs/collect-…`, `deps/dreamail-openpgp-v…`): on a train those edits fail
-"Shared docs". The one exception is the release collect on a release train.
+"Shared docs".
 
 - A session pushes its branch once its tier's reviews are done and sends
   the orchestrator the branch, its head and the pull request text. It
@@ -102,8 +102,10 @@ of trains, and so do branches allowed to edit the shared documents
   that pull request alone instead.
 - Before the push it runs `make docs-check` on the train, and
   `.github/scripts/check-shared-docs.py origin/main <branch>` on each
-  branch (on the train every fragment is accepted). On a duplicate id, the
-  session of the most recent branch renumbers its own.
+  branch (on the train every fragment is accepted). Never skip the second
+  on a release train: nothing else there catches an ordinary branch that
+  edits a shared document. On a duplicate id, the session of the most recent
+  branch renumbers its own.
 - It opens a draft pull request "Train: <branches>" into `main`, never
   merged, and stops pushes from the sessions involved.
 - Green train: the orchestrator opens each pull request at the head the
@@ -117,7 +119,8 @@ of trains, and so do branches allowed to edit the shared documents
   involves) leaves the train, its session fixes it, and `ci/train-N+1` is
   built without it. One re-run per job that ran and failed, as always. A
   job that never got a runner has no result, so its re-run does not use up
-  that one; the first is automatic when no other job failed (DEC-258).
+  that one; the first is automatic when every failed or cancelled job of the
+  run is like that (DEC-258).
 - Red run on `main`: while its commit is the head of `main`, re-run only its
   failed jobs (`gh run rerun <id> --failed`). Never re-run a push run of an
   older commit: that would cancel the push run of the newest one. A manual
@@ -125,7 +128,8 @@ of trains, and so do branches allowed to edit the shared documents
   same commit add up: the newest result of each job counts (DEC-319).
 - Release train (DEC-334, from the release after v0.14.7): the last train
   before a release is named `ci/train-N-release` and carries the release
-  collect as its last branch. Only this train may edit the shared documents.
+  collect as its last branch. Only this train may carry the collect's edits
+  of the shared documents.
   1. Merge the other branches into the train. Cut `docs/collect-<date>` from
      the train, make the collect there in one commit (docs, dated changelog
      section, version) and fast-forward the train to it. Push only the train.
@@ -134,7 +138,8 @@ of trains, and so do branches allowed to edit the shared documents
      Without the rebase the squash would bring the collected fragments back.
   3. `git diff --quiet ci/train-N-release HEAD` must exit 0: `main` gets the
      tree the train proved. Push the branch, open its pull request, cancel
-     its CI and squash-merge. The push run on `main` then shows "Tree proved
+     its CI and squash-merge. Do not wait for the push run of the previous
+     merge: this merge cancels it. The push run on `main` then shows "Tree proved
      by run N". If the trees differ, or the train changes `.github/`, that
      run repeats every macOS job, as without a release train.
   4. Red: the collect is made again on the next train, since it holds the
