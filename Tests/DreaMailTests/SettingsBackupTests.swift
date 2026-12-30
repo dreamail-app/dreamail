@@ -152,15 +152,23 @@ final class SettingsBackupTests: XCTestCase {
         prefs = [prefs[0], #""blockTrackingPixels":false"#, #""appTheme":"junk""#,
                  #""badgeScope":"junk""#, #""autoClassifyEnabled":false"#,
                  #""ai.writingSuggestions":true"#, #""ai.suggestRepliesAutomatically":true"#,
-                 #""showFilterChip":false"#, #""askAI.modelIntelligenceFloor":"z""#,
+                 #""ai.writeLikeMe":true"#, #""showFilterChip":false"#, #""askAI.modelIntelligenceFloor":"z""#,
                  #""calendarPanelShown":true"#, #""composePlainText":true"#,
                  #""composeSpellCheck":false"#]
         let json = #"{"format":"dreamail-settings","version":1,"preferences":{"#
             + prefs.joined(separator: ",") + #"},"snippets":[],"savedViews":[],"signatures":[]}"#
         let plan = try makeDB().read { try SettingsBackup.plan(self.file(json), defaults: self.makeDefaults(), db: $0) }
         XCTAssertEqual(plan.summary.first, "Changes " + ListFormatter.localizedString(byJoining: [
-            "AI writing suggestions", "automatic AI reply suggestions", "tracking-pixel blocking"]) + ".")
+            "AI reading of your other sent messages", "AI writing suggestions", "automatic AI reply suggestions", "tracking-pixel blocking"]) + ".")
         XCTAssertTrue(plan.summary[1].hasPrefix("Also changes 9 settings"))
+    }
+
+    func testWriteLikeMeTravels() throws {
+        let source = makeDefaults(), target = makeDefaults(), q = try makeDB()
+        source.set(true, forKey: WritingStyle.settingKey)
+        _ = try importInto(try q.read { try SettingsBackup.export(defaults: source, db: $0) },
+                           defaults: target, db: q)
+        XCTAssertEqual(target.object(forKey: WritingStyle.settingKey) as? Bool, true)
     }
 
     /// The automatic start of suggested replies travels; the older key (on by

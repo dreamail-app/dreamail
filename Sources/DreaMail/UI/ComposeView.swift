@@ -194,8 +194,10 @@ struct ComposeView: View {
     @State private var helpMeWriteImages: [String: [MIMEBuilder.Attachment]] = [:]
     /// The stop notice (length cut, refusal) of the request in flight.
     @State private var aiStopNotice: String?
-    /// The account's earlier messages to the chips, keyed by From and chips.
-    @State private var pastMessagesCache: (key: String, texts: [String])?
+    /// The habits (no text) of the account's earlier messages, keyed by From,
+    /// chips, exclusions and "Write like me". Gone with this window.
+    @State private var writingStyleCache: [[String]: WritingStyle] = [:]
+    @AppStorage(WritingStyle.settingKey) private var writeLikeMe = false
     @State private var aiTask: Task<Void, Never>?
     @State private var aiGeneration = 0
     @State private var error: String?
@@ -3685,11 +3687,7 @@ struct ComposeView: View {
         }
         let recipients = aiRecipients
         let (forwarding, from, subjectLine) = (request.forward, fromEmail, subject)
-        let makePrompt: @MainActor @Sendable ([String]) -> String = { past in
-            let hint = HelpMeWrite.hint(refining: refining, draft: head, instruction: instruction,
-                                        conversation: conversationText,
-                                        pastMessages: past.joined(separator: "\n"))
-            let style = LLMPrompts.styleContext(hint: hint, pastMessages: past)
+        let makePrompt: @MainActor @Sendable (String) -> String = { style in
             if refining {
                 return LLMPrompts.refine(edit, instruction: instruction, text: head, style: style)
             }
@@ -3704,26 +3702,35 @@ struct ComposeView: View {
         }
         startAIProposal(range: NSRange(location: 0, length: (head as NSString).length),
                         resolved: resolved, excluding: Set(conversation.map(\.id)),
-                        prompt: makePrompt)
+                        hint: {
+                            HelpMeWrite.hint(refining: refining, draft: head, instruction: instruction,
+                                             conversation: conversationText, past: $0)
+                        }, prompt: makePrompt)
     }
 
-    /// The account's earlier messages to the recipient chips, for the style
-    /// context: read off the main thread, once per compose while the From
-    /// account and the chips stay the same.
-    private func helpMeWritePastMessages(excluding ids: Set<String>) async -> [String] {
+    /// How the From account writes to the recipient chips: read off the main
+    /// thread, once per compose while the key stays the same. The messages'
+    /// text is read, each time, only for a model on this Mac (DEC-330).
+    private func writingStyle(excluding ids: Set<String>, resolved: LLMTaskRunner.Resolved?,
+                              hint: (HelpMeWrite.Past) -> HelpMeWrite.StyleHint) async -> StyleContext {
         let recipients = toTokens + ccTokens
-        let key = ([fromAccountId] + HelpMeWrite.addresses(recipients).sorted()).joined(separator: "\u{1e}")
-        if let cached = pastMessagesCache, cached.key == key { return cached.texts }
-        let texts = await store.sentMessages(accountId: fromAccountId, to: recipients)
-            .filter { !ids.contains($0.id) }
-            .map(LLMPrompts.authoredText)
-        pastMessagesCache = (key, texts)
-        return texts
+        let key = [fromAccountId, "\(writeLikeMe)"] + HelpMeWrite.addresses(recipients).sorted() + ids.sorted()
+        let read = try? await WritingStyle.read(
+            from: store.db, accountId: fromAccountId, recipients: recipients, excluding: ids,
+            beyond: writeLikeMe, cached: writingStyleCache[key], hint: hint)
+        // A failed or cancelled read (typing went on) is not kept.
+        if let read { writingStyleCache[key] = read }
+        let style = read ?? writingStyleCache[key] ?? WritingStyle()
+        let hint = hint(style.past)
+        let texts = await LLMTaskRunner.staysOnThisMac(resolved)
+            ? await WritingStyle.texts(from: store.db, ids: style.sampleIDs(for: hint)) : []
+        return StyleContext(hint: hint, style: style, texts: texts)
     }
 
     private func startAIProposal(range: NSRange, resolved: LLMTaskRunner.Resolved?,
                                  excluding ids: Set<String>,
-                                 prompt makePrompt: @escaping @MainActor @Sendable ([String]) -> String) {
+                                 hint: @escaping (HelpMeWrite.Past) -> HelpMeWrite.StyleHint,
+                                 prompt makePrompt: @escaping @MainActor @Sendable (String) -> String) {
         // Every AI request on the body starts here: none with Encrypt on.
         guard !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }
         guard let proposal = ComposeAIProposal(body: body_, range: range) else { return }
@@ -3736,14 +3743,14 @@ struct ComposeView: View {
         aiStopNotice = nil
         error = nil
         aiTask = Task { @MainActor in
-            let past = await helpMeWritePastMessages(excluding: ids)
+            let style = await writingStyle(excluding: ids, resolved: resolved, hint: hint)
             guard !Task.isCancelled, aiGeneration == generation, !didFinish,
                   !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }
-            let prompt = makePrompt(past)
+            let prompt = style.prompt(makePrompt)
             var result = proposal
             do {
                 for try await piece in LLMTaskRunner.stream(
-                    task: .drafts, prompt: prompt, using: resolved,
+                    task: .drafts, prompt: prompt.text, onThisMac: prompt.onThisMac, using: resolved,
                     onNotice: { notice in
                         guard aiGeneration == generation else { return }
                         aiStopNotice = notice
@@ -3961,13 +3968,15 @@ struct ComposeView: View {
                         || encryptedOriginal || holdsDecryptedContent)
                     && !slashActive && !didFinish
             },
-            context: {
-                // Help me write's per-compose cache (From + recipient chips),
-                // read off the main thread; the replied message is quoted.
-                let past = await helpMeWritePastMessages(excluding: Set(original.map { [$0.id] } ?? []))
-                return InlineSuggestions.context(
-                    subject: subject, recipients: aiRecipients, original: inlineRepliedMessage(),
-                    ownerSamples: past)
+            context: { prefix in
+                var context = InlineSuggestions.context(
+                    subject: subject, recipients: aiRecipients, original: inlineRepliedMessage())
+                let quoted = context.quotedBody
+                // The replied message is quoted, so it is not a sample.
+                context.style = await writingStyle(
+                    excluding: Set(original.map { [$0.id] } ?? []), resolved: LLMTaskRunner.resolve(.suggest),
+                    hint: { LLMPrompts.inlineHint(prefix: prefix, quotedBody: quoted, past: $0) })
+                return context
             })
     }
 

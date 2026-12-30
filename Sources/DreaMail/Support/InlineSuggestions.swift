@@ -10,9 +10,8 @@ struct InlineSuggestionContext: Equatable, Sendable {
     /// In a reply: the sender and authored text of the message replied to.
     var quotedFrom = ""
     var quotedBody = ""
-    /// The user's own earlier messages to these recipients (authored text
-    /// only), for language and register.
-    var ownerSamples: [String] = []
+    /// Language, register and how the user writes (`inlineHint`).
+    var style = StyleContext()
 }
 
 /// What the body editor needs from compose for writing suggestions.
@@ -20,7 +19,8 @@ struct InlineSuggestionSource {
     /// Setting on, AI available, no encryption, no `/` picker. Read on
     /// every edit and again after the pause.
     var isAvailable: () -> Bool
-    var context: @MainActor () async -> InlineSuggestionContext
+    /// For the text before the caret.
+    var context: @MainActor (String) async -> InlineSuggestionContext
 }
 
 /// Gmail Smart Compose-style writing suggestions (PR A3): after a pause at
@@ -33,7 +33,6 @@ enum InlineSuggestions {
     /// Most characters of the draft sent, counted back from the caret.
     static let prefixLimit = 2_000
     static let quotedLimit = 3_000
-    static let sampleCount = 3
     static let maxSuggestionLength = 120
     /// Output cap for local models (`num_predict`); hosted ones are asked
     /// for one short sentence in the prompt.
@@ -125,15 +124,7 @@ enum InlineSuggestions {
     }
 
     /// Closings, compared lowercased with the start of a line.
-    static let closings: Set<String> = [
-        "ciao", "grazie", "grazie mille", "grazie ancora", "saluti", "cari saluti",
-        "un saluto", "un caro saluto", "cordiali saluti", "distinti saluti", "cordialmente",
-        "grazie in anticipo", "a presto", "a dopo", "un abbraccio", "baci", "buona giornata",
-        "buona serata", "best", "best regards", "kind regards", "regards", "warm regards",
-        "best wishes", "thanks", "thank you", "many thanks", "thanks again", "thanks in advance",
-        "cheers", "sincerely",
-        "yours sincerely", "yours", "all the best", "talk soon", "take care", "love",
-    ]
+    static let closings = Set(WritingHabits.Closing.allCases.flatMap(\.forms))
 
     /// True when the text ends with a dash and a name ("- F", "-- Fabio",
     /// "— F."), or with a closing and at most three short lines after it
@@ -244,23 +235,22 @@ enum InlineSuggestions {
 
     private static let quotedSpan = try! NSRegularExpression(pattern: #"["“«]([^"”»]{2,80})["”»]"#)
 
-    static func context(subject: String, recipients: [String], original: Message?,
-                        ownerSamples: [String]) -> InlineSuggestionContext {
+    static func context(subject: String, recipients: [String],
+                        original: Message?) -> InlineSuggestionContext {
         InlineSuggestionContext(
             subject: subject, recipients: recipients,
             quotedFrom: original?.fromHeader ?? "",
             quotedBody: original.map {
                 String(LLMPrompts.authoredText($0).trimmingCharacters(in: .whitespacesAndNewlines)
                     .prefix(quotedLimit))
-            } ?? "",
-            // `styleContext` trims and caps each one.
-            ownerSamples: Array(ownerSamples.prefix(sampleCount)))
+            } ?? "")
     }
 
     static let liveFetch: InlineSuggestionController.Fetch = { prompt in
         var text = ""
         // No notice handler: a length cut is expected here and not worth a log line.
-        for try await piece in LLMTaskRunner.stream(task: .suggest, prompt: prompt,
+        for try await piece in LLMTaskRunner.stream(task: .suggest, prompt: prompt.text,
+                                                    onThisMac: prompt.onThisMac,
                                                     maxOutputTokens: maxOutputTokens,
                                                     onNotice: { _ in }) {
             text += piece
@@ -274,7 +264,7 @@ enum InlineSuggestions {
 @MainActor
 final class InlineSuggestionController {
     /// Prompt in, the model's raw text out.
-    typealias Fetch = @MainActor (String) async throws -> String
+    typealias Fetch = @MainActor (LLMPrompt) async throws -> String
 
     static let cacheLifetime: TimeInterval = 120
     static let cacheLimit = 32
@@ -351,7 +341,7 @@ final class InlineSuggestionController {
     /// `prompt` is asked after the pause, and nil means "not now" (setting
     /// off, encryption, greeting ghost showing, no focus).
     func inputChanged(text: String, caretUTF16: Int,
-                      prompt: @escaping @MainActor (String) async -> String?) {
+                      prompt: @escaping @MainActor (String) async -> LLMPrompt?) {
         let input = Input(text: text, caret: caretUTF16)
         guard cancelled || input != lastInput else { return }
         let date = now()
