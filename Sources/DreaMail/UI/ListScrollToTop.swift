@@ -7,16 +7,23 @@ import SwiftUI
 /// the estimated height of rows not laid out yet (CI: 65% down). The view
 /// draws nothing and takes no clicks; it finds the table whose scroll view's
 /// centre lies inside it, as `SidebarSelectionBand` does.
+/// Also reports the mouse going down on a row: a monitor that only looks and
+/// passes the event on, because a gesture on the rows takes their clicks from
+/// the List (`ThreadRow`).
 struct ListScrollToTop: NSViewRepresentable {
     let token: Int
+    /// The table row, the point's x in it, its width and the modifier keys.
+    let onPress: (Int, Double, Double, NSEvent.ModifierFlags) -> Void
 
     func makeNSView(context: Context) -> ScrollerView {
         let view = ScrollerView()
         view.token = token
+        view.onPress = onPress
         return view
     }
 
     func updateNSView(_ view: ScrollerView, context: Context) {
+        view.onPress = onPress
         guard view.token != token else { return }
         view.token = token
         // After this update's layout, so the reloaded rows are in.
@@ -25,8 +32,35 @@ struct ListScrollToTop: NSViewRepresentable {
 
     final class ScrollerView: NSView {
         var token = 0
+        var onPress: (Int, Double, Double, NSEvent.ModifierFlags) -> Void = { _, _, _, _ in }
+        private var pressMonitor: Any?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let pressMonitor { NSEvent.removeMonitor(pressMonitor) }
+            pressMonitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) {
+                [weak self] event in
+                MainActor.assumeIsolated { self?.press(event) }
+                return event
+            }
+        }
+
+        deinit { if let pressMonitor { NSEvent.removeMonitor(pressMonitor) } }
+
+        private func press(_ event: NSEvent) {
+            // Not through a pinned header, a sheet or a panel over the list.
+            guard let window, event.window === window,
+                  let table = configured?.window === window ? configured : findTable(),
+                  let hit = window.contentView?.superview?.hitTest(event.locationInWindow),
+                  hit.isDescendant(of: table) else { return }
+            let point = table.convert(event.locationInWindow, from: nil)
+            let row = table.row(at: point)
+            guard row >= 0 else { return }
+            let frame = table.rect(ofRow: row)
+            onPress(row, point.x - frame.minX, frame.width, event.modifierFlags)
+        }
 
         /// The table configured last: layout runs on every frame of a resize,
         /// so the tree is walked again only when it left the window.
