@@ -1531,10 +1531,11 @@ final class MailStore {
         ownAddresses(accountId: accountId).contains(ThreadRowMenu.normalized(email))
     }
 
-    /// Blocks `email` as seen from `accountId`; never that account's own
-    /// address or alias.
-    func blockSender(_ email: String, accountId: String) {
-        guard !isOwnAddress(email, accountId: accountId) else { return }
+    /// Blocks `email` as seen from `accountId` (nil: from every account);
+    /// never an own address or alias there.
+    func blockSender(_ email: String, accountId: String?) {
+        guard !(accountId.map(ownAddresses(accountId:)) ?? ownEmailAddresses)
+            .contains(ThreadRowMenu.normalized(email)) else { return }
         guard !demoMode else {
             showNotice("Blocking is disabled in the demo inbox")
             return
@@ -1545,21 +1546,32 @@ final class MailStore {
         if !saveBlock(e) { showNotice(Self.blockNotSaved) }
     }
 
-    /// Settings → Blocked senders: blocks a typed address as `blockSender`
-    /// does, but refuses the own addresses of every account: no message says
-    /// which one it is blocked from. Returns why not; nil once blocked.
-    func blockTypedSender(_ typed: String) -> String? {
+    /// Settings → Blocked senders: the address to ask about, or why the
+    /// typed one cannot be blocked. The own addresses of every account are
+    /// refused: no message says which one it is blocked from.
+    func checkTypedBlock(_ typed: String) -> (email: String?, refusal: String?) {
         let own = ownEmailAddresses
         guard let checked = try? db.read({ try TypedBlock.check($0, typed, own: own) }) else {
-            return Self.blockNotSaved
+            return (nil, Self.blockNotSaved)
         }
         switch checked {
-        case .failure(let refusal): return refusal.rawValue
+        case .failure(let refusal): return (nil, refusal.rawValue)
         case .success(let email):
-            guard !demoMode else { return "Blocking is disabled in the demo inbox" }
-            if let refusal = storageState.writeRefusal { return refusal }
-            return saveBlock(email) ? nil : Self.blockNotSaved
+            if let refusal = blockEditRefusal { return (nil, refusal) }
+            return (email, nil)
         }
+    }
+
+    /// Blocks a typed address, checked again. Returns why not; nil once blocked.
+    func blockTypedSender(_ typed: String) -> String? {
+        let checked = checkTypedBlock(typed)
+        guard let email = checked.email else { return checked.refusal }
+        return saveBlock(email) ? nil : Self.blockNotSaved
+    }
+
+    /// Why the blocked list cannot change now.
+    private var blockEditRefusal: String? {
+        demoMode ? "Blocking is disabled in the demo inbox" : storageState.writeRefusal
     }
 
     private static let blockNotSaved = "The block could not be saved"
@@ -1579,18 +1591,26 @@ final class MailStore {
         return UnblockOffer(threads, own: { ownAddresses(accountId: $0) }, isBlocked: { isBlocked($0) })
     }
 
-    func unblockSender(_ email: String) { unblockSenders([email]) }
+    @discardableResult
+    func unblockSender(_ email: String) -> String? { unblockSenders([email]) }
 
-    func unblockSenders(_ emails: [String]) {
-        guard !demoMode else {
-            showNotice("Blocking is disabled in the demo inbox")
-            return
-        }
-        guard cacheAcceptsWrites() else { return }
+    /// Returns why not, also shown as a notice; nil once unblocked.
+    @discardableResult
+    func unblockSenders(_ emails: [String]) -> String? {
         let normalized = emails.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-        try? db.write { _ = try BlockedSender.deleteAll($0, keys: normalized) }
+        var refusal = blockEditRefusal
+        if refusal == nil {
+            do {
+                try db.write { _ = try BlockedSender.deleteAll($0, keys: normalized) }
+            } catch { refusal = "The unblock could not be saved" }
+        }
+        if let refusal {
+            showNotice(refusal)
+            return refusal
+        }
         loadBlocked()
         showNotice(normalized.count == 1 ? "Unblocked \(LinkHoverLabel.displayAddress(normalized[0]))" : "Unblocked \(normalized.count) senders")
+        return nil
     }
 
     /// The mail already here from a sender just blocked goes to Spam, once.

@@ -33,7 +33,8 @@ final class TypedBlockTests: XCTestCase {
     func testRefusesWhatIsNotOneAddress() throws {
         let q = try makeDB()
         for typed in ["", "new", "new@", "@example.com", "new@example", "a b@example.com",
-                      "a@example.com, b@example.com"] {
+                      "a@example.com, b@example.com", "a@example.com, B <b@example.com>",
+                      "A <a@example.com>, b@example.com"] {
             XCTAssertEqual(try check(q, typed), .failure(.invalid), typed)
         }
     }
@@ -54,5 +55,15 @@ final class TypedBlockTests: XCTestCase {
         XCTAssertEqual(try check(q, "Bad <BAD@example.com>"), .failure(.duplicate))
         _ = try q.write { try BlockedSender.deleteAll($0, keys: ["bad@example.com"]) }
         XCTAssertEqual(try check(q, "bad@example.com"), .success("bad@example.com"))
+    }
+
+    /// The Unicode form does not act on `xn--` mail, so it is no duplicate.
+    func testABlockStoredInUnicodeFormLeavesTheASCIIOneToAdd() throws {
+        let q = try makeDB()
+        try q.write { try BlockedSender(email: "bad@münchen.example").save($0) }
+        let ascii = "bad@xn--mnchen-3ya.example"
+        XCTAssertEqual(try check(q, "bad@münchen.example"), .success(ascii))
+        try q.write { try BlockedSender(email: ascii).save($0) }
+        XCTAssertEqual(try check(q, "bad@münchen.example"), .failure(.duplicate))
     }
 }

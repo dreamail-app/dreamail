@@ -5,11 +5,14 @@ import SwiftUI
 struct BlockedSendersSettings: View {
     @Environment(MailStore.self) private var store
     @State private var typed = ""
-    /// Why the typed address was not blocked.
+    /// Why the last block or unblock was not done.
     @State private var refusal: String?
+    @State private var blocking: BlockTarget?
+    @State private var unblocking: String?
 
     var body: some View {
-        let emails = store.blockedEmails.sorted()
+        // The real list survives in the demo inbox: never shown there.
+        let emails = store.demoMode ? [] : store.blockedEmails.sorted()
         PaneScaffold(title: "Blocked senders",
                      subtitle: "New mail from these addresses goes to Spam, in all accounts in DreaMail.") {
             VStack(alignment: .leading, spacing: 0) {
@@ -17,9 +20,9 @@ struct BlockedSendersSettings: View {
                     TextField("Block an address: email@example.com", text: $typed)
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: typed) { refusal = nil }
-                        .onSubmit(block)
+                        .onSubmit(ask)
                         .accessibilityIdentifier("settings.blocked.address")
-                    Button("Block", action: block)
+                    Button("Block", action: ask)
                         .disabled(typed.allSatisfy(\.isWhitespace))
                         .accentTextTint()
                 }
@@ -49,11 +52,27 @@ struct BlockedSendersSettings: View {
                 .frame(maxHeight: .infinity)
 
                 Divider().padding(.horizontal, 20)
-                Text("Blocking also moves the sender's Inbox mail to Spam; unblocking doesn't move it back. While DreaMail isn't running, their mail can reach the Inbox, for example on your phone. Blocks made in Gmail aren't shown here, and these aren't in Gmail.")
+                Text("While DreaMail isn't running, mail from these addresses can reach the Inbox, for example on your phone. Blocks made in Gmail aren't shown here, and these aren't in Gmail.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 20).padding(.vertical, 12)
             }
+        }
+        .blockSenderConfirmation($blocking) {
+            let reason = store.blockTypedSender($0.email)
+            report(reason)
+            if reason == nil { typed = "" }
+        }
+        // Asked, as in Gmail's settings: the rows move up, so the second
+        // click of a double click would unblock the next one.
+        .confirmationDialog("Unblock sender?",
+                            isPresented: Binding(get: { unblocking != nil },
+                                                 set: { if !$0 { unblocking = nil } }),
+                            presenting: unblocking) { email in
+            Button("Unblock") { report(store.unblockSender(email)) }
+            Button("Cancel", role: .cancel) {}
+        } message: { email in
+            Text("New mail from \(LinkHoverLabel.displayAddress(email)) can reach the Inbox again. Mail already in Spam stays there.")
         }
     }
 
@@ -64,18 +83,23 @@ struct BlockedSendersSettings: View {
                 .lineLimit(1).truncationMode(.middle)
                 .help(shown)
             Spacer()
-            Button("Unblock") { store.unblockSender(email) }
+            Button("Unblock") { unblocking = email }
                 .font(.system(size: 12))
-                .disabled(store.demoMode)
                 .accessibilityLabel("Unblock \(shown)")
                 .accentTextTint()
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
     }
 
-    private func block() {
+    private func ask() {
         guard !typed.allSatisfy(\.isWhitespace) else { return }
-        refusal = store.blockTypedSender(typed)
-        if let refusal { AccessibilityNotification.Announcement(refusal).post() } else { typed = "" }
+        let checked = store.checkTypedBlock(typed)
+        report(checked.refusal)
+        blocking = checked.email.map { BlockTarget(email: $0, accountId: nil) }
+    }
+
+    private func report(_ reason: String?) {
+        refusal = reason
+        if let reason { AccessibilityNotification.Announcement(reason).post() }
     }
 }

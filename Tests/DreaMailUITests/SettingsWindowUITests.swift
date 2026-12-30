@@ -544,6 +544,7 @@ final class SettingsWindowUITests: XCTestCase {
         let field = element("settings.blocked.address", in: settings)
         XCTAssertTrue(field.appears(timeout: 5))
         for (typed, reason) in [("not an address", "Enter one valid email address"),
+                                ("a@example.org, B <b@example.org>", "Enter one valid email address"),
                                 ("Me <YOU@example.com>", "one of your own addresses"),
                                 ("someone@example.org", "disabled in the demo inbox")] {
             field.click()
