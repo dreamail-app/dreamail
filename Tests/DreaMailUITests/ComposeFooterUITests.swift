@@ -239,8 +239,8 @@ final class ComposeFooterUITests: XCTestCase {
         add(shot)
 
         // Expanding the quote: the signature stays above it (as text in the
-        // editor), not drawn under the quote. Typing first: with AI on,
-        // suggested replies may arrive late and move the pill; typing hides them.
+        // editor), not drawn under the quote. Typing first: with automatic
+        // suggested replies on, they may arrive late and move the pill; typing hides them.
         editor.click()
         app.typeText("Thanks")
         pill.click()

@@ -151,14 +151,34 @@ final class SettingsBackupTests: XCTestCase {
         var prefs = (0..<20).map { "\"accentColor\":\"x\($0)\"" }
         prefs = [prefs[0], #""blockTrackingPixels":false"#, #""appTheme":"junk""#,
                  #""badgeScope":"junk""#, #""autoClassifyEnabled":false"#,
-                 #""ai.writingSuggestions":true"#, #""askAI.modelIntelligenceFloor":"z""#,
+                 #""ai.writingSuggestions":true"#, #""ai.suggestRepliesAutomatically":true"#,
+                 #""showFilterChip":false"#, #""askAI.modelIntelligenceFloor":"z""#,
                  #""calendarPanelShown":true"#, #""composePlainText":true"#,
                  #""composeSpellCheck":false"#]
         let json = #"{"format":"dreamail-settings","version":1,"preferences":{"#
             + prefs.joined(separator: ",") + #"},"snippets":[],"savedViews":[],"signatures":[]}"#
         let plan = try makeDB().read { try SettingsBackup.plan(self.file(json), defaults: self.makeDefaults(), db: $0) }
-        XCTAssertEqual(plan.summary.first, "Changes tracking-pixel blocking.")
+        XCTAssertEqual(plan.summary.first, "Changes " + ListFormatter.localizedString(byJoining: [
+            "AI writing suggestions", "automatic AI reply suggestions", "tracking-pixel blocking"]) + ".")
         XCTAssertTrue(plan.summary[1].hasPrefix("Also changes 9 settings"))
+    }
+
+    /// The automatic start of suggested replies travels; the older key (on by
+    /// default) in a file saved before #694 is skipped, never carried over.
+    func testSuggestRepliesAutomaticallyTravelsAndTheOlderKeyDoesNot() throws {
+        let source = makeDefaults()
+        source.set(true, forKey: SuggestedReplies.automaticKey)
+        let q = try makeDB()
+        let target = makeDefaults()
+        _ = try importInto(try q.read { try SettingsBackup.export(defaults: source, db: $0) },
+                           defaults: target, db: q)
+        XCTAssertEqual(target.object(forKey: SuggestedReplies.automaticKey) as? Bool, true)
+
+        let old = #"{"format":"dreamail-settings","version":1,"preferences":{"composeSuggestReplies":true},"#
+            + #""snippets":[],"savedViews":[],"signatures":[]}"#
+        let plan = try q.read { try SettingsBackup.plan(self.file(old), defaults: self.makeDefaults(), db: $0) }
+        XCTAssertTrue(plan.isEmpty)
+        XCTAssertEqual(plan.skipped, 1)
     }
 
     // MARK: - Secrets
