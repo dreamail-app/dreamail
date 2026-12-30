@@ -55,7 +55,7 @@ final class ComposePasteUITests: XCTestCase {
                       "Delete takes the image out")
         app.typeKey("z", modifierFlags: .command)
         XCTAssertTrue(UITestWait.until(5) { (body.value as? String ?? "").contains(image) },
-                      "⌘Z brings it back")
+                      "⌘Z brings it back: \(String(describing: body.value))")
 
         pasteboard.clearContents()
         pasteboard.setString("Pasted line", forType: .string)

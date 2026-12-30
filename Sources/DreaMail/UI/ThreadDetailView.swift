@@ -2000,7 +2000,7 @@ struct ThreadDetailView: View {
 
 extension View {
     /// The one "Block sender?" confirmation: the message, conversation and
-    /// list-row menus all ask it.
+    /// list-row menus and Settings all ask it.
     func blockSenderConfirmation(_ target: Binding<BlockTarget?>,
                                  block: @escaping (BlockTarget) -> Void) -> some View {
         confirmationDialog(
@@ -2012,7 +2012,7 @@ extension View {
             Button("Block Sender", role: .destructive) { block(value) }
             Button("Cancel", role: .cancel) {}
         } message: { value in
-            Text("New threads from \(LinkHoverLabel.displayAddress(value.email)) will move to Spam.")
+            Text("Conversations with mail from \(LinkHoverLabel.displayAddress(value.email)) in the Inbox, or snoozed, move to Spam now. New mail from them goes to Spam too.")
         }
     }
 }

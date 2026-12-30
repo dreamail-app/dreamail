@@ -402,12 +402,15 @@ struct ComposeBodyEditor: NSViewRepresentable {
             guard inserted.length > 0 else { return }
             textView.window?.makeFirstResponder(textView)
             let range = textView.rangeForUserTextChange
-            guard range.location != NSNotFound,
-                  textView.shouldChangeText(in: range, replacementString: inserted.string) else { return }
-            storage.replaceCharacters(in: range, with: inserted)
-            textView.didChangeText()
-            textView.setSelectedRange(NSRange(location: range.location + inserted.length, length: 0))
-            textView.undoManager?.setActionName("Paste")
+            guard range.location != NSNotFound else { return }
+            _ = UndoableTextEdit.asOneStep(in: textView) {
+                guard textView.shouldChangeText(in: range, replacementString: inserted.string) else { return false }
+                storage.replaceCharacters(in: range, with: inserted)
+                textView.didChangeText()
+                textView.setSelectedRange(NSRange(location: range.location + inserted.length, length: 0))
+                textView.undoManager?.setActionName("Paste")
+                return true
+            }
         }
 
         /// After an edit: U+FFFC left without its image gets it back, and
