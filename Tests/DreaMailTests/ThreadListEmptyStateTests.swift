@@ -1,44 +1,41 @@
 import XCTest
 
 final class ThreadListEmptyStateTests: XCTestCase {
-    private let inbox = ThreadListIdentity(view: .inbox, search: "", chips: FilterChips(), account: nil)
-
-    private func state(_ current: ThreadListIdentity, lastRead: ThreadListIdentity?,
+    private func state(readPending: Bool, searching: Bool = false,
                        filtersActive: Bool = false, hasAccounts: Bool = true,
                        firstSyncRunning: Bool = false, loadingOlder: Bool = false) -> ThreadListEmptyState {
-        .resolve(current: current, lastRead: lastRead, filtersActive: filtersActive,
+        .resolve(readPending: readPending, searching: searching, filtersActive: filtersActive,
                  hasAccounts: hasAccounts, firstSyncRunning: firstSyncRunning,
                  loadingOlder: loadingOlder)
     }
 
-    func testNoTextAtLaunchBeforeTheFirstRead() {
-        XCTAssertEqual(state(inbox, lastRead: nil), .waiting)
+    func testNoTextBeforeTheListIsRead() {
+        XCTAssertEqual(state(readPending: true), .waiting)
+        XCTAssertEqual(state(readPending: true, searching: true), .waiting)
+        XCTAssertEqual(state(readPending: true, filtersActive: true), .waiting)
     }
 
-    func testAnEmptyMailboxSaysSoOnceRead() {
-        XCTAssertEqual(state(inbox, lastRead: inbox), .emptyView)
-        XCTAssertEqual(state(inbox, lastRead: inbox, loadingOlder: true), .loadingOlder)
-    }
-
-    /// From an empty list to another one, the old read says nothing about it.
-    func testNoTextWhileAnotherListIsRead() {
-        var view = inbox, account = inbox, search = inbox, filtered = inbox
-        view.view = .trash
-        account.account = "a@example.com"
-        search.search = "invoice"
-        filtered.chips.read = .unread
-        for next in [view, account] {
-            XCTAssertEqual(state(next, lastRead: inbox), .waiting)
-            XCTAssertEqual(state(next, lastRead: next), .emptyView)
-        }
-        XCTAssertEqual(state(search, lastRead: inbox), .waiting)
-        XCTAssertEqual(state(search, lastRead: search), .noSearchMatches)
-        XCTAssertEqual(state(filtered, lastRead: inbox, filtersActive: true), .waiting)
-        XCTAssertEqual(state(filtered, lastRead: filtered, filtersActive: true), .noFilterMatches)
+    func testAnEmptyListSaysSoOnceRead() {
+        XCTAssertEqual(state(readPending: false), .emptyView)
+        XCTAssertEqual(state(readPending: false, loadingOlder: true), .loadingOlder)
+        XCTAssertEqual(state(readPending: false, searching: true), .noSearchMatches)
+        XCTAssertEqual(state(readPending: false, filtersActive: true), .noFilterMatches)
     }
 
     func testAccountsAndFirstSyncDoNotWaitForTheRead() {
-        XCTAssertEqual(state(inbox, lastRead: nil, hasAccounts: false), .noAccounts)
-        XCTAssertEqual(state(inbox, lastRead: nil, firstSyncRunning: true), .firstSync)
+        XCTAssertEqual(state(readPending: true, hasAccounts: false), .noAccounts)
+        XCTAssertEqual(state(readPending: true, firstSyncRunning: true), .firstSync)
+    }
+
+    /// Each of these is another list: its rows must be read again, also when
+    /// it changed with no window open.
+    func testViewAccountSearchAndFiltersEachMakeAnotherList() {
+        let inbox = ThreadListIdentity(view: .inbox, search: "", chips: FilterChips(), account: nil)
+        var view = inbox, account = inbox, search = inbox, chips = inbox
+        view.view = .trash
+        account.account = "a@example.com"
+        search.search = "invoice"
+        chips.chips.read = .unread
+        for other in [view, account, search, chips] { XCTAssertNotEqual(other, inbox) }
     }
 }

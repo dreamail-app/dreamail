@@ -388,7 +388,7 @@ struct ContentView: View {
             MainWindow.openAction = openWindow
             // The view or filters changed with no window open, so no
             // `onChange` above read the new list.
-            if store.listReadPending, !store.listLoadInFlight { store.reloadThreads() }
+            if store.requestedList != store.currentList { store.reloadThreads() }
             store.readingPaneHiddenForCompose = effectivePaneHidden
             // No `openDetail(selectedThreadId)` here: an open conversation is
             // already in the store (`openedThreadId`), and a selection that

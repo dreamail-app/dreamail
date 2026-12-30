@@ -79,7 +79,7 @@ struct ThreadListView: View {
     @ViewBuilder
     private var emptyState: some View {
         switch ThreadListEmptyState.resolve(
-            current: store.currentList, lastRead: store.lastReadList,
+            readPending: store.listReadPending, searching: !store.currentList.search.isEmpty,
             filtersActive: filtersAreActive, hasAccounts: !store.accounts.isEmpty,
             firstSyncRunning: isFirstSyncRunning, loadingOlder: store.isLoadingMore) {
         case .waiting:

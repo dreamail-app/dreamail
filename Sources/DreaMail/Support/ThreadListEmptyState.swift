@@ -16,17 +16,15 @@ enum ThreadListEmptyState: Equatable {
     case noSearchMatches, noFilterMatches, noAccounts, firstSync, loadingOlder
     case emptyView
 
-    /// `lastRead` is the list of the last local read that ended (nil at
-    /// launch). Accounts and the first sync do not depend on that read.
-    static func resolve(current: ThreadListIdentity, lastRead: ThreadListIdentity?,
+    /// Accounts and the first sync do not depend on the pending read.
+    static func resolve(readPending: Bool, searching: Bool,
                         filtersActive: Bool, hasAccounts: Bool,
                         firstSyncRunning: Bool, loadingOlder: Bool) -> Self {
-        let pending = lastRead != current
-        if !current.search.isEmpty { return pending ? .waiting : .noSearchMatches }
-        if filtersActive { return pending ? .waiting : .noFilterMatches }
+        if searching { return readPending ? .waiting : .noSearchMatches }
+        if filtersActive { return readPending ? .waiting : .noFilterMatches }
         if !hasAccounts { return .noAccounts }
         if firstSyncRunning { return .firstSync }
-        if pending { return .waiting }
+        if readPending { return .waiting }
         return loadingOlder ? .loadingOlder : .emptyView
     }
 }

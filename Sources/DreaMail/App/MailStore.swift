@@ -2793,6 +2793,8 @@ struct ComposeRequest: Identifiable {
         }
         demoMode = true
         lastError = nil
+        // Same list, other mail: the read made without accounts is void.
+        lastReadList = nil
         // The whole mailbox was just replaced under the cache.
         applyThreadContentChange(.everything)
         accountsNeedingReauth.removeAll()
@@ -3752,7 +3754,11 @@ struct ComposeRequest: Identifiable {
                            chips: chips, account: activeAccountId)
     }
     /// The list of the last local read that ended, even if it failed.
-    private(set) var lastReadList: ThreadListIdentity?
+    private var lastReadList: ThreadListIdentity?
+    /// That read failed: `threads` may still hold another list's rows.
+    private var lastReadFailed = false
+    /// The list the newest `reloadThreads` asked for.
+    @ObservationIgnored private(set) var requestedList: ThreadListIdentity?
     /// The rows of the list on screen are still being read.
     var listReadPending: Bool { lastReadList != currentList }
 
@@ -3794,6 +3800,7 @@ struct ComposeRequest: Identifiable {
         // Capture everything the query needs up front so the pool read never
         // touches MainActor state mid-flight.
         let readList = currentList
+        requestedList = readList
         let view = selectedView
         let search = committedSearch.trimmingCharacters(in: .whitespaces)
         let serverIds = serverSearchMatches?.query == search ? serverSearchMatches?.ids ?? [] : []
@@ -3934,9 +3941,9 @@ struct ComposeRequest: Identifiable {
             guard let payload else {
                 // A failed read ends the wait too, or the pane stays blank.
                 await MainActor.run {
-                    guard let self, generation == self.threadReloadGeneration,
-                          self.lastReadList != readList else { return }
-                    self.lastReadList = readList
+                    guard let self, generation == self.threadReloadGeneration else { return }
+                    if self.lastReadList != readList { self.lastReadList = readList }
+                    if !self.lastReadFailed { self.lastReadFailed = true }
                 }
                 return
             }
@@ -3974,6 +3981,7 @@ struct ComposeRequest: Identifiable {
                 // layout pass, the sidebar badges and the paging footer.
                 if list != self.threads { self.threads = list }
                 if self.lastReadList != readList { self.lastReadList = readList }
+                if self.lastReadFailed { self.lastReadFailed = false }
                 if mixesAccounts != self.threadsMixAccounts { self.threadsMixAccounts = mixesAccounts }
                 self.applyPendingThreadRestore(in: list)
                 if payload.trashProjected != self.trashViewProjectedIds {
@@ -4188,7 +4196,7 @@ struct ComposeRequest: Identifiable {
     /// Not before the list's own read: paging starts from its last row.
     private var canLoadOlderFromGmail: Bool {
         committedSearch.trimmingCharacters(in: .whitespaces).isEmpty
-            && !listReadPending
+            && !listReadPending && !lastReadFailed
             && olderMail.phase != .exhausted
             && chips == FilterChips.initial(for: selectedView)
             && storageState.allowsWrites
