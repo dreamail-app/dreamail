@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// frontmost never appears (DEC-122).
     func applicationWillFinishLaunching(_ notification: Notification) {
         Notifier.installPresenter()
+        MenuIconTint.install()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
