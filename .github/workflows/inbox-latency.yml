@@ -7,11 +7,11 @@ on:
         required: true
         default: v0.6.0
       clients:
-        description: "Instead: compare with other mail clients, e.g. dreamail thunderbird betterbird flectar"
+        description: "Instead: compare with other mail clients, of dreamail thunderbird betterbird flectar hyperbox nimbra"
         required: false
         default: ''
       finish_by:
-        description: "With clients: finish by this time, in seconds since 1970 (default: 57 minutes after the start)"
+        description: "With clients: finish by this time, in seconds since 1970 (default: 56 minutes after the start)"
         required: false
         default: ''
 permissions:
@@ -39,10 +39,6 @@ jobs:
       - name: Display and screen capture
         continue-on-error: true
         run: bash scripts/benchmarks/clients/prepare.sh display "$WORK"
-      # WebKit may lay a message out and paint nothing on a virtual Mac. Then
-      # DreaMail cannot be measured, and the job ends here.
-      - name: Does an HTML message show here?
-        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" paint
       # The mailbox and the app that holds it, kept between runs of a branch.
       - name: Restore what an earlier run built
         id: built
@@ -53,16 +49,26 @@ jobs:
             /Users/Shared/clients/mail.json
             /Users/Shared/clients/DreaMailBench.app
           key: clients-${{ hashFiles('scripts/benchmarks/clients/prepare.sh', 'scripts/benchmarks/clients/BenchMailbox.swift', 'scripts/benchmarks/clients/mailbox.py') }}
+          # Built by run 52531291234 from the same source, mailbox and flags;
+          # since then only the other steps of prepare.sh have changed.
+          restore-keys: clients-b10f59c9335a342959992c638bcb98074ab863082c874ce894fbf82e0d94a6eb
       - name: Mailbox and mail server
+        continue-on-error: true  # DreaMail needs no server
         run: |
           bash scripts/benchmarks/clients/prepare.sh mailbox "$WORK"
           bash scripts/benchmarks/clients/prepare.sh server "$WORK"
-      # Setting the other apps up is not timed, so the build may run beside it.
+      # Only if no earlier run kept it. Setting the other apps up is not
+      # timed, so the build may run beside it.
       - name: Build DreaMail, set the other apps up
         id: build
+        continue-on-error: true
         env:
           CLIENTS: ${{ inputs.clients }}
         run: |
+          if [[ -d "$WORK/DreaMailBench.app" ]]; then
+            ditto "$WORK/DreaMailBench.app" /Applications/DreaMailBench.app
+            exit 0
+          fi
           bash .github/scripts/install-xcodegen.sh
           bash scripts/benchmarks/clients/prepare.sh build "$WORK" > "$WORK/out/build.log" 2>&1 &
           build=$!
@@ -83,20 +89,98 @@ jobs:
             /Users/Shared/clients/mail.json
             /Users/Shared/clients/DreaMailBench.app
           key: ${{ steps.built.outputs.cache-primary-key }}
-      - name: Upload the first tries
-        if: always()
+      # The most important first. Each one is kept as soon as it is measured,
+      # and one that fails or hangs takes nothing from the others.
+      - name: Measure DreaMail
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' dreamail ') }}
+        continue-on-error: true
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure dreamail
+      - name: Upload DreaMail
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' dreamail ') }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: clients-first-tries
-          path: /Users/Shared/clients/out
+          name: clients-dreamail
+          path: |
+            /Users/Shared/clients/out/dreamail
+            /Users/Shared/clients/results.json
           retention-days: 14
-      - name: Measure
-        env:
-          CLIENTS: ${{ inputs.clients }}
-        run: |
-          read -r -a apps <<< "$CLIENTS"
-          python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure "${apps[@]}"
+      - name: Measure Thunderbird
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' thunderbird ') }}
+        continue-on-error: true
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure thunderbird
+      - name: Upload Thunderbird
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' thunderbird ') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-thunderbird
+          path: |
+            /Users/Shared/clients/out/thunderbird
+            /Users/Shared/clients/results.json
+          retention-days: 14
+      - name: Measure Betterbird
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' betterbird ') }}
+        continue-on-error: true
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure betterbird
+      - name: Upload Betterbird
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' betterbird ') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-betterbird
+          path: |
+            /Users/Shared/clients/out/betterbird
+            /Users/Shared/clients/results.json
+          retention-days: 14
+      - name: Measure Flectar
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' flectar ') }}
+        continue-on-error: true
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure flectar
+      - name: Upload Flectar
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' flectar ') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-flectar
+          path: |
+            /Users/Shared/clients/out/flectar
+            /Users/Shared/clients/results.json
+          retention-days: 14
+      - name: Measure Hyperbox
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' hyperbox ') }}
+        continue-on-error: true
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure hyperbox
+      - name: Upload Hyperbox
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' hyperbox ') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-hyperbox
+          path: |
+            /Users/Shared/clients/out/hyperbox
+            /Users/Shared/clients/results.json
+          retention-days: 14
+      - name: Measure Nimbra
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' nimbra ') }}
+        continue-on-error: true
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure nimbra
+      - name: Upload Nimbra
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' nimbra ') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-nimbra
+          path: |
+            /Users/Shared/clients/out/nimbra
+            /Users/Shared/clients/results.json
+          retention-days: 14
       - name: Report
         if: always()
         run: |

@@ -150,6 +150,7 @@ func type(_ string: String) {
     }
 }
 
+#if IN_USE  // compiled by mac.py only
 /// How far a person has moved the mouse, in points.
 var movedByHand = 0.0
 var watchedParent: pid_t = 0
@@ -186,6 +187,7 @@ func watch(_ parent: pid_t) {
     fflush(stdout)
     CFRunLoopRun()
 }
+#endif
 
 func isField(_ element: AXUIElement) -> Bool {
     ["AXTextField", "AXTextArea", "AXComboBox", "AXSecureTextField"].contains(text(element, kAXRoleAttribute))
@@ -317,8 +319,10 @@ struct UI {
                 usleep(200_000)
             }
             print("now:", text(field, kAXValueAttribute))
+        #if IN_USE
         case "watch":
             watch(pid_t(number(args[0])))
+        #endif
         case "handler":
             print(NSWorkspace.shared.urlForApplication(toOpen: URL(string: "mailto:probe@example.com")!)?.path ?? "none")
         case "scroll":

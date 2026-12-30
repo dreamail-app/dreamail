@@ -4,7 +4,6 @@
 //   screen shot OUT.png [X,Y,W,H]
 //   screen text IN.png                    the text on a picture, as JSON (Vision)
 //   screen body IN.png X,Y,W,H            is a message body in the area? as JSON
-//   screen share IN.png X,Y,W,H RRGGBB    the share of the area with about that colour
 //   screen diff A.png B.png X,Y,W,H       the box of what differs in the area, as X Y W H
 //   screen start X,Y,W,H --list X,Y,W,H [--seconds N] [--save DIR] -- APP [K=V ...] [-- ARG ...]
 //   screen clicks X,Y,W,H --points X,Y;X,Y;... [--seconds N] [--save DIR]
@@ -67,12 +66,6 @@ struct Picture {
         return (hits, max(all, 1))
     }
 
-    func share(of color: Int, in area: CGRect) -> Double {
-        let r = color >> 16, g = color >> 8 & 255, b = color & 255
-        let found = count(in: area) { abs($0 - r) < 40 && abs($1 - g) < 40 && abs($2 - b) < 40 }
-        return Double(found.hits) / Double(found.all)
-    }
-
     /// What of a message is there, under the 130 points that sender, subject
     /// and buttons take: dark text, and the dark title bar (#111827) and blue
     /// buttons (#2563eb) that only the test newsletters have.
@@ -109,12 +102,12 @@ struct Picture {
     }
 }
 
-let environment = ProcessInfo.processInfo.environment
+let benchEnvironment = ProcessInfo.processInfo.environment
 /// Marks the events of these tools: see `watch` in ui.swift.
 let ours: Int64 = 0xBE7C4
 
 func checkTarget(_ point: CGPoint) {
-    guard let wanted = environment["BENCH_PID"] else { return }
+    guard let wanted = benchEnvironment["BENCH_PID"] else { return }
     func refuse(_ why: String) -> Never {
         FileHandle.standardError.write(Data("refused: \(why)\n".utf8))
         exit(77)
@@ -191,18 +184,20 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.showsCursor = false
         configuration.queueDepth = 8
-        let filter: SCContentFilter
-        if environment["BENCH_ONLY"] != "1" {
-            filter = SCContentFilter(display: display, excludingWindows: [])
-        } else if launching {
-            // The app is not running yet: leave out every app that is.
-            filter = SCContentFilter(display: display, excludingApplications: content.applications, exceptingWindows: [])
-        } else {
-            guard let wanted = environment["BENCH_PID"].flatMap({ pid_t($0) }) else { fail("no app to take a picture of") }
-            let measured = content.applications.filter { $0.processID == wanted }
-            guard !measured.isEmpty else { fail("the measured app has no window") }
-            filter = SCContentFilter(display: display, including: measured, exceptingWindows: [])
+        var filter = SCContentFilter(display: display, excludingWindows: [])
+        #if IN_USE  // compiled by mac.py only
+        if benchEnvironment["BENCH_ONLY"] == "1" {
+            if launching {
+                // The app is not running yet: leave out every app that is.
+                filter = SCContentFilter(display: display, excludingApplications: content.applications, exceptingWindows: [])
+            } else {
+                guard let wanted = benchEnvironment["BENCH_PID"].flatMap({ pid_t($0) }) else { fail("no app to take a picture of") }
+                let measured = content.applications.filter { $0.processID == wanted }
+                guard !measured.isEmpty else { fail("the measured app has no window") }
+                filter = SCContentFilter(display: display, including: measured, exceptingWindows: [])
+            }
         }
+        #endif
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
@@ -324,9 +319,6 @@ struct Screen {
             case "body":
                 guard let picture = load(args[0]) else { fail("not a picture") }
                 printJSON(picture.body(in: rect(args[1])))
-            case "share":
-                guard let picture = load(args[0]), let color = Int(args[2], radix: 16) else { fail("not a picture and a colour") }
-                print(picture.share(of: color, in: rect(args[1])))
             case "diff":
                 guard let a = load(args[0]), let b = load(args[1]), a.width == b.width, a.height == b.height else { fail("not two pictures of one size") }
                 let area = rect(args[2]).intersection(CGRect(x: 0, y: 0, width: a.width, height: a.height))
@@ -411,7 +403,7 @@ struct Screen {
             try await Task.sleep(nanoseconds: 400_000_000)
             recorder.restart()
             checkTarget(point)
-            let began = mach_absolute_time()
+            let began = mach_absolute_time(), clock = Date().timeIntervalSince1970
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
                 event?.flags = []  // else a modifier key of an earlier event still counts
@@ -434,7 +426,7 @@ struct Screen {
                 }
             }
             if let directory = option("--save") { save((after.last ?? before).image(), String(format: "%@/click-%02d.png", directory, index)) }
-            results.append(["first_ms": orNull(first.map(ms)), "complete_ms": orNull(first == nil ? nil : complete.map(ms)),
+            results.append(["at": clock, "first_ms": orNull(first.map(ms)), "complete_ms": orNull(first == nil ? nil : complete.map(ms)),
                             "pictures": after.count, "changes_ms": after.prefix(12).map(ms), "body": (after.last ?? before).body(in: whole)])
         }
         await recorder.stop()

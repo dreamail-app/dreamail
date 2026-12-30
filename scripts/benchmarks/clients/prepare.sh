@@ -2,7 +2,7 @@
 # Steps of the mail client comparison that .github/workflows/inbox-latency.yml
 # runs before compare.py. Throwaway CI runners only.
 #   prepare.sh tools WORK     compiles the measuring tools
-#   prepare.sh display WORK   a display that holds a 1320 x 800 window
+#   prepare.sh display WORK   a display that holds a 1320 x 1120 window
 #   prepare.sh mailbox WORK   Flectar's test mailbox, from its own repository
 #   prepare.sh build WORK     DreaMail, Release, with every switch the release has, on that mailbox
 #   prepare.sh server WORK    an IMAP server and an SMTP sink on localhost, their certificate trusted
@@ -23,28 +23,11 @@ tools)
         swiftc -O -swift-version 5 -parse-as-library -suppress-warnings -o "$work/bin/$tool" "$here/$tool.swift" || failed=1
     done
     [[ $failed == 0 ]]
-    # Two bare WebKit apps, one in the App Sandbox as DreaMail is.
-    clang -O2 -fobjc-arc -Wno-everything -framework AppKit -framework WebKit -o "$work/bin/webtest" "$here/webtest.m"
-    cat > "$work/bin/sandbox.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><true/><key>com.apple.security.network.client</key><true/></dict></plist>
-PLIST
-    for kind in webtest webtest-sandboxed; do
-        app="$work/bin/$kind.app/Contents"
-        mkdir -p "$app/MacOS"
-        cp "$work/bin/webtest" "$app/MacOS/$kind"
-        plutil -create xml1 "$app/Info.plist"
-        plutil -insert CFBundleIdentifier -string "test.bench.$kind" "$app/Info.plist"
-        plutil -insert CFBundleExecutable -string "$kind" "$app/Info.plist"
-        plutil -insert CFBundlePackageType -string APPL "$app/Info.plist"
-    done
-    codesign --force --sign - "$work/bin/webtest.app"
-    codesign --force --sign - --entitlements "$work/bin/sandbox.plist" "$work/bin/webtest-sandboxed.app"
     ;;
 display)
     "$work/bin/ui" info
-    "$work/bin/ui" mode 1440 900
+    # High enough for the twelfth row of every mail list: see PLAIN in compare.py.
+    "$work/bin/ui" mode 1600 1200 || { "$work/bin/ui" mode 1440 900; touch "$work/low-display"; }
     # Nothing but the app may move on the screen.
     defaults write com.apple.dock autohide -bool true
     killall Dock || true

@@ -111,9 +111,12 @@ self-compare passes. A failure still deserves a second look.
 GitHub macOS runner, after the method of Flectar Mail's own
 [performance page](https://github.com/flectar/mail/blob/main/docs/performance.md).
 Start it by hand on a branch: workflow "Inbox latency", input `clients`, for
-example `dreamail thunderbird flectar betterbird`. A run that measures none
-ends red. **No comparison yet:** WebKit paints no HTML message on the virtual
-runner, so what was measured there of DreaMail with a newsletter open is void.
+example `dreamail thunderbird betterbird flectar hyperbox nimbra`. They are
+measured in that order, each one's results are uploaded as soon as it is done,
+and a run that measures none ends red. **No figures yet.**
+
+**Plain-text messages only.** WebKit paints no HTML message on the virtual
+runner, so this comparison says nothing about HTML messages.
 
 - Mailbox: Flectar's generator at a pinned commit, 860 messages. The IMAP
   clients get them from GreenMail on localhost. DreaMail has no IMAP: a
@@ -123,8 +126,13 @@ runner, so what was measured there of DreaMail with a newsletter open is void.
 - DreaMail is a Release build with the switches of `make release` on and an
   ad-hoc signature. In the demo mailbox it does not sync, while the IMAP
   clients stay connected to the local server.
-- Memory: `footprint` and RSS 60 s after launch, summed over the app, its
-  descendants and every process macOS holds it responsible for (WebKit's).
+- The same four plain-text messages for every app, in a window of 1320 x 1120
+  points that shows them all. Each is opened once, then ten times more for 40
+  clicks: median, fastest, slowest and number of samples. A click, a memory or
+  an at-rest sample without the message's text on the screen gives no figure.
+- Memory: `footprint` and RSS 60 s after launch with one of these messages
+  open, summed over the app, its descendants and every process macOS holds it
+  responsible for (WebKit's).
 - Speed: read from the screen with ScreenCaptureKit, at the display's 60 Hz,
   so a time is exact to about 17 ms.
 - At rest: CPU time and wakeups from `proc_pid_rusage` over 60 s.

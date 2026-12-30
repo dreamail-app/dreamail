@@ -224,7 +224,7 @@ def prepare(work):
     (work / MARK).write_text("Made by scripts/benchmarks/clients/mac.py. `make bench-mac-clean` removes it.\n")
     print("measuring tools", flush=True)
     for tool in ("ui", "screen"):
-        compare.run("swiftc", "-O", "-swift-version", "5", "-parse-as-library", "-suppress-warnings", "-module-cache-path", work / "module-cache",
+        compare.run("swiftc", "-O", "-D", "IN_USE", "-swift-version", "5", "-parse-as-library", "-suppress-warnings", "-module-cache-path", work / "module-cache",
                     "-o", work / "bin" / tool, HERE / f"{tool}.swift", timeout=600)
     print("mailbox and mail server", flush=True)
     files = {name: fetch(work, name, *source) for name, source in FILES.items()}
