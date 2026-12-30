@@ -113,10 +113,35 @@ GitHub macOS runner, after the method of Flectar Mail's own
 Start it by hand on a branch: workflow "Inbox latency", input `clients`, for
 example `dreamail thunderbird betterbird flectar hyperbox nimbra`. They are
 measured in that order, each one's results are uploaded as soon as it is done,
-and a run that measures none ends red. **No figures yet.**
+and a run that measures none ends red.
 
 **Plain-text messages only.** WebKit paints no HTML message on the virtual
 runner, so this comparison says nothing about HTML messages.
+
+Run 52724932153, 30 December 2026: a virtual M1 Mac without a GPU of its own,
+3 cores, 7.5 GB, macOS 27.0.1. Median (lowest – highest), all samples
+valid. DreaMail is v0.14.6. **It reads a local database filled before and does
+not sync, while the others stay connected to a local IMAP server**: this
+favours it at rest, and perhaps at launch.
+
+| | Samples | DreaMail | Thunderbird 162.0 | Betterbird 153.9.0 |
+|---|---:|---:|---:|---:|
+| Launch to window, ms | 5 | 1420 (1376 – 2487) | 2008 (1592 – 2348) | 1183 (1014 – 1381) |
+| Launch to list, ms | 5 | 2229 (2103 – 2487) | 2724 (2515 – 3546) | 1883 (1464 – 2098) |
+| Click to first change, ms | 40 | 210 (162 – 278) | 80 (54 – 103) | 83 (58 – 97) |
+| Click to whole message, ms | 40 | 210 (162 – 278) | 92 (71 – 120) | 91 (75 – 130) |
+| Memory, footprint, MB | 2 | 146.9 (146.8 – 147.0) | 484.1 (482.2 – 485.9) | 478.2 (473.6 – 482.8) |
+| Memory, RSS summed, MB | 2 | 242.7 (242.6 – 242.8) | 1274.1 (1274.1 – 1274.2) | 1200.0 (1198.9 – 1201.2) |
+| CPU at rest, ms per s | 2 | 0.42 (0.36 – 0.47) | 6.57 (4.39 – 8.75) | 4.12 (3.81 – 4.43) |
+| Wakeups at rest, per s | 2 | 0.04 (0.03 – 0.05) | 1.75 (1.18 – 2.31) | 1.06 (1.00 – 1.12) |
+
+DreaMail opens a plain-text message in about 2.3 times the time of the other
+two. Why is open: the run recorded none of DreaMail's own signposts, and its
+stack sample holds no click. Flectar Mail, Hyperbox and Nimbra have no figures
+because the benchmark's own script failed on them, not the apps: it did not
+recognise Flectar's subjects without "Re:" (and only one of the four messages
+was wholly in sight there), did not find Hyperbox's password
+field, and typed a server name into Nimbra's port field.
 
 - Mailbox: Flectar's generator at a pinned commit, 860 messages. The IMAP
   clients get them from GreenMail on localhost. DreaMail has no IMAP: a
