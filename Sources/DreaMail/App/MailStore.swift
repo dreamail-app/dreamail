@@ -4067,6 +4067,12 @@ struct ComposeRequest: Identifiable {
     var isLoadingMore: Bool { loadMoreTask != nil || olderMail.phase == .loading }
     /// The last try for older mail on Gmail had no network.
     var olderMailOffline: Bool { listCursor == nil && olderMail.phase == .offline }
+    /// The last try for older mail failed: the empty list offers a button.
+    var olderMailFailed: Bool { canLoadOlderFromGmail && olderMail.failed }
+    /// An empty list may ask for older mail without a click.
+    var asksForOlderMailItself: Bool {
+        listCursor != nil || (canLoadOlderFromGmail && olderMail.mayStart(automatic: true))
+    }
     /// Older mail on Gmail for the current list (DEC-124).
     private(set) var olderMail = OlderMail.Paging()
     private var olderMailTask: Task<Void, Never>?
@@ -4093,12 +4099,13 @@ struct ComposeRequest: Identifiable {
 
     /// Append the next page of threads older than the current window.
     /// No-op when `hasMoreThreads` is false, search is active, or a load is in flight.
-    func loadMoreThreads() {
+    /// `automatic`: the list asks by itself, so not again after a failure.
+    func loadMoreThreads(automatic: Bool = false) {
         guard !isShuttingDown else { return }
         let search = committedSearch.trimmingCharacters(in: .whitespaces)
         guard search.isEmpty, loadMoreTask == nil else { return }
         guard let cursor = listCursor else {
-            loadOlderFromGmail()
+            loadOlderFromGmail(automatic: automatic)
             return
         }
         let generation = threadReloadGeneration
@@ -4142,7 +4149,7 @@ struct ComposeRequest: Identifiable {
                 await MainActor.run {
                     guard let self, generation == self.threadReloadGeneration else { return }
                     self.listCursor = nil
-                    self.loadOlderFromGmail()
+                    self.loadOlderFromGmail(automatic: automatic)
                 }
                 return
             }
@@ -4183,7 +4190,7 @@ struct ComposeRequest: Identifiable {
                 self.listCursor = split.hasMore
                     ? ThreadListPaging.nextCursor(after: page) : nil
                 // The cache is used up at the list's end: Gmail next.
-                if !split.hasMore { self.loadOlderFromGmail() }
+                if !split.hasMore { self.loadOlderFromGmail(automatic: automatic) }
             }
         }
     }
@@ -4225,8 +4232,8 @@ struct ComposeRequest: Identifiable {
     /// each chunk lands. One fetch at a time. Offline stops until a sync
     /// succeeds (no retry loop). A page with nothing to download (all
     /// cached) moves on to the next, up to `OlderMail.maxSkippedPages`.
-    private func loadOlderFromGmail() {
-        guard !isShuttingDown, olderMailTask == nil, olderMail.phase == .idle,
+    private func loadOlderFromGmail(automatic: Bool) {
+        guard !isShuttingDown, olderMailTask == nil, olderMail.mayStart(automatic: automatic),
               canLoadOlderFromGmail, let spec = olderMailSpec else { return }
         let candidates = OlderMail.targets(
             spec: spec, activeAccount: activeAccountId, accounts: accounts.map(\.id),
@@ -4303,10 +4310,9 @@ struct ComposeRequest: Identifiable {
             }
             self.olderMailTask = nil
             let allDone = candidates.allSatisfy { self.olderMail.exhausted.contains($0) }
-            let phase = OlderMail.phase(after: failure, allDone: allDone)
-            if phase == .offline { self.isOffline = true }
-            if let failure, phase != .offline { self.lastError = failure.localizedDescription }
-            self.olderMail.phase = phase
+            self.olderMail.finish(failure: failure, allDone: allDone)
+            if self.olderMail.phase == .offline { self.isOffline = true }
+            if let failure, self.olderMail.failed { self.lastError = failure.localizedDescription }
             self.reloadThreads()
         }
     }

@@ -126,14 +126,20 @@ struct ThreadListView: View {
             }
         case .emptyView:
             let title = emptyViewTitle
-            ContentUnavailableView(
-                title.0,
-                systemImage: title.1,
-                description: Text(title.2)
-            )
+            ContentUnavailableView {
+                Label(title.0, systemImage: title.1)
+            } description: {
+                Text(title.2)
+            } actions: {
+                if store.olderMailFailed {
+                    Button("Load older conversations") { store.loadMoreThreads() }
+                }
+            }
             // Nothing cached here (a label whose mail is all older than the
             // window): ask Gmail, as at the end of a list (DEC-124).
-            .onAppear { if store.hasMoreThreads { store.loadMoreThreads() } }
+            .onChange(of: store.asksForOlderMailItself, initial: true) {
+                if store.asksForOlderMailItself { store.loadMoreThreads(automatic: true) }
+            }
         }
     }
 
@@ -1043,7 +1049,7 @@ private struct ThreadListSections: View, Equatable {
                 .accessibilityIdentifier("threadListOlderFooter")
                 // Near-end auto-load so deep scroll feels continuous: the
                 // cache first, then Gmail (DEC-124).
-                .onAppear { if !Self.uiTestNoAutoLoad { store.loadMoreThreads() } }
+                .onAppear { if !Self.uiTestNoAutoLoad { store.loadMoreThreads(automatic: true) } }
             }
         }
     }
