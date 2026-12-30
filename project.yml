@@ -208,7 +208,8 @@ targets:
           - GmailFilterDisplay.swift
           - QuickLookController.swift
           - Styles.swift
-          - UITestBreadcrumbs.swift
+      # The list's press hook, driven against a real List.
+      - Sources/DreaMail/UI/ListScrollToTop.swift
     dependencies:
       - package: GRDB
       # The real library, so the bindings and a round trip are tested.

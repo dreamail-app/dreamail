@@ -501,7 +501,13 @@ struct ThreadListView: View {
             // Every layout input in one comparison — see `LayoutInputs`.
             .onChange(of: layoutInputs) { recomputeLayout(scrollProxy: proxy) }
             // A click on the current folder: back to the first row, as Gmail.
-            .background(ListScrollToTop(token: store.listScrollToTopToken))
+            // A press on a row: its text is ready when the release opens it.
+            .background(ListScrollToTop(token: store.listScrollToTopToken) { row in
+                guard let id = NeighborPrefetch.threadId(atTableRow: row, sections: grouped.map {
+                    isCollapsed($0.0) ? [] : $0.1.map(\.id)
+                }) else { return }
+                store.warmPressedThread(id)
+            })
             // A thread restored after an account switch: bring its row into view.
             .onChange(of: store.scrollToThreadId) {
                 guard let id = store.scrollToThreadId else { return }

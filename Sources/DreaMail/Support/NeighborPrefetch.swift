@@ -33,4 +33,17 @@ enum NeighborPrefetch {
     static func warmsOnSelection(_ intent: ThreadSelectionIntent) -> Bool {
         intent == .browse || intent == .quiet
     }
+
+    /// The conversation under a table row: each section is a header row, then
+    /// its rows (none when folded). Nil on a header or the list's footer.
+    static func threadId(atTableRow row: Int, sections: [[String]]) -> String? {
+        var row = row
+        for ids in sections {
+            row -= 1
+            guard row >= 0 else { return nil }
+            if row < ids.count { return ids[row] }
+            row -= ids.count
+        }
+        return nil
+    }
 }
