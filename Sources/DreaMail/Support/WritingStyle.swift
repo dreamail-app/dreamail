@@ -160,11 +160,14 @@ extension WritingHabits.OfMessage {
     init(_ text: String, language: String?) {
         let lines = text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let closing = Self.closing(in: lines)
-        self.closing = closing?.0 ?? (Self.endsInProse(lines) ? .nothing : nil)
         (greeting, addressee) = Self.greeting(lines.first ?? "")
         // The text between a greeting on its own line and the closing.
-        let greeted = lines.count > 1 && greeting != .nothing && HelpMeWrite.wordCount(lines[0]) <= 6 ? 1 : 0
+        // "Ciao Anna, va bene!" already holds text.
+        let greeted = lines.count > 1 && greeting != .nothing && HelpMeWrite.wordCount(lines[0]) <= 6
+            && !lines[0].trimmingCharacters(in: .punctuationCharacters).contains(where: { ",!:;".contains($0) }) ? 1 : 0
+        // "Hi Tom,\nThanks!\nSee attached.": with no text before it, it opens the mail.
+        let closing = Self.closing(in: lines).flatMap { $0.line > greeted ? $0 : nil }
+        self.closing = closing?.0 ?? (Self.endsInProse(lines) ? .nothing : nil)
         let body = lines[greeted..<max(greeted, closing?.line ?? lines.count)].joined(separator: "\n")
         words = HelpMeWrite.wordCount(body)
         let tokenizer = NLTokenizer(unit: .sentence)
@@ -189,12 +192,15 @@ extension WritingHabits.OfMessage {
             .map { ($0.0, $0.2) }
     }
 
-    /// The last closing, with only a name or a signature below it. The first
-    /// line is a greeting, never a closing.
+    /// The last closing: alone on its line, whatever is below it (a legal
+    /// notice, a job title), or in another form with only a name or a
+    /// signature below. The first line is a greeting, never a closing.
     private static func closing(in lines: [String]) -> (WritingHabits.Closing, line: Int)? {
+        var onlySignature = true
         for index in lines.indices.dropFirst().suffix(6).reversed() {
-            if let found = closing(lines[index]) { return (found, index) }
-            guard isSignatureLine(lines[index]) else { return nil }
+            if let found = match(lines[index], \.forms, where: { _, rest in rest.isEmpty || rest == "," })?.0
+                ?? (onlySignature ? closing(lines[index]) : nil) { return (found, index) }
+            onlySignature = onlySignature && isSignatureLine(lines[index])
         }
         return nil
     }
@@ -220,9 +226,9 @@ extension WritingHabits.OfMessage {
     }
 
     /// The mail stops with a sentence. False when its last lines may be a
-    /// sign-off that is not in the list ("Con affetto,\nTeo").
+    /// signature or a sign-off that is not in the list ("Con affetto,\nTeo").
     private static func endsInProse(_ lines: [String]) -> Bool {
-        guard let last = lines.last, HelpMeWrite.wordCount(last) > 3 else { return false }
+        guard let last = lines.last, !isSignatureLine(last) else { return false }
         return !lines.dropFirst().suffix(6).contains { $0.hasSuffix(",") && HelpMeWrite.wordCount($0) <= 3 }
     }
 
@@ -341,12 +347,11 @@ struct WritingStyle: Equatable, Sendable {
         toOthers == nil && hint.language != nil && own(hint).count < Self.enough
     }
 
-    /// For a hosted model.
+    /// For a hosted model. Never from messages to others in another tone.
     func habits(for hint: HelpMeWrite.StyleHint) -> WritingHabits? {
         let own = own(hint)
         guard own.count < Self.enough else { return WritingHabits(own.map(\.habits), source: .recipients) }
-        let (close, rest) = others(hint)
-        var used = own + (close.isEmpty ? rest : close)
+        var used = own + others(hint).close
         // Many messages to others never outvote the few to the recipients.
         if !own.isEmpty { used = Array(used.prefix(Self.enough)) }
         return WritingHabits(used.map(\.habits), source: used.count > own.count ? .language : .recipients)
@@ -451,11 +456,11 @@ struct WritingStyle: Equatable, Sendable {
     }
 
     // Quote headers `QuotedReply.splitText` does not know: Gmail and Apple
-    // Mail in Italian, German and French (a year or a time, and nothing after the
+    // Mail in Italian, German, French and Spanish (a year or a time, and nothing after the
     // colon: "Il cliente ha scritto: …" is the user's own text), Outlook,
     // and the lines that open a forwarded or original message.
-    private static let quoteHeader = #"\n(?:(?:Il|Am|Le) (?=.*(?:\d{4}|\d[:.]\d\d)).+(?:\n.+)?(?: ha scritto| schrieb.*| a écrit) ?:[ \t]*(?:\n|$)"#
-        + #"|\*?(?:Da|From|Von|De) ?:\*? .+\n\n?\*?(?:Inviato|Sent|Gesendet|Envoyé|Data|Date) ?:"#
+    private static let quoteHeader = #"\n(?:(?:Il|Am|Le|El) (?=.*(?:\d{4}|\d[:.]\d\d)).+(?:\n.+)?(?: ha scritto| schrieb.{0,300}(?:\n\S{1,300})?| a écrit| escribió)[ \u00a0\u202f]?:[ \t]*(?:\n|$)"#
+        + #"|\*?(?:Da|From|Von|De)[ \u00a0\u202f]?:\*? .+\n\n?\*?(?:Inviato|Sent|Gesendet|Envoyé|Data|Date)[ \u00a0\u202f]?:"#
         + #"|(?:Begin forwarded message|Inizio messaggio inoltrato):"#
         + #"|-{2,} ?(?:Messaggio originale|Original Message|Messaggio inoltrato) ?-{2,})[\s\S]*$"#
 

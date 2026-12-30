@@ -3603,9 +3603,9 @@ private struct WritingHabitsSheet: View {
                     }
                     .accentTextTint()
                 }
-                TextField("To", text: $recipient, prompt: Text("name@example.com"))
+                TextField("To", text: $recipient, prompt: Text(verbatim: "name@example.com"))
                     .accessibilityIdentifier("settings.writingHabits.to")
-                Picker("Language, if earlier messages to them don't show it", selection: $language) {
+                Picker("Language, if not known", selection: $language) {
                     Text("English").tag("English")
                     Text("Italian").tag("Italian")
                 }

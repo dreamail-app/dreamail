@@ -167,7 +167,7 @@ final class WritingStyleTests: XCTestCase {
             (Self.corpus[5], "English", nil, .nobody, nil, nil),
             ("Ciao Marco, ti mando il file.\nFammi sapere!\nA presto", "Italian", .ciao, .firstName, .aPresto, .tu),
             ("Cara Anna Rossi,\ngrazie per il file", "Italian", .caro, .fullName, .nothing, nil),
-            ("Il file è pronto.\nGrazie per la pazienza", "Italian", .nothing, .nobody, .nothing, nil),
+            ("Il file è pronto.\nGrazie per la pazienza", "Italian", .nothing, .nobody, nil, nil),
             ("Buongiorno,\nil file è pronto.\nBest Western Hotel", "Italian", .buongiorno, .nobody, nil, nil),
             ("Ciao a tutti,\nci vediamo lunedì.\nGrazie mille!", "Italian", .ciao, .everyone, .grazieMille, nil),
             ("", "Italian", .nothing, .nobody, nil, nil),
@@ -177,6 +177,19 @@ final class WritingStyleTests: XCTestCase {
             ("Hi Bob,\nthe file is ready.\nThanks Bob", "English", .hi, .firstName, .thanks, nil),
             ("Ciao Marco,\nil file è pronto.\nGrazie Marco", "Italian", .ciao, .firstName, .grazie, nil),
             ("Hi Bob,\nsee the file.\nThanks and see you soon,\nTeo", "English", .hi, .firstName, .thanks, nil),
+            // Long lines below the closing.
+            ("Ciao Anna,\nil file è pronto.\nCordiali saluti\nTeo Rossi\nQuesto messaggio è riservato ai soli destinatari indicati.",
+             "Italian", .ciao, .firstName, .cordialiSaluti, nil),
+            ("Hi Bob,\nthe file is ready.\nKind regards\nTeo Rossi\nThis email and any attachments are confidential.",
+             "English", .hi, .firstName, .kindRegards, nil),
+            ("Ciao Anna,\nil file è pronto.\nCon affetto\nTeo\nInviato da Outlook per Android", "Italian", .ciao, .firstName, nil, nil),
+            ("Hi Bob,\nthe file is ready.\nBest regards,\nTeo Rossi\nSenior Vice President of Research and Product Development, Example\nwww.example.com",
+             "English", .hi, .firstName, .bestRegards, nil),
+            // Thanks that open the mail are not its closing.
+            ("Hi Tom,\nThanks!\nSee attached.\nBob", "English", .hi, .firstName, nil, nil),
+            ("Ciao Marco,\nGrazie mille!\nTi chiamo domani.\nTeo", "Italian", .ciao, .firstName, nil, .tu),
+            ("Hi Tom,\nThanks!\nI'll send the rest tomorrow\nBob", "English", .hi, .firstName, nil, nil),
+            ("Ciao Anna, va bene!\nA presto,\nTeo", "Italian", .ciao, .firstName, .aPresto, nil),
             // First lines.
             ("Care to join us for lunch on Friday?", "English", .nothing, .nobody, .nothing, nil),
             ("Care colleghe,\nil file è pronto per tutti.", "Italian", .caro, .everyone, .nothing, nil),
@@ -321,8 +334,18 @@ final class WritingStyleTests: XCTestCase {
             XCTAssertEqual(habits?.address, .lei)
         }
         XCTAssertEqual(style.habits(for: hint)?.register, .formal)
-        // A new contact: one message in the same tone counts more than many in another.
+        // One message to the recipient, and only another tone elsewhere.
+        style.toRecipients.removeLast()
+        style.toOthers = (0..<40).map { .init(id: "i\($0)", text: Self.informal) }
+        XCTAssertEqual(style.habits(for: hint)?.greeting, .gentile)
+        XCTAssertEqual(style.habits(for: hint)?.source, .recipients)
+        // A new contact in a formal conversation: no friendly habits.
         style.toRecipients = []
+        XCTAssertNil(style.habits(for: hint))
+        XCTAssertFalse(StyleContext(hint: hint, style: style).hosted.contains("Ciao"))
+        XCTAssertEqual(style.sampleIDs(for: hint), ["i0", "i1", "i2"], "a model on this Mac still gets the closest")
+        style.toOthers?.append(.init(id: "f3", text: Self.formal))
+        // A new contact: one message in the same tone counts more than many in another.
         XCTAssertEqual(style.habits(for: hint)?.greeting, .gentile)
         // Those to the recipient in another language go last to a model on this Mac.
         style.toRecipients = [.init(id: "en", text: Self.english), .init(id: "it", text: Self.formal)]
@@ -367,6 +390,10 @@ final class WritingStyleTests: XCTestCase {
                      "\n\nBegin forwarded message:\n\nsecret", "\n\nInizio messaggio inoltrato:\n\nsecret",
                      "\n\n*From:* Anna\n*Sent:* Monday\nsecret", "\n\nFrom: Anna\n\nSent: Monday\nsecret",
                      "\n\nAm Mo., 1. Jan. 2026 um 10:00 Uhr schrieb Anna <a@example.com>:\nsecret",
+                     "\n\nAm Mo., 1. Jan. 2026 um 10:00 Uhr schrieb Anna Lang <\nanna@example.com>:\nsecret",
+                     "\n\nLe lun. 1 janv. 2026 à 10:00, Anna <a@example.com> a écrit\u{a0}:\nsecret",
+                     "\n\nDe\u{a0}: Anna\nEnvoyé\u{202f}: lundi\nsecret",
+                     "\n\nEl lun, 1 ene 2026 a las 10:00, Anna (<a@example.com>) escribió:\nsecret",
                      "\n\nLe lun. 1 janv. 2026 à 10:00, Anna <a@example.com> a écrit :\nsecret",
                      "\n\n-----Original Message-----\nsecret", EmbeddedMessage.textSeparator + "secret"] {
             XCTAssertEqual(text(own + tail), own, tail)
