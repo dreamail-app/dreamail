@@ -115,7 +115,6 @@ enum ComposeLinks {
     /// normal rich-text email.
     static func editorPresentations(in body: String) -> [EditorPresentation] {
         let markdown = markdownLinks(in: body)
-        var occupied = markdown.map(\.range)
         var result = markdown.map { link in
             let prefix = link.range.lowerBound..<link.textRange.lowerBound
             let suffix = link.textRange.upperBound..<link.range.upperBound
@@ -127,14 +126,10 @@ enum ComposeLinks {
                 ].filter { $0.length > 0 })
         }
 
-        for match in bareURLMatches(in: body) {
-            guard !occupied.contains(where: { rangesOverlap($0, match.range) }) else {
-                continue
-            }
+        for match in bareURLMatches(in: body, outside: markdown.map(\.range)) {
             result.append(EditorPresentation(
                 visibleRange: nsRange(of: match.range, in: body),
                 concealedRanges: []))
-            occupied.append(match.range)
         }
         return result.sorted { $0.visibleRange.location < $1.visibleRange.location }
     }
@@ -325,6 +320,7 @@ enum ComposeLinks {
         var i = plain.startIndex
         let links = nonOverlappingLinkSpans(in: plain)
         var linkIdx = 0
+        var isolates = plainIsolates(in: plain)[...]
         while i < plain.endIndex {
             if linkIdx < links.count, links[linkIdx].range.lowerBound == i {
                 let span = links[linkIdx]
@@ -339,42 +335,33 @@ enum ComposeLinks {
             }
             // Consume plain text up to the next link (or end).
             let end = linkIdx < links.count ? links[linkIdx].range.lowerBound : plain.endIndex
-            out += plainChunkHTML(in: plain, range: i..<end)
+            out += plainChunkHTML(in: plain, range: i..<end, isolates: &isolates)
             i = end
         }
         return out
     }
 
-    /// Escape a non-link slice, wrapping phone + non-linkified host isolates
-    /// in `dir="ltr"` spans (so isolation still lands for hosts we refuse to
-    /// autolink, e.g. exotic TLDs).
-    private static func plainChunkHTML(in plain: String,
-                                       range: Range<String.Index>) -> String {
-        guard range.lowerBound < range.upperBound else { return "" }
-        let base = NSRange(range, in: plain)
-        let spans = TextDirection.ltrIsolateSpans(in: plain)
-            .filter { span in
-                guard NSIntersectionRange(span.range, base).length == span.range.length
-                else { return false }
-                switch span.kind {
-                case .phone: return true
-                case .host:
-                    // Linkable hosts become anchors; isolate-only hosts need spans.
-                    guard let r = Range(span.range, in: plain) else { return false }
-                    return !TextDirection.isLinkableHost(String(plain[r]))
-                case .url: return false
-                }
-            }
-            .sorted { $0.range.location < $1.range.location }
-        if spans.isEmpty {
-            let chunk = String(plain[range])
-            return escapeText(chunk).replacingOccurrences(of: "\n", with: "<br>")
+    /// Phones and non-linkified hosts (exotic TLDs), in order: what gets a
+    /// `dir="ltr"` span where it is not inside a link.
+    private static func plainIsolates(in plain: String) -> [Range<String.Index>] {
+        TextDirection.ltrIsolateSpans(in: plain).compactMap { span in
+            guard span.kind != .url, let range = Range(span.range, in: plain),
+                  // Linkable hosts become anchors.
+                  span.kind == .phone || !TextDirection.isLinkableHost(String(plain[range])) else { return nil }
+            return range
         }
+    }
+
+    /// Escape a non-link slice, wrapping the `isolates` inside it in
+    /// `dir="ltr"` spans. Those up to its end are taken off the list, so the
+    /// text is scanned once and not once per link.
+    private static func plainChunkHTML(in plain: String, range: Range<String.Index>,
+                                       isolates: inout ArraySlice<Range<String.Index>>) -> String {
         var out = ""
         var cursor = range.lowerBound
-        for span in spans {
-            guard let pr = Range(span.range, in: plain),
-                  pr.lowerBound >= cursor, pr.upperBound <= range.upperBound else { continue }
+        while let pr = isolates.first, pr.lowerBound < range.upperBound {
+            isolates.removeFirst()
+            guard pr.lowerBound >= cursor, pr.upperBound <= range.upperBound else { continue }
             if cursor < pr.lowerBound {
                 let before = String(plain[cursor..<pr.lowerBound])
                 out += escapeText(before).replacingOccurrences(of: "\n", with: "<br>")
@@ -416,20 +403,18 @@ enum ComposeLinks {
             guard let href = normalizeURL(link.url) else { return nil }
             return LinkSpan(range: link.range, label: link.text, href: href)
         }
-        var occupied = md.map(\.range)
-        var bare: [LinkSpan] = []
-        for match in bareURLMatches(in: body) {
-            if occupied.contains(where: { rangesOverlap($0, match.range) }) { continue }
-            bare.append(LinkSpan(range: match.range, label: match.text, href: match.url))
-            occupied.append(match.range)
+        let bare = bareURLMatches(in: body, outside: md.map(\.range)).map {
+            LinkSpan(range: $0.range, label: $0.text, href: $0.url)
         }
         return (md + bare).sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 
     static func markdownLinks(in body: String) -> [MarkdownLink] {
-        // [label](url) — label may be empty; url has no spaces or closing paren.
+        // [label](url) — label may be empty; url has no spaces or closing
+        // paren. The last alternative takes a `[` that starts no link, with
+        // the text after it where no other `[` can start one: read once.
         guard let re = try? NSRegularExpression(
-            pattern: #"\[([^\]]*)\]\(([^)\s]+)\)"#) else { return [] }
+            pattern: #"\[([^\]]*)\]\(([^)\s]+)\)|\[[^\]]*(?:\]\((?:[^)\s]*\])?)?"#) else { return [] }
         let ns = body as NSString
         let full = NSRange(location: 0, length: ns.length)
         return re.matches(in: body, range: full).compactMap { match -> MarkdownLink? in
@@ -453,6 +438,15 @@ enum ComposeLinks {
         let url: String
     }
 
+    /// The bare URLs that overlap none of `taken` (in order, as they are).
+    private static func bareURLMatches(in body: String, outside taken: [Range<String.Index>]) -> [BareURL] {
+        var next = 0
+        return bareURLMatches(in: body).filter { match in
+            while next < taken.count, taken[next].upperBound <= match.range.lowerBound { next += 1 }
+            return next == taken.count || !taken[next].overlaps(match.range)
+        }
+    }
+
     private static func bareURLMatches(in body: String) -> [BareURL] {
         // Scheme URLs always linkify. Bare hosts linkify only when the TLD is
         // on the allowlist (isolate still covers broader hosts in the editor).
@@ -470,11 +464,6 @@ enum ComposeLinks {
             guard let href = normalizeURL(text) else { return nil }
             return BareURL(range: range, text: text, url: href)
         }
-    }
-
-    private static func rangesOverlap(_ a: Range<String.Index>,
-                                      _ b: Range<String.Index>) -> Bool {
-        a.overlaps(b)
     }
 
     static func escapeText(_ s: String) -> String {

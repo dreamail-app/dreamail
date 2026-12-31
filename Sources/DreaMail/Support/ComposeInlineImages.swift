@@ -297,17 +297,13 @@ enum ComposeInlineImages {
 
     // MARK: - A draft opened again
 
-    private static let imageRef = try! NSRegularExpression(
-        pattern: #"<img\b[^>]*?\bsrc\s*=\s*(['"]?)cid:([^'"\s>]+)\1"#, options: [.caseInsensitive])
-    /// Gmail's text for an image in a draft it wrote.
-    private static let gmailPlaceholder = try! NSRegularExpression(pattern: #"\[image: [^\]\n]*\]"#)
+    /// Gmail's text for an image in a draft it wrote. Without its `]` it is
+    /// none: matched all the same, so that a line with many is read once.
+    private static let gmailPlaceholder = try! NSRegularExpression(pattern: #"\[image: [^\]\n]*(\]?)"#)
 
     /// The Content-IDs of the `<img src="cid:…">` in `html`, in order.
     static func imageOrder(in html: String?) -> [String] {
-        guard let html else { return [] }
-        let ns = html as NSString
-        return imageRef.matches(in: html, range: NSRange(location: 0, length: ns.length))
-            .map { CIDImageInliner.normalize(ns.substring(with: $0.range(at: 2))) }
+        html.map(CIDImageInliner.imageOrder(in:)) ?? []
     }
 
     /// A draft's body with U+FFFC where each image is, and the Content-IDs
@@ -321,6 +317,7 @@ enum ComposeInlineImages {
                          contentIds: Set<String>) -> (body: String, order: [String]) {
         let refs = imageOrder(in: html).filter(contentIds.contains)
         let gmail = gmailPlaceholder.matches(in: body, range: NSRange(location: 0, length: (body as NSString).length))
+            .filter { $0.range(at: 1).length > 0 }
         let places = placeholderIndexes(in: body).count
         if places > 0, gmail.isEmpty || places == refs.count {
             let pieces = body.split(separator: placeholder, omittingEmptySubsequences: false)
