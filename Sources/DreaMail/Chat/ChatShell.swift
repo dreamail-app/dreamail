@@ -401,6 +401,14 @@ final class ChatShell {
     /// for key routing.
     @ObservationIgnored var panelWindowFrame: CGRect = .zero
     @ObservationIgnored weak var panelWindow: NSWindow?
+    /// The panel's window can be seen: not covered, in the Dock, or behind a
+    /// dark or locked screen.
+    var onScreen: Bool {
+        (panelWindow?.occlusionState.contains(.visible) ?? NSApp?.occlusionState.contains(.visible) ?? true)
+            && !ChatSound.screenLocked()
+    }
+    /// The user has it in front: what marks messages read. A test sets it.
+    @ObservationIgnored lazy var inFront: () -> Bool = { [unowned self] in (NSApp?.isActive ?? false) && onScreen }
     /// A focusable view covering the card: where Esc in the compose box
     /// leaves the focus, so the next Esc still belongs to the panel.
     @ObservationIgnored weak var focusAnchor: NSView?
@@ -601,7 +609,7 @@ final class ChatShell {
             await integration.open(space.key)
             try? await Task.sleep(nanoseconds: Self.markReadDwell)
             guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
-                  NSApp?.isActive ?? false else { return }
+                  self.inFront() else { return }
             // Only the dwell is cancelled by leaving: a request already sent
             // runs to its end in a task of its own.
             Task { await integration.markRead(space.key) }
@@ -610,18 +618,20 @@ final class ChatShell {
 
     /// Gmail marks a conversation read once it is seen, not only when it
     /// is picked from the list: the card shown or restored on it, a message
-    /// arriving while it is on screen, the app coming to the front. Not
-    /// while closed, minimized or in the background; the same 1 s dwell
-    /// as `open` (the demo at once).
+    /// arriving while it is on screen, the app coming to the front, the
+    /// screen unlocked. Not while closed, minimized, covered or in the
+    /// background; the same 1 s dwell as `open` (the demo at once), or the
+    /// backoff when Google just refused the mark.
     func markSeen() {
-        guard panelVisible, let id = openedId, space(id)?.unread == true else { return }
-        guard integration != nil else { return markRead(id) }
+        guard panelVisible, let id = openedId, let space = space(id), space.unread else { return }
+        guard let integration else { return markRead(id) }
+        let wait = max(Self.markReadDwell, UInt64(integration.markWait(space.key) * 1_000_000_000))
         seenTask?.cancel()
         seenTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.markReadDwell)
+            try? await Task.sleep(nanoseconds: wait)
             guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
-                  NSApp?.isActive ?? false else { return }
-            self.markRead(id)
+                  self.inFront() else { return }
+            Task { await integration.markRead(space.key, automatic: true) }
         }
     }
 

@@ -48,6 +48,8 @@ enum DiagnosticsReport {
         var aiProviderKinds: [String]
         var calendar: Bool
         var chat: Bool
+        /// How fast Chat's polling runs (`ChatPace`): numbers only.
+        var chatPace: String? = nil
         var pgp: Bool
         var mcp: Bool
         var offline: Bool
@@ -73,7 +75,7 @@ enum DiagnosticsReport {
         out.append("AI: \(onOff(input.ai))"
             + (input.ai && !kinds.isEmpty ? " (providers: \(kinds.joined(separator: ", ")))" : ""))
         out.append("Calendar: \(onOff(input.calendar))")
-        out.append("Chat: \(onOff(input.chat))")
+        out.append("Chat: \(onOff(input.chat))" + (input.chatPace.map { " (\($0))" } ?? ""))
         out.append("PGP: \(onOff(input.pgp))")
         out.append("MCP server: \(onOff(input.mcp))")
         out.append("")

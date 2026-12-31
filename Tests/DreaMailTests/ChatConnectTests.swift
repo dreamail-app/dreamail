@@ -816,7 +816,9 @@ final class ChatConnectTests: XCTestCase {
         h.net.respond = { _, _ in (429, "{}", ["Retry-After": "100000"]) }
         try h.connectedAccount()
         await h.chat.refresh(accountId: Self.account)
-        XCTAssertEqual(h.chat.pausedUntil[Self.account], clock.addingTimeInterval(ChatPolling.maxRetryAfter))
+        // 15 minutes, plus up to 25 %.
+        let pause = try XCTUnwrap(h.chat.pausedUntil[Self.account]).timeIntervalSince(clock)
+        XCTAssertTrue((900...1125).contains(pause), "\(pause)")
     }
 
     @MainActor
@@ -929,11 +931,12 @@ final class ChatConnectTests: XCTestCase {
         h.net.respond = { _, _ in (429, "{}", ["Retry-After": "30"]) }
         try h.connectedAccount()
         await h.chat.refresh(accountId: Self.account)
-        XCTAssertEqual(h.chat.pausedUntil[Self.account], clock.addingTimeInterval(30))
+        let pause = try XCTUnwrap(h.chat.pausedUntil[Self.account]).timeIntervalSince(clock)
+        XCTAssertTrue((30...37.5).contains(pause), "\(pause)")
         XCTAssertEqual(h.chat.failures[Self.account], ChatIntegration.busyMessage)
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.net.requests.count, 1, "paused")
-        clock = clock.addingTimeInterval(31)
+        clock = clock.addingTimeInterval(38)
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.net.requests.count, 2)
     }
@@ -1047,7 +1050,8 @@ final class ChatConnectTests: XCTestCase {
         nonisolated(unsafe) var grantedScope = ChatScope.read.joined(separator: " ")
         var chat: ChatIntegration!
 
-        init(enabled: Bool = true, now: @escaping @MainActor () -> Date = { ChatConnectTests.clock }) throws {
+        init(enabled: Bool = true, now: @escaping @MainActor () -> Date = { ChatConnectTests.clock },
+             sleep: (@MainActor (TimeInterval) async -> Void)? = nil) throws {
             let queue = try DatabaseQueue()
             try AppDatabase.migrator.migrate(queue)
             try queue.write { db in
@@ -1066,7 +1070,8 @@ final class ChatConnectTests: XCTestCase {
                     return ChatConnectTests.tokenResponse(scope: self.grantedScope)
                 },
                 deleteRefreshToken: { [deleted] in deleted.add($0) })
-            chat = ChatIntegration(dependencies: deps, now: now)
+            chat = sleep.map { ChatIntegration(dependencies: deps, now: now, sleep: $0) }
+                ?? ChatIntegration(dependencies: deps, now: now)
         }
 
         /// Connected as after a PR 3 consent: the cache's row and the token.
