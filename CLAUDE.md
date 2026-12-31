@@ -63,7 +63,13 @@ The release collect pull request (the docs plus the `MARKETING_VERSION`
 bump in `project.yml`) does not wait for its own CI: CI counts `project.yml`
 as code and would run every macOS job on code the trains already verified.
 The orchestrator cancels that run at once and squash-merges. Only the push
-run on `main` that follows gates `make release`, which reuses it.
+run on `main` that follows gates `make release`, which reuses it. When a
+train goes out just before the release, the collect rides on it as its last
+branch ("Release train" below), and that push run skips its macOS jobs.
+`make release` resumes an incomplete CI on the head of `main` by itself
+(DEC-327): it waits for a run in progress, re-runs the failed jobs of a red
+run, and starts a manual run when there is nothing to resume. It stops when
+a job that ran fails again after its re-run.
 `make release` runs in a clean checkout at `origin/main`; in a fresh
 worktree run `make build` first, or PGPBundleTests fails ("No built
 DreaMail app").
@@ -96,8 +102,10 @@ of trains, and so do branches allowed to edit the shared documents
   that pull request alone instead.
 - Before the push it runs `make docs-check` on the train, and
   `.github/scripts/check-shared-docs.py origin/main <branch>` on each
-  branch (on the train every fragment is accepted). On a duplicate id, the
-  session of the most recent branch renumbers its own.
+  branch (on the train every fragment is accepted). Never skip the second
+  on a release train: nothing else there catches an ordinary branch that
+  edits a shared document. On a duplicate id, the session of the most recent
+  branch renumbers its own.
 - It opens a draft pull request "Train: <branches>" into `main`, never
   merged, and stops pushes from the sessions involved.
 - Green train: the orchestrator opens each pull request at the head the
@@ -109,12 +117,36 @@ of trains, and so do branches allowed to edit the shared documents
   It must be green.
 - Red train: the culprit (the branch whose files or tests the failure
   involves) leaves the train, its session fixes it, and `ci/train-N+1` is
-  built without it. One re-run per job, as always; the automatic re-run of
-  a job that never got a runner (DEC-258) is that job's one re-run. On
-  `main`, CI is run again as a manual run, never as a re-run of an old
-  push run: that would cancel the push run of the newest commit.
+  built without it. One re-run per job that ran and failed, as always. A
+  job that never got a runner has no result, so its re-run does not use up
+  that one; the first is automatic when every failed or cancelled job of the
+  run is like that (DEC-258).
+- Red run on `main`: while its commit is the head of `main`, re-run only its
+  failed jobs (`gh run rerun <id> --failed`). Never re-run a push run of an
+  older commit: that would cancel the push run of the newest one. A manual
+  run repeats every job. For `make release` the push and manual runs of the
+  same commit add up: the newest result of each job counts (DEC-319).
+- Release train (DEC-334, from the release after v0.14.7): the last train
+  before a release is named `ci/train-N-release` and carries the release
+  collect as its last branch. Only this train may carry the collect's edits
+  of the shared documents.
+  1. Merge the other branches into the train. Cut `docs/collect-<date>` from
+     the train, make the collect there in one commit (docs, dated changelog
+     section, version) and fast-forward the train to it. Push only the train.
+  2. Green: squash-merge the other branches as usual. Then, on the collect
+     branch, run `git fetch origin` and `git rebase --onto origin/main HEAD~1`.
+     Without the rebase the squash would bring the collected fragments back.
+  3. `git diff --quiet ci/train-N-release HEAD` must exit 0: `main` gets the
+     tree the train proved. Push the branch, open its pull request, cancel
+     its CI and squash-merge. Do not wait for the push run of the previous
+     merge: this merge cancels it. The push run on `main` then shows "Tree proved
+     by run N". If the trees differ, or the train changes `.github/`, that
+     run repeats every macOS job, as without a release train.
+  4. Red: the collect is made again on the next train, since it holds the
+     culprit's entries. Nothing else goes into `main` while this train runs.
 - CI recognises a train by its branch name: "Shared docs" accepts every
-  fragment on it, and still rejects edits of the shared documents.
+  fragment on it, and still rejects edits of the shared documents, except on
+  `ci/train-N-release`.
 - Before opening any pull request, the orchestrator checks whether another pull request's CI is running. If one is, it opens nothing alone: it cancels that run and builds a train with both branches. A run on
   `main` counts too: GitHub starts a push run after every push to `main`
   (a merge, a force push). The orchestrator waits for it before opening a
