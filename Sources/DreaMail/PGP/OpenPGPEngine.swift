@@ -155,9 +155,12 @@ struct PGPKeySummary: Sendable, Equatable {
     /// completed with a secret half, by an import. Its user IDs come from
     /// its packets, unchecked (`inspect(stored:)`).
     var isUnusableCopy = false
-    /// What an import reports: the copy in the file is older than the valid
-    /// one stored, which was kept (`keepingRevocations`).
-    var keptOverOlderCopy = false
+    /// What an import reports: the file changed nothing in the stored
+    /// certificate; its secret half lacks one the stored half holds, so that
+    /// one was kept; and the file's holds one that is not stored either.
+    var certificateUnchanged = false
+    var secretHalfKept = false
+    var secretLeftInFile = false
 }
 
 /// A key's standing when the engine looked at it.
@@ -231,6 +234,9 @@ enum PGPKeyImportError: Error, Equatable {
     case secretKeyInPublicImport
     /// The import ran but the account's key list does not show the key.
     case notListed
+    /// The library refused to merge the file's copy of a key into the stored
+    /// one.
+    case notMerged
 }
 
 /// The copy of a key stored in the account cannot be read or trusted: it is

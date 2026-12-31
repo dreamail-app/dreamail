@@ -1046,20 +1046,90 @@ final class RPGPLinkedTests: XCTestCase {
         }
     }
 
-    /// An old export, still valid, does not bring back a subkey revoked since.
-    func testAnOldExportDoesNotUndoASubkeyRevocation() async throws {
+    /// Copies of a key that each lack something, in any order, with the
+    /// linked library: none undoes a revocation, a renewal or a name.
+    func testCopiesOfAKeyMergeInAnyOrder() async throws {
         let fingerprint = try await gnupg.makeKey("Alice <alice@example.org>")
-        let (engine, _, _, _) = try makeEngine()
-        let old = try gnupg.publicKey(fingerprint)
+        try gnupg.setExpiry(fingerprint, "1y")
+        let first = try gnupg.publicKey(fingerprint), backup = try gnupg.secretKey(fingerprint)
         try gnupg.revokeSubkey(fingerprint)
-        let new = try gnupg.publicKey(fingerprint)
-        for (file, kept) in [(old, false), (new, false), (old, true), (new, false)] {
-            let imported = try await engine.importKeys(file)
-            XCTAssertEqual(imported.map(\.keptOverOlderCopy), [kept])
-            XCTAssertEqual(imported.map(\.validity), [.valid])
+        let revoking = try gnupg.publicKey(fingerprint)
+        // The same key again, from the backup: this branch lacks the revocation.
+        try gnupg.run(["--yes", "--delete-secret-and-public-key", fingerprint])
+        try gnupg.run(["--import"], input: backup)
+        try gnupg.run(["--pinentry-mode", "loopback", "--passphrase", "", "--quick-add-uid", fingerprint, "Alice <alice@example.com>"])
+        try gnupg.setExpiry(fingerprint, "3y")
+        let renewed = try gnupg.publicKey(fingerprint)
+
+        var stored: Set<Data> = []
+        for order in [[first, revoking, renewed], [renewed, revoking, first], [revoking, renewed, first], [first, first + renewed + revoking]] {
+            let (made, _, _, _) = try makeEngine()
+            // Past the end of `first`: a stored expired key is renewed too.
+            let engine = RPGPEngine(bindings: LinkedRPGPBindings(), store: made.store,
+                                    now: { Date(timeIntervalSinceNow: 2 * 365 * 86_400) })
+            for file in order { _ = try await engine.importKeys(file) }
+            let listed = try await engine.keys()
+            XCTAssertEqual(listed.map(\.validity), [.valid])
+            XCTAssertEqual(listed.map { Set($0.userIDs) }, [["Alice <alice@example.org>", "Alice <alice@example.com>"]])
+            XCTAssertEqual(listed.map(\.canEncryptOutbound), [false], "the subkey stays revoked")
+            let again = try await engine.importKeys(first)
+            XCTAssertEqual(again.map(\.certificateUnchanged), [true])
+            stored.insert(try await engine.store.certificates().joined)
         }
-        let listed = try await engine.keys()
-        XCTAssertEqual(listed.map(\.canEncryptOutbound), [false])
+        XCTAssertEqual(stored.count, 1)
+    }
+
+    /// The stored secret half gives way only to one that holds all its keys:
+    /// whatever the certificates say, no subkey's mail becomes unreadable.
+    func testNoSecretSubkeyIsLostToAnotherBackup() async throws {
+        let fingerprint = try await gnupg.makeKey("Alice <alice@example.org>")
+        let key = PGPKeyReference(fingerprint: fingerprint), body = Data("To the new subkey\r\n".utf8)
+        let (made, secrets, passphrases, _) = try makeEngine()
+        // GnuPG may date a renewal a second ahead.
+        let engine = RPGPEngine(bindings: LinkedRPGPBindings(), store: made.store, now: { Date(timeIntervalSinceNow: 3600) })
+        passphrases.set(alicePassphrase, accountId: account)
+        let unlock = ["--pinentry-mode", "loopback", "--passphrase", ""]
+        let addSubkey = unlock + ["--quick-add-key", fingerprint, "cv25519", "encr", "never"]
+        func backup() async throws -> Data {
+            try await engine.reprotectSecretKey(try gnupg.secretKey(fingerprint), passphrase: alicePassphrase)
+        }
+        try gnupg.setExpiry(fingerprint, "1y")
+        let start = try gnupg.secretKey(fingerprint)
+        let one = try await backup()
+        try gnupg.run(addSubkey)
+        let two = try await backup()
+        let subkeysOnly = try gnupg.run(unlock + ["--armor", "--export-secret-subkeys", fingerprint])
+        // Each "fpr" record names a key; the last is the new subkey.
+        let newSubkey = String(decoding: try gnupg.run(["--with-colons", "--list-keys", fingerprint]), as: UTF8.self)
+            .split(separator: "\n").last { $0.hasPrefix("fpr:") }?.split(separator: ":").last ?? ""
+        let message = try gnupg.encrypt(body, to: "\(newSubkey)!", signedBy: nil)
+        try gnupg.setExpiry(fingerprint, "3y")
+        let certificate = try gnupg.publicKey(fingerprint)
+        // Another Mac adds its own subkey to the first backup.
+        try gnupg.run(["--yes", "--delete-secret-and-public-key", fingerprint])
+        try gnupg.run(["--import"], input: start)
+        try gnupg.run(addSubkey)
+        let other = try await backup()
+
+        _ = try await engine.importSecretKeys(one)
+        _ = try await engine.importKeys(certificate)
+        let expiry = try await engine.keys().first?.expires
+        await assertThrows(.noSecretKey) { _ = try await engine.decrypt(message) }
+        // `two` expires before the certificate, and has a subkey `one` lacks.
+        for (name, file, replaced, left) in [("two", two, true, false), ("one", one, false, false),
+                                             ("subkeys only", subkeysOnly, false, false), ("other", other, false, true),
+                                             ("two again", two, true, false)] {
+            let before = try secrets.secretKey(of: PGPSecretKeyOwner(accountId: account, key: key))
+            let imported = try await engine.importSecretKeys(file)
+            XCTAssertEqual(imported.map(\.hasSecretKey), [replaced], name)
+            XCTAssertEqual(imported.map(\.secretHalfKept), [!replaced], name)
+            XCTAssertEqual(imported.map(\.secretLeftInFile), [left], name)
+            if !replaced { XCTAssertEqual(try secrets.secretKey(of: PGPSecretKeyOwner(accountId: account, key: key)), before, name) }
+            let listed = try await engine.keys()
+            XCTAssertEqual(listed.map(\.expires), [expiry], name)
+            let read = try await engine.decrypt(message)
+            XCTAssertEqual(read.plaintext, body, name)
+        }
     }
 
     /// The certificate was renewed, the secret copy says expired: signing
@@ -1084,8 +1154,6 @@ final class RPGPLinkedTests: XCTestCase {
         XCTAssertEqual(secretCopy.map(\.validity), [.expired])
         let imported = try await later.importKeys(oldExport)
         XCTAssertEqual(imported.map(\.validity), [.valid])
-        let kept = try await engine.store.certificate(key)
-        XCTAssertEqual(kept?.armored, renewed)
         let listed = try await later.keys()
         XCTAssertEqual(listed.map(\.validity), [.valid])
         XCTAssertEqual(listed.map(PGPIdentityTable.canSign), [true])

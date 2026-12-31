@@ -619,8 +619,10 @@ final class PGPCenter {
     /// is missing or can no longer sign (gone, no secret half, expired,
     /// revoked, or refused by the outbound policy); the first candidate
     /// wins an address. A candidate whose stored copy is not valid is left
-    /// out: an import does not replace that copy. `replaceable` are the
-    /// fingerprints of the bound keys that can no longer sign.
+    /// out, and so are names that copy does not have (one may be revoked
+    /// there): `bindImportedKeys` sees what the import made of them.
+    /// `replaceable` are the fingerprints of the bound keys that can no
+    /// longer sign.
     /// A bound key the library cannot read or trust, or that only may be
     /// revoked, counts as usable: the user decides, not DreaMail. Bound keys are
     /// judged as stored with their secret half (`keys()`), so one whose
@@ -649,7 +651,11 @@ final class PGPCenter {
             bound[address].map { replaceable.contains($0.fingerprint) } ?? true
         }
         var bindings: [(key: PGPKeyReference, addresses: [String])] = []
-        for key in candidates where !free.isEmpty && stored.allSatisfy({ $0.key != key.key || $0.validity == .valid }) {
+        for var key in candidates where !free.isEmpty {
+            if let own = stored.first(where: { $0.key == key.key }) {
+                guard own.validity == .valid else { continue }
+                key.userIDs.removeAll { !own.userIDs.contains($0) }
+            }
             let addresses = PGPIdentityTable.bindableAddresses(key, sending: free)
                 .filter { bound[$0] != key.key }
             guard !addresses.isEmpty else { continue }

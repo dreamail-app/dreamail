@@ -54,22 +54,31 @@ enum PGPErrorText {
         return consequence + revocationWarning(key.validity)
     }
 
-    /// What an import did. A key whose stored copy was kept over an older one
-    /// counts as imported only where its secret half went in.
+    /// What an import did. A key counts as imported where the file changed
+    /// the stored certificate or its secret half went in.
     static func imported(_ keys: [PGPKeySummary]) -> String {
-        let stored = keys.filter { !$0.keptOverOlderCopy || $0.hasSecretKey }.count
+        let stored = keys.filter { !$0.certificateUnchanged || $0.hasSecretKey }.count
         let notValid = keys.filter { $0.validity != .valid }.count
-        let older = keys.filter(\.keptOverOlderCopy).count
+        let known = keys.filter {
+            $0.certificateUnchanged && !$0.hasSecretKey && !$0.secretHalfKept && [.valid, .expired].contains($0.validity)
+        }.count
+        let secretKept = keys.filter(\.secretHalfKept).count
         var sentences: [String] = []
         if stored > 0 { sentences.append(stored == 1 ? "Imported 1 key." : "Imported \(stored) keys.") }
         if notValid > 0 {
-            sentences.append("Revoked, expired or unsupported: \(notValid). A stored copy in that state is kept; delete the key first to replace it.")
+            sentences.append("Revoked, expired or unsupported: \(notValid). A stored copy that is revoked or can’t be read is kept; delete the key first to replace it.")
         }
-        if older > 0 {
-            sentences.append((keys.count == 1
-                ? "The copy in the file is older than the one DreaMail has, so the stored one was kept."
-                : "Older in the file than in DreaMail: \(older). The stored copy was kept.")
-                + " If the owner retired or changed the key, delete it first, then import the file again.")
+        if known > 0 {
+            sentences.append(keys.count == 1 ? "DreaMail already has everything in that file."
+                                 : "Already in DreaMail, with nothing new in the file: \(known).")
+        }
+        if secretKept > 0 {
+            sentences.append(keys.count == 1
+                ? "The secret key in the file lacks a part of the one on this Mac, so the stored one was kept."
+                : "Secret keys that lack a part of the ones on this Mac: \(secretKept). The stored ones were kept.")
+        }
+        if keys.contains(where: \.secretLeftInFile) {
+            sentences.append("Keep the file: it also holds a part of a secret key that this Mac doesn’t have, and DreaMail can’t join the two.")
         }
         return sentences.joined(separator: " ")
     }
@@ -93,6 +102,8 @@ enum PGPErrorText {
             return "That file holds a secret key. Use “Import your secret key…” to import it as your key."
         case .notListed?:
             return "The key was stored but doesn’t show as expected in this account’s list. Import it again."
+        case .notMerged?:
+            return "DreaMail can’t add what the file says to its stored copy of a key, so nothing was imported. Delete the key from the list, then import the file again."
         case nil: break
         }
         switch error as? PGPOutboundError {
