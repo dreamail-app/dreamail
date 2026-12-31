@@ -3369,6 +3369,12 @@ private extension ContentView {
     /// stored flag, Ask AI and Calendar close each other.
     var calendarLayer: some View {
         interactionLayer
+            .background {
+                if CalendarFeatures.isEnabled {
+                    CalendarSessionWatch(session: calendarSession, integration: store.calendarPanelIntegration,
+                                         accountIds: store.accounts.map(\.id))
+                }
+            }
             .onChange(of: calendarShown) { calendarShownChanged() }
             .onChange(of: store.showAskAI) {
                 guard store.showAskAI else { return }

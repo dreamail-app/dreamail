@@ -53,9 +53,6 @@ struct CalendarPanelView: View {
     /// UI tests only (`UITestCalendarProbe`): what changed the selection
     /// last, read from `calendarPanelSelectionProbe`. Demo ids, no titles.
     @State private var selectionTrail: [String] = []
-    /// A day outside the cached window, read online: kept for that day and
-    /// view, so the panel's other updates do not ask Google again.
-    @State private var remoteDay: (key: RemoteKey, records: [CalendarPanelEventRecord])?
     /// The panel editor's x and ↗, passed down to the editor.
     @State private var inlineCloseTick = 0
     @State private var inlineExpandTick = 0
@@ -90,12 +87,6 @@ struct CalendarPanelView: View {
     private var visible: [CalendarPanelCalendarRecord] {
         CalendarPanelMerge.visible(calendars, accountOrder: accountIds, scope: scope,
                                    readsEvents: integration.panelReadsEvents(accountIds: accountIds))
-    }
-
-    private struct RemoteKey: Hashable {
-        var day: Date
-        var scope: String?
-        var accounts: [String]
     }
 
     private struct ReloadKey: Hashable {
@@ -197,7 +188,7 @@ struct CalendarPanelView: View {
         }
         // A day outside the cached window is read again once a delete
         // has gone (its copy in memory still has the event).
-        .onChange(of: integration.panelDeleting.count) { old, new in if new < old { remoteDay = nil } }
+        .onChange(of: integration.panelDeleting.count) { old, new in if new < old { session.remoteDay = nil } }
         // A delete that failed while the panel was closed: said now.
         .onChange(of: integration.panelNotice, initial: true) { _, notice in
             guard let notice else { return }
@@ -208,7 +199,8 @@ struct CalendarPanelView: View {
             selected = nil
             opened = nil
         }
-        .onChange(of: selected) {
+        // Also as the panel appears: a rebuilt one has nothing selected.
+        .onChange(of: selected, initial: true) {
             integration.panelOwnsKeys = selected != nil
             Self.trace($selectionTrail, "now \(selected ?? "nil")")
         }
@@ -245,13 +237,6 @@ struct CalendarPanelView: View {
             integration.panelPopoverOpen = false
             integration.panelEditorFrame = nil
         }
-        // Closing the panel or the window over an editor with changes
-        // (`CalendarPanelCloseGuard`): the main window asks Gmail's question,
-        // as Esc and x do here.
-        .onChange(of: session.editorHasChanges, initial: true) {
-            closeGuard.editorHasChanges = session.editorHasChanges
-        }
-        .background(CalendarWindowCloseHook())
         .alert(session.pendingPrompt?.title ?? "",
                isPresented: $session.promptShown, presenting: session.pendingPrompt) { prompt in
             if prompt.asksSend {
@@ -390,6 +375,8 @@ struct CalendarPanelView: View {
         Task {
             let offer = await integration.panelFollowingOffer(record, offline: isOffline)
             session.askingScope = false
+            // Disconnected meanwhile: nothing left to ask about.
+            guard integration.grants[record.accountId] != nil else { return }
             session.followingOffered = offer.offered
             session.followingChanged = offer.changedAfter
             session.scopeQuestion = write
@@ -401,8 +388,6 @@ struct CalendarPanelView: View {
         if let id = write.dragged { moved[id] = nil }
         if let editing = write.editing { session.reopen(editing) }
     }
-
-    private var closeGuard: CalendarPanelCloseGuard { .shared }
 
     /// A popover is up: the mailbox lets Esc through to it
     /// (`MailStore.calendarPanelOwnsKey`).
@@ -708,7 +693,7 @@ struct CalendarPanelView: View {
             session.writeMessage = result.message
             // A day outside the cached window is read again (before the
             // reload below, or it would draw the old copy).
-            remoteDay = nil
+            session.remoteDay = nil
             // A dropped event stays at its new time until the cache has it;
             // a write that did not go puts it back where it was.
             if let id = write.dragged {
@@ -716,10 +701,12 @@ struct CalendarPanelView: View {
                 moved[id] = nil
             }
             // A write that did not go keeps what was typed, unless the
-            // event changed or went meanwhile (the editor's copy is stale).
+            // event changed or went meanwhile (the editor's copy is stale)
+            // or its account was disconnected.
             let stale = [CalendarIntegration.changedElsewhereMessage, CalendarIntegration.goneMessage]
                 .contains(result.message ?? "")
-            if !result.saved, !stale, let editing = write.editing { session.reopen(editing) }
+            if !result.saved, !stale, let editing = write.editing,
+               integration.grants[editing.draft.accountId] != nil { session.reopen(editing) }
         }
     }
 
@@ -755,7 +742,9 @@ struct CalendarPanelView: View {
                                                                           offline: offline) }
             ?? Self.createPermissions
         let choices: [CalendarPanelCalendarRecord] = {
-            guard let original = item.original else { return writable }
+            guard let original = item.original else {
+                return CalendarPanelNewEvent.choices(writable, draft: binding.wrappedValue.draft, all: calendars)
+            }
             let own = calendars.filter { $0.accountId == original.accountId && $0.calendarId == original.calendarId }
             guard permissions.move else { return own }
             let others = integration.panelWritableCalendars(calendars)
@@ -771,7 +760,8 @@ struct CalendarPanelView: View {
         }
         let hasVideo = videoLink != nil || item.original?.conferenceStatus == "pending"
         CalendarEventEditor(
-            draft: binding.draft, guestInput: binding.guestInput, original: item.original, initial: item.initial, layout: item.layout,
+            draft: binding.draft, guestInput: binding.guestInput, titleHasFocus: binding.titleFocused,
+            original: item.original, initial: item.initial, layout: item.layout,
             calendars: choices, palette: palette,
             permissions: permissions, videoLink: videoLink, hasVideo: hasVideo, busy: session.writing,
             notice: item.notice,
@@ -779,6 +769,7 @@ struct CalendarPanelView: View {
                 var saved = item
                 saved.draft = draft
                 saved.guestInput = ""
+                saved.titleFocused = item.original == nil
                 save(saved)
             },
             onCancel: {
@@ -790,6 +781,7 @@ struct CalendarPanelView: View {
                 var large = item
                 large.draft = draft
                 large.guestInput = ""
+                large.titleFocused = item.original == nil
                 large.layout = .sheet
                 session.inline = nil
                 session.sheet = large
@@ -872,8 +864,8 @@ struct CalendarPanelView: View {
         } else if offline {
             unavailable = true
         } else {
-            let key = RemoteKey(day: shownDay.start, scope: scope, accounts: accountIds)
-            if let cached = remoteDay, cached.key == key {
+            let key = CalendarPanelSession.RemoteKey(day: shownDay.start, scope: scope, accounts: accountIds)
+            if let cached = session.remoteDay, cached.key == key {
                 // Accounts disconnected since then are not shown.
                 let connected = Set(all.map(\.accountId))
                 records = cached.records.filter { connected.contains($0.accountId) }
@@ -881,7 +873,7 @@ struct CalendarPanelView: View {
                 records = await integration.panelFetch(day: shownDay, calendars: drawn,
                                                        zone: calendar.timeZone) ?? []
                 guard !Task.isCancelled else { return }
-                remoteDay = (key, records)
+                session.remoteDay = (key, records)
             }
         }
         // A later day may have been chosen meanwhile, or a newer reload
@@ -976,7 +968,7 @@ struct CalendarPanelView: View {
             .help(offline ? CalendarPanelPermissions.offlineNote : "Create event")
             picker
             Button {
-                remoteDay = nil
+                session.remoteDay = nil
                 Task { await refresh(scopeAccounts) }
             } label: {
                 Label("Refresh", systemImage: "arrow.clockwise")
@@ -1383,14 +1375,6 @@ struct CalendarPanelView: View {
         let integration = integration
         let kinds: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
-            // ⌘W over an editor with changes: the question first.
-            if event.type == .keyDown, event.keyCode == 13,
-               event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-               CalendarPanelCloseGuard.shared.editorHasChanges, let window = event.window,
-               !DialogKeyOwnership.owns(window) {
-                CalendarPanelCloseGuard.shared.close { window.performClose(nil) }
-                return nil
-            }
             guard event.type == .keyDown else {
                 guard let content = event.window?.contentView else { return event }
                 let inside = CalendarPanelKeys.isInside(event.locationInWindow,
@@ -1705,9 +1689,36 @@ enum UITestCalendarProbe {
     static let isOn = ProcessInfo.processInfo.environment["DREAMAIL_UI_TEST"] == "1"
 }
 
-/// The window's red close button asks first when the panel's editor holds
-/// changes (`CalendarPanelCloseGuard`); its own action runs otherwise, and
-/// is put back when the panel goes.
+/// The main window's side of the event being written in the panel. Here, not
+/// in the panel: a layout change takes the panel away for a moment and makes
+/// a new one, and closing the window must ask then too.
+struct CalendarSessionWatch: View {
+    let session: CalendarPanelSession
+    let integration: CalendarIntegration
+    let accountIds: [String]
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .background { if session.editorHasChanges { CalendarWindowCloseHook() } }
+            .onChange(of: session.editorHasChanges) {
+                CalendarPanelCloseGuard.shared.editorHasChanges = session.editorHasChanges
+            }
+            // The window closed without the question (File > Close).
+            .onDisappear {
+                if session.editorHasChanges { CalendarPanelCloseGuard.shared.editorHasChanges = false }
+            }
+            // The grants, not the status: one Google refused can be given
+            // again, and the event waits for it.
+            .onChange(of: accountIds.filter { integration.grants[$0] != nil }) { old, new in
+                for id in Set(old).subtracting(new) { session.forget(accountId: id) }
+            }
+    }
+}
+
+/// ⌘W and the window's red close button ask first when the panel's editor
+/// holds changes (`CalendarPanelCloseGuard`). The button's own action is put
+/// back when the changes go.
 struct CalendarWindowCloseHook: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { HookView() }
     func updateNSView(_ view: NSView, context: Context) {}
@@ -1716,6 +1727,7 @@ struct CalendarWindowCloseHook: NSViewRepresentable {
         private weak var button: NSButton?
         private weak var originalTarget: AnyObject?
         private var originalAction: Selector?
+        private var keyMonitor: Any?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -1732,9 +1744,19 @@ struct CalendarWindowCloseHook: NSViewRepresentable {
             originalAction = close.action
             close.target = self
             close.action = #selector(closeClicked(_:))
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard event.keyCode == 13,
+                      event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+                      CalendarPanelCloseGuard.shared.editorHasChanges, let window = event.window,
+                      !DialogKeyOwnership.owns(window) else { return event }
+                CalendarPanelCloseGuard.shared.close { window.performClose(nil) }
+                return nil
+            }
         }
 
         private func restore() {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            keyMonitor = nil
             guard let button else { return }
             button.target = originalTarget
             button.action = originalAction

@@ -2,8 +2,8 @@ import Foundation
 import Observation
 
 /// What the Calendar panel must not lose when it is rebuilt: the event being
-/// written, the questions and the write that follow "Save", and the day
-/// shown. Another layout (a window resized past three panes, split compose,
+/// written, the questions and the write that follow "Save", the day shown
+/// and what Google answered for it. Another layout (a window resized past three panes, split compose,
 /// the reading pane shown or hidden, a conversation in full) puts the panel
 /// in another column as a new view; the main window keeps this one object
 /// until the panel closes.
@@ -11,6 +11,10 @@ import Observation
 @Observable
 final class CalendarPanelSession {
     var dayStart = Calendar.current.startOfDay(for: Date())
+    /// A day outside the cached window, read online: kept for that day and
+    /// view, so the panel's other updates do not ask Google again. A write
+    /// drops it, also when a layout change rebuilt the panel meanwhile.
+    var remoteDay: (key: RemoteKey, records: [CalendarPanelEventRecord])?
     /// The large editor.
     var sheet: Editing?
     /// The editor in the panel, in place of the day (DEC-129): "+", a
@@ -41,6 +45,12 @@ final class CalendarPanelSession {
     /// Google is being asked what the dialog offers: another write waits.
     var askingScope = false
 
+    struct RemoteKey: Hashable {
+        var day: Date
+        var scope: String?
+        var accounts: [String]
+    }
+
     /// Where the editor is: the Calendar panel in place of the day, or the
     /// large editor in a sheet.
     enum EditorLayout { case panel, sheet }
@@ -55,6 +65,10 @@ final class CalendarPanelSession {
         /// Nil for a new event.
         var original: CalendarPanelEventRecord?
         var layout: EditorLayout
+        /// The cursor is in the title, or goes there when the editor
+        /// appears: at once for a new event. A rebuilt panel takes the
+        /// keyboard only if it had it.
+        var titleFocused: Bool
         /// A line under the description ("Create event" from an encrypted
         /// message).
         var notice: String?
@@ -65,6 +79,7 @@ final class CalendarPanelSession {
             initial = draft
             self.original = original
             self.layout = layout
+            titleFocused = original == nil
             self.notice = notice
         }
     }
@@ -122,5 +137,26 @@ final class CalendarPanelSession {
         promptShown = false
         scopeQuestion = nil
         scopeShown = false
+    }
+
+    /// "Deleted means gone" (DEC-019): the account was removed, or its
+    /// Calendar disconnected. Its event leaves the editor and the questions.
+    func forget(accountId: String) {
+        func isGone(_ editing: Editing?) -> Bool { editing?.draft.accountId == accountId }
+        func isGone(_ write: PendingWrite?) -> Bool {
+            write?.record?.accountId == accountId || isGone(write?.editing)
+        }
+        if isGone(inline) { inline = nil }
+        if isGone(sheet) { sheet = nil }
+        if isGone(pendingWrite) {
+            pendingWrite = nil
+            pendingPrompt = nil
+            promptShown = false
+        }
+        if isGone(scopeQuestion) {
+            scopeQuestion = nil
+            scopeShown = false
+        }
+        remoteDay = nil
     }
 }

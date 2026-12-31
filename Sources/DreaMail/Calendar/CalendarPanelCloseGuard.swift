@@ -11,7 +11,7 @@ import Observation
 final class CalendarPanelCloseGuard {
     static let shared = CalendarPanelCloseGuard()
 
-    /// Set by the panel while its editor's draft differs from how it opened.
+    /// Set by the main window while the editor's draft differs from how it opened.
     @ObservationIgnored var editorHasChanges = false
     /// The close waiting for an answer; non-nil while the question is up.
     private(set) var pending: (() -> Void)?

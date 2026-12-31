@@ -716,6 +716,14 @@ final class CalendarPanelDataTests: XCTestCase {
             where source.contains(name) {
                 XCTAssertTrue(allowed.contains(relative), "\(name) in \(relative)")
             }
+            // The event being written: the main window keeps it for the panel.
+            if source.contains("CalendarPanelSession") {
+                XCTAssertTrue(["Sources/DreaMail/Calendar/CalendarPanelSession.swift",
+                               "Sources/DreaMail/UI/CalendarPanelView.swift",
+                               "Sources/DreaMail/UI/CalendarEventEditor.swift",
+                               "Sources/DreaMail/UI/ContentView.swift"].contains(relative),
+                              "CalendarPanelSession in \(relative)")
+            }
         }
     }
 

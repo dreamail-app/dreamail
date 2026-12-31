@@ -912,6 +912,14 @@ final class CalendarPanelEditTests: XCTestCase {
         XCTAssertEqual(CalendarPanelNewEvent.defaultCalendar(writable, preferredAccount: nil,
                                                              accountOrder: order)?.calendarId, "a@example.com")
         XCTAssertNil(CalendarPanelNewEvent.defaultCalendar([], preferredAccount: nil, accountOrder: order))
+
+        // The view switched to b: a's draft still shows where Save writes.
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let draft = CalendarEventDraft(accountId: "a@example.com", calendarId: "work@example.com", start: start,
+                                       end: start.addingTimeInterval(3_600), timeZone: "UTC")
+        XCTAssertEqual(CalendarPanelNewEvent.choices([writable[2]], draft: draft, all: writable).map(\.calendarId),
+                       ["b@example.com", "work@example.com"])
+        XCTAssertEqual(CalendarPanelNewEvent.choices(writable, draft: draft, all: writable), writable, "never twice")
     }
 
     func testGuestAddresses() {

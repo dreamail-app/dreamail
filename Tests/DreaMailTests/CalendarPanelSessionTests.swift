@@ -60,6 +60,47 @@ final class CalendarPanelSessionTests: XCTestCase {
         XCTAssertFalse(session.editorHasChanges)
     }
 
+    func testARemovedAccountsEventIsGone() {
+        let item = editing("Plan")
+        let write = CalendarPanelSession.PendingWrite(kind: .create(item.draft), editing: item)
+        func filled() -> CalendarPanelSession {
+            let session = CalendarPanelSession()
+            session.inline = item
+            session.sheet = item
+            session.pendingWrite = write
+            session.promptShown = true
+            session.scopeQuestion = write
+            session.scopeShown = true
+            session.remoteDay = (.init(day: item.draft.start, scope: nil, accounts: ["a@example.com"]), [])
+            return session
+        }
+        let kept = filled(), gone = filled()
+        kept.forget(accountId: "b@example.com")
+        XCTAssertNotNil(kept.inline)
+        XCTAssertNotNil(kept.sheet)
+        XCTAssertNotNil(kept.pendingWrite)
+        XCTAssertNotNil(kept.scopeQuestion)
+        XCTAssertTrue(kept.promptShown && kept.scopeShown)
+        gone.forget(accountId: "a@example.com")
+        XCTAssertNil(gone.inline)
+        XCTAssertNil(gone.sheet)
+        XCTAssertNil(gone.pendingWrite)
+        XCTAssertNil(gone.scopeQuestion)
+        XCTAssertNil(gone.remoteDay)
+        XCTAssertFalse(gone.promptShown || gone.scopeShown)
+    }
+
+    /// A new event starts in its title; a rebuilt panel takes the keyboard
+    /// only if the title still had it.
+    func testTheTitleKeepsTheCursorOnlyIfItHadIt() {
+        let session = CalendarPanelSession()
+        session.inline = editing("Plan")
+        XCTAssertEqual(session.inline?.titleFocused, true)
+        session.inline?.titleFocused = false
+        session.resume()
+        XCTAssertEqual(session.inline?.titleFocused, false)
+    }
+
     func testAGuestStillBeingTypedIsAChange() {
         let session = CalendarPanelSession()
         session.inline = editing("")

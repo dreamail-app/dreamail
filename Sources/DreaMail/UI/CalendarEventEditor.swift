@@ -22,6 +22,8 @@ struct CalendarEventEditor: View {
     @Binding var draft: CalendarEventDraft
     /// The guests field's text not yet a chip.
     @Binding var guestInput: String
+    /// The title has the cursor, or gets it when the editor appears.
+    @Binding var titleHasFocus: Bool
     /// Nil for a new event.
     let original: CalendarPanelEventRecord?
     /// The draft as the editor opened: Cancel asks only when it changed.
@@ -225,7 +227,8 @@ struct CalendarEventEditor: View {
             }
             .disabled(!permissions.editFields || original?.titleLossy == true)
             .accessibilityIdentifier("calendarEditorTitle")
-            .onAppear { if original == nil { titleFocused = true } }
+            .onAppear { if titleHasFocus { titleFocused = true } }
+            .onChange(of: titleFocused) { titleHasFocus = titleFocused }
     }
 
     // MARK: Time

@@ -184,13 +184,21 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
     }
 
     /// Another layout rebuilds the panel in another column: what was typed
-    /// stays, a guest not yet a chip included, and nothing is asked.
+    /// stays, a guest not yet a chip included, and nothing is asked. The
+    /// keyboard stays where it was: the mail's after a click on a mail, the
+    /// title's when the cursor was there. The red button still asks.
     func testALayoutChangeKeepsTheEventBeingWritten() {
         let app = launch()
         openPanel(app)
         create(app)
-        type(app, into: "calendarEditorTitle", "Kept plan")
         type(app, into: "calendarEditorGuests", "kim@exam")
+        type(app, into: "calendarEditorTitle", "Kept plan")
+        func titleHasKeyboard() -> Bool {
+            element(app, "calendarEditorTitle").value(forKey: "hasKeyboardFocus") as? Bool ?? false
+        }
+        XCTAssertTrue(UITestWait.until(5) { titleHasKeyboard() }, "typing in the title")
+        element(app, "threadRow.you@example.com:t1").click()
+        XCTAssertTrue(UITestWait.until(5) { !titleHasKeyboard() }, "the mail has the keyboard")
         func dividers() -> Int {
             app.windows.firstMatch.splitters.allElementsBoundByIndex
                 .filter { $0.exists && $0.frame.width < 20 }.count
@@ -209,10 +217,18 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
             XCTAssertTrue(text(element(app, "calendarEditorGuests")) == "kim@exam" || chip.count > 0,
                           "\(step): the guest being typed")
             XCTAssertFalse(element(app, "calendarDiscardConfirm").exists, "\(step): nothing asked")
+            XCTAssertEqual(titleHasKeyboard(), !hidden, "\(step): the keyboard stays where it was")
+            if hidden { element(app, "calendarEditorTitle").click() }
         }
-        // Closing still asks, and Discard leaves nothing behind.
-        app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
+        // One click on the window's red button asks, on a rebuilt panel too.
         let discard = element(app, "calendarDiscardConfirm")
+        app.windows.firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+        XCTAssertTrue(discard.appears(timeout: 5), "the red button asks")
+        element(app, "calendarDiscardKeep").click()
+        XCTAssertTrue(UITestWait.until(5) { !discard.exists })
+        XCTAssertEqual(text(element(app, "calendarEditorTitle")), "Kept plan", "kept: the window stays")
+        // Closing the panel asks too, and Discard leaves nothing behind.
+        app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
         XCTAssertTrue(discard.appears(timeout: 5), "closing asks")
         discard.click()
         XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanel").exists }, "closed")
