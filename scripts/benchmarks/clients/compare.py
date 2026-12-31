@@ -203,7 +203,7 @@ class App:
         self.path, self.name = self.spec["app"], self.spec["name"]
         built = self.work / "dreamail-ref"
         if key == "dreamail" and built.exists():
-            self.name = f"DreaMail ({built.read_text().strip()[:8]} source, same mailbox)"
+            self.name = f"DreaMail (main {built.read_text().strip()[:8]})"
         self.out = self.work / "out" / key
         self.out.mkdir(parents=True, exist_ok=True)
         self.pid = None
