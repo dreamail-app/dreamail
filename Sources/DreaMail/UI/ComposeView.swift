@@ -3721,7 +3721,8 @@ struct ComposeView: View {
             cached: writingStyleCache[key], hint: hint)
         // A failed or cancelled read (typing went on) is not kept.
         if let read { writingStyleCache[key] = read }
-        let style = read ?? writingStyleCache[key] ?? WritingStyle()
+        // Nor is an older one used: its sender name may be another address's.
+        let style = read ?? WritingStyle()
         let hint = hint(style.past)
         let texts = await LLMTaskRunner.staysOnThisMac(resolved)
             ? await WritingStyle.texts(from: store.db, ids: style.sampleIDs(for: hint)) : []

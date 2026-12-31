@@ -388,10 +388,10 @@ final class WritingStyleTests: XCTestCase {
 
     func testQuotesAndSignaturesAreRemoved() {
         func text(_ body: String, html: String? = nil) -> String {
-            WritingStyle.authoredText(Message(
+            WritingStyle.authoredText(ofPlain: WritingStyle.plainBody(Message(
                 id: "1", accountId: "a", gmailId: "1", threadId: "t", fromHeader: "", toHeader: "", ccHeader: "",
                 subject: "", date: Date(), snippet: "", bodyText: body, bodyHTML: html, messageIdHeader: "",
-                referencesHeader: "", labelIds: "SENT", isUnread: false, hasAttachment: false))
+                referencesHeader: "", labelIds: "SENT", isUnread: false, hasAttachment: false)))
         }
         let own = "Ciao Anna,\nva bene."
         for tail in ["\n\n-- \nTeo Zanzotto\nVia Roma 1", "\n\nOn Mon, 1 Jan 2026, Anna <a@example.com> wrote:\n> secret\n> more",
@@ -424,10 +424,10 @@ final class WritingStyleTests: XCTestCase {
         for newline in ["\n", "\r", "\r\n"] {
             let body = "Ciao Anna," + String(repeating: newline, count: 20_000) + "va bene."
             let start = Date()
-            let text = WritingStyle.authoredText(Message(
+            let text = WritingStyle.authoredText(ofPlain: WritingStyle.plainBody(Message(
                 id: "1", accountId: "a", gmailId: "1", threadId: "t", fromHeader: "", toHeader: "", ccHeader: "",
                 subject: "", date: Date(), snippet: "", bodyText: body, bodyHTML: nil, messageIdHeader: "",
-                referencesHeader: "", labelIds: "SENT", isUnread: false, hasAttachment: false))
+                referencesHeader: "", labelIds: "SENT", isUnread: false, hasAttachment: false)))
             XCTAssertEqual(text, "Ciao Anna,\n\nva bene.")
             XCTAssertLessThan(Date().timeIntervalSince(start), 1)
         }
@@ -450,6 +450,18 @@ final class WritingStyleTests: XCTestCase {
             // Other text is never a form of the name, nor "none".
             ("A presto,\nTeo", nil), ("A presto,\nT.", nil), ("A presto,\nZanotti", nil), ("Grazie Marco", nil),
             ("A presto,\nDott.ssa Teodora Zanotti", nil), ("A presto,\nTeodora Zanotti, Example Srl", nil),
+            // A P.S. or a notice below, with a closing that is not in the list.
+            ("Con affetto,\nTeodora\nP.S. ricordati di portare il contratto firmato domani.", .firstName),
+            ("Con affetto,\nTeodora Zanotti\nQuesto messaggio è riservato ai soli destinatari indicati.", .fullName),
+            ("ti chiamo domani mattina appena arrivo.\nTeodora\nPS: porta anche le chiavi della macchina.", .firstName),
+            ("the file is ready for you.\nTeodora\nP.S. please bring the signed contract tomorrow.", .firstName),
+            ("Warmly,\nTeodora Zanotti\nThis email and any attachments are confidential.", .fullName),
+            ("ti chiamo domani mattina appena arrivo.\nTeo\nPS: porta anche le chiavi della macchina.", nil),
+            // Marks, spaces and titles.
+            ("A presto,\nTeodora ❤️", .firstName), ("A presto,\nTeodora 👩‍💻", .firstName),
+            ("Cordiali saluti\nTeodora\u{a0}Zanotti", .fullName),
+            ("Cordiali saluti\nProf. Teodora Zanotti", nil), ("Cordiali saluti\nGeom. Teodora Zanotti", nil),
+            ("Cordiali saluti Prof. Teodora Zanotti", nil), ("Cordiali saluti\nPerito. Teodora Zanotti", nil),
             ("A presto,\nResponsabile vendite\nTeodora", nil), ("A presto,\nMariateodora", nil),
         ] as [(String, SenderName.Form?)] {
             XCTAssertEqual(signs(end, name), form, end)
@@ -473,9 +485,17 @@ final class WritingStyleTests: XCTestCase {
                         .firstNamesThenSurname: "Anna Maria De Santis"])
         XCTAssertEqual(forms("Alex Di Marco"), [.firstName: "Alex", .fullName: "Alex Di Marco"])
         XCTAssertEqual(forms("Dott. Mario Rossi, PhD"), [.firstName: "Mario", .fullName: "Mario Rossi"])
+        XCTAssertEqual(forms("De Luca Maria"),
+                       [.firstName: "Maria", .fullName: "De Luca Maria", .firstNamesThenSurname: "Maria De Luca"])
+        XCTAssertEqual(forms("Di Stefano Anna"),
+                       [.firstName: "Anna", .fullName: "Di Stefano Anna", .firstNamesThenSurname: "Anna Di Stefano"])
+        XCTAssertEqual(forms("De Luca"), [.fullName: "De Luca"], "no first name to tell")
+        XCTAssertEqual(forms("Rossi, Mario, Example"), [:], "no part can be told")
+        XCTAssertEqual(signs("A presto,\nAnna D’Angelo", "Anna D'Angelo"), .fullName)
         XCTAssertEqual(signs("A presto,\nMario Rossi", "Rossi Mario"), .firstNamesThenSurname)
         XCTAssertEqual(signs("A presto,\nAnna Maria", "Anna Maria Rossi"), .firstNames)
         XCTAssertEqual(signs("Cordiali saluti Rossi Mario", "Rossi Mario"), .fullName)
+        XCTAssertNil(signs("Cordiali saluti Prof. Rossi Mario", "Rossi Mario"))
         XCTAssertNil(signs("A presto,\nRossi", "Rossi Mario"), "a surname is not a first name")
         for unusable in ["", "  ", "teo@example.com", "123"] { XCTAssertEqual(forms(unusable), [:], unusable) }
         // One clean line of bounded length.
@@ -487,7 +507,10 @@ final class WritingStyleTests: XCTestCase {
     }
 
     private func nameLine(_ endings: [String], name: String = "Teodora Zanotti", signature: String = "") -> String? {
-        let texts = endings.enumerated().map { ("\($0.offset)", "Ciao Bruno,\nti mando il programma della gita di sabato.\n" + $0.element) }
+        let texts: [WritingStyle.Authored] = endings.enumerated().map {
+            let plain = "Ciao Bruno,\nti mando il programma della gita di sabato.\n" + $0.element
+            return ("\($0.offset)", WritingStyle.authoredText(ofPlain: plain), WritingStyle.signatureLines(plain))
+        }
         let style = WritingStyle(toRecipients: texts, name: SenderName(name))
         let hosted = StyleContext(hint: .init(language: "Italian"), style: style, signature: signature).hosted
         XCTAssertTrue(hosted.contains("- Closing: "), hosted)
@@ -499,6 +522,8 @@ final class WritingStyleTests: XCTestCase {
         XCTAssertEqual(nameLine([first, first]), "- Name under the closing: \"Teodora\"")
         XCTAssertEqual(nameLine([full, full, none]), "- Name under the closing: \"Teodora Zanotti\"", "as in Settings")
         XCTAssertEqual(nameLine([none, none, first]), "- Name under the closing: none")
+        // A nickname is not told, and two unsigned mails do not make it "none".
+        XCTAssertNil(nameLine([none, none] + Array(repeating: other, count: 40)))
         // Too few votes, no majority, no name set.
         XCTAssertNil(nameLine([first]))
         XCTAssertNil(nameLine([first, other, other]))
@@ -510,7 +535,35 @@ final class WritingStyleTests: XCTestCase {
         XCTAssertEqual(nameLine([full, full], signature: "Dott.ssa Teodora Zanotti | Example"), "- Name under the closing: none")
         XCTAssertEqual(nameLine([first, first], signature: "Teodora"), "- Name under the closing: none")
         XCTAssertEqual(nameLine([first, first], signature: "Teodora Zanotti\nExample Srl"), "- Name under the closing: \"Teodora\"")
+        for block in ["Teodora | Example Srl", "Teodora, Example Srl", "Teodora - Example Srl", "Example Srl\nTeodora — vendite", "— Teodora"] {
+            XCTAssertEqual(nameLine([first, first], signature: block), "- Name under the closing: none", block)
+        }
+        let angelo = "A presto,\nAnna D'Angelo"
+        XCTAssertEqual(nameLine([angelo, angelo], name: "Anna D'Angelo", signature: "Anna D’Angelo"), "- Name under the closing: none")
         XCTAssertEqual(nameLine([full, full], signature: "Example Srl"), "- Name under the closing: \"Teodora Zanotti\"")
+    }
+
+    /// The name of a signature that was cut: a draft without the block gets
+    /// it, one with the block does not get it twice.
+    func testACutSignatureVotesWithItsName() {
+        let line = "- Name under the closing: \"Teodora Zanotti\""
+        let block = "Cordiali saluti\n\n-- \nTeodora Zanotti\nExample Srl"
+        XCTAssertEqual(nameLine([block, block]), line)
+        XCTAssertEqual(nameLine([block, block], signature: "Teodora Zanotti\nExample Srl"), "- Name under the closing: none")
+        let oneLine = "Cordiali saluti\n-- \nTeodora Zanotti | Example Srl"
+        XCTAssertEqual(nameLine([oneLine, oneLine]), line)
+        let below = "Cordiali saluti\n\nOn Mon, 1 Jan 2026, Anna <a@example.com> wrote:\n> ciao\n> -- \n> Anna\n\n-- \nTeodora Zanotti"
+        XCTAssertEqual(nameLine([below, below]), line)
+        // What was typed counts first, and a block with no name is none.
+        let both = "A presto,\nTeodora\n-- \nTeodora Zanotti"
+        XCTAssertEqual(nameLine([both, both]), "- Name under the closing: \"Teodora\"")
+        let nickname = "A presto,\nTeo\n-- \nTeodora Zanotti"
+        XCTAssertNil(nameLine([nickname, nickname]))
+        let company = "A presto\n-- \nExample Srl"
+        XCTAssertEqual(nameLine([company, company]), "- Name under the closing: none")
+        // The person quoted, also with no ">" marks.
+        let quoted = "A presto\n\nDa: Anna\nInviato: lunedì\nCiao Teodora\n-- \nAnna Neri\n> Teodora"
+        XCTAssertEqual(nameLine([quoted, quoted]), "- Name under the closing: none")
     }
 
     /// The corpus signs with "Teodora", "Zanzo", titles and companies: only
@@ -550,6 +603,14 @@ final class WritingStyleTests: XCTestCase {
         try await setName("Teo Zanotti")
         let named = try await preview()
         XCTAssertTrue(named.contains("\n- Name under the closing: \"Teo\"\n"), named)
+        // The signature a new message starts with already says it.
+        try await q.write { db in
+            let signature = try SignatureStore.insert(db, accountId: "me@example.com", name: "Work", body: "Teo\nExample Srl")
+            try SignatureStore.setDefault(db, accountId: "me@example.com", email: "me@example.com", use: .newMessage,
+                                          choice: .signature(signature.id!))
+        }
+        let withBlock = try await preview()
+        XCTAssertTrue(withBlock.contains("\n- Name under the closing: none\n"), withBlock)
         // A style kept from before the name changed is read again.
         let after = try await WritingStyle.read(from: q, accountId: "me@example.com", recipients: ["a@example.com"],
                                                 beyond: false, cached: before, hint: hint)
@@ -563,6 +624,9 @@ final class WritingStyleTests: XCTestCase {
         XCTAssertFalse(StyleContext(hint: hint(after.past), style: after, texts: texts).onThisMac?.contains("Name under") ?? true)
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
         XCTAssertTrue(compose.contains("named: fromEmail.caseInsensitiveCompare(fromAccountId) == .orderedSame"))
+        XCTAssertTrue(compose.contains("let signature = ComposeSignature.split(String(body_[..<(quoteStartInBody ?? body_.endIndex)]))?.signature"))
+        XCTAssertTrue(compose.contains("StyleContext(hint: hint, style: style, texts: texts, signature: signature ?? \"\")"))
+        XCTAssertTrue(compose.contains("let style = read ?? WritingStyle()"), "no older style, with another address's name")
     }
 
     // MARK: Settings
@@ -609,5 +673,12 @@ final class WritingStyleTests: XCTestCase {
             XCTAssertTrue(source.contains("@AppStorage(WritingStyle.settingKey) private var writeLikeMe = false"), file)
             XCTAssertFalse(source.contains("writeLikeMe = true"), file)
         }
+    }
+}
+
+extension WritingStyle {
+    /// Messages with no signature block.
+    init(toRecipients texts: [(id: String, text: String)], name: SenderName = .init()) {
+        self.init(toRecipients: texts.map { ($0.id, $0.text, []) }, name: name)
     }
 }

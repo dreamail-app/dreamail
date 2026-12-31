@@ -3599,7 +3599,7 @@ private struct WritingHabitsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("What a hosted model is told about how you write").font(.headline)
-            Text("Worked out on this Mac when you write and not saved. This is for a new message: the language and tone of your draft and of the conversation, which are sent too, can change which messages are used.")
+            Text("Worked out on this Mac when you write and not saved. This is for a new message: the language and tone of your draft and of the conversation, which are sent too, can change which messages are used; its signature and From address can change the line with your name.")
                 .fixedSize(horizontal: false, vertical: true)
                 .font(.caption).foregroundStyle(.secondary)
             Form {
