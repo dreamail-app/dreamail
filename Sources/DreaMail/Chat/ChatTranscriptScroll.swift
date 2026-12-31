@@ -66,11 +66,12 @@ struct ChatTranscriptScroll: ViewModifier {
                 .onAppear { if !messages.isEmpty { place(proxy) } }
                 // The first messages of a transcript that loads after opening.
                 .onChange(of: messages.isEmpty) { _, empty in if !placed, !empty { place(proxy) } }
-                .onChange(of: shell.sends[spaceId]) { scroll(proxy, to: nil) }
-                // Older messages came in above: back to the rows on screen.
+                // Rows came in or left above: back to those on screen.
                 .onChange(of: messages.first?.id) {
                     if let held = layout.held { scroll(proxy, to: held.row, at: held.anchor) }
                 }
+                // After the one above: a send in the same update wins.
+                .onChange(of: shell.sends[spaceId]) { scroll(proxy, to: nil) }
                 .onChange(of: editing) { _, open in if !open, atEnd { scroll(proxy, to: nil) } }
                 .onChange(of: shell.editing) { _, open in
                     guard let open, open.spaceId == spaceId else { return }
@@ -120,15 +121,19 @@ struct ChatTranscriptScroll: ViewModifier {
             // In the content, not in the view: nothing to do on a scroll.
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChatTranscriptScroll.contentId)) }
                 action: { layout?.rows[id] = $0 }
-                .onDisappear { layout?.rows[id] = nil }
+                .onAppear { layout?.shown.insert(id) }
+                .onDisappear { layout?.shown.remove(id) }
         }
     }
 
     /// Where the rows are. Not observed: only read to keep the place when
-    /// older messages come in above.
+    /// rows come in or leave above.
     @MainActor
     final class Layout {
+        /// Also of rows scrolled out of the view: SwiftUI keeps them, and
+        /// does not report the same place again when they come back.
         var rows: [String: CGRect] = [:]
+        var shown: Set<String> = []
         /// Only for its view behind the content, which knows what is on
         /// screen: SwiftUI may not report the last of several scrolls.
         let content = MessageScrollHold()
@@ -137,17 +142,22 @@ struct ChatTranscriptScroll: ViewModifier {
         /// the view (`scrollTo`'s anchor).
         var held: (row: String, anchor: UnitPoint)?
 
-        /// Older messages above, not the oldest one gone: a full window drops
-        /// one for each that arrives.
+        /// Rows came in or left above: older messages, or the oldest of a full
+        /// window, one for each that arrives.
         func update(_ new: [ChatMessageItem], holds: Bool) {
             defer { messages = new }
+            // Not those of messages that left.
+            if rows.count > new.count {
+                let ids = Set(new.map(\.id))
+                rows = rows.filter { ids.contains($0.key) }
+            }
             guard holds, held == nil, let first = new.first?.id, first != messages.first?.id,
-                  !messages.contains(where: { $0.id == first }),
                   let marker = content.marker, let clip = marker.enclosingScrollView?.contentView else { return }
             let view = marker.convert(clip.bounds, from: clip)
             // The topmost on screen, unless it is gone.
             guard let top = messages.first(where: { message in
-                (rows[message.id]?.maxY ?? -.infinity) > view.minY && new.contains { $0.id == message.id }
+                shown.contains(message.id) && (rows[message.id]?.maxY ?? -.infinity) > view.minY
+                    && new.contains { $0.id == message.id }
             })?.id, let row = rows[top] else { return }
             // Not within 0...1 for a row partly out of the view.
             let room = view.height - row.height

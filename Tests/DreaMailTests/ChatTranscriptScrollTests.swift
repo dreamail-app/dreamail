@@ -440,17 +440,52 @@ final class ChatTranscriptScrollTests: XCTestCase {
         }
     }
 
-    /// A full window drops its oldest message for each new one.
-    func testTheOldestMessageDroppedForANewOneDoesNotMoveTheRows() throws {
+    /// A row that comes back to the view is where it was, and says nothing.
+    func testOlderMessagesAboveAfterScrollingUpAndDownDoNotMoveTheRows() throws {
+        open()
+        scroll(600)
+        for _ in 0..<4 { for step in [300, 300, -300, -300] as [CGFloat] { scroll(step) } }
+        let row = try XCTUnwrap(chat.cached.first { (place(of: $0.id)?.top ?? -1) > 50 }).id
+        let top = try XCTUnwrap(place(of: row)).top, saved = shell.scrollAnchors[bo]
+        addOlder(150)
+        try assertStays(row, at: top, "150 older")
+        XCTAssertEqual(shell.scrollAnchors[bo], saved)
+    }
+
+    func testThePlacesOfMessagesThatLeftAreDropped() {
+        let layout = ChatTranscriptScroll.Layout()
+        for n in 0..<500 {
+            layout.rows["m\(n)"] = .zero
+            layout.update((n..<n + 40).map { message($0) }, holds: true)
+        }
+        XCTAssertLessThanOrEqual(layout.rows.count, 40)
+        XCTAssertNotNil(layout.rows["m499"])
+    }
+
+    /// Sent while the older messages load: the send wins.
+    func testASendInTheSameUpdateAsOlderMessagesGoesToTheEnd() {
         open()
         scroll(500)
-        let row = try XCTUnwrap(chat.cached.first { (place(of: $0.id)?.top ?? -1) > 50 }).id
-        let top = try XCTUnwrap(place(of: row)).top
-        for n in 40...44 {
-            chat.cached.removeFirst()
-            chat.cached.append(message(n))
-            settle()
-            try assertStays(row, at: top, "message \(n)")
+        shell.sends[bo, default: 0] += 1
+        addOlder(50)
+        assertAtEnd("sent")
+    }
+
+    /// A full window drops its oldest message for each new one, many at once
+    /// after sleep.
+    func testTheOldestMessagesDroppedForNewOnesDoNotMoveTheRows() throws {
+        for count in [1, 5, 20, 50, 100] {
+            open(cached: (0..<200).map { message($0) })
+            scroll(3000)
+            let row = try XCTUnwrap(chat.cached.first { (place(of: $0.id)?.top ?? -1) > 50 }).id
+            let top = try XCTUnwrap(place(of: row)).top, saved = shell.scrollAnchors[bo]
+            for round in 0..<(count == 1 ? 3 : 1) {
+                let next = 200 + round * count
+                chat.cached = Array(chat.cached.dropFirst(count)) + (next..<next + count).map { message($0) }
+                settle()
+                try assertStays(row, at: top, "\(count) at once, \(row)")
+                XCTAssertEqual(shell.scrollAnchors[bo], saved, "\(count) at once")
+            }
         }
     }
 
