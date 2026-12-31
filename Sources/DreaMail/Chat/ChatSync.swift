@@ -504,6 +504,8 @@ extension ChatIntegration {
             let fresh = try await refreshSpace(client, grant: grant, accountId: accountId, row: row,
                                                pageSize: pageSize, readState: readState,
                                                userName: account.userName, started: started)
+            // The notice is about the open conversation: this one reads well.
+            if fresh != nil, failures[accountId] == Self.conversationMessage { failures[accountId] = nil }
             // Only the open conversation's 3 s reads, after the first list poll.
             if !readState, let fresh, fresh > 0, swept.contains(accountId) {
                 sound.notify(newIncoming: [key: fresh], firstSync: false)

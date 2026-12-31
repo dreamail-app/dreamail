@@ -442,6 +442,9 @@ final class ChatPaceTests: XCTestCase {
             await p.chat.refresh(accountId: Self.first)
             XCTAssertEqual(p.chat.failures[Self.first], ChatIntegration.conversationMessage,
                            "a good round leaves the notice: \(code)")
+            await p.chat.open(Self.key(2))
+            XCTAssertNil(p.chat.failures[Self.first], "another conversation, read well: \(code)")
+            await p.chat.open(Self.key(1))
             p.context.accountIds = [Self.first]
             p.context.openSpace = Self.key(1)
             p.forget()
