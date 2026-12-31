@@ -807,6 +807,32 @@ final class RPGPEngineTests: XCTestCase {
         }
     }
 
+    /// An older secret backup does not replace the stored secret half, which
+    /// may hold a newer subkey, unless DreaMail asks to import it again.
+    func testAnOlderBackupKeepsTheStoredSecretHalf() async throws {
+        let sound = aliceJSON.replacingOccurrences(of: #""has_secret":false"#, with: #""has_secret":true"#)
+        let older = sound.replacingOccurrences(of: #""expires":null"#, with: #""expires":1900000000"#)
+        let secret = Data("stored secret".utf8)
+        let cases: [(name: String, stored: Data?, summary: String, replaced: Bool)] = [
+            ("sound", secret, sound, false),
+            ("needs re-protection", secret, String(sound.dropLast()) + #","signing_usability":"needs_reprotection"}"#, true),
+            ("broken", secret, sound.replacingOccurrences(of: #""valid""#, with: #""broken""#), true),
+            ("none", nil, sound, true),
+        ]
+        for (name, stored, summary, replaced) in cases {
+            let store = MemoryStore()
+            store.stored[alice] = reserialized
+            store.secretByKey[alice] = stored
+            let (engine, canned) = engine(#"{"ok":true,"keys":[\#(older)]}"#, data: reserialized, store: store)
+            canned.inspected[reserialized] = RPGPRawReply(json: Data(#"{"ok":true,"keys":[\#(aliceJSON)]}"#.utf8), data: Data())
+            canned.inspected[secret] = RPGPRawReply(json: Data(#"{"ok":true,"keys":[\#(summary)]}"#.utf8), data: Data())
+            let imported = try await engine.importSecretKeys(Data("backup".utf8))
+            XCTAssertEqual(imported.map(\.keptOverOlderCopy), [true], name)
+            XCTAssertEqual(imported.map(\.hasSecretKey), [replaced], name)
+            XCTAssertEqual(store.addedSecretKeys.last?.map(\.key), replaced ? [alice] : [], name)
+        }
+    }
+
     /// Round 2: an older copy cannot bring an expired key back either.
     func testAStoredExpiredKeyIsNotReplacedByAValidCopy() async throws {
         let store = MemoryStore()

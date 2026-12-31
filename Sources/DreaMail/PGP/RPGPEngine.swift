@@ -139,8 +139,8 @@ struct RPGPEngine: OpenPGPEngine {
     /// shortcut: a renewal of an expired key, an expiry its owner brought
     /// forward and a newer export without the old revocations are also kept
     /// out until the stored key is deleted, and an older copy that differs in
-    /// neither way (e.g. only in a subkey's expiry) still replaces it; telling
-    /// newer from older, by merging certificates, belongs in the library.
+    /// neither way (e.g. only in a subkey's expiry) still replaces it; until
+    /// the two are merged with the library's `dm_pgp_merge_certificates`.
     private func keepingRevocations(_ blocks: [PGPArmoredKey], _ keys: [PGPKeySummary])
         async throws -> ([PGPArmoredKey], [PGPKeySummary]) {
         var kept: [PGPArmoredKey] = []
@@ -201,8 +201,21 @@ struct RPGPEngine: OpenPGPEngine {
         let (kept, summaries) = try await keepingRevocations(read.publicBlocks, read.publicKeys)
         // No new secret half beside a stored certificate that cannot be read.
         let refused = summaries.filter(\.isUnusableCopy)
+        // Beside a certificate kept over an older copy, the stored secret half
+        // stays too: the file's may lack a newer subkey, and its mail could no
+        // longer be read. Not one that must be re-protected or cannot be read
+        // or used: there DreaMail itself asks for this import.
+        var ownSecret: Set<PGPKeyReference> = []
+        for key in summaries.filter(\.keptOverOlderCopy).map(\.key) {
+            guard let secret = try await store.secretKey(key),
+                  let own = try await inspect(stored: [PGPArmoredKey(key: key, armored: secret)]).first,
+                  !own.needsReprotection, !own.isUnusableCopy else { continue }
+            ownSecret.insert(key)
+        }
         try await store.addCertificates(kept)
-        try await store.addSecretKeys(read.secretBlocks.filter { block in !refused.contains { $0.key == block.key } })
+        try await store.addSecretKeys(read.secretBlocks.filter { block in
+            !ownSecret.contains(block.key) && !refused.contains { $0.key == block.key }
+        })
         // Each key's standing is the stored certificate's, not the file's.
         return read.keys.map { key in
             if let old = refused.first(where: { $0.key == key.key }) { return old }
@@ -210,6 +223,7 @@ struct RPGPEngine: OpenPGPEngine {
             if let own = summaries.first(where: { $0.key == key.key }) {
                 key.validity = own.validity
                 key.keptOverOlderCopy = own.keptOverOlderCopy
+                key.hasSecretKey = key.hasSecretKey && !ownSecret.contains(key.key)
             }
             return key
         }
