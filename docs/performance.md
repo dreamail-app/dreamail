@@ -118,7 +118,42 @@ and a run that measures none ends red.
 **Plain-text messages only.** WebKit paints no HTML message on the virtual
 runner, so this comparison says nothing about HTML messages.
 
-Run 52724932153, 30 December 2026: a virtual M1 Mac without a GPU of its own,
+Compare the apps within one table, never a figure of one table with a figure
+of another: the runners differ.
+
+**With Flectar Mail.** Run 52985034710, 31 December 2026: a virtual Mac of the
+same kind as below, in a window of 1320 x 1120 points. DreaMail is `main` at
+32451d07, after 0.14.7. Median (lowest – highest), all samples valid. **DreaMail
+reads a local database filled before and does not sync; the others had all 860
+messages on the disk and stayed connected to a local IMAP server.**
+
+| | Samples | DreaMail | Thunderbird 162.0 | Betterbird 153.9.0 | Flectar Mail 0.1.0 |
+|---|---:|---:|---:|---:|---:|
+| Launch to window, ms | 5 | 1559 (1422 – 1695) | 1281 (1239 – 1398) | 1499 (1417 – 1749) | 450 (380 – 566) |
+| Launch to list, ms | 5 | 2715 (2255 – 3156) | 2073 (2064 – 2182) | 2514 (2334 – 2816) | 533 (446 – 630) |
+| Click to first change, ms | 42 | 240 (184 – 340) | 81 (63 – 150) | 88 (73 – 106) | 105 (92 – 131) |
+| Click to whole message, ms | 42 | 240 (184 – 340) | 98 (66 – 183) | 110 (75 – 131) | 105 (92 – 131) |
+| Memory, footprint, MB | 2 | 146.6 (145.2 – 148.0) | 482.6 (482.3 – 482.9) | 468.6 (464.5 – 472.6) | 81.8 (81.5 – 82.1) * |
+| Memory, RSS summed, MB | 2 | 244.6 (243.1 – 246.1) | 1273.8 (1272.6 – 1275.0) | 1192.3 (1185.1 – 1199.6) | 321.6 (321.1 – 322.2) * |
+| CPU at rest, ms per s | 2 | 0.07 (0.06 – 0.09) | 5.07 (4.49 – 5.65) | 8.35 (4.25 – 12.46) | 0.88 (0.78 – 0.97) * |
+| Wakeups at rest, per s | 2 | 0.06 (0.05 – 0.07) | 1.25 (1.25 – 1.25) | 1.65 (1.08 – 2.21) | 0.54 (0.53 – 0.55) * |
+
+\* Not taken quite like the others: about two minutes after the launch instead
+of one, after its list had been scrolled up and down and read through
+accessibility. Flectar Mail opens where it was left, which the script did not
+expect.
+
+- This DreaMail loads a message's text when the mouse button goes down. The
+  benchmark lets go of the button at once, so it gives that almost no time; a
+  person holds it longer. Its clicks here do not show what that change brings.
+- Hyperbox 0.1.85 has no figures: when an account is added by hand it accepts
+  no test certificate, neither for `localhost` nor for 127.0.0.1.
+- Nimbra 0.1.89 has no figures: it connected and showed its list, but puts an
+  answer and its message in one row, so one of the three messages had no row of
+  its own and the script scrolled past the other two. Whether its message text
+  shows on this runner is not known.
+
+**An earlier run.** Run 52724932153, 30 December 2026: a virtual M1 Mac without a GPU of its own,
 3 cores, 7.5 GB, macOS 27.0.1. Median (lowest – highest), all samples
 valid. DreaMail is v0.14.6. **It reads a local database filled before and does
 not sync, while the others stay connected to a local IMAP server**: this
@@ -152,15 +187,12 @@ launch of the same versions on the same kind of runner, in a window of
 | Launch to window, ms | 1306 (1165 – 1758) | 1510 (1351 – 1610) | 1365 (1251 – 1473) |
 | Launch to list, ms | 1839 (1748 – 2067) | 2410 (2268 – 2715) | 2190 (2099 – 2389) |
 
-DreaMail showed its list before Thunderbird in both runs. Against Betterbird
-it was faster in this one and slower in the later one, so the two runs name no
-winner there.
+The order changes from run to run. DreaMail showed its list before Thunderbird
+in these two runs and after it in the one of 31 December; before Betterbird
+here and after it in the two later runs. So the runs name no winner among
+these three.
 
-Flectar Mail, Hyperbox and Nimbra have no figures
-because the benchmark's own script failed on them, not the apps: it did not
-recognise Flectar's subjects without "Re:" (and only one of the four messages
-was wholly in sight there), did not recognise Hyperbox's password
-field, which has no name, and typed a server name into Nimbra's port field.
+In run 52724932153 the script failed on Flectar Mail, Hyperbox and Nimbra.
 
 - Mailbox: Flectar's generator at a pinned commit, 860 messages. The IMAP
   clients get them from GreenMail on localhost. DreaMail has no IMAP: a
