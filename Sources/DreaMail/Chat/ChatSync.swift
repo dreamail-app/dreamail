@@ -24,6 +24,8 @@ enum ChatPolling {
     /// Conversations one quick check reads at most, the newest first; the
     /// others wait for the next one.
     static let checkReads = 20
+    /// Marks-as-read made in a pause that one poll sends at most.
+    static let unsentMarks = 20
     /// The retention rules run this often, network or not (§9.3).
     static let purgeEvery: TimeInterval = 3600
     /// Truncated exponential backoff (§5.4): 2, 4, 8 … 64 s.
@@ -345,7 +347,11 @@ extension ChatIntegration {
             guard isCurrent(accountId, started) else { return }
             noteGrant(grant, accountId: accountId)
             // First: the read states asked below must not undo them.
-            for (key, mark) in unsentMarks where key.accountId == accountId { await markRead(key, unsent: mark) }
+            for key in unsentMarks.keys.filter({ $0.accountId == accountId }).prefix(ChatPolling.unsentMarks) {
+                // Looked up again: gone or replaced while the one before was sent.
+                guard isCurrent(accountId, started), let mark = unsentMarks[key] else { continue }
+                await markRead(key, unsent: mark)
+            }
             guard isCurrent(accountId, started) else { return }
             guard status(for: accountId) == .connected, !isPaused(accountId) else { throw CancellationError() }
             let account = try await db.read { try ChatStore.account($0, accountId: accountId) }
@@ -544,8 +550,9 @@ extension ChatIntegration {
                 let marks = readMarks[key, default: (0, 0)]
                 let read = try await client.readState(space: space).flatMap(ChatClient.parseTime)
                 guard isCurrent(accountId, started) else { return nil }
-                // Marked read here meanwhile: this answer may be older.
-                if marks.begun == marks.ended, readMarks[key, default: (0, 0)].begun == marks.begun {
+                // Marked read here meanwhile, or not told to Google yet: this answer may be older.
+                if marks.begun == marks.ended, readMarks[key, default: (0, 0)].begun == marks.begun,
+                   unsentMarks[key] == nil {
                     try await db.write {
                         try ChatStore.saveReadState($0, accountId: accountId, space: space, lastRead: read)
                     }
@@ -632,13 +639,15 @@ extension ChatIntegration {
     /// Marks a conversation read (§12): here at once, then on Google up to
     /// its newest message. Without `chat.users.readstate` only here (§7).
     /// When Google refuses, the conversation is unread again here and the
-    /// panel says why. `automatic` (seen, not asked for) waits the backoff
-    /// after a failure: unread again, it would be tried every second. During
-    /// a pause only here; the next poll sends it (`unsent`).
+    /// panel says why. `automatic` (seen, not asked for) goes no further than
+    /// the newest message loaded in the panel, and waits the backoff after a
+    /// failure: unread again, it would be tried every second. During a pause,
+    /// or when Google asks for one, only here: the next poll sends it (`unsent`).
     func markRead(_ key: ChatSpaceItem.Key, automatic: Bool = false,
                   unsent: (previous: Date?, upTo: Date)? = nil) async {
         let accountId = key.accountId
-        if automatic, markWait(key) > 0 { return }
+        let seen = automatic ? messages[accountId + "|" + key.space]?.map(\.created).max() : nil
+        if automatic, seen == nil || markWait(key) > 0 { return }
         guard status(for: accountId) == .connected || status(for: accountId) == .needsConsent,
               unsent != nil || spaces.first(where: { $0.key == key })?.unread == true else { return }
         // This mark takes the place of one still to send.
@@ -648,14 +657,16 @@ extension ChatIntegration {
         // The read time before, once it was changed here.
         var restore: Date?? = nil
         var written: Date?
+        var turn = 0
         do {
             let found = try await db.read { db in
                 try (ChatStore.newestMessage(db, accountId: accountId, space: key.space),
                      ChatSpaceRecord.fetchOne(db, key: ["accountId": accountId, "name": key.space]))
             }
-            guard let row = found.1, let newest = unsent?.upTo ?? found.0 ?? row.lastActive,
+            guard let row = found.1, let newest = unsent?.upTo ?? seen ?? found.0 ?? row.lastActive,
                   isCurrent(accountId, started) else { return }
             readMarks[key, default: (0, 0)].begun += 1
+            turn = readMarks[key, default: (0, 0)].begun
             defer { readMarks[key, default: (0, 0)].ended += 1 }
             if unsent == nil {
                 try await db.write {
@@ -680,12 +691,18 @@ extension ChatIntegration {
             // Read further elsewhere since: an older time would make it unread there.
             if unsent != nil, let read = try await client.readState(space: key.space).flatMap(ChatClient.parseTime),
                read >= newest { return }
-            guard isCurrent(accountId, started) else { return }
+            // A newer mark begun meanwhile goes further than this one.
+            guard isCurrent(accountId, started), readMarks[key]?.begun == turn else { return }
             try await client.markRead(space: key.space, at: ChatClient.formatTime(newest.addingTimeInterval(0.001)))
             markStumbles[key] = nil
         } catch {
             guard isCurrent(accountId, started), !(error is CancellationError),
                   (error as? URLError)?.code != .cancelled else { return }
+            if case ChatError.rateLimited = error, let previous = restore, let mine = written {
+                // Not refused, only later: still read here.
+                if readMarks[key]?.begun == turn { unsentMarks[key] = (previous, mine) }
+                return await noteFailureQuietly(error, accountId: accountId)
+            }
             let count = markStumbles[key, default: (0, .distantPast)].count + 1
             markStumbles[key] = (count, now().addingTimeInterval(
                 ChatPolling.backoff(attempt: count, retryAfter: nil, jitter: .random(in: 0...1))))

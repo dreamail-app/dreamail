@@ -612,7 +612,9 @@ final class ChatShell {
                   self.inFront() else { return }
             // Only the dwell is cancelled by leaving: a request already sent
             // runs to its end in a task of its own.
-            Task { await integration.markRead(space.key) }
+            // Opened again: tried at once, whatever failed before.
+            integration.markStumbles[space.key] = nil
+            Task { await integration.markRead(space.key, automatic: true) }
         }
     }
 
