@@ -3519,7 +3519,9 @@ final class AppDatabase: @unchecked Sendable {
         m.registerMigration("v113") { db in
             try db.execute(sql: """
                 DELETE FROM googleChatLinkPreview
-                WHERE url LIKE 'https://%reddit.com/%' OR url LIKE 'https://redd.it/%'
+                WHERE url LIKE 'https://reddit.com%' OR url LIKE 'https://www.reddit.com%'
+                    OR url LIKE 'https://old.reddit.com%' OR url LIKE 'https://new.reddit.com%'
+                    OR url LIKE 'https://m.reddit.com%' OR url LIKE 'https://redd.it%'
                 """)
         }
         return m

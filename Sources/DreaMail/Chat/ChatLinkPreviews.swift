@@ -86,9 +86,14 @@ enum ChatLinkPreviews {
                 let (data, http) = try await RemoteImageFetcher.download(
                     url, accept: acceptHeader, maxBytes: maxPageBytes, truncating: true, transport: transport)
                 let mime = (http.mimeType ?? "").lowercased()
-                found = mime == "text/html" || mime == "application/xhtml+xml"
-                    ? (http.url ?? URL(string: url)).flatMap { parse(data, pageURL: $0, charset: http.textEncodingName) }
-                    : nil
+                let landed = http.url ?? URL(string: url)
+                if let link = landed.flatMap({ redditLink($0.absoluteString) }) {
+                    // A shortener, or a Reddit host not listed (`np.`).
+                    found = try await redditPage(link, transport: transport)
+                } else {
+                    found = mime == "text/html" || mime == "application/xhtml+xml"
+                        ? landed.flatMap { parse(data, pageURL: $0, charset: http.textEncodingName) } : nil
+                }
             }
         } catch {
             if RemoteImageFetcher.isRefusal(error) { return nil }
@@ -282,10 +287,12 @@ enum ChatLinkPreviews {
 
     // MARK: Reddit (DEC-336)
 
-    /// A link to Reddit. `other` (a community, a profile, `redd.it`) has no
-    /// card: without scripts every page there is titled only "Reddit".
+    /// A link to Reddit. `other` (a community, a profile) has no card:
+    /// without scripts every page there is titled only "Reddit".
     enum RedditLink: Equatable {
-        case post(sub: String, id: String)
+        /// `sub` is the community the link names; `redd.it/<id>`,
+        /// `/comments/<id>` and `/gallery/<id>` name none.
+        case post(sub: String?, id: String)
         /// `/r/<sub>/s/<token>`: Reddit redirects it to the post.
         case share(sub: String, token: String)
         case other
@@ -300,27 +307,35 @@ enum ChatLinkPreviews {
     static func redditLink(_ url: String) -> RedditLink? {
         guard let components = URLComponents(string: url), components.scheme?.lowercased() == "https",
               let host = components.host?.lowercased(), redditHosts.contains(host) else { return nil }
-        func matches(_ part: String, _ pattern: String) -> Bool {
-            part.range(of: "\\A\(pattern)\\z", options: .regularExpression) != nil
-        }
         let path = components.path.split(separator: "/").map(String.init)
-        guard path.count >= 4, path[0] == "r", matches(path[1], "[A-Za-z0-9_]{2,22}") else { return .other }
-        // After the id: the title's slug, or a comment of the post.
-        if path[2] == "comments", matches(path[3], "[a-z0-9]{1,10}") { return .post(sub: path[1], id: path[3]) }
-        if path[2] == "s", path.count == 4, matches(path[3], "[A-Za-z0-9_-]{1,32}") {
-            return .share(sub: path[1], token: path[3])
+        var sub: String?
+        var id: String?
+        if host == "redd.it" {
+            id = path.count == 1 ? path[0] : nil
+        } else if path.count >= 2, ["comments", "gallery"].contains(path[0]) {
+            id = path[1]
+        } else if path.count >= 4, path[0] == "r", path[1].wholeMatch(of: /[A-Za-z0-9_]{2,22}/) != nil {
+            if path[2] == "s", path.count == 4, path[3].wholeMatch(of: /[A-Za-z0-9_-]{1,32}/) != nil {
+                return .share(sub: path[1], token: path[3])
+            }
+            // After the id: the title's slug, or a comment of the post.
+            sub = path[1]
+            id = path[2] == "comments" ? path[3] : nil
         }
-        return .other
+        guard let id, id.wholeMatch(of: /[a-z0-9]{1,10}/) != nil else { return .other }
+        return .post(sub: sub, id: id)
     }
 
     /// Reddit's oEmbed request for a checked community and id, never from
-    /// the message's text or a redirect's query.
-    static func redditOEmbedURL(sub: String, id: String) -> String {
-        "https://www.reddit.com/oembed?url=https%3A%2F%2Fwww.reddit.com%2Fr%2F\(sub)%2Fcomments%2F\(id)%2F"
+    /// the message's text or a redirect's query. Reddit wants a community
+    /// in the address but answers for the id alone: any does without one.
+    static func redditOEmbedURL(sub: String?, id: String) -> String {
+        "https://www.reddit.com/oembed?url=https%3A%2F%2Fwww.reddit.com%2Fr%2F\(sub ?? "reddit")%2Fcomments%2F\(id)%2F"
     }
 
-    /// The card of a post: its title, then its author and community. A
-    /// share link is followed first, only for the address it ends at.
+    /// The card of a post: its title, then its author and the community
+    /// the link names. A share link is followed first, only for the
+    /// address it ends at.
     private static func redditPage(_ link: RedditLink, transport: RemoteImageTransport) async throws -> Page? {
         var link = link
         if case .share(let sub, let token) = link {
@@ -333,8 +348,8 @@ enum ChatLinkPreviews {
         let (data, _) = try await RemoteImageFetcher.download(
             redditOEmbedURL(sub: sub, id: id), accept: oEmbedAccept, maxBytes: maxOEmbedBytes, transport: transport)
         guard let post = parseOEmbed(data) else { return nil }
-        return Page(siteName: "Reddit", title: post.title,
-                    summary: post.summary.map { "u/\($0) in r/\(sub)" } ?? "r/\(sub)", imageURL: nil)
+        let line = [post.summary.map { "u/\($0)" }, sub.map { "r/\($0)" }].compactMap { $0 }.joined(separator: " in ")
+        return Page(siteName: "Reddit", title: post.title, summary: line.isEmpty ? nil : line, imageURL: nil)
     }
 }
 

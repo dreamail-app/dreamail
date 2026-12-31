@@ -381,6 +381,9 @@ final class ChatLinkPreviewTests: XCTestCase {
     nonisolated static let redditPost = "https://www.reddit.com/r/samplegardens/comments/1abc2d/"
     nonisolated static let redditOEmbed =
         "https://www.reddit.com/oembed?url=https%3A%2F%2Fwww.reddit.com%2Fr%2Fsamplegardens%2Fcomments%2F1abc2d%2F"
+    /// For a link that names no community.
+    nonisolated static let redditOEmbedNoSub =
+        "https://www.reddit.com/oembed?url=https%3A%2F%2Fwww.reddit.com%2Fr%2Freddit%2Fcomments%2F1abc2d%2F"
     /// Reddit's answer in its recorded shape, with an invented post.
     nonisolated private static let goodRedditOEmbed = oEmbed("""
         "author_name":"sample_gardener","html":"\\u003cblockquote\\u003eNever shown\\u003c/blockquote\\u003e",
@@ -398,8 +401,16 @@ final class ChatLinkPreviewTests: XCTestCase {
         }
         XCTAssertEqual(ChatLinkPreviews.redditLink("https://www.reddit.com/r/samplegardens/s/AbCdEf1234?share_id=x"),
                        .share(sub: "samplegardens", token: "AbCdEf1234"))
+        for link in ["https://redd.it/1abc2d", "https://www.reddit.com/comments/1abc2d",
+                     "https://www.reddit.com/comments/1abc2d/my_first/?utm_source=share",
+                     "https://www.reddit.com/gallery/1abc2d"] {
+            XCTAssertEqual(ChatLinkPreviews.redditLink(link), .post(sub: nil, id: "1abc2d"), link)
+        }
         for other in ["https://www.reddit.com/", "https://www.reddit.com/r/samplegardens/",
-                      "https://www.reddit.com/user/sample_gardener/", "https://redd.it/1abc2d",
+                      "https://www.reddit.com/user/sample_gardener/", "https://redd.it/", "https://redd.it/1abc2d/more",
+                      "https://redd.it/1ABC2D", "https://www.reddit.com/gallery/", "https://www.reddit.com/comments/1abc%26x",
+                      "https://www.reddit.com/r/samplegardens/about/1abc2d/",
+                      "https://www.reddit.com/r/sample%E2%84%AA/comments/1abc2d/",
                       "https://www.reddit.com/r/samplegardens/comments/", "https://www.reddit.com/r/a/comments/1abc2d/",
                       "https://www.reddit.com/r/sample%26x/comments/1abc2d/",
                       "https://www.reddit.com/r/samplegardens/comments/1abc%0A/",
@@ -415,6 +426,7 @@ final class ChatLinkPreviewTests: XCTestCase {
             XCTAssertNil(ChatLinkPreviews.redditLink(page), page)
         }
         XCTAssertEqual(ChatLinkPreviews.redditOEmbedURL(sub: "samplegardens", id: "1abc2d"), Self.redditOEmbed)
+        XCTAssertEqual(ChatLinkPreviews.redditOEmbedURL(sub: nil, id: "1abc2d"), Self.redditOEmbedNoSub)
     }
 
     func testARedditPostAsksOnlyOEmbedAndShowsTitleAuthorAndCommunity() async throws {
@@ -470,12 +482,50 @@ final class ChatLinkPreviewTests: XCTestCase {
         }
     }
 
+    func testARedditPostLinkWithoutACommunityShowsOnlyTheAuthor() async throws {
+        let (transport, session) = streaming()
+        defer { session.finishTasksAndInvalidate() }
+        for (body, summary) in [(Self.goodRedditOEmbed, "u/sample_gardener"), (Self.oEmbed(#""title":"Untold""#), nil)] {
+            RemoteStubProtocol.state.reset([
+                Self.redditOEmbedNoSub: .init(status: 200, headers: ["Content-Type": "application/json"], body: body),
+            ])
+            let preview = try await ChatLinkPreviews.fetch("https://redd.it/1abc2d", transport: transport)
+            XCTAssertNotNil(preview)
+            XCTAssertEqual(preview?.summary, summary)
+            XCTAssertEqual(RemoteStubProtocol.state.requests.map { $0.url?.absoluteString }, [Self.redditOEmbedNoSub])
+        }
+    }
+
+    /// A shortener, or a Reddit host that is not listed: the page's final
+    /// address decides.
+    func testALinkThatEndsOnRedditFollowsTheRedditRules() async throws {
+        let (transport, session) = streaming()
+        defer { session.finishTasksAndInvalidate() }
+        func fetch(_ link: String, landingAt target: String) async throws -> ChatLinkPreview? {
+            RemoteStubProtocol.state.reset([
+                link: .init(status: 301, headers: ["Location": target], body: Data(), redirectTo: URL(string: target)),
+                target: .init(status: 200, headers: ["Content-Type": "text/html"], body: Self.html("<title>Reddit</title>")),
+                Self.redditOEmbed: .init(status: 200, headers: ["Content-Type": "application/json"],
+                                         body: Self.goodRedditOEmbed),
+            ])
+            return try await ChatLinkPreviews.fetch(link, transport: transport)
+        }
+        let np = "https://np.reddit.com/r/samplegardens/comments/1abc2d/"
+        let post = try await fetch(np, landingAt: Self.redditPost)
+        XCTAssertEqual(post?.summary, "u/sample_gardener in r/samplegardens")
+        XCTAssertEqual(RemoteStubProtocol.state.requests.map { $0.url?.absoluteString },
+                       [np, Self.redditPost, Self.redditOEmbed])
+        let community = "https://www.reddit.com/r/samplegardens/"
+        let none = try await fetch(Self.page, landingAt: community)
+        XCTAssertNil(none, "no card that says only Reddit")
+        XCTAssertEqual(RemoteStubProtocol.state.requests.map { $0.url?.absoluteString }, [Self.page, community])
+    }
+
     func testARedditLinkWithNothingToSayHasNoCard() async throws {
         let (transport, session) = streaming()
         defer { session.finishTasksAndInvalidate() }
         // A community or a profile: no card, and no request.
-        for link in ["https://www.reddit.com/r/samplegardens/", "https://www.reddit.com/user/sample_gardener/",
-                     "https://redd.it/1abc2d"] {
+        for link in ["https://www.reddit.com/r/samplegardens/", "https://www.reddit.com/user/sample_gardener/"] {
             RemoteStubProtocol.state.reset([
                 link: .init(status: 200, headers: ["Content-Type": "text/html"], body: Self.html("<title>Reddit</title>")),
             ])
@@ -499,11 +549,14 @@ final class ChatLinkPreviewTests: XCTestCase {
     func testStoredRedditCardsAreDroppedOnceByTheMigration() throws {
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q, upTo: "v112")
-        let kept = ["https://news.example.com/story", "https://notes.example.com/reddit"]
+        let kept = ["https://news.example.com/?u=https://www.reddit.com/r/samplegardens/", "https://news.example.com/story",
+                    "https://notreddit.com/r/samplegardens/"]
         try q.write { db in
             try db.execute(sql: "INSERT INTO account (id, displayName) VALUES ('a@example.com', 'A')")
             try db.execute(sql: "INSERT INTO googleChatAccount (accountId) VALUES ('a@example.com')")
-            for url in kept + [Self.redditPost, "https://reddit.com/r/samplegardens/", "https://redd.it/1abc2d"] {
+            for url in kept + [Self.redditPost, "https://www.reddit.com", "https://reddit.com?x=1",
+                               "https://old.reddit.com/r/samplegardens/", "https://new.reddit.com/", "https://m.reddit.com/",
+                               "https://redd.it/1abc2d"] {
                 try ChatLinkPreviewRecord(accountId: "a@example.com", url: url, fetchedAt: Self.clock, title: "Reddit",
                                           siteName: nil, summary: nil, imageData: nil, byteCount: 10).insert(db)
             }
