@@ -5,8 +5,9 @@ extension MailStore {
     /// Settings → Diagnostics: the report built from the current state and
     /// the redacted log (`DiagnosticsReport`). Read only; sends nothing.
     /// `chat`: the Chat build switch, passed in because only a few files may
-    /// name Chat code (DEC-121, `ChatConnectTests`).
-    func diagnosticsReport(chat: Bool, now: Date = Date()) async -> String {
+    /// name Chat code (DEC-121, `ChatConnectTests`); `chatPace`: how fast its
+    /// polling runs, numbers only.
+    func diagnosticsReport(chat: Bool, chatPace: String? = nil, now: Date = Date()) async -> String {
         let pool = db
         let queuedEdits: [String: Int] = (try? await pool.read { db in
             let rows = try Row.fetchAll(db, sql: """
@@ -47,6 +48,7 @@ extension MailStore {
             aiProviderKinds: AIFeatures.isEnabled ? LLMProviderStore.load().map(\.kind.rawValue) : [],
             calendar: CalendarFeatures.isEnabled,
             chat: chat,
+            chatPace: chatPace,
             pgp: openPGP.enabled,
             mcp: mcpRunning,
             offline: isOffline,

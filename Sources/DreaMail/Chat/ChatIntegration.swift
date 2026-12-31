@@ -112,6 +112,20 @@ final class ChatIntegration {
     /// The conversation open in the panel: its messages are kept loaded.
     @ObservationIgnored var openKey: (accountId: String, space: String)?
     @ObservationIgnored var syncTask: Task<Void, Never>?
+    /// The list round running, beside the open conversation's reads (DEC-339).
+    @ObservationIgnored var listRound: Task<Void, Never>?
+    @ObservationIgnored var nextList = Date.distantPast
+    /// Conversations whose messages are being read.
+    @ObservationIgnored var reading: Set<ChatSpaceItem.Key> = []
+    /// Conversations whose activity moved and whose messages are still to
+    /// read, per account: a round cut short does not lose them.
+    @ObservationIgnored var behind: [String: Set<String>] = [:]
+    /// Bumped when marking read starts and ends: a read state asked before
+    /// may be older and is not stored.
+    @ObservationIgnored var readMarks: [ChatSpaceItem.Key: Int] = [:]
+    /// `reload`s started, and the last one shown: they can end out of order.
+    @ObservationIgnored private var reloads = (started: 0, shown: 0)
+    @ObservationIgnored var pace = ChatPace()
     /// The panel's memory of an account (drafts, unsent messages, who
     /// reacted) goes with it: set by `ChatShell`.
     @ObservationIgnored var onForget: (@MainActor (String) -> Void)?
@@ -129,10 +143,16 @@ final class ChatIntegration {
     @ObservationIgnored var linkPreviewsLoading: Set<String> = []
     @ObservationIgnored var lastMediaStart = Date.distantPast
     let now: @MainActor () -> Date
+    /// The polling loop's sleep, in seconds.
+    let sleep: @MainActor (TimeInterval) async -> Void
 
-    init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() }) {
+    init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() },
+         sleep: @escaping @MainActor (TimeInterval) async -> Void = {
+             try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000))
+         }) {
         deps = dependencies
         self.now = now
+        self.sleep = sleep
     }
 
     func status(for accountId: String) -> ChatAccountStatus {
@@ -232,6 +252,7 @@ final class ChatIntegration {
         polledAt[accountId] = nil
         grants[accountId] = nil
         refreshing.remove(accountId)
+        behind[accountId] = nil
         swept.remove(accountId)
         spaces.removeAll { $0.accountId == accountId }
         messages = messages.filter { !$0.key.hasPrefix(accountId + "|") }
@@ -288,6 +309,8 @@ final class ChatIntegration {
     /// `messages` and `polledAt`. Only connected accounts are shown.
     func reload() async {
         guard deps.enabled else { return }
+        reloads.started += 1
+        let turn = reloads.started
         let open = openKey
         let read = try? await deps.database().read { db in
             try (ChatStore.spaces(db),
@@ -295,7 +318,8 @@ final class ChatIntegration {
                  open.map { try ChatStore.messages(db, accountId: $0.accountId, space: $0.space) },
                  open.map { try ChatStore.mentionMembers(db, accountId: $0.accountId, space: $0.space) })
         }
-        guard let read else { return }
+        guard let read, turn > reloads.shown else { return }
+        reloads.shown = turn
         // Set only when changed: the open conversation is read every 3 s,
         // and a read that changed nothing must not redraw the panel.
         let listed = read.0.filter { connected.contains($0.accountId) }
@@ -398,8 +422,9 @@ final class ChatIntegration {
     private func pause(_ accountId: String, retryAfter: TimeInterval?) {
         let attempt = failuresInARow[accountId, default: 0] + 1
         failuresInARow[accountId] = attempt
-        pausedUntil[accountId] = now().addingTimeInterval(ChatPolling.backoff(
-            attempt: attempt, retryAfter: retryAfter, jitter: Double.random(in: 0...1)))
+        // Two reads can fail at once: the second never shortens the first's Retry-After.
+        pausedUntil[accountId] = max(pausedUntil[accountId] ?? .distantPast, now().addingTimeInterval(
+            ChatPolling.backoff(attempt: attempt, retryAfter: retryAfter, jitter: Double.random(in: 0...1))))
     }
 
     func isPaused(_ accountId: String) -> Bool {

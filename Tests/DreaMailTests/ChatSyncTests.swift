@@ -394,13 +394,15 @@ final class ChatSyncTests: XCTestCase {
         XCTAssertEqual(ChatPolling.jittered(60, fraction: 7), 75)
     }
 
-    /// DEC-152: 3 s with the panel on screen and the app frontmost, 10 s in
-    /// Low Power, never hidden or in the background (the list alone polls).
+    /// DEC-152, DEC-339: with the panel on screen, 3 s with the app frontmost
+    /// and 5 s without, 10 s in Low Power; never while it cannot be seen (the
+    /// list alone polls).
     func testOpenConversationCadence() {
         XCTAssertEqual(ChatPolling.openInterval(panelShown: true, appActive: true, lowPower: false), 3)
         XCTAssertEqual(ChatPolling.openInterval(panelShown: true, appActive: true, lowPower: true), 10)
         XCTAssertNil(ChatPolling.openInterval(panelShown: false, appActive: true, lowPower: false))
-        XCTAssertNil(ChatPolling.openInterval(panelShown: true, appActive: false, lowPower: false))
+        XCTAssertEqual(ChatPolling.openInterval(panelShown: true, appActive: false, lowPower: false), 5)
+        XCTAssertEqual(ChatPolling.openInterval(panelShown: true, appActive: false, lowPower: true), 10)
         XCTAssertNil(ChatPolling.openInterval(panelShown: false, appActive: false, lowPower: true))
     }
 

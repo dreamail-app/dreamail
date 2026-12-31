@@ -1043,7 +1043,8 @@ final class ChatConnectTests: XCTestCase {
         nonisolated(unsafe) var grantedScope = ChatScope.read.joined(separator: " ")
         var chat: ChatIntegration!
 
-        init(enabled: Bool = true, now: @escaping @MainActor () -> Date = { ChatConnectTests.clock }) throws {
+        init(enabled: Bool = true, now: @escaping @MainActor () -> Date = { ChatConnectTests.clock },
+             sleep: (@MainActor (TimeInterval) async -> Void)? = nil) throws {
             let queue = try DatabaseQueue()
             try AppDatabase.migrator.migrate(queue)
             try queue.write { db in
@@ -1062,7 +1063,8 @@ final class ChatConnectTests: XCTestCase {
                     return ChatConnectTests.tokenResponse(scope: self.grantedScope)
                 },
                 deleteRefreshToken: { [deleted] in deleted.add($0) })
-            chat = ChatIntegration(dependencies: deps, now: now)
+            chat = sleep.map { ChatIntegration(dependencies: deps, now: now, sleep: $0) }
+                ?? ChatIntegration(dependencies: deps, now: now)
         }
 
         /// Connected as after a PR 3 consent: the cache's row and the token.
