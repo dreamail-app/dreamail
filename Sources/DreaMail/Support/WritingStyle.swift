@@ -4,8 +4,9 @@ import NaturalLanguage
 
 /// How the user writes, as a hosted model is told it (#697, DEC-330): only
 /// numbers, booleans and cases of the fixed lists below. `prompt` is the only
-/// text made from it, so no word of an earlier message can get there. Never
-/// add a String here.
+/// text made from it, so no word of an earlier message can get there; the one
+/// text added to it is the sender name of Settings (DEC-333). Never add a
+/// String here.
 struct WritingHabits: Equatable, Sendable {
     enum Source: Equatable, Sendable { case recipients, language }
 
@@ -87,6 +88,7 @@ struct WritingHabits: Equatable, Sendable {
         var greeting: Greeting?
         var addressee = Addressee.nobody
         var closing: Closing?
+        var signs: SenderName.Form?
         var words: Int
         var sentences: Int
         var address: Address?
@@ -100,6 +102,7 @@ struct WritingHabits: Equatable, Sendable {
     var greeting: Greeting?
     var addressee: Addressee?
     var closing: Closing?
+    var signs: SenderName.Form?
     var words: Int
     var wordsPerSentence: Int
     var address: Address?
@@ -116,6 +119,13 @@ struct WritingHabits: Equatable, Sendable {
         let greeted = messages.filter { [greeting] in $0.greeting != nil && $0.greeting == greeting }
         addressee = Self.usual(greeted.map(\.addressee))
         closing = Self.usual(messages.compactMap(\.closing))
+        // A name leaves the Mac: only what two messages and most of them say.
+        // "None" needs most of all messages: a nickname is not told, not absent.
+        let signed = messages.compactMap(\.signs)
+        signs = Self.usual(signed).flatMap { form in
+            let votes = signed.filter { $0 == form }.count
+            return votes > 1 && votes * 2 > (form == .nothing ? messages.count : signed.count) ? form : nil
+        }
         // Rounded: a typical length, not one message's.
         words = max(5, (Self.median(messages.map(\.words)) + 5) / 10 * 10)
         wordsPerSentence = max(1, Self.median(messages.map { $0.words / max(1, $0.sentences) }))
@@ -136,7 +146,7 @@ struct WritingHabits: Equatable, Sendable {
     private static func median(_ values: [Int]) -> Int { values.sorted()[values.count / 2] }
 
     /// The exact text a hosted model gets (`StyleContext.hosted`).
-    var prompt: String {
+    func prompt(_ name: SenderName) -> String {
         var lines = ["How the user usually writes, worked out from their earlier messages "
             + (source == .recipients ? "to these recipients" : "in this language")
             + ". Follow these habits where the request, the draft and the conversation leave the choice open:"]
@@ -145,6 +155,11 @@ struct WritingHabits: Equatable, Sendable {
                          : "- Greeting: \"\(greeting.rawValue)\", \((addressee ?? .nobody).rawValue)")
         }
         if let closing { lines.append("- Closing: " + (closing == .nothing ? "none" : "\"\(closing.rawValue)\"")) }
+        if signs == .nothing {
+            lines.append("- Name under the closing: none")
+        } else if let text = signs.flatMap({ name.texts[$0] }) {
+            lines.append("- Name under the closing: \"\(text)\"")
+        }
         lines.append("- Length: about \(words) words between greeting and closing, about \(wordsPerSentence) per sentence")
         if let address { lines.append("- Form of address: \(address.rawValue)") }
         if let register { lines.append("- Tone: \(register == .formal ? "formal" : "friendly, informal")") }
@@ -156,8 +171,9 @@ struct WritingHabits: Equatable, Sendable {
 // MARK: - Reading one message
 
 extension WritingHabits.OfMessage {
-    /// `text`: `WritingStyle.authoredText`. `language` as `HelpMeWrite.languageName` gives it.
-    init(_ text: String, language: String?) {
+    /// `language` as `HelpMeWrite.languageName` gives it.
+    /// `text` and `block`: `WritingStyle.authored`.
+    init(_ text: String, language: String?, name: SenderName = .init(), block: [String] = []) {
         let lines = text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         (greeting, addressee) = Self.greeting(lines.first ?? "")
@@ -168,6 +184,8 @@ extension WritingHabits.OfMessage {
         // "Hi Tom,\nThanks!\nSee attached.": with no text before it, it opens the mail.
         let closing = Self.closing(in: lines).flatMap { $0.line > greeted ? $0 : nil }
         self.closing = closing?.0 ?? (Self.endsInProse(lines) ? .nothing : nil)
+        signs = Self.signs(lines, closing: closing?.line, inProse: self.closing == .nothing, name: name,
+                           block: block.isEmpty ? .nothing : name.form(in: block))
         let body = lines[greeted..<max(greeted, closing?.line ?? lines.count)].joined(separator: "\n")
         words = HelpMeWrite.wordCount(body)
         let tokenizer = NLTokenizer(unit: .sentence)
@@ -228,6 +246,25 @@ extension WritingHabits.OfMessage {
         }?.0
     }
 
+    /// How the user signs: on the closing's line, on the next one or, with no
+    /// closing read, on one of the last (a P.S. or a legal notice may follow).
+    /// With no name typed, as the signature `block` does (`nothing` without
+    /// one). Nil when other text may be a signature.
+    private static func signs(_ lines: [String], closing: Int?, inProse: Bool, name: SenderName,
+                              block: SenderName.Form?) -> SenderName.Form? {
+        guard !name.texts.isEmpty, let last = lines.last else { return nil }
+        guard let closing else {
+            let end = lines.dropFirst(lines.count > 1 ? 1 : 0).suffix(6)
+            if let form = end.reversed().lazy.compactMap({ name.form(of: $0) }).first { return form }
+            return inProse && !end.contains(where: isSignatureLine) ? block : nil
+        }
+        if let form = name.form(of: lines[closing], closes: true) { return form }
+        guard closing + 1 == lines.count else { return name.form(of: lines[closing + 1]) }
+        // "Grazie Marco" may name either of the two.
+        let line = last.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " ,.!;:"))
+        return block != .nothing || InlineSuggestions.closings.contains(line) ? block : nil
+    }
+
     /// The mail stops with a sentence. False when it may have a signature, a
     /// closing `closing(in:)` did not take, or a sign-off that is not in the
     /// list ("Con affetto,\nTeo").
@@ -250,10 +287,14 @@ extension WritingHabits.OfMessage {
         return (greeting, addressee(rest))
     }
 
+    static func isTitle(_ word: String) -> Bool {
+        titles.contains(word.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+    }
+
     private static let titles: Set<String> = [
         "dott", "dottor", "dottore", "dottoressa", "dott.ssa", "dr", "dr.ssa", "prof", "prof.ssa", "professor",
         "professore", "professoressa", "ing", "avv", "avvocato", "arch", "sig", "sig.ra", "sig.na", "signor",
-        "signora", "signore", "mr", "mrs", "ms", "miss", "mx",
+        "signora", "signore", "mr", "mrs", "ms", "miss", "mx", "rag", "geom", "rev",
     ]
     private static let roles: Set<String> = [
         "sir", "sirs", "madam", "sir/madam", "madam/sir", "hiring", "manager", "committee", "editor", "editors",
@@ -315,23 +356,29 @@ struct WritingStyle: Equatable, Sendable {
         var language: String?
         var habits: WritingHabits.OfMessage
 
-        init(id: String, text: String) {
+        init(id: String, text: String, block: [String] = [], name: SenderName = .init()) {
             self.id = id
             language = HelpMeWrite.languageName(text)
-            habits = .init(text, language: language)
+            habits = .init(text, language: language, name: name, block: block)
         }
     }
+
+    /// One message as read: the text the user wrote and its signature's lines.
+    typealias Authored = (id: String, text: String, block: [String])
 
     var toRecipients: [Sample] = []
     /// To other people. Nil until read, and never read with the setting off.
     var toOthers: [Sample]?
     /// Language and register of the messages to the recipients.
     var past = HelpMeWrite.Past()
+    /// The account's sender name; empty for mail from another address.
+    var name = SenderName()
 
     init() {}
 
-    init(toRecipients texts: [(id: String, text: String)]) {
-        toRecipients = texts.map(Sample.init)
+    init(toRecipients texts: [Authored], name: SenderName = .init()) {
+        self.name = name
+        toRecipients = texts.map { Sample(id: $0.id, text: $0.text, block: $0.block, name: name) }
         past = HelpMeWrite.Past(texts.map(\.text).joined(separator: "\n"))
     }
 
@@ -375,23 +422,28 @@ struct WritingStyle: Equatable, Sendable {
     /// `cached` for the same account, recipients, exclusions and `beyond`, or
     /// a first read. Messages to others are read only with `beyond` and too
     /// few to the recipients in the hint's language. Throws when cancelled or
-    /// when the database cannot be read.
+    /// when the database cannot be read. `named`: the mail goes out as the
+    /// account's own address, so its sender name may be told; an alias may
+    /// have another name.
     static func read(from db: any DatabaseReader, accountId: String, recipients: [String],
-                     excluding ids: Set<String> = [], beyond: Bool, cached: WritingStyle? = nil,
+                     excluding ids: Set<String> = [], beyond: Bool, named: Bool = true, cached: WritingStyle? = nil,
                      hint: (HelpMeWrite.Past) -> HelpMeWrite.StyleHint) async throws -> WritingStyle {
         let addresses = HelpMeWrite.addresses(recipients)
+        let name = named ? SenderName(try await db.read { try Account.fetchOne($0, key: accountId)?.senderName } ?? "") : SenderName()
         var style: WritingStyle
-        if let cached {
+        if let cached, cached.name == name {
             style = cached
         } else {
             style = try await db.read {
-                WritingStyle(toRecipients: try sent($0, accountId: accountId, to: addresses, excluding: ids, limit: enough))
+                WritingStyle(toRecipients: try sent($0, accountId: accountId, to: addresses, excluding: ids, limit: enough),
+                             name: name)
             }
         }
         if beyond, style.needsOthers(for: hint(style.past)) {
             let known = ids.union(style.toRecipients.map(\.id))
             style.toOthers = try await db.read {
-                try sent($0, accountId: accountId, to: nil, excluding: known, limit: othersLimit).map(Sample.init)
+                try sent($0, accountId: accountId, to: nil, excluding: known, limit: othersLimit)
+                    .map { Sample(id: $0.id, text: $0.text, block: $0.block, name: name) }
             }
         }
         return style
@@ -409,21 +461,25 @@ struct WritingStyle: Equatable, Sendable {
         let style = try await read(from: db, accountId: accountId, recipients: [recipient], beyond: beyond, hint: hint)
         let final = hint(style.past)
         guard style.habits(for: final) != nil else { return nil }
-        return String(StyleContext(hint: final, style: style).hosted.dropFirst())
+        // The signature a new message starts with, as compose puts it.
+        let signature = try await db.read {
+            try SignatureStore.load($0).defaultSignature(use: .newMessage, accountId: accountId, email: accountId)?.body
+        }
+        return String(StyleContext(hint: final, style: style, signature: signature ?? "").hosted.dropFirst())
     }
 
     static func texts(from db: any DatabaseReader, ids: [String]) async -> [String] {
         (try? await db.read { db in
             // Checked again: one may have gone to Trash or Spam meanwhile.
             try ids.compactMap { try Message.fetchOne(db, key: $0) }
-                .filter { HelpMeWrite.isStyleSample($0, to: nil) }.compactMap { try text(db, $0) }
+                .filter { HelpMeWrite.isStyleSample($0, to: nil) }.compactMap { try text(db, $0)?.text }
         }) ?? []
     }
 
     /// The authored text of the newest messages `accountId` sent, to any of
     /// `addresses` (whole To or Cc addresses) or, with nil, to anyone.
     static func sent(_ db: Database, accountId: String, to addresses: Set<String>?,
-                     excluding ids: Set<String>, limit: Int) throws -> [(id: String, text: String)] {
+                     excluding ids: Set<String>, limit: Int) throws -> [Authored] {
         guard addresses?.isEmpty != true else { return [] }
         let sorted = addresses?.sorted() ?? []
         // A cheap substring prefilter; isStyleSample then matches whole addresses.
@@ -437,15 +493,15 @@ struct WritingStyle: Equatable, Sendable {
             .order(Column("date").desc)
             .limit((addresses == nil ? limit * 2 : limit * 10) + ids.count)
             .fetchAll(db)
-        var found: [(id: String, text: String)] = []
+        var found: [Authored] = []
         for message in candidates where !ids.contains(message.id) && HelpMeWrite.isStyleSample(message, to: addresses) {
-            if let text = try text(db, message) { found.append((message.id, text)) }
+            if let text = try text(db, message) { found.append((message.id, text.text, text.block)) }
             if found.count == limit { break }
         }
         return found
     }
 
-    private static func text(_ db: Database, _ message: Message) throws -> String? {
+    private static func text(_ db: Database, _ message: Message) throws -> (text: String, block: [String])? {
         var message = message
         if let row = try Row.fetchOne(db, sql: """
             SELECT substr(bodyText, 1, ?) AS text,
@@ -455,8 +511,8 @@ struct WritingStyle: Equatable, Sendable {
             message.bodyText = row["text"]
             message.bodyHTML = row["html"]
         }
-        let text = authoredText(message)
-        return text.isEmpty ? nil : text
+        let own = authored(plainBody(message))
+        return own.text.isEmpty ? nil : own
     }
 
     // Quote headers `QuotedReply.splitText` does not know: Gmail and Apple
@@ -468,43 +524,78 @@ struct WritingStyle: Equatable, Sendable {
         + #"|(?:Begin forwarded message|Inizio messaggio inoltrato):"#
         + #"|-{2,} ?(?:Messaggio originale|Original Message|Messaggio inoltrato) ?-{2,})[\s\S]*$"#
 
-    /// Only what the user wrote in `message`: no quote, forwarded or attached
-    /// message, no signature; empty when it holds encrypted text.
-    static func authoredText(_ message: Message) -> String {
+    /// The body as text; empty when it holds encrypted text.
+    static func plainBody(_ message: Message) -> String {
         var message = message
         if let html = message.bodyHTML, message.bodyText.allSatisfy(\.isWhitespace) {
             // By its markup first: as text, a quote may have no header line.
             let own = EmbeddedMessage.splitOuter(html).outer
             message.bodyHTML = QuotedReply.rawHTMLHead(own) ?? own
         }
-        var text = ThreadExporter.bodyPlain(message)
+        let text = ThreadExporter.bodyPlain(message)
             .replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
             // Long runs of blank lines are shortened first.
             .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
-        if text.contains("-----BEGIN PGP") { return "" }
+        return text.contains("-----BEGIN PGP") ? "" : text
+    }
+
+    /// What the user wrote in a `plainBody`: no quote, forwarded or attached
+    /// message. `block`: the first lines of the signature that was cut, used
+    /// only to look for the user's own name (`SenderName`).
+    static func authored(_ plain: String) -> (text: String, block: [String]) {
+        var text = plain
         if let attached = text.range(of: EmbeddedMessage.textSeparator) { text = String(text[..<attached.lowerBound]) }
         // The mark stands for a text above: `splitText` leaves a body that is
         // only a quote or a forwarded message whole.
         let mark = "·\n"
         text = mark + text
-        text = QuotedReply.splitText(text)?.head ?? text
-        text = text.replacingOccurrences(of: quoteHeader, with: "", options: .regularExpression)
-        text = text.components(separatedBy: "\n").filter { !$0.hasPrefix(">") }.joined(separator: "\n")
-        return ComposeSignature.authoredText(ofHead: String(text.dropFirst()))
+        var own = QuotedReply.splitText(text)?.head ?? text
+        own = own.replacingOccurrences(of: quoteHeader, with: "", options: .regularExpression)
+        let below = text.hasPrefix(own) ? signatureBelowQuote(text.dropFirst(own.count)) : []
+        own = own.components(separatedBy: "\n").filter { !$0.hasPrefix(">") }.joined(separator: "\n")
+        let block = ComposeSignature.lastDelimiter(in: own).map { firstLines(own[$0.signatureStart...]) } ?? []
+        return (ComposeSignature.authoredText(ofHead: String(own.dropFirst())), block + below)
+    }
+
+    private static func firstLines(_ block: Substring) -> [String] {
+        Array(block.split(separator: "\n").lazy.map(String.init).filter { !$0.allSatisfy(\.isWhitespace) }.prefix(3))
+    }
+
+    /// The signature right below a quote marked with ">". Without the marks,
+    /// under a forwarded message or after answers between the quoted lines, a
+    /// signature may be someone else's: only its divider, so it is unknown.
+    private static func signatureBelowQuote(_ quote: Substring) -> [String] {
+        let lines = quote.split(separator: "\n").filter { !$0.allSatisfy(\.isWhitespace) }
+        // None, or "On 1 Jan 2026, Anna <…> wrote:" on one or two lines; a
+        // forward's "Begin forwarded message:" has no date.
+        let header = lines.prefix { !$0.hasPrefix(">") }
+        let isReply = header.count <= 2 && header.last?.trimmingCharacters(in: .whitespaces).hasSuffix(":") == true
+            && header.contains { $0.contains(where: \.isNumber) }
+        let below = lines[header.endIndex...].drop { $0.hasPrefix(">") }
+        guard header.isEmpty || isReply, below.startIndex > header.endIndex,
+              let first = below.first, ComposeSignature.isDelimiter(first) else {
+            return lines.filter { ComposeSignature.isDelimiter($0) }.prefix(1).map(String.init)
+        }
+        return below.dropFirst().prefix(3).map(String.init)
     }
 }
 
 // MARK: - The style part of a request
 
 /// The style lines of a prompt, for a hosted model and for one on this Mac.
-/// `hosted` is built from the hint and `WritingHabits` alone.
+/// `hosted` is built from the hint, `WritingHabits` and the sender name alone.
 struct StyleContext: Equatable, Sendable {
     let hosted: String
     let onThisMac: String?
 
-    /// `texts`: the samples of `sampleIDs(for:)`, read only for a model on this Mac.
-    init(hint: HelpMeWrite.StyleHint = .init(), style: WritingStyle = .init(), texts: [String] = []) {
-        hosted = LLMPrompts.styleContext(hint: hint, habits: style.habits(for: hint))
+    /// `texts`: the samples of `sampleIDs(for:)`, read only for a model on this
+    /// Mac. `signature`: the draft's signature block, which stays below the text.
+    init(hint: HelpMeWrite.StyleHint = .init(), style: WritingStyle = .init(), texts: [String] = [],
+         signature: String = "") {
+        var habits = style.habits(for: hint)
+        let signs = style.name.form(habits?.signs, above: signature)
+        habits?.signs = signs
+        hosted = LLMPrompts.styleContext(hint: hint, habits: habits, name: style.name)
         let recipients = Set(style.toRecipients.map(\.id))
         onThisMac = texts.isEmpty ? nil : LLMPrompts.styleContext(
             hint: hint, pastMessages: texts,

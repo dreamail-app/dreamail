@@ -3717,14 +3717,17 @@ struct ComposeView: View {
         let key = [fromAccountId, "\(writeLikeMe)"] + HelpMeWrite.addresses(recipients).sorted() + ids.sorted()
         let read = try? await WritingStyle.read(
             from: store.db, accountId: fromAccountId, recipients: recipients, excluding: ids,
-            beyond: writeLikeMe, cached: writingStyleCache[key], hint: hint)
+            beyond: writeLikeMe, named: fromEmail.caseInsensitiveCompare(fromAccountId) == .orderedSame,
+            cached: writingStyleCache[key], hint: hint)
         // A failed or cancelled read (typing went on) is not kept.
         if let read { writingStyleCache[key] = read }
-        let style = read ?? writingStyleCache[key] ?? WritingStyle()
+        // Nor is an older one used: its sender name may be another address's.
+        let style = read ?? WritingStyle()
         let hint = hint(style.past)
         let texts = await LLMTaskRunner.staysOnThisMac(resolved)
             ? await WritingStyle.texts(from: store.db, ids: style.sampleIDs(for: hint)) : []
-        return StyleContext(hint: hint, style: style, texts: texts)
+        let signature = ComposeSignature.split(String(body_[..<(quoteStartInBody ?? body_.endIndex)]))?.signature
+        return StyleContext(hint: hint, style: style, texts: texts, signature: signature ?? "")
     }
 
     private func startAIProposal(range: NSRange, resolved: LLMTaskRunner.Resolved?,
