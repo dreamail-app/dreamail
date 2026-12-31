@@ -317,9 +317,9 @@ extension MailStore {
             }) else { return }
             for id in result.removals.stale { AccountLifecycle.clearRemovalPending(id) }
             for id in result.removals.finish { await Self.removeOutsideDatabase(accountId: id) }
+            await PGPCenter.rememberRevokedKeys(database: pool)
             // OpenPGP secret keys whose row is gone (a delete cut short).
             await PGPCenter.sweepSecretKeys(database: pool)
-            await PGPCenter.rememberRevokedKeys(database: pool)
             let (live, cached) = (result.live, result.cached)
             _ = await Task.detached(priority: .utility) {
                 AttachmentCache.removeOrphans(liveAccounts: live)

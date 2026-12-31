@@ -36,14 +36,22 @@ enum PGPErrorText {
     static let gnupgPassphraseHint = "If this key comes from GnuPG and has no passphrase, set one and export it again: "
         + "gpg --passwd <your address>, then gpg --armor --export-secret-keys <your address>."
 
-    static let revokedKeyWarning = "It is or may be revoked: once it is deleted, DreaMail no longer knows that."
+    /// What deleting a key loses, or leaves unknown, of its revocation.
+    private static func revocationWarning(_ validity: PGPKeyValidity) -> String {
+        switch validity {
+        case .revoked: return " It is revoked: once it is deleted, DreaMail no longer knows that."
+        case .maybeRevoked: return " It may be revoked: once it is deleted, DreaMail no longer knows that."
+        case .unsupported, .broken: return " DreaMail can’t tell whether it was revoked."
+        case .valid, .expired: return ""
+        }
+    }
 
     /// Asked before a stored key is deleted.
     static func deletion(of key: PGPKeySummary) -> String {
         let consequence = key.hasSecretKey
             ? "The key and its secret half are removed from this Mac. Mail encrypted to it can no longer be read here."
             : "Signatures by this key will read “Can’t verify” again."
-        return [.revoked, .maybeRevoked].contains(key.validity) ? consequence + " " + revokedKeyWarning : consequence
+        return consequence + revocationWarning(key.validity)
     }
 
     /// `secretImport`: the error comes from "Import your secret key…", where
@@ -53,7 +61,7 @@ enum PGPErrorText {
             + (secretImport ? "\n" + gnupgPassphraseHint : "")
         if let stored = error as? PGPStoredKeyUnreadable {
             return "DreaMail can’t read its stored copy of this key. Delete the key from the list, then import it again."
-                + (stored.mayBeRevoked ? " " + revokedKeyWarning : "")
+                + revocationWarning(stored.validity)
         }
         switch error as? PGPKeyExportError {
         case .notStored?: return "That key is no longer stored in this account."

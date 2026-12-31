@@ -501,7 +501,10 @@ final class PGPCenter {
         let certificate = stored.armored
         var read: [PGPKeySummary] = []
         do { read = try await makeEngine(store).inspectKeys(certificate) } catch PGPEngineError.malformed {}
-        guard !read.isEmpty else { throw PGPStoredKeyUnreadable(mayBeRevoked: stored.mayBeRevoked) }
+        guard !read.isEmpty else {
+            throw PGPStoredKeyUnreadable(
+                validity: stored.revoked ? .revoked : stored.mayBeRevoked ? .maybeRevoked : .unsupported)
+        }
         guard Self.isPublicExport(certificate, read, of: key) else { throw PGPKeyExportError.notPublic }
         return certificate
     }
@@ -616,8 +619,8 @@ final class PGPCenter {
     /// is missing or can no longer sign (gone, no secret half, expired,
     /// revoked, or refused by the outbound policy); the first candidate
     /// wins an address. `replaceable` are those unusable keys' fingerprints.
-    /// A bound key the library cannot read, or that only may be revoked,
-    /// counts as usable: the user decides, not DreaMail. Bound keys are
+    /// A bound key the library cannot read or trust, or that only may be
+    /// revoked, counts as usable: the user decides, not DreaMail. Bound keys are
     /// judged as stored with their secret half (`keys()`), so one whose
     /// protection must still be renewed (DEC-230) is replaceable. Nil when
     /// the keys cannot be read.
@@ -636,7 +639,7 @@ final class PGPCenter {
         for fingerprint in Set(bound.values.map(\.fingerprint)) {
             guard secretRows[fingerprint] != nil else { replaceable.insert(fingerprint); continue }
             guard let key = stored.first(where: { $0.key.fingerprint == fingerprint }) else { continue }
-            if !PGPIdentityTable.canSign(key), ![.unsupported, .maybeRevoked].contains(key.validity) {
+            if !PGPIdentityTable.canSign(key), ![.unsupported, .broken, .maybeRevoked].contains(key.validity) {
                 replaceable.insert(fingerprint)
             }
         }

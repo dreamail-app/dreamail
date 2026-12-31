@@ -885,7 +885,7 @@ final class RPGPLinkedTests: XCTestCase {
                     try await blamed()
                     XCTFail(name)
                 } catch {
-                    XCTAssertEqual(error as? PGPStoredKeyUnreadable, PGPStoredKeyUnreadable(mayBeRevoked: false), name)
+                    XCTAssertEqual(error as? PGPStoredKeyUnreadable, PGPStoredKeyUnreadable(validity: .unsupported), name)
                 }
             }
             try await engine.deleteKey(bobKey)
@@ -1035,8 +1035,23 @@ final class RPGPLinkedTests: XCTestCase {
         }
     }
 
+    /// A user ID revoked with SHA-1 makes v0.4.2 read the key as broken, with
+    /// no user IDs: it still counts for its address, so no other key is
+    /// chosen there. A library that counts the revocation drops the user ID.
+    func testABrokenKeyStillCountsForItsAddress() async throws {
+        let (engine, _, _, _) = try makeEngine()
+        let first = try Self.p256Certificate("Bob <bob@example.org>", revoking: 0x30, sha1: true)
+        let second = try Self.p256Certificate("Bob <bob@example.org>", revoking: 0x28, sha1: false)
+        let read = try await engine.inspectKeys(first + second)
+        XCTAssertEqual(read.map(\.userIDs.count), [0, 1])
+        XCTAssertEqual(read.last?.validity, .valid)
+        try await engine.store.addCertificates(zip(read, [first, second]).map { PGPArmoredKey(key: $0.key, armored: $1) })
+        let state = PGPComposeEncryption.candidate(for: "bob@example.org", in: try await engine.keys())
+        XCTAssertEqual(state, read[0].validity == .broken ? .severalKeys : .ready(read[1].key), "\(read[0].validity)")
+    }
+
     /// A v4 certificate: P-256 primary key, one user ID, a P-256 encryption
-    /// subkey, and a revocation (type 0x20 or 0x28), all signed with SHA-256
+    /// subkey, and a revocation (type 0x20, 0x28 or 0x30), all signed with SHA-256
     /// but the revocation with `sha1`.
     private static func p256Certificate(_ userID: String, revoking type: UInt8, sha1: Bool) throws -> Data {
         func big(_ value: Int, _ octets: Int) -> Data {
@@ -1070,13 +1085,15 @@ final class RPGPLinkedTests: XCTestCase {
             }
             return head + big(0, 2) + digest.prefix(2) + mpi(raw.prefix(32)) + mpi(raw.suffix(32))
         }
-        let name = Data(userID.utf8)
+        let name = Data(userID.utf8), identity = Data([0xB4]) + big(name.count, 4) + name
         var packets: [(tag: UInt8, body: Data)] = [
             (6, primary), (13, name),
-            (2, try signature(0x13, over: Data([0xB4]) + big(name.count, 4) + name, flags: 3)),
+            (2, try signature(0x13, over: identity, flags: 3)),
             (14, subkey), (2, try signature(0x18, over: framed(subkey), flags: 12))]
         if type == 0x20 {
             packets.insert((2, try signature(type, over: Data(), sha1: sha1)), at: 1)
+        } else if type == 0x30 {
+            packets.insert((2, try signature(type, over: identity, sha1: sha1)), at: 3)
         } else {
             packets.append((2, try signature(type, over: framed(subkey), sha1: sha1)))
         }

@@ -223,7 +223,7 @@ enum PGPDisplay {
         case .signerIsNotSender: return ("Signed, but not by the sender", "exclamationmark.triangle.fill")
         case .unknownKey: return ("Can’t verify the signature: unknown key", "questionmark.circle")
         case .badSignature: return ("Invalid signature", "xmark.seal.fill")
-        case .keyNotValid: return ("Signed with an expired or revoked key", "exclamationmark.triangle.fill")
+        case .keyNotValid: return ("Signed with an expired, revoked or possibly revoked key", "exclamationmark.triangle.fill")
         case .unsupported, .notChecked: return ("Can’t verify the signature", "questionmark.circle")
         case .decryptionUnavailable: return ("Encrypted", "lock")
         // Not the green "Encrypted" of a decrypted message.

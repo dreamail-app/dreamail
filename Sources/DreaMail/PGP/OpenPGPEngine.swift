@@ -127,10 +127,10 @@ struct PGPKeySummary: Sendable, Equatable {
     /// User IDs as the key states them (e.g. `Name <addr@example.org>`),
     /// without revoked ones. None of them is verified: anyone can put any
     /// address in a key they make.
-    let userIDs: [String]
+    var userIDs: [String]
     var hasSecretKey: Bool
     let created: Date?
-    let expires: Date?
+    var expires: Date?
     var validity: PGPKeyValidity
     /// The key signs under the outbound policy (DEC-097, DEC-230): the
     /// library's own verdict (`can_sign_outbound`) for some subkey or the
@@ -151,6 +151,10 @@ struct PGPKeySummary: Sendable, Equatable {
     /// made elsewhere, e.g. by GnuPG. It signs only once re-protected
     /// (`reprotectSecretKey`).
     var needsReprotection = false
+    /// A stored copy that cannot be read or trusted: never replaced, or
+    /// completed with a secret half, by an import. Its user IDs come from
+    /// its packets, unchecked (`inspect(stored:)`).
+    var isUnusableCopy = false
 }
 
 /// A key's standing when the engine looked at it.
@@ -229,8 +233,8 @@ enum PGPKeyImportError: Error, Equatable {
 /// The copy of a key stored in the account cannot be read or trusted: it is
 /// not exported, and an import does not replace it.
 struct PGPStoredKeyUnreadable: Error, Equatable {
-    /// It is or may be revoked.
-    let mayBeRevoked: Bool
+    /// What is known of the stored copy, a revocation first.
+    let validity: PGPKeyValidity
 }
 
 /// "Export public key…" refused to write anything.

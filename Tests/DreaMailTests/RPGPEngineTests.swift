@@ -467,6 +467,75 @@ final class RPGPEngineTests: XCTestCase {
         XCTAssertEqual(canned.calls, calls, "the library is not asked")
     }
 
+    /// A stored key as packets: Alice's user ID, and a revocation of the key.
+    private static func packets(revocation: Bool) -> Data {
+        let bytes = Data([0xCD, 25]) + Data("Alice <alice@example.org>".utf8)
+            + (revocation ? Data([0xC2, 4, 4, 0x20, 1, 8]) : Data())
+        return Data(("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n\(bytes.base64EncodedString())\n"
+            + "-----END PGP PUBLIC KEY BLOCK-----\n").utf8)
+    }
+
+    /// The library gives a broken key no user IDs: those in its packets keep
+    /// it in sight, so no other key is chosen for its address, but they do
+    /// not vouch for a copy that is imported.
+    func testABrokenKeyStillNamesItsOwner() async throws {
+        let other = PGPKeySummary(key: PGPKeyReference(fingerprint: "BBBB1111"), userIDs: ["<alice@example.org>"],
+                                  hasSecretKey: false, created: nil, expires: nil, validity: .valid)
+        for (revocation, validity) in [(false, PGPKeyValidity.broken), (true, .maybeRevoked)] {
+            let store = MemoryStore()
+            store.certs = Self.packets(revocation: revocation)
+            store.stored[alice] = store.certs
+            let (engine, canned) = engine(#"{"ok":true,"keys":[\#(aliceJSON)]}"#, data: reserialized,
+                                          secrets: Data(), store: store)
+            canned.replies["inspectKeys"] = RPGPRawReply(json: Data(#"""
+                {"ok":true,"keys":[{"fingerprint":"AAAA0000","user_ids":[],"has_secret":false,
+                  "created":1700000000,"expires":null,"validity":"broken"}]}
+                """#.utf8), data: Data())
+            let listed = try await engine.keys()
+            XCTAssertEqual(listed.map(\.validity), [validity])
+            XCTAssertEqual(PGPComposeEncryption.candidate(for: "alice@example.org", in: listed + [other]), .severalKeys)
+            XCTAssertEqual(PGPDisplay.addressesClaimedElsewhere([other], stored: listed), [other.key: ["alice@example.org"]])
+
+            do {
+                _ = try await engine.importSecretKeys(Data("k".utf8))
+                XCTFail("stored")
+            } catch {
+                XCTAssertEqual(error as? PGPStoredKeyUnreadable,
+                               PGPStoredKeyUnreadable(validity: revocation ? .maybeRevoked : .unsupported))
+            }
+            canned.reply = RPGPRawReply(
+                json: Data(#"{"ok":true,"keys":[\#(aliceJSON)]}"#.replacingOccurrences(of: #""valid""#, with: #""revoked""#).utf8),
+                data: reserialized)
+            _ = try await engine.importKeys(Data("k".utf8))
+            XCTAssertEqual(store.addedCertificates.last?.map(\.addsUserIDs), [true])
+        }
+    }
+
+    /// Signing and encrypting go by the certificate, and so does the list: a
+    /// revocation found only in a readable secret half changes neither.
+    func testTheListGoesByTheCertificateAsSigningDoes() async throws {
+        let store = MemoryStore()
+        let (engine, _) = engine(#"{"ok":true,"keys":[\#(aliceJSON)]}"#, secrets: Self.packets(revocation: true), store: store)
+        let valid = try await engine.keys()
+        XCTAssertEqual(valid.map(\.validity), [.valid])
+        store.certs = Self.packets(revocation: true)
+        store.secrets = Data(Self.block("sk").utf8)
+        let revoked = try await engine.keys()
+        XCTAssertEqual(revoked.map(\.validity), [.maybeRevoked])
+        XCTAssertEqual(revoked.map(\.hasSecretKey), [true])
+    }
+
+    /// An old backup of a revoked key: the import reports it as stored.
+    func testASecretImportReportsTheStoredStanding() async throws {
+        let store = MemoryStore()
+        store.revoked = true
+        store.stored[alice] = Data(Self.block("stored cert").utf8)
+        let (engine, _) = engine(#"{"ok":true,"keys":[\#(aliceJSON)]}"#, data: reserialized, store: store)
+        let imported = try await engine.importSecretKeys(Data("backup".utf8))
+        XCTAssertEqual(imported.map(\.validity), [.revoked])
+        XCTAssertEqual(store.addedSecretKeys.last?.map(\.key), [alice], "still needed to decrypt")
+    }
+
     /// DEC-268: a copy that adds a user ID is flagged, so the store drops
     /// "Verified by you"; the same user IDs (a renewal) are not.
     func testAReimportWithANewUserIDIsFlagged() async throws {
@@ -528,7 +597,7 @@ final class RPGPEngineTests: XCTestCase {
             _ = try await addsUserIDs(incoming: [alice], "valid", stored: nil)
             XCTFail("nothing is stored")
         } catch {
-            XCTAssertEqual(error as? PGPStoredKeyUnreadable, PGPStoredKeyUnreadable(mayBeRevoked: false))
+            XCTAssertEqual(error as? PGPStoredKeyUnreadable, PGPStoredKeyUnreadable(validity: .unsupported))
         }
     }
 
@@ -546,7 +615,7 @@ final class RPGPEngineTests: XCTestCase {
                 _ = secret ? try await engine.importSecretKeys(Data("k".utf8)) : try await engine.importKeys(Data("k".utf8))
                 XCTFail("replaced")
             } catch {
-                XCTAssertEqual(error as? PGPStoredKeyUnreadable, PGPStoredKeyUnreadable(mayBeRevoked: false))
+                XCTAssertEqual(error as? PGPStoredKeyUnreadable, PGPStoredKeyUnreadable(validity: .unsupported))
             }
         }
         XCTAssertEqual(store.addedCertificates, [])
@@ -563,7 +632,7 @@ final class RPGPEngineTests: XCTestCase {
             _ = try await engine.importSecretKeys(Data("k".utf8))
             XCTFail("stored")
         } catch {
-            XCTAssertEqual(error as? PGPStoredKeyUnreadable, PGPStoredKeyUnreadable(mayBeRevoked: false))
+            XCTAssertEqual(error as? PGPStoredKeyUnreadable, PGPStoredKeyUnreadable(validity: .unsupported))
         }
         XCTAssertEqual(store.addedCertificates, [])
         XCTAssertEqual(store.addedSecretKeys, [])

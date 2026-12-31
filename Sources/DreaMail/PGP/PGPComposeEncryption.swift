@@ -160,12 +160,12 @@ enum PGPComposeEncryption {
 
     /// The stored key for `address`: the one valid key naming it, or why
     /// there is none. The library still has the last word (`planEncryption`).
-    /// A key that cannot be read may be the one the owner uses: another one
+    /// A key that cannot be read or trusted may be the one the owner uses: another one
     /// is then never chosen for the user.
     static func candidate(for address: String, in keys: [PGPKeySummary]) -> PGPRecipientState {
         let naming = keys.filter { addresses(of: $0).contains(address) }
         let valid = naming.filter { $0.validity == .valid }
-        let unclear = naming.filter { [.unsupported, .maybeRevoked].contains($0.validity) }
+        let unclear = naming.filter { [.unsupported, .broken, .maybeRevoked].contains($0.validity) }
         if valid.count > 1 || !valid.isEmpty && !unclear.isEmpty { return .severalKeys }
         if let only = valid.first { return .ready(only.key) }
         if naming.contains(where: { $0.validity == .revoked }) { return .revoked }

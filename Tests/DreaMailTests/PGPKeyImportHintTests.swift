@@ -26,14 +26,18 @@ final class PGPKeyImportHintTests: XCTestCase {
     /// The stored copy is at fault, not the file; and what deleting a
     /// revoked key loses is said before.
     func testAnUnreadableStoredKeySaysWhatToDo() {
-        let plain = PGPErrorText.message(PGPStoredKeyUnreadable(mayBeRevoked: false), secretImport: true)
-        XCTAssertTrue(plain.contains("stored copy") && plain.contains("Delete the key"), plain)
-        XCTAssertFalse(plain.contains("file") || plain.contains("revoked"), plain)
-        XCTAssertTrue(PGPErrorText.message(PGPStoredKeyUnreadable(mayBeRevoked: true)).contains("may be revoked"))
-        for (validity, warns) in [(PGPKeyValidity.valid, false), (.revoked, true), (.maybeRevoked, true)] {
+        for (validity, says) in [(PGPKeyValidity.valid, nil), (.expired, nil), (.revoked, "It is revoked:"),
+                                 (.maybeRevoked, "It may be revoked:"), (.unsupported, "can’t tell whether it was revoked"),
+                                 (.broken, "can’t tell whether it was revoked")] as [(PGPKeyValidity, String?)] {
+            let stored = PGPErrorText.message(PGPStoredKeyUnreadable(validity: validity), secretImport: true)
+            XCTAssertTrue(stored.contains("stored copy") && stored.contains("Delete the key"), stored)
+            XCTAssertFalse(stored.contains("file"), stored)
             let key = PGPKeySummary(key: PGPKeyReference(fingerprint: "AAAA"), userIDs: [], hasSecretKey: false,
                                     created: nil, expires: nil, validity: validity)
-            XCTAssertEqual(PGPErrorText.deletion(of: key).contains("revoked"), warns, "\(validity)")
+            for text in [stored, PGPErrorText.deletion(of: key)] {
+                XCTAssertEqual(text.contains("revoked"), says != nil, text)
+                if let says { XCTAssertTrue(text.contains(says), text) }
+            }
         }
     }
 }

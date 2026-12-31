@@ -234,7 +234,8 @@ final class PGPComposeEncryptionTests: XCTestCase {
             PGPKeySummary(key: PGPKeyReference(fingerprint: fingerprint), userIDs: ["<bob@example.net>"],
                           hasSecretKey: false, created: nil, expires: nil, validity: validity)
         }
-        for (states, expected) in [([.unsupported, .valid], .severalKeys), ([.maybeRevoked, .valid], .severalKeys),
+        for (states, expected) in [([.unsupported, .valid], .severalKeys), ([.broken, .valid], .severalKeys),
+                                   ([.maybeRevoked, .valid], .severalKeys),
                                    ([.unsupported], .unsupported), ([.maybeRevoked], .maybeRevoked),
                                    ([.revoked, .valid], .ready(PGPKeyReference(fingerprint: "B1")))]
             as [([PGPKeyValidity], PGPRecipientState)] {
