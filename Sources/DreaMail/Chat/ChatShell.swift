@@ -316,17 +316,20 @@ final class ChatShell {
     /// The message at the top of each conversation's view, so a restored
     /// card shows what it showed (`ChatTranscriptScroll`).
     @ObservationIgnored var scrollAnchors: [String: String] = [:]
-    /// The open conversation's view is at its end, and stays there.
+    /// The open conversation's view was at its end: a restore goes there.
     @ObservationIgnored var atEnd = true
-    /// Bumped by each message sent from here, per conversation: its view
-    /// goes to the end.
+    /// Bumped by each message the user sends from here, per conversation:
+    /// its view goes to the end.
     var sends: [String: Int] = [:]
     /// The open conversation; nil shows the list.
     var openedId: String? {
         didSet {
             // Opening a conversation shows its end; only a restore keeps the place.
-            scrollAnchors = [:]
-            atEnd = true
+            // Not the open one opened again: its view stays where it is.
+            if openedId != oldValue {
+                scrollAnchors = [:]
+                atEnd = true
+            }
             if openedId == nil { markReadTask?.cancel(); integration?.close() }
         }
     }
@@ -508,6 +511,7 @@ final class ChatShell {
         for (key, items) in outbox where mine(key) { items.forEach { outboxRefs[$0.id] = nil } }
         outbox = outbox.filter { !mine($0.key) }
         sends = sends.filter { !mine($0.key) }
+        scrollAnchors = scrollAnchors.filter { !mine($0.key) }
         for (key, files) in uploads where mine(key) {
             for file in files {
                 uploadTasks.removeValue(forKey: file.id)?.cancel()

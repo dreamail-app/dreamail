@@ -12,24 +12,32 @@ struct ChatTranscriptScroll: ViewModifier {
     /// The opening position is set, once the first messages are there. Until
     /// then the view passes by other places, which are not recorded.
     @State private var placed = false
+    /// This view is at the end, and stays there. Its own: another window may
+    /// show the same conversation further up.
+    @State private var atEnd = true
 
     static let unreadId = "chatPanel.unreadLine"
     /// The whole content, padding included. The last row is not the end: a
     /// view that stops a few points short of it no longer follows.
     private static let contentId = "chatPanel.content"
 
-    private var editing: Bool { shell.editing?.spaceId == spaceId }
+    /// Not one whose message is gone (deleted elsewhere): no row to hold.
+    private var editing: Bool {
+        guard let open = shell.editing, open.spaceId == spaceId else { return false }
+        return messages.contains { $0.id == open.messageId }
+    }
 
     func body(content: Content) -> some View {
         ScrollViewReader { proxy in
             ScrollView { content.scrollTargetLayout().id(Self.contentId) }
                 .defaultScrollAnchor(.bottom)
-                // A message being edited stays where it is.
-                .defaultScrollAnchor(editing ? nil : .bottom, for: .sizeChanges)
+                // A message being edited stays where it is (nil would mean
+                // the anchor above).
+                .defaultScrollAnchor(editing ? .top : .bottom, for: .sizeChanges)
                 // Read only: a two-way `scrollPosition(id:)` holds the message
                 // it last saw at the top, and goes back to it at every change.
                 .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
-                    if placed { shell.scrollAnchors[spaceId] = ids.first }
+                    if placed { shell.scrollAnchors[spaceId] = Self.top(of: ids, in: messages) }
                 }
                 .onScrollGeometryChange(for: AskAILayout.ScrollMetrics.self) {
                     .init(offsetY: $0.contentOffset.y, containerHeight: $0.containerSize.height,
@@ -37,11 +45,13 @@ struct ChatTranscriptScroll: ViewModifier {
                 } action: { old, new in
                     guard placed else { return }
                     // Only a scroll leaves the end, never a size that changes.
-                    let resized = old.containerHeight != new.containerHeight || abs(old.offsetY - new.offsetY) <= 0.5
-                    if shell.atEnd, resized {
+                    let resized = old.containerHeight != new.containerHeight
+                        || (old.contentHeight != new.contentHeight && abs(old.offsetY - new.offsetY) <= 0.5)
+                    if atEnd, resized {
                         if !editing { scroll(proxy, to: nil) }
                     } else {
-                        shell.atEnd = AskAILayout.isNearBottom(new)
+                        atEnd = AskAILayout.isNearBottom(new)
+                        shell.atEnd = atEnd
                     }
                 }
                 .onAppear { if !messages.isEmpty { place(proxy) } }
@@ -60,9 +70,17 @@ struct ChatTranscriptScroll: ViewModifier {
     private func place(_ proxy: ScrollViewProxy) {
         let unread = messages.contains(where: \.unread) ? Self.unreadId : nil
         let row = (shell.atEnd ? nil : shell.scrollAnchors[spaceId]) ?? unread
-        shell.atEnd = row == nil
+        atEnd = row == nil
+        shell.atEnd = atEnd
         shell.scrollAnchors[spaceId] = row
         scroll(proxy, to: row)
+    }
+
+    /// The topmost of the visible rows: after a width change they come in no
+    /// certain order. The "Unread" line is above an unread message.
+    static func top(of ids: [String], in messages: [ChatMessageItem]) -> String? {
+        let first = messages.first { ids.contains($0.id) }
+        return first?.unread == true && ids.contains(unreadId) ? unreadId : first?.id
     }
 
     /// `row` at the top, or the end. Again after layout, twice: rows not laid

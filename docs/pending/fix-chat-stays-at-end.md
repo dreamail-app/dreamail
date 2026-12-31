@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-563** Chat resta sull'ultimo messaggio (branch `fix/chat-stays-at-end`): in una conversazione lunga scorrere in alto e tornare in fondo a mano, poi inviare più messaggi di seguito, alcuni con un link: ognuno resta visibile per intero, anche quando compare la scheda del link; un messaggio in arrivo, o il campo di scrittura che cresce, lascia in vista la fine; a vista scorsa in alto un messaggio in arrivo non sposta nulla, e un messaggio tuo porta in fondo; mentre si modifica un messaggio la vista non si muove; riduzione a barra e ripristino, e apertura sulla riga "Unread", come prima.
+- ☐ **C-563** Chat resta sull'ultimo messaggio (branch `fix/chat-stays-at-end`): in una conversazione lunga scorrere in alto e tornare in fondo a mano, poi inviare più messaggi di seguito, alcuni con un link: ognuno resta visibile per intero, anche quando compare la scheda del link; un messaggio in arrivo, o il campo di scrittura che cresce, lascia in vista la fine; a vista scorsa in alto un messaggio in arrivo non sposta nulla, e un messaggio tuo porta in fondo (anche con "Send now" su uno programmato; uno che parte alla sua ora invece non sposta chi legge più su); scorrendo in alto piano, a piccoli passi, la vista non torna in fondo; con la conversazione a schermo intero, un doppio clic sulla sua riga nell'elenco non sposta la vista; mentre si modifica un messaggio la vista non si muove; riduzione a barra e ripristino, e apertura sulla riga "Unread", come prima.
 
 ## CHANGELOG.md: Unreleased
 

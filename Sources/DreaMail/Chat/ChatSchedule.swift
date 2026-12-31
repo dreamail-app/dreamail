@@ -236,6 +236,13 @@ extension ChatShell {
         }
     }
 
+    /// Send now and Retry: the user sends it, so the conversation goes to its
+    /// end. Not at its time, when they may be reading further up.
+    func sendNow(_ row: ChatScheduledRecord) async {
+        sends[row.spaceId, default: 0] += 1
+        await post(row)
+    }
+
     /// Send now, Retry and the timer: through the outbox, as Send, under
     /// the same request id each time.
     func post(_ row: ChatScheduledRecord) async {
@@ -250,7 +257,6 @@ extension ChatShell {
                                    threadName: row.threadName, state: .sending)
         outbox[id, default: []].removeAll { $0.id == row.messageId }
         outbox[id, default: []].append(item)
-        sends[id, default: 0] += 1
         await deliver(id, messageId: row.messageId)
         if outbox[id]?.contains(where: { $0.id == row.messageId && $0.state == .failed }) == true {
             // Shown once, as the scheduled row's "Not sent".

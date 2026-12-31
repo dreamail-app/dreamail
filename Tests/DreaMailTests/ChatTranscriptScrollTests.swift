@@ -19,6 +19,14 @@ final class ChatTranscriptScrollTests: XCTestCase {
         var shown = true
     }
 
+    /// Finds a row in the window.
+    private struct RowMark: NSViewRepresentable {
+        final class Mark: NSView { var id = "" }
+        let id: String
+        func makeNSView(context: Context) -> Mark { Mark() }
+        func updateNSView(_ view: Mark, context: Context) { view.id = id }
+    }
+
     private struct Conversation: View {
         let shell: ChatShell
         let chat: Chat
@@ -38,6 +46,7 @@ final class ChatTranscriptScrollTests: XCTestCase {
                                 // Nothing until the card is there, as a link's.
                                 Color.clear.frame(height: chat.cards.contains(message.text) ? 84 : 0)
                             }
+                            .background(RowMark(id: message.id))
                             .id(message.id)
                         }
                     }
@@ -67,11 +76,34 @@ final class ChatTranscriptScrollTests: XCTestCase {
         shell.openedId = bo
         chat = Chat()
         chat.cached = (0..<40).map { message($0, unread: $0 >= 40 - unread) }
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 500),
-                          styleMask: .borderless, backing: .buffered, defer: false)
+        window = makeWindow()
+        settle()
+    }
+
+    private func makeWindow() -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 500),
+                              styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: Conversation(shell: shell, chat: chat, id: bo))
+        return window
+    }
+
+    /// The card minimized to its bar and back.
+    private func restore() {
+        chat.shown = false
         settle()
+        chat.shown = true
+        settle()
+    }
+
+    /// Where a message's row is, from the top of the view; nil: not drawn.
+    private func place(of id: String) -> (top: CGFloat, bottom: CGFloat)? {
+        func find(_ view: NSView) -> NSView? {
+            (view as? RowMark.Mark)?.id == id ? view : view.subviews.lazy.compactMap { find($0) }.first
+        }
+        guard let mark = find(scrollView) else { return nil }
+        let top = scrollView.convert(scrollView.bounds, to: nil).maxY, frame = mark.convert(mark.bounds, to: nil)
+        return (top - frame.maxY, top - frame.minY)
     }
 
     private func settle(_ seconds: TimeInterval = 0.4) {
@@ -197,6 +229,12 @@ final class ChatTranscriptScrollTests: XCTestCase {
         chat.cached.append(message(41))
         settle()
         XCTAssertEqual(offset, place, accuracy: 1, "a message arrived while editing")
+        scroll(-600)
+        assertAtEnd("scrolled to the end while editing")
+        let end = offset
+        chat.cached.append(message(42))
+        settle()
+        XCTAssertEqual(offset, end, accuracy: 1, "and another")
     }
 
     func testOpensAtTheUnreadLineAndARestoreKeepsThePlace() {
@@ -204,12 +242,6 @@ final class ChatTranscriptScrollTests: XCTestCase {
         XCTAssertEqual(shell.scrollAnchors[bo], ChatTranscriptScroll.unreadId)
         let line = gap
         XCTAssertGreaterThan(line, 100, "not at the end")
-        func restore() {
-            chat.shown = false
-            settle()
-            chat.shown = true
-            settle()
-        }
         restore()
         XCTAssertEqual(gap, line, accuracy: 1, "restored at the line")
         scroll(-300)
@@ -226,5 +258,123 @@ final class ChatTranscriptScrollTests: XCTestCase {
         settle()
         restore()
         assertAtEnd("restored at the end")
+    }
+
+    // MARK: - Leaving the end, and coming back
+
+    /// The last, tiny steps of a scroll are a scroll too: no size changed.
+    func testASlowScrollUpIsNotPulledBack() {
+        for steps in [[30, 0.5], [12, 9, 6, 4, 2, 1, 0.5, 0.5]] as [[CGFloat]] {
+            open()
+            for step in steps { scroll(step) }
+            XCTAssertEqual(gap, steps.reduce(0, +), accuracy: 1, "\(steps)")
+        }
+    }
+
+    /// A double click on the open conversation's row opens it again.
+    func testOpeningTheOpenConversationAgainKeepsThePlace() {
+        open(unread: 25)
+        let place = offset
+        shell.openedId = bo
+        XCTAssertFalse(shell.atEnd)
+        XCTAssertEqual(shell.scrollAnchors[bo], ChatTranscriptScroll.unreadId)
+        chat.cached.append(message(40, unread: true))
+        chat.cards.insert(message(39).text)
+        settle()
+        XCTAssertEqual(offset, place, accuracy: 1)
+        shell.openedId = nil
+        XCTAssertTrue(shell.atEnd, "another opening starts at the end")
+    }
+
+    /// Two main windows on one conversation: each has its own place.
+    func testAnotherWindowAtTheEndDoesNotPullThisOne() {
+        open()
+        let other = makeWindow()
+        settle()
+        scroll(500)
+        let place = offset
+        let reading: NSWindow = window
+        for n in 40...42 {
+            chat.cached.append(message(n))
+            settle()
+            XCTAssertEqual(offset, place, accuracy: 1, "message \(n)")
+            window = other
+            assertAtEnd("message \(n), the other window")
+            window = reading
+        }
+    }
+
+    /// The message being edited is deleted elsewhere: `editing` stays set.
+    func testTheViewFollowsAgainWhenTheEditedMessageIsGone() {
+        open()
+        shell.editing = .init(spaceId: bo, messageId: "m39")
+        settle(0.8)
+        chat.cached.removeLast()
+        settle()
+        chat.composeHeight = 90
+        settle()
+        assertAtEnd("the compose box grew")
+        for n in 40...42 {
+            chat.cached.append(message(n))
+            settle()
+            assertAtEnd("message \(n)")
+        }
+    }
+
+    /// The order SwiftUI gave after a width change.
+    func testTheTopIsTheFirstMessageInWhateverOrderTheRowsCome() {
+        let messages = (0..<40).map { message($0, unread: $0 >= 27) }, line = ChatTranscriptScroll.unreadId
+        func top(_ ids: String...) -> String? { ChatTranscriptScroll.top(of: ids, in: messages) }
+        XCTAssertEqual(top("m27", "m31", line, "m28", "m22", "m23", "m26"), "m22")
+        XCTAssertEqual(top("m28", "m27", line), line)
+        XCTAssertEqual(top("m30", "m29"), "m29", "the line is further up")
+        XCTAssertNil(top())
+    }
+
+    func testARestoreAfterAWidthChangeKeepsThePlace() throws {
+        open()
+        scroll(500)
+        for width in [300, 520, 260, 380] as [CGFloat] {
+            window.setContentSize(NSSize(width: width, height: 500))
+            settle()
+            scroll(60)
+            let top = try XCTUnwrap(chat.cached.first { (place(of: $0.id)?.bottom ?? 0) > 1 })
+            XCTAssertEqual(shell.scrollAnchors[bo], top.id, "\(width)")
+            restore()
+            XCTAssertEqual(try XCTUnwrap(place(of: top.id)).top, 0, accuracy: 1, "\(width)")
+        }
+    }
+
+    /// Reading further up while a message above is edited shorter, deleted,
+    /// or grows: the rows stay under the pointer.
+    func testAChangeAboveDoesNotMoveTheRows() throws {
+        for above in [1, 2, 8] {
+            for change in ["shorter", "deleted", "longer"] {
+                open()
+                scroll(500)
+                let top = try XCTUnwrap(chat.cached.firstIndex { (place(of: $0.id)?.bottom ?? 0) > 1 })
+                let row = chat.cached[top + 2].id, index = top - above
+                let before = try XCTUnwrap(place(of: row)).top
+                switch change {
+                case "shorter": chat.cached[index].text = "Short"
+                case "deleted": chat.cached.remove(at: index)
+                default: chat.cached[index].text += String(repeating: "\nmore", count: 5)
+                }
+                settle()
+                XCTAssertEqual(try XCTUnwrap(place(of: row)).top, before, accuracy: 1, "\(change), \(above) above")
+            }
+        }
+    }
+
+    func testAVeryLongMessageAtTheEndIsFollowed() {
+        open()
+        var long = message(40)
+        long.text = Array(repeating: "line", count: 5000).joined(separator: "\n")
+        chat.cached.append(long)
+        settle(1)
+        assertAtEnd("the long message")
+        chat.cached.append(message(41))
+        settle(1)
+        assertAtEnd("a short one after it")
     }
 }

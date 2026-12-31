@@ -1546,7 +1546,7 @@ private struct ChatScheduledList: View {
             Spacer(minLength: 4)
             Button("Edit") { shell.editScheduled(row) }
                 .accessibilityIdentifier("chatPanel.scheduled.edit")
-            Button(row.failure == nil ? "Send now" : "Retry") { Task { await shell.post(row) } }
+            Button(row.failure == nil ? "Send now" : "Retry") { Task { await shell.sendNow(row) } }
                 .disabled(!shell.canSend(row.spaceId))
                 .accessibilityIdentifier("chatPanel.scheduled.sendNow")
             Button("Cancel") { Task { await shell.cancelScheduled(row) } }
