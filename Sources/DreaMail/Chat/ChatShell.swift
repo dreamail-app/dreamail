@@ -314,13 +314,22 @@ final class ChatShell {
     /// The open card: shown, not minimized. What marks messages read.
     var panelVisible: Bool { panelShown && !minimized }
     /// The message at the top of each conversation's view, so a restored
-    /// card shows what it showed (`ChatConversationView`).
+    /// card shows what it showed (`ChatTranscriptScroll`).
     @ObservationIgnored var scrollAnchors: [String: String] = [:]
+    /// The open conversation's view was at its end: a restore goes there.
+    @ObservationIgnored var atEnd = true
+    /// Bumped by each message the user sends from here, per conversation:
+    /// its view goes to the end.
+    var sends: [String: Int] = [:]
     /// The open conversation; nil shows the list.
     var openedId: String? {
         didSet {
             // Opening a conversation shows its end; only a restore keeps the place.
-            scrollAnchors = [:]
+            // Not the open one opened again: its view stays where it is.
+            if openedId != oldValue {
+                scrollAnchors = [:]
+                atEnd = true
+            }
             if openedId == nil { markReadTask?.cancel(); integration?.close() }
         }
     }
@@ -501,6 +510,8 @@ final class ChatShell {
         drafts = drafts.filter { !mine($0.key) }
         for (key, items) in outbox where mine(key) { items.forEach { outboxRefs[$0.id] = nil } }
         outbox = outbox.filter { !mine($0.key) }
+        sends = sends.filter { !mine($0.key) }
+        scrollAnchors = scrollAnchors.filter { !mine($0.key) }
         for (key, files) in uploads where mine(key) {
             for file in files {
                 uploadTasks.removeValue(forKey: file.id)?.cancel()
@@ -721,6 +732,7 @@ final class ChatShell {
         }
         outboxRefs[messageId] = files.compactMap(\.ref)
         outbox[id, default: []].append(item)
+        sends[id, default: 0] += 1
         await deliver(id, messageId: messageId)
     }
 
