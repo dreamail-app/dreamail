@@ -51,19 +51,23 @@ final class PGPKeyImportHintTests: XCTestCase {
             key.secretHalfKept = secretKept
             return key
         }
-        let kept = "The secret key in the file lacks a part of the one on this Mac, so the stored one was kept."
+        let kept = "The secret key in the file lacks a part of the one on this Mac, so the stored one was kept. "
+            + "Keep the file if it holds a part this Mac doesn’t have."
         XCTAssertEqual(PGPErrorText.imported([key()]), "Imported 1 key.")
         XCTAssertEqual(PGPErrorText.imported([key(unchanged: true)]), "DreaMail already has everything in that file.")
         XCTAssertEqual(PGPErrorText.imported([key(unchanged: true, secret: true)]), "Imported 1 key.")
         XCTAssertEqual(PGPErrorText.imported([key(unchanged: true, secretKept: true)]), kept)
         XCTAssertEqual(PGPErrorText.imported([key(secretKept: true)]), "Imported 1 key. " + kept)
-        var each = key(secretKept: true)
-        each.secretLeftInFile = true
-        XCTAssertTrue(PGPErrorText.imported([each]).hasPrefix("Imported 1 key. " + kept + " Keep the file:"))
+        var refused = key()
+        refused.notUpdated = true
+        XCTAssertTrue(PGPErrorText.imported([key(), refused]).hasPrefix("Imported 1 key. Not updated,"))
         XCTAssertTrue(PGPErrorText.imported([key(.revoked, unchanged: true)]).hasPrefix("Revoked, expired or unsupported: 1."))
         let mixed = PGPErrorText.imported([key(), key(), key(.revoked), key(unchanged: true), key(unchanged: true, secretKept: true)])
         XCTAssertTrue(mixed.hasPrefix("Imported 3 keys. Revoked, expired or unsupported: 1."), mixed)
         XCTAssertTrue(mixed.contains("nothing new in the file: 1.") && mixed.contains("on this Mac: 1."), mixed)
-        XCTAssertTrue(PGPErrorText.message(PGPKeyImportError.notMerged).contains("nothing was imported"))
+        for text in [PGPErrorText.imported([refused]), PGPErrorText.message(PGPKeyImportError.notMerged)] {
+            XCTAssertTrue(text.contains("also deletes its secret key"), text)
+        }
+        XCTAssertTrue(PGPErrorText.imported([refused]).contains(": AAAA. "), "no name: the fingerprint")
     }
 }

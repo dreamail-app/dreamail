@@ -118,6 +118,13 @@ final class RPGPLinkedTests: XCTestCase {
                     input: Data("key 1\nrevkey\ny\n0\n\ny\nsave\n".utf8))
         }
 
+        /// The revocation GnuPG makes with each key, without the colon that
+        /// keeps it from being read by mistake.
+        func revocation(_ fpr: String) throws -> Data {
+            let file = try String(contentsOf: home.appendingPathComponent("openpgp-revocs.d/\(fpr).rev"), encoding: .utf8)
+            return Data(file.replacingOccurrences(of: ":-----BEGIN", with: "-----BEGIN").utf8)
+        }
+
         func publicKey(_ fpr: String) throws -> Data { try run(["--armor", "--export", fpr]) }
         func secretKey(_ fpr: String, passphrase: String = "") throws -> Data {
             try run(unlock(passphrase) + ["--armor", "--export-secret-keys", fpr])
@@ -1079,6 +1086,33 @@ final class RPGPLinkedTests: XCTestCase {
         XCTAssertEqual(stored.count, 1)
     }
 
+    /// An older copy, revoked too, does not take a newer subkey away from a
+    /// stored key, and the key stays revoked.
+    func testARevokedCopyMergesIntoTheStoredKey() async throws {
+        let fingerprint = try await gnupg.makeKey("Alice <alice@example.org>")
+        let backup = try gnupg.secretKey(fingerprint), revocation = try gnupg.revocation(fingerprint)
+        try gnupg.run(["--import"], input: revocation)
+        let older = try gnupg.publicKey(fingerprint)
+        try gnupg.run(["--yes", "--delete-secret-and-public-key", fingerprint])
+        try gnupg.run(["--import"], input: backup)
+        try gnupg.run(["--pinentry-mode", "loopback", "--passphrase", "", "--quick-add-key", fingerprint, "cv25519", "encr", "never"])
+        let valid = try gnupg.publicKey(fingerprint)
+        try gnupg.run(["--import"], input: revocation)
+        for newer in [valid, try gnupg.publicKey(fingerprint)] {
+            let (engine, _, _, _) = try makeEngine()
+            _ = try await engine.importKeys(newer)
+            for _ in 1...2 {
+                let imported = try await engine.importKeys(older)
+                XCTAssertEqual(imported.map(\.validity), [.revoked])
+            }
+            let again = try await engine.importKeys(older)
+            XCTAssertEqual(again.map(\.certificateUnchanged), [true])
+            let stored = try await engine.store.certificate(PGPKeyReference(fingerprint: fingerprint))
+            XCTAssertEqual(stored?.revoked, true)
+            XCTAssertEqual(PGPPackets.read(stored?.armored ?? Data()).filter { $0.tag == 14 }.count, 2)
+        }
+    }
+
     /// The stored secret half gives way only to one that holds all its keys:
     /// whatever the certificates say, no subkey's mail becomes unreadable.
     func testNoSecretSubkeyIsLostToAnotherBackup() async throws {
@@ -1116,14 +1150,12 @@ final class RPGPLinkedTests: XCTestCase {
         let expiry = try await engine.keys().first?.expires
         await assertThrows(.noSecretKey) { _ = try await engine.decrypt(message) }
         // `two` expires before the certificate, and has a subkey `one` lacks.
-        for (name, file, replaced, left) in [("two", two, true, false), ("one", one, false, false),
-                                             ("subkeys only", subkeysOnly, false, false), ("other", other, false, true),
-                                             ("two again", two, true, false)] {
+        for (name, file, replaced) in [("two", two, true), ("one", one, false), ("subkeys only", subkeysOnly, false),
+                                       ("other", other, false), ("two again", two, true)] {
             let before = try secrets.secretKey(of: PGPSecretKeyOwner(accountId: account, key: key))
             let imported = try await engine.importSecretKeys(file)
             XCTAssertEqual(imported.map(\.hasSecretKey), [replaced], name)
             XCTAssertEqual(imported.map(\.secretHalfKept), [!replaced], name)
-            XCTAssertEqual(imported.map(\.secretLeftInFile), [left], name)
             if !replaced { XCTAssertEqual(try secrets.secretKey(of: PGPSecretKeyOwner(accountId: account, key: key)), before, name) }
             let listed = try await engine.keys()
             XCTAssertEqual(listed.map(\.expires), [expiry], name)

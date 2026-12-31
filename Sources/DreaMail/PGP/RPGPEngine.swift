@@ -124,13 +124,16 @@ struct RPGPEngine: OpenPGPEngine {
 
     /// The certificates to store and what the import reports, one per key.
     /// Over a valid or expired stored certificate goes its union with the
-    /// file's, so an older copy undoes neither a renewal nor a revocation.
+    /// file's, so an older copy undoes neither a renewal nor a revocation;
+    /// over a revoked one too, where the file's is revoked. Where the library
+    /// refuses the union, the stored certificate stays (`notUpdated`), marked
+    /// as revoked if the file's is.
     ///
-    /// A stored key that is or may be revoked, or that the library can no
-    /// longer read or trust, stays as it is, unless the file revokes it: the
-    /// library would drop from the union a revocation it does not count. With
-    /// nothing but unusable stored keys in the file, `PGPStoredKeyUnreadable`
-    /// says so.
+    /// Any other stored key that is or may be revoked, or that the library can
+    /// no longer read or trust, stays as it is: the library would drop from
+    /// the union a revocation it does not count. Only a revoked copy replaces
+    /// an unusable one. With nothing but unusable stored keys in the file,
+    /// `PGPStoredKeyUnreadable` says so.
     private func keepingRevocations(_ blocks: [PGPArmoredKey], _ keys: [PGPKeySummary])
         async throws -> ([PGPArmoredKey], [PGPKeySummary]) {
         var kept: [PGPArmoredKey] = []
@@ -142,10 +145,25 @@ struct RPGPEngine: OpenPGPEngine {
             let before = try await store.certificate(block.key)
             // A file may hold the same key twice.
             let earlier = kept.first { $0.key == block.key }
+            let notUpdated = summaries.contains { $0.key == block.key && $0.notUpdated }
             if let stored = earlier ?? before,
                var old = try await inspect(stored: [stored]).first(where: { $0.key == block.key }) {
-                if [.valid, .expired].contains(old.validity) {
-                    (block, key) = try await merged(stored, block)
+                if key.validity == .revoked ? !old.isUnusableCopy : [.valid, .expired].contains(old.validity) {
+                    guard let union = try await merged(stored, block) else {
+                        if key.validity == .revoked {
+                            var marked = stored
+                            marked.revoked = true
+                            kept.removeAll { $0.key == old.key }
+                            kept.append(marked)
+                            old.validity = .revoked
+                        }
+                        old.notUpdated = true
+                        summaries.removeAll { $0.key == old.key }
+                        summaries.append(old)
+                        continue
+                    }
+                    (block, key) = union
+                    block.revoked = stored.revoked
                     key = key.standing(in: [block])
                     block.revoked = key.validity == .revoked
                     key.certificateUnchanged = before.map {
@@ -153,6 +171,7 @@ struct RPGPEngine: OpenPGPEngine {
                     } ?? false
                 } else if key.validity != .revoked {
                     old.certificateUnchanged = earlier == nil
+                    old.notUpdated = notUpdated
                     summaries.removeAll { $0.key == old.key }
                     summaries.append(old)
                     continue
@@ -165,6 +184,7 @@ struct RPGPEngine: OpenPGPEngine {
             }
             kept.removeAll { $0.key == block.key }
             kept.append(block)
+            key.notUpdated = notUpdated
             summaries.removeAll { $0.key == key.key }
             summaries.append(key)
         }
@@ -173,19 +193,17 @@ struct RPGPEngine: OpenPGPEngine {
                 summaries.contains { $0.validity == worst }
             } ?? .unsupported)
         }
+        if kept.isEmpty, !summaries.isEmpty, summaries.allSatisfy(\.notUpdated) { throw PGPKeyImportError.notMerged }
         return (kept, summaries)
     }
 
-    /// The union of a stored certificate and an update of it. The library
-    /// refuses one that would be too large or no longer sound: then nothing
-    /// is imported, rather than leaving out what the file says.
-    private func merged(_ stored: PGPArmoredKey, _ update: PGPArmoredKey) async throws -> (PGPArmoredKey, PGPKeySummary) {
+    /// The union of a stored certificate and an update of it, or nil: the
+    /// library refuses one that would be too large or no longer sound.
+    private func merged(_ stored: PGPArmoredKey, _ update: PGPArmoredKey) async throws -> (PGPArmoredKey, PGPKeySummary)? {
         let now = unixNow
         let reply = try await call { $0.mergeCertificates(stored.armored, update.armored, now) }
         guard let keys = try? RPGPReply.decode(reply.json).keys, keys.map(\.key) == [stored.key],
-              let block = try? Self.pair(keys, PGPArmorBlocks.split(reply.data)).first else {
-            throw PGPKeyImportError.notMerged
-        }
+              let block = try? Self.pair(keys, PGPArmorBlocks.split(reply.data)).first else { return nil }
         return (block, keys[0])
     }
 
@@ -195,21 +213,19 @@ struct RPGPEngine: OpenPGPEngine {
     func importSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {
         let read = try await parsedSecretKeys(data)
         let (kept, summaries) = try await keepingRevocations(read.publicBlocks, read.publicKeys)
-        // No new secret half beside a stored certificate that cannot be read.
-        let refused = summaries.filter(\.isUnusableCopy)
+        // No new secret half beside a stored certificate that cannot be read
+        // or was not updated.
+        let refused = summaries.filter { $0.isUnusableCopy || $0.notUpdated }
         // The library merges no secret halves: the stored one stays where the
         // file's lacks a subkey it holds, whose mail could no longer be read.
         // Not one that cannot be read or used. shortcut: where each has one the
         // other lacks, the file's stays out, until the library joins the two.
         var secrets: [PGPArmoredKey] = []
-        var leftInFile: Set<PGPKeyReference> = []
         for block in read.secretBlocks where !refused.contains(where: { $0.key == block.key }) {
             var stored = secrets.last { $0.key == block.key }?.armored
             if stored == nil { stored = try await store.secretKey(block.key) }
-            let held = PGPPackets.secretHalves(stored ?? Data()), offered = PGPPackets.secretHalves(block.armored)
-            if let stored, !held.isSubset(of: offered),
+            if let stored, !PGPPackets.secretHalves(stored).isSubset(of: PGPPackets.secretHalves(block.armored)),
                try await inspect(stored: [PGPArmoredKey(key: block.key, armored: stored)]).first?.isUnusableCopy == false {
-                if !offered.isSubset(of: held) { leftInFile.insert(block.key) }
                 continue
             }
             secrets.append(block)
@@ -220,8 +236,7 @@ struct RPGPEngine: OpenPGPEngine {
         return summaries.map { key in
             var key = key
             key.hasSecretKey = secrets.contains { $0.key == key.key }
-            key.secretHalfKept = !key.hasSecretKey && !key.isUnusableCopy
-            key.secretLeftInFile = leftInFile.contains(key.key)
+            key.secretHalfKept = !key.hasSecretKey && !key.isUnusableCopy && !key.notUpdated
             return key
         }
     }
