@@ -175,10 +175,9 @@ final class SettingsWindowUITests: XCTestCase {
             heights = titles.map { self.titleHeight($0, in: app) }
             return !heights.contains { $0 == nil }
         }
-        // Why a title is missing: what its row exposes, in the log.
-        for (title, height) in zip(titles, heights) where height == nil {
-            let row = element("sidebar.label.\(account).Label_\(title.lowercased())", in: app)
-            print("SidebarDensity: no \(title) title; row: \(row.exists ? row.debugDescription : "not a label row, or gone")")
+        // Why a title is missing: what the sidebar exposes, in the log.
+        if heights.contains(nil) {
+            print("SidebarDensity: titles missing in \(heights); sidebar: \(app.outlines.firstMatch.debugDescription)")
         }
         return heights
     }
@@ -240,6 +239,7 @@ final class SettingsWindowUITests: XCTestCase {
         // exposed as elements: only a Mac shows them.)
         // One label title is enough: now and then CI exposes a label row but
         // not its text for as long as we wait (run 52942136372: "Work").
+        // Lost: if only one label row stops exposing its title, this passes.
         let titles = ["Inbox", "Work", "Research", "Add view"]
         // The baselines first: reading "Add view" scrolls the sidebar down and
         // back, and the rows must not be measured while they settle again.
