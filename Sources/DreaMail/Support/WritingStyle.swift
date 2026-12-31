@@ -562,7 +562,8 @@ struct WritingStyle: Equatable, Sendable {
     }
 
     /// The signature right below a quote marked with ">". Without the marks,
-    /// or under a forwarded message, a signature may be someone else's.
+    /// under a forwarded message or after answers between the quoted lines, a
+    /// signature may be someone else's: only its divider, so it is unknown.
     private static func signatureBelowQuote(_ quote: Substring) -> [String] {
         let lines = quote.split(separator: "\n").filter { !$0.allSatisfy(\.isWhitespace) }
         // None, or "On 1 Jan 2026, Anna <…> wrote:" on one or two lines; a
@@ -572,7 +573,9 @@ struct WritingStyle: Equatable, Sendable {
             && header.contains { $0.contains(where: \.isNumber) }
         let below = lines[header.endIndex...].drop { $0.hasPrefix(">") }
         guard header.isEmpty || isReply, below.startIndex > header.endIndex,
-              let first = below.first, ComposeSignature.isDelimiter(first) else { return [] }
+              let first = below.first, ComposeSignature.isDelimiter(first) else {
+            return lines.filter { ComposeSignature.isDelimiter($0) }.prefix(1).map(String.init)
+        }
         return below.dropFirst().prefix(3).map(String.init)
     }
 }

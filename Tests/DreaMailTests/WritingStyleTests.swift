@@ -435,8 +435,9 @@ final class WritingStyleTests: XCTestCase {
 
     // MARK: The name under the closing (DEC-333)
 
-    private func signs(_ end: String, _ name: String, start: String = "Ciao Marco,\nil file va bene.\n") -> SenderName.Form? {
-        WritingHabits.OfMessage(start + end, language: "Italian", name: SenderName(name)).signs
+    private func signs(_ end: String, _ name: String, start: String = "Ciao Marco,\nil file va bene.\n",
+                       block: [String] = []) -> SenderName.Form? {
+        WritingHabits.OfMessage(start + end, language: "Italian", name: SenderName(name), block: block).signs
     }
 
     func testHowAMessageIsSigned() {
@@ -569,15 +570,26 @@ final class WritingStyleTests: XCTestCase {
             XCTAssertNil(nameLine([mail, mail], signature: "Example Srl"), name)
             XCTAssertEqual(nameLine([mail, mail], signature: "Dott.ssa Teodora Zanotti"), "- Name under the closing: none", name)
         }
-        // A signature equal to the user's name in what others wrote.
-        for tail in ["\n\nDa: Anna\nInviato: lunedì\nCiao\n-- \nTeodora Zanotti",
-                     "\n\nOn Mon, 1 Jan 2026, Anna <a@example.com> wrote:\nciao\n-- \nTeodora Zanotti",
-                     "\n\nOn Mon, 1 Jan 2026, Anna <a@example.com> wrote:\n> ciao\n> -- \n> Teodora Zanotti",
-                     "\n\nBegin forwarded message:\n\n> ciao\n\n-- \nTeodora Zanotti",
-                     "\n\n---------- Forwarded message ---------\nFrom: Anna\n\nciao\n-- \nTeodora Zanotti",
-                     EmbeddedMessage.textSeparator + "ciao\n-- \nTeodora Zanotti"] {
-            XCTAssertEqual(nameLine(["A presto" + tail, "A presto" + tail]), "- Name under the closing: none", tail)
+        // A signature equal to the user's name in what others wrote is not
+        // read; when it could be the user's own, the form is unknown.
+        let wrote = "\n\nOn Mon, 1 Jan 2026, Anna <a@example.com> wrote:\n"
+        let none = "- Name under the closing: none"
+        for (tail, expected) in [
+            ("\n\nDa: Anna\nInviato: lunedì\nCiao\n-- \nTeodora Zanotti", nil),
+            (wrote + "ciao\n-- \nTeodora Zanotti", nil),
+            ("\n\nBegin forwarded message:\n\n> ciao\n\n-- \nTeodora Zanotti", nil),
+            ("\n\n---------- Forwarded message ---------\nFrom: Anna\n\nciao\n-- \nTeodora Zanotti", nil),
+            (wrote + "> ciao\n> -- \n> Teodora Zanotti", none),
+            (EmbeddedMessage.textSeparator + "ciao\n-- \nTeodora Zanotti", none),
+        ] as [(String, String?)] {
+            XCTAssertEqual(nameLine(["A presto" + tail, "A presto" + tail]), expected, tail)
         }
+        // Answers between the quoted lines.
+        let points = "Ti rispondo sotto punto per punto.\nA presto" + wrote
+            + "> vieni sabato?\nSì, arrivo alle nove.\n> porti il pane?\nCerto.\n\n-- \nTeodora Zanotti"
+        XCTAssertNil(nameLine([points, points]))
+        XCTAssertNil(signs("Ti rispondo sotto punto per punto.", "Teodora Zanotti",
+                           block: WritingStyle.authored("Ti rispondo sotto punto per punto." + wrote + "> uno?\nSì.\n> due?\nNo.\n-- \nTeodora Zanotti").block))
         // A form with no letters is not the divider line above a company.
         let divider = "A presto\n-- \n------\nExample Srl"
         XCTAssertNil(nameLine([divider, divider], name: "✨ Teodora"))
