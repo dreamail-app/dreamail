@@ -54,6 +54,26 @@ enum PGPErrorText {
         return consequence + revocationWarning(key.validity)
     }
 
+    /// What an import did. A key whose stored copy was kept over an older one
+    /// counts as imported only where its secret half went in.
+    static func imported(_ keys: [PGPKeySummary]) -> String {
+        let stored = keys.filter { !$0.keptOverOlderCopy || $0.hasSecretKey }.count
+        let notValid = keys.filter { $0.validity != .valid }.count
+        let older = keys.filter(\.keptOverOlderCopy).count
+        var sentences: [String] = []
+        if stored > 0 { sentences.append(stored == 1 ? "Imported 1 key." : "Imported \(stored) keys.") }
+        if notValid > 0 {
+            sentences.append("Revoked, expired or unsupported: \(notValid). A stored copy in that state is kept; delete the key first to replace it.")
+        }
+        if older > 0 {
+            sentences.append((keys.count == 1
+                ? "The copy in the file is older than the one DreaMail has, so the stored one was kept."
+                : "Older in the file than in DreaMail: \(older). The stored copy was kept.")
+                + " If the owner retired or changed the key, delete it first, then import the file again.")
+        }
+        return sentences.joined(separator: " ")
+    }
+
     /// `secretImport`: the error comes from "Import your secret key…", where
     /// an unreadable file gets the GnuPG hint after the generic line.
     static func message(_ error: Error, secretImport: Bool = false) -> String {

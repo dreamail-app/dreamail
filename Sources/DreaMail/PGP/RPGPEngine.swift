@@ -128,12 +128,19 @@ struct RPGPEngine: OpenPGPEngine {
     /// not) or expired (and the new one is valid), the stored one stays, and
     /// its summary is what the import reports. So does one the library can
     /// no longer read or trust: it may be revoked. With nothing but such keys
-    /// in the file, `PGPStoredKeyUnreadable` says so. shortcut: a renewed key
-    /// (later expiry) is also kept out until the old one is deleted, and an
-    /// expired copy (an old export, but also an expiry its owner brought
-    /// forward) does not replace a valid one unless it brings a revocation;
-    /// telling a renewal from a replay, by merging certificates, belongs in
-    /// the library.
+    /// in the file, `PGPStoredKeyUnreadable` says so.
+    ///
+    /// A valid stored certificate stays where the file brings no revocation
+    /// it lacks and is older: it expires earlier (or has expired), or lacks a
+    /// revocation the stored one has. Where each has a revocation the other
+    /// lacks, neither copy may stand for the key: the stored one stays and is
+    /// marked as revoked, until the user deletes it.
+    ///
+    /// shortcut: a renewal of an expired key, an expiry its owner brought
+    /// forward and a newer export without the old revocations are also kept
+    /// out until the stored key is deleted, and an older copy that differs in
+    /// neither way (e.g. only in a subkey's expiry) still replaces it; telling
+    /// newer from older, by merging certificates, belongs in the library.
     private func keepingRevocations(_ blocks: [PGPArmoredKey], _ keys: [PGPKeySummary])
         async throws -> ([PGPArmoredKey], [PGPKeySummary]) {
         var kept: [PGPArmoredKey] = []
@@ -147,11 +154,27 @@ struct RPGPEngine: OpenPGPEngine {
                     .first { $0.key == block.key }
                 if key.validity != .revoked, let old,
                    [.revoked, .maybeRevoked, .unsupported, .broken].contains(old.validity)
-                    || (old.validity == .expired && key.validity == .valid)
-                    || (old.validity == .valid && key.validity == .expired
-                        && PGPPackets.revocations(block.armored).isSubset(of: PGPPackets.revocations(stored.armored))) {
+                    || (old.validity == .expired && key.validity == .valid) {
                     summaries.append(old)
                     continue
+                }
+                if key.validity != .revoked, var old, old.validity == .valid {
+                    let (ours, theirs) = (PGPPackets.revoked(in: stored.armored), PGPPackets.revoked(in: block.armored))
+                    let brings = !theirs.isSubset(of: ours), lacks = !ours.isSubset(of: theirs)
+                    if brings && lacks {
+                        var marked = stored
+                        marked.revoked = true
+                        kept.append(marked)
+                        old.validity = .revoked
+                        summaries.append(old)
+                        continue
+                    }
+                    // An expired copy expires earlier than a valid one.
+                    if !brings, lacks || (key.expires ?? .distantFuture) < (old.expires ?? .distantFuture) {
+                        old.keptOverOlderCopy = true
+                        summaries.append(old)
+                        continue
+                    }
                 }
                 // "Verified by you" (DEC-268) covers the user IDs the user
                 // saw: a copy that brings another one drops the mark. The
@@ -184,7 +207,10 @@ struct RPGPEngine: OpenPGPEngine {
         return read.keys.map { key in
             if let old = refused.first(where: { $0.key == key.key }) { return old }
             var key = key
-            key.validity = summaries.first { $0.key == key.key }?.validity ?? key.validity
+            if let own = summaries.first(where: { $0.key == key.key }) {
+                key.validity = own.validity
+                key.keptOverOlderCopy = own.keptOverOlderCopy
+            }
             return key
         }
     }
@@ -384,12 +410,27 @@ extension OpenPGPEngine {
 enum PGPPackets {
     static let userID: UInt8 = 13
 
-    /// The revocations (of the key, a subkey or a user ID) in a certificate.
-    static func revocations(_ certificate: Data) -> Set<Data> {
-        Set(read(certificate).filter { packet in
-            let head = [UInt8](packet.body.prefix(3))
-            return packet.tag == 2 && head.count == 3 && [0x20, 0x28, 0x30].contains(head[head[0] == 3 ? 2 : 1])
-        }.map(\.body))
+    /// The revocations of the key, a subkey or a user ID in a certificate,
+    /// each with its hash and the packet it revokes (it comes after it).
+    static func revocations(_ certificate: Data) -> [(type: UInt8, hash: UInt8, target: Data)] {
+        var target = Data()
+        var found: [(type: UInt8, hash: UInt8, target: Data)] = []
+        for packet in read(certificate) {
+            guard packet.tag == 2 else { target = packet.body; continue }
+            let head = [UInt8](packet.body.prefix(4))
+            guard head.count == 4 else { continue }
+            // Version, type, algorithm, hash; in v3 the type comes third, and
+            // the hash too far on to matter.
+            let (type, hash) = head[0] == 3 ? (head[2], 0) : (head[1], head[3])
+            if [0x20, 0x28, 0x30].contains(type) { found.append((type, hash, target)) }
+        }
+        return found
+    }
+
+    /// What a certificate revokes, whichever signature does it: the same
+    /// subkey revoked twice is not a new revocation.
+    static func revoked(in certificate: Data) -> Set<Data> {
+        Set(revocations(certificate).map { Data([$0.type]) + $0.target })
     }
 
     /// Whether a stored key holds a revocation of the key, or one of a subkey
@@ -399,11 +440,9 @@ enum PGPPackets {
     /// counts. Not verified here, but an import keeps only signatures that
     /// verify.
     static func holdsRevocation(_ certificate: Data) -> Bool {
-        let packets = read(certificate)
-        let revocations = packets.filter { $0.tag == 2 }.map { [UInt8]($0.body.prefix(4)) }.filter { $0.count == 4 }
-        // Version, type, algorithm, hash; in v3 the type comes third.
-        if revocations.contains(where: { $0[$0[0] == 3 ? 2 : 1] == 0x20 }) { return true }
-        let primary = [UInt8](packets.first?.body ?? Data())
+        let revocations = revocations(certificate)
+        if revocations.contains(where: { $0.type == 0x20 }) { return true }
+        let primary = [UInt8](read(certificate).first?.body ?? Data())
         // Version, creation (4), algorithm, in v6 a length (4), then the
         // curve's OID after its length, and the point: its length in bits
         // (2), then 4, x, y.
@@ -413,7 +452,7 @@ enum PGPPackets {
         guard primary.count > point + 1 else { return false }
         let field = (Int(primary[point]) << 8 | Int(primary[point + 1])) / 16
         let digestSizes: [UInt8: Int] = [2: 20, 11: 28, 8: 32, 12: 32, 9: 48, 10: 64, 14: 64]
-        return revocations.contains { $0[0] != 3 && $0[1] == 0x28 && digestSizes[$0[3], default: 64] < min(field, 64) }
+        return revocations.contains { $0.type == 0x28 && digestSizes[$0.hash, default: 64] < min(field, 64) }
     }
 
     /// Stops at the first packet that is not whole.

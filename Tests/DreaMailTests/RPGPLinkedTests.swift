@@ -113,6 +113,11 @@ final class RPGPLinkedTests: XCTestCase {
             try run(unlock("") + ["--quick-set-expire", fpr, expiry, "*"])
         }
 
+        func revokeSubkey(_ fpr: String) throws {
+            try run(unlock("") + ["--command-fd", "0", "--edit-key", fpr],
+                    input: Data("key 1\nrevkey\ny\n0\n\ny\nsave\n".utf8))
+        }
+
         func publicKey(_ fpr: String) throws -> Data { try run(["--armor", "--export", fpr]) }
         func secretKey(_ fpr: String, passphrase: String = "") throws -> Data {
             try run(unlock(passphrase) + ["--armor", "--export-secret-keys", fpr])
@@ -1039,6 +1044,22 @@ final class RPGPLinkedTests: XCTestCase {
             XCTAssertEqual(readiness?.recipients.map(\.state), [
                 expected == .revoked ? .revoked : expected == .maybeRevoked ? .maybeRevoked : .unsupported], name)
         }
+    }
+
+    /// An old export, still valid, does not bring back a subkey revoked since.
+    func testAnOldExportDoesNotUndoASubkeyRevocation() async throws {
+        let fingerprint = try await gnupg.makeKey("Alice <alice@example.org>")
+        let (engine, _, _, _) = try makeEngine()
+        let old = try gnupg.publicKey(fingerprint)
+        try gnupg.revokeSubkey(fingerprint)
+        let new = try gnupg.publicKey(fingerprint)
+        for (file, kept) in [(old, false), (new, false), (old, true), (new, false)] {
+            let imported = try await engine.importKeys(file)
+            XCTAssertEqual(imported.map(\.keptOverOlderCopy), [kept])
+            XCTAssertEqual(imported.map(\.validity), [.valid])
+        }
+        let listed = try await engine.keys()
+        XCTAssertEqual(listed.map(\.canEncryptOutbound), [false])
     }
 
     /// The certificate was renewed, the secret copy says expired: signing

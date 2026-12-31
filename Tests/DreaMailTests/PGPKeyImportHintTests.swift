@@ -40,4 +40,23 @@ final class PGPKeyImportHintTests: XCTestCase {
             }
         }
     }
+
+    /// Keys kept over an older copy are not said to be imported, unless
+    /// their secret half was.
+    func testAnImportSaysWhatItKept() {
+        func key(_ validity: PGPKeyValidity = .valid, kept: Bool = false, secret: Bool = false) -> PGPKeySummary {
+            var key = PGPKeySummary(key: PGPKeyReference(fingerprint: "AAAA"), userIDs: [], hasSecretKey: secret,
+                                    created: nil, expires: nil, validity: validity)
+            key.keptOverOlderCopy = kept
+            return key
+        }
+        let older = "The copy in the file is older than the one DreaMail has, so the stored one was kept. "
+            + "If the owner retired or changed the key, delete it first, then import the file again."
+        XCTAssertEqual(PGPErrorText.imported([key()]), "Imported 1 key.")
+        XCTAssertEqual(PGPErrorText.imported([key(kept: true)]), older)
+        XCTAssertEqual(PGPErrorText.imported([key(kept: true, secret: true)]), "Imported 1 key. " + older)
+        let mixed = PGPErrorText.imported([key(), key(), key(.revoked), key(kept: true)])
+        XCTAssertTrue(mixed.hasPrefix("Imported 3 keys. Revoked, expired or unsupported: 1."), mixed)
+        XCTAssertTrue(mixed.contains("Older in the file than in DreaMail: 1."), mixed)
+    }
 }

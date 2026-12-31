@@ -532,9 +532,7 @@ struct PGPKeySettings: View {
             // The status belongs to the list on screen: another account's
             // import says nothing about it.
             guard pending.accountId == accountId else { return }
-            let notValid = imported.filter { $0.validity != .valid }.count
-            importResult = (imported.count == 1 ? "Imported 1 key." : "Imported \(imported.count) keys.")
-                + (notValid > 0 ? " Revoked, expired or unsupported: \(notValid). A stored copy in that state is kept; delete the key first to replace it." : "")
+            importResult = PGPErrorText.imported(imported)
         } catch {
             if pending.accountId == accountId { importResult = Self.message(error, secretImport: pending.kind == .secretKeys) }
         }

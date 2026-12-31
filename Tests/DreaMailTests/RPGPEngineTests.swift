@@ -752,21 +752,58 @@ final class RPGPEngineTests: XCTestCase {
         }
     }
 
-    /// An old export, expired since, does not undo a renewal. A revocation
-    /// the stored copy does not have still counts.
-    func testAnExpiredCopyDoesNotReplaceARenewedCertificate() async throws {
-        let expired = aliceJSON.replacingOccurrences(of: #""valid""#, with: #""expired""#)
-        let subkeyRevocation = Data([0xC2, 4, 4, 0x28, 1, 8]).base64EncodedString()
-        let revoking = Data(("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n\(subkeyRevocation)\n"
-            + "-----END PGP PUBLIC KEY BLOCK-----\n").utf8)
-        for (file, stored, stays) in [(reserialized, reserialized, true), (revoking, reserialized, false), (revoking, revoking, true)] {
-            let store = MemoryStore()
-            store.stored[alice] = stored
-            let (engine, canned) = engine(#"{"ok":true,"keys":[\#(expired)]}"#, data: file, store: store)
-            canned.replies["inspectKeys"] = RPGPRawReply(json: Data(#"{"ok":true,"keys":[\#(aliceJSON)]}"#.utf8), data: Data())
-            let imported = try await engine.importKeys(Data("old export".utf8))
-            XCTAssertEqual(imported.map(\.validity), [stays ? .valid : .expired])
-            XCTAssertEqual(store.addedCertificates.last?.map(\.key), stays ? [] : [alice])
+    /// An older copy (it expires earlier, or lacks a revocation) does not
+    /// replace the valid one stored, and the import says so; a revocation the
+    /// stored one lacks always counts, and none is lost.
+    func testAnOlderCopyDoesNotReplaceAValidCertificate() async throws {
+        func certificate(revoking subkeys: [UInt8]) -> Data {
+            var packets = Data()
+            for subkey: UInt8 in [1, 2] {
+                packets += [0xCE, 1, subkey] + (subkeys.contains(subkey) ? [0xC2, 4, 4, 0x28, 1, 8] : [])
+            }
+            return Data(("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n\(packets.base64EncodedString())\n"
+                + "-----END PGP PUBLIC KEY BLOCK-----\n").utf8)
+        }
+        func reply(_ validity: String, expires: String) -> Data {
+            Data(#"{"ok":true,"keys":[\#(aliceJSON)]}"#.replacingOccurrences(of: #""valid""#, with: "\"\(validity)\"")
+                .replacingOccurrences(of: #""expires":null"#, with: "\"expires\":\(expires)").utf8)
+        }
+        enum Outcome { case kept, replaced, markedRevoked }
+        let cases: [(name: String, file: (String, String, [UInt8]), stored: (String, [UInt8]), Outcome)] = [
+            ("expired", ("expired", "1750000000", []), ("null", []), .kept),
+            ("expires earlier", ("valid", "1900000000", []), ("2000000000", []), .kept),
+            ("expires, the stored one does not", ("valid", "1900000000", []), ("null", []), .kept),
+            ("lacks a revocation", ("valid", "null", []), ("null", [1]), .kept),
+            ("lacks a revocation, expires later", ("valid", "null", []), ("1900000000", [1]), .kept),
+            ("same", ("valid", "null", [1]), ("null", [1]), .replaced),
+            ("expires later", ("valid", "2000000000", []), ("1900000000", []), .replaced),
+            ("brings a revocation, expired", ("expired", "1750000000", [1]), ("null", []), .replaced),
+            ("brings one, lacks one", ("valid", "null", [2]), ("null", [1]), .markedRevoked),
+        ]
+        for (name, file, stored, outcome) in cases {
+            for secret in [false, true] {
+                let store = MemoryStore()
+                store.stored[alice] = certificate(revoking: stored.1)
+                let (engine, canned) = engine("{}", data: certificate(revoking: file.2), store: store)
+                canned.reply = RPGPRawReply(json: reply(file.0, expires: file.1), data: certificate(revoking: file.2))
+                canned.replies["inspectKeys"] = RPGPRawReply(json: reply("valid", expires: stored.0), data: Data())
+                let imported = secret ? try await engine.importSecretKeys(Data("k".utf8)) : try await engine.importKeys(Data("k".utf8))
+                XCTAssertEqual(imported.map(\.keptOverOlderCopy), [outcome == .kept], name)
+                let added = store.addedCertificates.last ?? []
+                switch outcome {
+                case .kept:
+                    XCTAssertEqual(imported.map(\.validity), [.valid], name)
+                    XCTAssertEqual(added, [], name)
+                case .replaced:
+                    XCTAssertEqual(added.map(\.armored), [certificate(revoking: file.2)], name)
+                    XCTAssertEqual(added.map(\.revoked), [false], name)
+                case .markedRevoked:
+                    XCTAssertEqual(imported.map(\.validity), [.revoked], name)
+                    XCTAssertEqual(added.map(\.armored), [certificate(revoking: stored.1)], name)
+                    XCTAssertEqual(added.map(\.revoked), [true], name)
+                }
+                XCTAssertEqual(store.addedSecretKeys.last?.map(\.key), secret ? [alice] : nil, name)
+            }
         }
     }
 
