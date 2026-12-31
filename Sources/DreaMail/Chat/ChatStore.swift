@@ -526,7 +526,6 @@ enum ChatStore {
         for (name, space) in listed {
             let old = existing[name]
             let lastActive = space.lastActiveTime.flatMap(ChatClient.parseTime)
-            if old == nil || old?.lastActive != lastActive { moved.insert(name) }
             let record = ChatSpaceRecord(
                 accountId: accountId, name: name, kind: space.spaceType ?? "SPACE",
                 displayName: ChatText.line(space.displayName ?? ""),
@@ -534,8 +533,11 @@ enum ChatStore {
                 historyOff: space.spaceHistoryState == "HISTORY_OFF", botDm: space.singleUserBotDm == true,
                 memberCount: space.membershipCount?.joinedDirectHumanUserCount,
                 reconciledAt: old?.reconciledAt, membersAt: old?.membersAt)
-            // Only rows that differ, compared as stored: the list is read every 30 s and mostly unchanged.
-            if try old?.databaseDictionary != record.databaseDictionary { try record.save(db) }
+            // Only rows that differ, compared as stored (a date read back differs below the
+            // millisecond): the list is read every few seconds and mostly unchanged.
+            let before = try old?.databaseDictionary, after = try record.databaseDictionary
+            if before == nil || before?["lastActive"] != after["lastActive"] { moved.insert(name) }
+            if before != after { try record.save(db) }
         }
         return moved
     }
