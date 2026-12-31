@@ -173,7 +173,7 @@ struct RPGPEngine: OpenPGPEngine {
         let read = try await parsedSecretKeys(data)
         let (kept, summaries) = try await keepingRevocations(read.publicBlocks, read.publicKeys)
         // No new secret half beside a stored certificate that cannot be read.
-        let refused = summaries.filter { old in old.isUnusableCopy && !kept.contains { $0.key == old.key } }
+        let refused = summaries.filter(\.isUnusableCopy)
         try await store.addCertificates(kept)
         try await store.addSecretKeys(read.secretBlocks.filter { block in !refused.contains { $0.key == block.key } })
         // Each key's standing is the stored certificate's, not the file's.
@@ -213,8 +213,9 @@ struct RPGPEngine: OpenPGPEngine {
 
     /// Each store read on its own, merged by fingerprint: a key whose
     /// secret half is stored is listed once, with `hasSecretKey`. Signing
-    /// and encrypting go by the certificate, so its standing is the one
-    /// listed, unless only the secret half cannot be read or trusted.
+    /// and encrypting go by the certificate, so its standing and abilities
+    /// are the ones listed, unless only the secret half cannot be read or
+    /// trusted. How that half is protected, only it can say.
     func keys() async throws -> [PGPKeySummary] {
         var merged = try await inspect(stored: store.secretKeys()).map(\.withSecret)
         for key in try await inspect(stored: store.certificates()) {
@@ -225,6 +226,10 @@ struct RPGPEngine: OpenPGPEngine {
             if !merged[index].isUnusableCopy || ![.valid, .expired].contains(key.validity) {
                 merged[index].validity = key.validity
                 merged[index].expires = key.expires
+                merged[index].canSignOutbound = key.canSignOutbound
+                merged[index].canEncryptOutbound = key.canEncryptOutbound
+                merged[index].algorithms = key.algorithms
+                merged[index].isUnusableCopy = merged[index].isUnusableCopy || key.isUnusableCopy
             }
         }
         return merged
@@ -366,16 +371,17 @@ extension OpenPGPEngine {
 }
 
 /// The packets of one armored key (RFC 9580 §4.2), to name the owner of a
-/// stored key the library cannot read or trust and to find a revocation it no longer
-/// counts. Nothing here ever makes a key usable.
+/// stored key the library cannot read or trust and to find a revocation it
+/// no longer counts. Nothing here ever makes a key usable.
 enum PGPPackets {
     static let userID: UInt8 = 13
 
     /// Whether a stored key holds a revocation of the key, or one of a subkey
     /// by an ECDSA key with a hash shorter than its curve: since v0.4.2 the
-    /// library ignores the latter, the subkey would be usable again, and it
-    /// does not say which one it uses, so the whole key counts. Not verified
-    /// here, but an import keeps only signatures that verify.
+    /// library ignores the latter, the subkey would be usable again, and for
+    /// a signature it does not say which subkey made it, so the whole key
+    /// counts. Not verified here, but an import keeps only signatures that
+    /// verify.
     static func holdsRevocation(_ certificate: Data) -> Bool {
         let packets = read(certificate)
         let revocations = packets.filter { $0.tag == 2 }.map { [UInt8]($0.body.prefix(4)) }.filter { $0.count == 4 }

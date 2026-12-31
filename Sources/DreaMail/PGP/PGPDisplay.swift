@@ -543,6 +543,14 @@ enum PGPDisplay {
         }))
     }
 
+    /// Nil where the key, or its certificate, could not be read or trusted:
+    /// nothing is known about its expiry.
+    static func expiryText(_ key: PGPKeySummary) -> String? {
+        guard key.created != nil, !key.isUnusableCopy,
+              ![.unsupported, .broken].contains(key.validity) else { return nil }
+        return key.expires.map { "Expires \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Does not expire"
+    }
+
     /// For each key about to be imported, the addresses of its user IDs
     /// that another stored key of the account already claims: the import
     /// screen flags them, since a signature by either key would show that

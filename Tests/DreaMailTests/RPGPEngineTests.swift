@@ -30,8 +30,11 @@ final class RPGPEngineTests: XCTestCase {
             return answer("decrypt", now)
         }
         func inspectKeys(_ data: Data, _ now: Int64) -> RPGPRawReply {
-            answer("inspectKeys", now)
+            let common = answer("inspectKeys", now)
+            return inspected[data] ?? common
         }
+        /// Answers of `inspectKeys` by input, before the common one.
+        var inspected: [Data: RPGPRawReply] = [:]
         func importPublic(_ data: Data, _ now: Int64) -> RPGPRawReply {
             answer("importPublic", now)
         }
@@ -523,6 +526,54 @@ final class RPGPEngineTests: XCTestCase {
         let revoked = try await engine.keys()
         XCTAssertEqual(revoked.map(\.validity), [.maybeRevoked])
         XCTAssertEqual(revoked.map(\.hasSecretKey), [true])
+    }
+
+    /// Each half read on its own: which one's word the list takes.
+    func testTheListTakesEachFactFromTheRightHalf() async throws {
+        func key(_ validity: String, expires: String = "null", signs: Bool, _ usability: String) -> String {
+            #"""
+            {"fingerprint":"AAAA0000","user_ids":["Alice <alice@example.org>"],"has_secret":false,"created":1700000000,
+             "expires":\#(expires),"validity":"\#(validity)","algorithm":"Ed25519","signing_usability":"\#(usability)",
+             "can_sign_outbound":\#(signs),"subkeys":[{"fingerprint":"A1","algorithm":"X25519",
+              "can_sign_outbound":false,"can_encrypt_outbound":\#(signs)}]}
+            """#
+        }
+        func listed(secret: String?, certificate: String?) async throws -> PGPKeySummary {
+            let store = MemoryStore()
+            let (engine, canned) = engine("{}", store: store)
+            func reply(_ key: String?) -> RPGPRawReply {
+                RPGPRawReply(json: Data((key.map { #"{"ok":true,"keys":[\#($0)]}"# } ?? #"{"ok":false,"error":"malformed"}"#).utf8),
+                             data: Data())
+            }
+            canned.inspected = [store.secrets: reply(secret), store.certs: reply(certificate)]
+            let keys = try await engine.keys()
+            XCTAssertEqual(keys.count, 1)
+            return try XCTUnwrap(keys.first)
+        }
+        let valid = key("valid", expires: "1900000000", signs: true, "no_secret_key")
+
+        // A renewed certificate beside the old secret copy.
+        let renewed = try await listed(secret: key("expired", expires: "1750000000", signs: false, "not_eligible"),
+                                       certificate: valid)
+        XCTAssertTrue(PGPIdentityTable.canSign(renewed))
+        XCTAssertTrue(renewed.canEncryptOutbound)
+        XCTAssertEqual(renewed.algorithms, ["Ed25519", "X25519"])
+        XCTAssertEqual(renewed.expires, Date(timeIntervalSince1970: 1_900_000_000))
+
+        // Only the certificate has an expiry, only the secret half says how
+        // it is protected.
+        let unprotected = try await listed(secret: key("valid", signs: true, "needs_reprotection"), certificate: valid)
+        XCTAssertEqual(unprotected.expires, Date(timeIntervalSince1970: 1_900_000_000))
+        XCTAssertTrue(unprotected.needsReprotection)
+
+        let brokenSecret = try await listed(secret: key("broken", signs: false, "not_eligible"), certificate: valid)
+        XCTAssertEqual(brokenSecret.validity, .broken)
+        XCTAssertFalse(PGPIdentityTable.canSign(brokenSecret))
+
+        let unreadable = try await listed(secret: key("valid", signs: true, "usable"), certificate: nil)
+        XCTAssertEqual(unreadable.validity, .unsupported)
+        for unknown in [brokenSecret, unreadable] { XCTAssertNil(PGPDisplay.expiryText(unknown)) }
+        XCTAssertNotNil(PGPDisplay.expiryText(renewed))
     }
 
     /// An old backup of a revoked key: the import reports it as stored.

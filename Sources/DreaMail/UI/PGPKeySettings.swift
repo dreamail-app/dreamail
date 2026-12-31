@@ -392,11 +392,9 @@ struct PGPKeySettings: View {
                     if let created = key.created {
                         Text("Created \(created.formatted(date: .abbreviated, time: .omitted))")
                             .font(.system(size: 11))
-                        // Without a creation date the key could not be read:
-                        // nothing is known about its expiry either.
-                        Text(key.expires.map { "Expires \($0.formatted(date: .abbreviated, time: .omitted))" }
-                             ?? "Does not expire")
-                            .font(.system(size: 11))
+                    }
+                    if let expiry = PGPDisplay.expiryText(key) {
+                        Text(expiry).font(.system(size: 11))
                     }
                 }
                 .padding(.leading, 22)

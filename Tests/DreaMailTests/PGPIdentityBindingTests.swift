@@ -87,6 +87,17 @@ final class PGPIdentityBindingTests: XCTestCase {
         }
     }
 
+    /// The file says valid, the stored copy, which stays, does not.
+    func testAKeyStoredAsNotValidIsNotBoundByAnImport() async throws {
+        for (validity, binds) in [(PGPKeyValidity.expired, false), (.revoked, false), (.maybeRevoked, false), (.valid, true)] {
+            let engine = FakeOpenPGPEngine()
+            engine.importable = [summary(new, validity)]
+            let (center, _) = try makeCenter(engine, boundOld: false)
+            let plan = await center.plannedBindings(for: [summary(new)], accountId: account, sendingAddresses: [account])
+            XCTAssertEqual(plan?.bindings.map(\.key), binds ? [new] : [], "\(validity)")
+        }
+    }
+
     func testTheImportReplacesOnlyTheKeysItWasToldCannotSign() async throws {
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q)

@@ -107,6 +107,12 @@ final class RPGPLinkedTests: XCTestCase {
                 .first { $0.hasPrefix("fpr:") }?.split(separator: ":", omittingEmptySubsequences: false)[9]))
         }
 
+        /// Primary key and subkeys: `never`, or e.g. `1y` from now.
+        func setExpiry(_ fpr: String, _ expiry: String) throws {
+            try run(unlock("") + ["--quick-set-expire", fpr, expiry])
+            try run(unlock("") + ["--quick-set-expire", fpr, expiry, "*"])
+        }
+
         func publicKey(_ fpr: String) throws -> Data { try run(["--armor", "--export", fpr]) }
         func secretKey(_ fpr: String, passphrase: String = "") throws -> Data {
             try run(unlock(passphrase) + ["--armor", "--export-secret-keys", fpr])
@@ -1032,6 +1038,32 @@ final class RPGPLinkedTests: XCTestCase {
                                                              recipients: ["bob@example.org"])
             XCTAssertEqual(readiness?.recipients.map(\.state), [
                 expected == .revoked ? .revoked : expected == .maybeRevoked ? .maybeRevoked : .unsupported], name)
+        }
+    }
+
+    /// The certificate was renewed, the secret copy says expired: signing
+    /// goes by the certificate, and so does the list.
+    func testARenewedCertificateSignsWithTheOldSecretCopy() async throws {
+        let fingerprint = try await gnupg.makeKey("Alice <alice@example.org>")
+        let (engine, _, passphrases, _) = try makeEngine()
+        try gnupg.setExpiry(fingerprint, "1y")
+        let old = try await engine.reprotectSecretKey(try gnupg.secretKey(fingerprint), passphrase: alicePassphrase)
+        try gnupg.setExpiry(fingerprint, "never")
+        let key = PGPKeyReference(fingerprint: fingerprint), body = Data("Hello\r\n".utf8)
+        try await engine.store.addCertificates([PGPArmoredKey(key: key, armored: try gnupg.publicKey(fingerprint))])
+        try await engine.store.addSecretKeys([PGPArmoredKey(key: key, armored: old)])
+        passphrases.set(alicePassphrase, accountId: account)
+
+        let later = RPGPEngine(bindings: LinkedRPGPBindings(), store: engine.store,
+                               now: { Date(timeIntervalSinceNow: 2 * 365 * 86_400) })
+        let secretCopy = try await later.inspectKeys(old)
+        XCTAssertEqual(secretCopy.map(\.validity), [.expired])
+        let listed = try await later.keys()
+        XCTAssertEqual(listed.map(\.validity), [.valid])
+        XCTAssertEqual(listed.map(PGPIdentityTable.canSign), [true])
+        let signature = try await later.signDetached(body, signer: key)
+        guard case .good? = try await later.verifyDetached(signedData: body, signature: signature.armored).first else {
+            return XCTFail("the signature does not verify")
         }
     }
 
