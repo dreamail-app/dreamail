@@ -72,6 +72,12 @@ final class CalendarPanelSessionTests: XCTestCase {
             session.scopeQuestion = write
             session.scopeShown = true
             session.remoteDay = (.init(day: item.draft.start, scope: nil, accounts: ["a@example.com"]), [])
+            session.writeMessage = "“Plan” was not deleted."
+            session.calendars = ["a@example.com", "b@example.com"].map {
+                CalendarPanelCalendarRecord(accountId: $0, calendarId: $0, name: $0, colorHex: "#039be5",
+                                            textHex: nil, accessRole: "owner", timeZone: nil, isPrimary: true,
+                                            googleSelected: true, userShown: nil, position: 0, refreshedAt: nil)
+            }
             return session
         }
         let kept = filled(), gone = filled()
@@ -87,18 +93,45 @@ final class CalendarPanelSessionTests: XCTestCase {
         XCTAssertNil(gone.pendingWrite)
         XCTAssertNil(gone.scopeQuestion)
         XCTAssertNil(gone.remoteDay)
+        XCTAssertNil(gone.writeMessage)
+        XCTAssertEqual(gone.calendars.map(\.accountId), ["b@example.com"])
         XCTAssertFalse(gone.promptShown || gone.scopeShown)
     }
 
+    /// A write that did not go opens its editor again, never after its
+    /// account was removed.
+    func testALateFailureKeepsTheEventUnlessItsAccountIsGone() {
+        let item = editing("Plan")
+        let write = CalendarPanelSession.PendingWrite(kind: .create(item.draft), editing: item)
+        func finished(_ result: CalendarPanelWriteResult, isCurrent: Bool = true) -> CalendarPanelSession {
+            let session = CalendarPanelSession()
+            session.writing = true
+            session.finish(write, result, isCurrent: isCurrent)
+            XCTAssertFalse(session.writing)
+            return session
+        }
+        let unconfirmed = CalendarPanelWriteResult.refused(CalendarIntegration.unconfirmedMessage)
+        let kept = finished(unconfirmed)
+        XCTAssertEqual(kept.inline?.draft.title, "Plan")
+        XCTAssertEqual(kept.writeMessage, CalendarIntegration.unconfirmedMessage)
+        let gone = finished(unconfirmed, isCurrent: false)
+        XCTAssertNil(gone.inline)
+        XCTAssertNil(gone.writeMessage)
+        XCTAssertNil(finished(.refused(CalendarIntegration.goneMessage)).inline, "a stale copy")
+        XCTAssertNil(finished(CalendarPanelWriteResult(saved: true, message: nil)).inline)
+    }
+
     /// A new event starts in its title; a rebuilt panel takes the keyboard
-    /// only if the title still had it.
-    func testTheTitleKeepsTheCursorOnlyIfItHadIt() {
+    /// only if the editor still had it.
+    func testTheCursorGoesBackOnlyWhereItWas() {
         let session = CalendarPanelSession()
         session.inline = editing("Plan")
-        XCTAssertEqual(session.inline?.titleFocused, true)
-        session.inline?.titleFocused = false
-        session.resume()
-        XCTAssertEqual(session.inline?.titleFocused, false)
+        XCTAssertEqual(session.inline?.focus, .title)
+        for field in [CalendarPanelSession.EditorField.location, nil] {
+            session.inline?.focus = field
+            session.resume()
+            XCTAssertEqual(session.inline?.focus, field)
+        }
     }
 
     func testAGuestStillBeingTypedIsAChange() {

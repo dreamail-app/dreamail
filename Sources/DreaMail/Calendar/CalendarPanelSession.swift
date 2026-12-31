@@ -2,8 +2,8 @@ import Foundation
 import Observation
 
 /// What the Calendar panel must not lose when it is rebuilt: the event being
-/// written, the questions and the write that follow "Save", the day shown
-/// and what Google answered for it. Another layout (a window resized past three panes, split compose,
+/// written, the questions and the write that follow "Save", the day shown,
+/// what Google answered for it and the calendars. Another layout (a window resized past three panes, split compose,
 /// the reading pane shown or hidden, a conversation in full) puts the panel
 /// in another column as a new view; the main window keeps this one object
 /// until the panel closes.
@@ -11,6 +11,10 @@ import Observation
 @Observable
 final class CalendarPanelSession {
     var dayStart = Calendar.current.startOfDay(for: Date())
+    /// Every account's calendars, as last read. The editor's permissions
+    /// come from them: a rebuilt panel without them would draw an existing
+    /// event's fields disabled, and the cursor could not go back.
+    var calendars: [CalendarPanelCalendarRecord] = []
     /// A day outside the cached window, read online: kept for that day and
     /// view, so the panel's other updates do not ask Google again. A write
     /// drops it, also when a layout change rebuilt the panel meanwhile.
@@ -55,6 +59,9 @@ final class CalendarPanelSession {
     /// large editor in a sheet.
     enum EditorLayout { case panel, sheet }
 
+    /// The editor's fields with a cursor worth keeping.
+    enum EditorField { case title, guests, location, description }
+
     struct Editing: Identifiable {
         let id = UUID()
         var draft: CalendarEventDraft
@@ -65,10 +72,10 @@ final class CalendarPanelSession {
         /// Nil for a new event.
         var original: CalendarPanelEventRecord?
         var layout: EditorLayout
-        /// The cursor is in the title, or goes there when the editor
-        /// appears: at once for a new event. A rebuilt panel takes the
-        /// keyboard only if it had it.
-        var titleFocused: Bool
+        /// The field with the cursor, or that gets it when the editor
+        /// appears: a new event's title. A rebuilt panel takes the keyboard
+        /// only if it had it.
+        var focus: EditorField?
         /// A line under the description ("Create event" from an encrypted
         /// message).
         var notice: String?
@@ -79,7 +86,7 @@ final class CalendarPanelSession {
             initial = draft
             self.original = original
             self.layout = layout
-            titleFocused = original == nil
+            focus = original == nil ? .title : nil
             self.notice = notice
         }
     }
@@ -105,6 +112,11 @@ final class CalendarPanelSession {
             case .update(let record, _), .delete(let record), .respond(let record, _): return record
             }
         }
+
+        var accountId: String {
+            if case .create(let draft) = kind { return draft.accountId }
+            return record?.accountId ?? ""
+        }
     }
 
     /// The editor, in the panel or expanded, differs from how it opened, a
@@ -122,6 +134,22 @@ final class CalendarPanelSession {
         case .panel: inline = editing
         case .sheet: sheet = editing
         }
+    }
+
+    /// A write ended. `isCurrent`: its account was not removed nor
+    /// disconnected since it began; else nothing of it is said or shown
+    /// again (DEC-019).
+    func finish(_ write: PendingWrite, _ result: CalendarPanelWriteResult, isCurrent: Bool) {
+        writing = false
+        // A day outside the cached window is read again.
+        remoteDay = nil
+        guard isCurrent else { return }
+        writeMessage = result.message
+        // A write that did not go keeps what was typed, unless the event
+        // changed or went meanwhile (the editor's copy is stale).
+        let stale = [CalendarIntegration.changedElsewhereMessage, CalendarIntegration.goneMessage]
+            .contains(result.message ?? "")
+        if !result.saved, !stale, let editing = write.editing { reopen(editing) }
     }
 
     /// A new panel view took over. The large editor and a question after
@@ -143,20 +171,20 @@ final class CalendarPanelSession {
     /// Calendar disconnected. Its event leaves the editor and the questions.
     func forget(accountId: String) {
         func isGone(_ editing: Editing?) -> Bool { editing?.draft.accountId == accountId }
-        func isGone(_ write: PendingWrite?) -> Bool {
-            write?.record?.accountId == accountId || isGone(write?.editing)
-        }
         if isGone(inline) { inline = nil }
         if isGone(sheet) { sheet = nil }
-        if isGone(pendingWrite) {
+        if pendingWrite?.accountId == accountId {
             pendingWrite = nil
             pendingPrompt = nil
             promptShown = false
         }
-        if isGone(scopeQuestion) {
+        if scopeQuestion?.accountId == accountId {
             scopeQuestion = nil
             scopeShown = false
         }
+        // It can name an event, and does not say whose.
+        writeMessage = nil
         remoteDay = nil
+        calendars.removeAll { $0.accountId == accountId }
     }
 }

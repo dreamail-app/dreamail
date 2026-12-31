@@ -186,16 +186,17 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
     /// Another layout rebuilds the panel in another column: what was typed
     /// stays, a guest not yet a chip included, and nothing is asked. The
     /// keyboard stays where it was: the mail's after a click on a mail, the
-    /// title's when the cursor was there. The red button still asks.
+    /// field's that had the cursor, on a new event and on an existing one. The red button still asks.
     func testALayoutChangeKeepsTheEventBeingWritten() {
         let app = launch()
         openPanel(app)
         create(app)
         type(app, into: "calendarEditorGuests", "kim@exam")
         type(app, into: "calendarEditorTitle", "Kept plan")
-        func titleHasKeyboard() -> Bool {
-            element(app, "calendarEditorTitle").value(forKey: "hasKeyboardFocus") as? Bool ?? false
+        func hasKeyboard(_ id: String) -> Bool {
+            element(app, id).value(forKey: "hasKeyboardFocus") as? Bool ?? false
         }
+        func titleHasKeyboard() -> Bool { hasKeyboard("calendarEditorTitle") }
         XCTAssertTrue(UITestWait.until(5) { titleHasKeyboard() }, "typing in the title")
         element(app, "threadRow.you@example.com:t1").click()
         XCTAssertTrue(UITestWait.until(5) { !titleHasKeyboard() }, "the mail has the keyboard")
@@ -234,6 +235,23 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
         XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanel").exists }, "closed")
         openPanel(app)
         XCTAssertFalse(element(app, "calendarPanelEditor").exists, "opened again on the day")
+
+        // An existing event: its fields wait for the calendars' permissions,
+        // and still get the cursor back, whichever had it.
+        events(app, titled: "Daily stand-up").firstMatch.doubleClick()
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "the stand-up's details")
+        element(app, "calendarPopoverEdit").click()
+        XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5), "edited in the panel")
+        for (id, hidden) in [("calendarEditorTitle", true), ("calendarEditorLocation", false),
+                             ("calendarEditorGuests", true), ("calendarEditorDescription", false)] {
+            element(app, id).click()
+            XCTAssertTrue(UITestWait.until(5) { hasKeyboard(id) }, "\(id): the cursor")
+            app.typeKey("0", modifierFlags: [.command, .option])
+            XCTAssertTrue(UITestWait.until(5) { (dividers() < before) == hidden }, "\(id): another layout")
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertTrue(element(app, id).appears(timeout: 5), id)
+            XCTAssertTrue(UITestWait.until(5) { hasKeyboard(id) }, "\(id): the cursor is back")
+        }
     }
 
     /// The panel's narrowest width holds the editor: every field inside it.

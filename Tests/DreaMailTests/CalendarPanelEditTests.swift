@@ -1203,6 +1203,23 @@ extension CalendarPanelEditTests {
     }
 }
 
+extension CalendarPanelEditTests {
+    /// A write that fails after the account was forgotten, its rows not
+    /// purged yet: the refresh reads the grant again, so only the
+    /// generation tells the panel that the account is gone.
+    func testALateFailureAfterForgetIsToldByTheGeneration() async throws {
+        let h = try await harness()
+        let started = h.integration.generation[account, default: 0]
+        await h.integration.forget(accountId: account)
+        XCTAssertNil(h.integration.grants[account])
+        let result = await h.integration.writeFailure(URLError(.timedOut), accountId: account, window: window,
+                                                      zone: utc)
+        XCTAssertFalse(result.saved)
+        XCTAssertNotNil(h.integration.grants[account], "read again from its rows")
+        XCTAssertNotEqual(h.integration.generation[account, default: 0], started)
+    }
+}
+
 /// Busy / Free, visibility and notifications (DEC-131): what a save sends,
 /// that guests are never asked about, who may change them, the calendar's
 /// default notifications, and migration v87.
