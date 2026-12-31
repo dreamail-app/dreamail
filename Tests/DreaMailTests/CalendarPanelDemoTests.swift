@@ -70,6 +70,7 @@ final class CalendarPanelDemoTests: XCTestCase {
                      "Sources/DreaMail/Calendar/CalendarPanelStore.swift",
                      "Sources/DreaMail/Calendar/CalendarPanelSync.swift",
                      "Sources/DreaMail/Calendar/CalendarPanelEdit.swift",
+                     "Sources/DreaMail/Calendar/CalendarPanelSession.swift",
                      "Sources/DreaMail/UI/CalendarEventPopover.swift",
                      "Sources/DreaMail/UI/CalendarEventEditor.swift",
                      "Sources/DreaMail/Support/CalendarPanelLayout.swift",

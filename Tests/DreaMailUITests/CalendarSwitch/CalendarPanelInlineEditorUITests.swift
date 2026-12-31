@@ -183,6 +183,43 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
         XCTAssertEqual(events(app, titled: "Unsaved plan").count, 0, "nothing saved")
     }
 
+    /// Another layout rebuilds the panel in another column: what was typed
+    /// stays, a guest not yet a chip included, and nothing is asked.
+    func testALayoutChangeKeepsTheEventBeingWritten() {
+        let app = launch()
+        openPanel(app)
+        create(app)
+        type(app, into: "calendarEditorTitle", "Kept plan")
+        type(app, into: "calendarEditorGuests", "kim@exam")
+        func dividers() -> Int {
+            app.windows.firstMatch.splitters.allElementsBoundByIndex
+                .filter { $0.exists && $0.frame.width < 20 }.count
+        }
+        let before = dividers()
+        // The reading pane hidden, then shown again.
+        for (step, hidden) in [("hidden", true), ("shown", false)] {
+            app.typeKey("0", modifierFlags: [.command, .option])
+            XCTAssertTrue(UITestWait.until(5) { (dividers() < before) == hidden }, "reading pane \(step)")
+            // The panel leaves its old column and comes back 0.15 s later.
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5), "\(step): still editing")
+            XCTAssertEqual(text(element(app, "calendarEditorTitle")), "Kept plan", "\(step): the title")
+            // Leaving the field may have made a chip of it.
+            let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'kim@exam'"))
+            XCTAssertTrue(text(element(app, "calendarEditorGuests")) == "kim@exam" || chip.count > 0,
+                          "\(step): the guest being typed")
+            XCTAssertFalse(element(app, "calendarDiscardConfirm").exists, "\(step): nothing asked")
+        }
+        // Closing still asks, and Discard leaves nothing behind.
+        app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
+        let discard = element(app, "calendarDiscardConfirm")
+        XCTAssertTrue(discard.appears(timeout: 5), "closing asks")
+        discard.click()
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanel").exists }, "closed")
+        openPanel(app)
+        XCTAssertFalse(element(app, "calendarPanelEditor").exists, "opened again on the day")
+    }
+
     /// The panel's narrowest width holds the editor: every field inside it.
     func testThePanelIsWideEnoughForTheEditor() {
         let app = launch()

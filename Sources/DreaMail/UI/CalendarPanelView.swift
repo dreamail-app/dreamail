@@ -18,6 +18,8 @@ import Combine
 ///
 /// Event titles stay on screen: nothing here logs (DEC-113).
 struct CalendarPanelView: View {
+    /// Kept by the main window when a new layout rebuilds this view.
+    @Bindable var session: CalendarPanelSession
     /// `CalendarIntegration.shared`, or the demo's (`CalendarPanelDemo`).
     let integration: CalendarIntegration
     /// The accounts in the rail's order.
@@ -33,7 +35,6 @@ struct CalendarPanelView: View {
     /// new event goes by default (DEC-109).
     var defaultAccountId: String? = nil
 
-    @State private var dayStart = Calendar.current.startOfDay(for: Date())
     @State private var calendars: [CalendarPanelCalendarRecord] = []
     @State private var events: [CalendarDayEvent] = []
     @State private var unavailableOffline = false
@@ -55,41 +56,11 @@ struct CalendarPanelView: View {
     /// A day outside the cached window, read online: kept for that day and
     /// view, so the panel's other updates do not ask Google again.
     @State private var remoteDay: (key: RemoteKey, records: [CalendarPanelEventRecord])?
-    // Writes (PR 3): the editor, Gmail's guest prompt, and the last
-    // write's message.
-    @State private var sheet: Editing?
-    /// The editor in the panel, in place of the day (DEC-129): "+", a
-    /// click, double click or drag on an empty slot (DEC-132), Edit and
-    /// "Create event" from a message open it. Its ↗ is Gmail's "More
-    /// options": the large editor (`sheet`).
-    @State private var inline: Editing?
     /// The panel editor's x and ↗, passed down to the editor.
     @State private var inlineCloseTick = 0
     @State private var inlineExpandTick = 0
-    @State private var pendingPrompt: CalendarGuestPrompt?
-    @State private var pendingWrite: PendingWrite?
-    /// The guest prompt is up; `promptAnswer` is its button's choice, read
-    /// once it has gone (nil: "Back", Esc, or closed another way).
-    @State private var promptShown = false
-    @State private var promptAnswer: CalendarSendUpdates?
-    @State private var writing = false
-    @State private var writeMessage: String?
-    // PR 4: "This event / All events" before a write on a series (§10.5),
-    // and drags (§10.6): the event under the pointer, and events drawn at
-    // their dropped time until their write ends (a failed one goes back).
-    @State private var scopeQuestion: PendingWrite?
-    @State private var scopeShown = false
-    @State private var scopeChoice: CalendarRecurrenceScope?
-    /// The edit changes the series' calendar or rule: "All events" only.
-    @State private var scopeAllOnly = false
-    /// PR 5: "This and following events" is in the dialog (an edit or a
-    /// delete the user may split, not on the series' first event).
-    @State private var followingOffered = false
-    /// Events after this one changed on their own (DEC-126): the dialog
-    /// warns that the split does not keep their changes.
-    @State private var followingChanged: Int?
-    /// Google is being asked what the dialog offers: another write waits.
-    @State private var askingScope = false
+    // Drags (§10.6): the event under the pointer, and events drawn at their
+    // dropped time until their write ends (a failed one goes back).
     /// Reset by SwiftUI when a drag ends or is cancelled.
     @GestureState private var dragging: DragState?
     @State private var moved: [String: DateInterval] = [:]
@@ -102,55 +73,13 @@ struct CalendarPanelView: View {
         let span: DateInterval
     }
 
-    struct Editing: Identifiable {
-        let id = UUID()
-        var draft: CalendarEventDraft
-        /// As the editor first opened: Cancel asks only when it changed.
-        var initial: CalendarEventDraft
-        /// Nil for a new event.
-        var original: CalendarPanelEventRecord?
-        var layout: CalendarEventEditor.Layout
-        /// A line under the description ("Create event" from an encrypted
-        /// message).
-        var notice: String?
-
-        init(draft: CalendarEventDraft, original: CalendarPanelEventRecord?, layout: CalendarEventEditor.Layout,
-             notice: String? = nil) {
-            self.draft = draft
-            initial = draft
-            self.original = original
-            self.layout = layout
-            self.notice = notice
-        }
-    }
-
-    struct PendingWrite {
-        enum Kind {
-            case create(CalendarEventDraft)
-            case update(CalendarPanelEventRecord, CalendarEventDraft)
-            case delete(CalendarPanelEventRecord)
-            case respond(CalendarPanelEventRecord, CalendarResponse)
-        }
-        var kind: Kind
-        /// The editor to reopen on "Back to editing".
-        var editing: Editing?
-        /// On an instance of a series: the instance or the whole series.
-        var scope: CalendarRecurrenceScope = .thisEvent
-        /// A drag's event: drawn at its new time until the write ends.
-        var dragged: String?
-
-        var record: CalendarPanelEventRecord? {
-            switch kind {
-            case .create: return nil
-            case .update(let record, _), .delete(let record), .respond(let record, _): return record
-            }
-        }
-    }
+    typealias Editing = CalendarPanelSession.Editing
+    typealias PendingWrite = CalendarPanelSession.PendingWrite
 
     private static let gutterWidth: CGFloat = 52
 
     private var calendar: Calendar { Calendar.current }
-    private var day: DateInterval { CalendarDayLayout.day(containing: dayStart, calendar: calendar) }
+    private var day: DateInterval { CalendarDayLayout.day(containing: session.dayStart, calendar: calendar) }
 
     /// The accounts this view refreshes and offers in the picker.
     private var scopeAccounts: [String] {
@@ -192,19 +121,19 @@ struct CalendarPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if inline == nil {
+            if session.inline == nil {
                 header
                 statusRow
             }
             if integration.panelUndo != nil { undoBanner }
-            if let writeMessage { writeBanner(writeMessage) }
-            if let item = inline {
+            if let message = session.writeMessage { writeBanner(message) }
+            if let item = session.inline {
                 // Two elements, the header and the editor: the panel's
                 // identifier stays on the panel, never on a lone child.
                 inlineHeader
                 Divider()
-                editor(item, binding: Binding(get: { inline?.draft ?? item.draft },
-                                              set: { inline?.draft = $0 }))
+                editor(item, binding: Binding(get: { session.inline ?? item },
+                                              set: { if session.inline != nil { session.inline = $0 } }))
             } else {
                 Divider()
                 allDayBand
@@ -233,7 +162,7 @@ struct CalendarPanelView: View {
                     .accessibilityIdentifier("calendarPanelSelectionProbe")
             }
         }
-        .task(id: ReloadKey(day: dayStart, revision: integration.panelRevision, scope: scope,
+        .task(id: ReloadKey(day: session.dayStart, revision: integration.panelRevision, scope: scope,
                             accounts: accountIds, offline: offline)) {
             await reload()
         }
@@ -272,10 +201,10 @@ struct CalendarPanelView: View {
         // A delete that failed while the panel was closed: said now.
         .onChange(of: integration.panelNotice, initial: true) { _, notice in
             guard let notice else { return }
-            writeMessage = notice.text
+            session.writeMessage = notice.text
             integration.panelNotice = nil
         }
-        .onChange(of: dayStart) {
+        .onChange(of: session.dayStart) {
             selected = nil
             opened = nil
         }
@@ -288,97 +217,98 @@ struct CalendarPanelView: View {
             Self.trace($selectionTrail, "popover \(opened ?? "closed")")
         }
         // The editor in the panel owns Esc while the focus is in it.
-        .onChange(of: inline == nil) { integration.panelEditorFrame = inline == nil ? nil : panelFrame }
-        .onChange(of: panelFrame) { if inline != nil { integration.panelEditorFrame = panelFrame } }
+        .onChange(of: session.inline == nil) {
+            integration.panelEditorFrame = session.inline == nil ? nil : panelFrame
+        }
+        .onChange(of: panelFrame) { if session.inline != nil { integration.panelEditorFrame = panelFrame } }
         // "Create event" from a message (§11): the full editor, prefilled.
         .task(id: MessageEventKey(request: integration.panelCreateRequest?.id,
                                   revision: integration.panelRevision,
-                                  editing: inline != nil || sheet != nil)) { await takeMessageEvent() }
+                                  editing: session.inline != nil || session.sheet != nil)) {
+            await takeMessageEvent()
+        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
-        .onAppear { installKeyMonitor() }
+        .onAppear {
+            session.resume()
+            installKeyMonitor()
+        }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             if !offline, NSApp.isActive { Task { await refresh(scopeAccounts) } }
         }
-        .sheet(item: $sheet) { item in
-            editor(item, binding: Binding(get: { sheet?.draft ?? item.draft },
-                                          set: { sheet?.draft = $0 }))
+        // Closed by the editor's own buttons only: a rebuilt panel takes its
+        // sheet down too, and must not take the event with it.
+        .sheet(item: Binding(get: { session.sheet }, set: { _ in })) { item in
+            editor(item, binding: Binding(get: { session.sheet ?? item },
+                                          set: { if session.sheet != nil { session.sheet = $0 } }))
         }
         .onDisappear {
             integration.panelPopoverOpen = false
             integration.panelEditorFrame = nil
-            closeGuard.editorHasChanges = false
         }
         // Closing the panel or the window over an editor with changes
-        // (`CalendarPanelCloseGuard`): Gmail's question, as Esc and x ask.
-        .onChange(of: editorHasChanges, initial: true) { closeGuard.editorHasChanges = editorHasChanges }
-        .background(CalendarWindowCloseHook())
-        .alert("Discard unsaved changes?", isPresented: Binding(
-            get: { closeGuard.pending != nil },
-            set: { if !$0 { closeGuard.keep() } })) {
-            Button("Cancel", role: .cancel) { closeGuard.keep() }
-                .accessibilityIdentifier("calendarDiscardKeep")
-            Button("Discard", role: .destructive) {
-                inline = nil
-                sheet = nil
-                closeGuard.discard()
-            }
-            .accessibilityIdentifier("calendarDiscardConfirm")
+        // (`CalendarPanelCloseGuard`): the main window asks Gmail's question,
+        // as Esc and x do here.
+        .onChange(of: session.editorHasChanges, initial: true) {
+            closeGuard.editorHasChanges = session.editorHasChanges
         }
-        .alert(pendingPrompt?.title ?? "",
-               isPresented: $promptShown, presenting: pendingPrompt) { prompt in
+        .background(CalendarWindowCloseHook())
+        .alert(session.pendingPrompt?.title ?? "",
+               isPresented: $session.promptShown, presenting: session.pendingPrompt) { prompt in
             if prompt.asksSend {
-                Button("Send") { promptAnswer = .all }
+                Button("Send") { session.promptAnswer = .all }
                     .accessibilityIdentifier("calendarPromptSend")
-                Button("Don't send") { promptAnswer = CalendarSendUpdates.none }
+                Button("Don't send") { session.promptAnswer = CalendarSendUpdates.none }
                     .accessibilityIdentifier("calendarPromptDontSend")
             } else {
-                Button("Remove", role: .destructive) { promptAnswer = CalendarSendUpdates.none }
+                Button("Remove", role: .destructive) { session.promptAnswer = CalendarSendUpdates.none }
                     .accessibilityIdentifier("calendarPromptRemove")
             }
             // A drag or a delete has no editor to go back to.
-            Button(pendingWrite?.editing == nil ? "Cancel" : prompt.backLabel, role: .cancel) { promptAnswer = nil }
+            Button(session.pendingWrite?.editing == nil ? "Cancel" : prompt.backLabel, role: .cancel) {
+                session.promptAnswer = nil
+            }
                 .accessibilityIdentifier("calendarPromptBack")
         }
         // However the prompt went away: its answer, else back (a drag goes
         // back to where it was, an edit to its editor).
-        .onChange(of: promptShown) { _, shown in
-            guard !shown, let write = pendingWrite else { return }
-            pendingWrite = nil
-            let answer = promptAnswer
-            promptAnswer = nil
+        .onChange(of: session.promptShown) { _, shown in
+            guard !shown, let write = session.pendingWrite else { return }
+            session.pendingWrite = nil
+            let answer = session.promptAnswer
+            session.promptAnswer = nil
             if let answer { perform(write, answer) } else { back(write) }
         }
         // Before a write on an instance of a series (§10.5): Google
         // Calendar's three choices, "This and following events" only from
         // the series' second event, with its limits said under them.
-        .confirmationDialog(scopeQuestion.map(Self.scopeTitle) ?? "",
-                            isPresented: $scopeShown, titleVisibility: .visible,
-                            presenting: scopeQuestion) { _ in
-            if !scopeAllOnly {
-                Button("This event") { scopeChoice = .thisEvent }
+        .confirmationDialog(session.scopeQuestion.map(Self.scopeTitle) ?? "",
+                            isPresented: $session.scopeShown, titleVisibility: .visible,
+                            presenting: session.scopeQuestion) { _ in
+            if !session.scopeAllOnly {
+                Button("This event") { session.scopeChoice = .thisEvent }
                     .accessibilityIdentifier("calendarScopeThis")
             }
-            if followingOffered {
-                Button("This and following events") { scopeChoice = .thisAndFollowing }
+            if session.followingOffered {
+                Button("This and following events") { session.scopeChoice = .thisAndFollowing }
                     .accessibilityIdentifier("calendarScopeFollowing")
             }
-            Button("All events") { scopeChoice = .allEvents }
+            Button("All events") { session.scopeChoice = .allEvents }
                 .accessibilityIdentifier("calendarScopeAll")
-            Button("Cancel", role: .cancel) { scopeChoice = nil }
+            Button("Cancel", role: .cancel) { session.scopeChoice = nil }
                 .accessibilityIdentifier("calendarScopeCancel")
         } message: { write in
-            if scopeAllOnly {
+            if session.scopeAllOnly {
                 Text(Self.allOnlyNote(write))
-            } else if followingOffered {
-                Text(Self.followingNote(write, changed: followingChanged))
+            } else if session.followingOffered {
+                Text(Self.followingNote(write, changed: session.followingChanged))
             }
         }
         // However the dialog went away: on with the choice, else back.
-        .onChange(of: scopeShown) { _, shown in
-            guard !shown, var write = scopeQuestion else { return }
-            scopeQuestion = nil
-            let choice = scopeChoice
-            scopeChoice = nil
+        .onChange(of: session.scopeShown) { _, shown in
+            guard !shown, var write = session.scopeQuestion else { return }
+            session.scopeQuestion = nil
+            let choice = session.scopeChoice
+            session.scopeChoice = nil
             guard let choice else { cancelScope(write); return }
             write.scope = choice
             proceed(write)
@@ -429,21 +359,21 @@ struct CalendarPanelView: View {
             proceed(write)
             return
         }
-        guard !askingScope else {
+        guard !session.askingScope else {
             cancelScope(write)
             return
         }
         opened = nil
-        scopeChoice = nil
-        followingOffered = false
-        followingChanged = nil
-        scopeAllOnly = false
+        session.scopeChoice = nil
+        session.followingOffered = false
+        session.followingChanged = nil
+        session.scopeAllOnly = false
         let p = integration.panelPermissions(record, calendars: calendars, offline: offline)
         let splittable: Bool
         switch write.kind {
         case .update(_, let draft) where draft.calendarId != record.calendarId || draft.repeatEdited:
             // Another calendar or rule: the series as a whole (DEC-129).
-            scopeAllOnly = true
+            session.scopeAllOnly = true
             splittable = false
         case .update:
             splittable = p.editFields && record.organizerIsSelf && !record.attendeesOmitted && !record.guestsHidden
@@ -451,42 +381,28 @@ struct CalendarPanelView: View {
         case .create, .respond: splittable = false
         }
         guard splittable else {
-            scopeQuestion = write
-            scopeShown = true
+            session.scopeQuestion = write
+            session.scopeShown = true
             return
         }
         let isOffline = offline
-        askingScope = true
+        session.askingScope = true
         Task {
             let offer = await integration.panelFollowingOffer(record, offline: isOffline)
-            askingScope = false
-            followingOffered = offer.offered
-            followingChanged = offer.changedAfter
-            scopeQuestion = write
-            scopeShown = true
+            session.askingScope = false
+            session.followingOffered = offer.offered
+            session.followingChanged = offer.changedAfter
+            session.scopeQuestion = write
+            session.scopeShown = true
         }
     }
 
     private func cancelScope(_ write: PendingWrite) {
         if let id = write.dragged { moved[id] = nil }
-        if let editing = write.editing { reopen(editing) }
-    }
-
-    /// The editor again where it was, with what was typed.
-    private func reopen(_ editing: Editing) {
-        switch editing.layout {
-        case .panel: inline = editing
-        case .sheet: sheet = editing
-        }
+        if let editing = write.editing { session.reopen(editing) }
     }
 
     private var closeGuard: CalendarPanelCloseGuard { .shared }
-
-    /// The editor, in the panel or expanded, differs from how it opened.
-    private var editorHasChanges: Bool {
-        guard let open = inline ?? sheet else { return false }
-        return CalendarEventDraft.hasUnsavedChanges(from: open.initial, to: open.draft)
-    }
 
     /// A popover is up: the mailbox lets Esc through to it
     /// (`MailStore.calendarPanelOwnsKey`).
@@ -497,7 +413,7 @@ struct CalendarPanelView: View {
     /// invitation card's answer does (DEC-100).
     private func proceed(_ write: PendingWrite) {
         // Another write finished its way here meanwhile: this one is dropped.
-        guard !writing else {
+        guard !session.writing else {
             if let id = write.dragged { moved[id] = nil }
             return
         }
@@ -520,7 +436,8 @@ struct CalendarPanelView: View {
 
     /// Yes / No / Maybe in the popover.
     private func respond(_ record: CalendarPanelEventRecord, _ response: CalendarResponse) {
-        guard !writing, record.selfResponse != response.rawValue || record.recurringEventId != nil else { return }
+        guard !session.writing, record.selfResponse != response.rawValue || record.recurringEventId != nil
+        else { return }
         begin(PendingWrite(kind: .respond(record, response), editing: nil))
     }
 
@@ -538,7 +455,7 @@ struct CalendarPanelView: View {
     /// 15 minutes earlier or later (`steps` of 15 minutes), or longer or
     /// shorter: VoiceOver's way to drag (§14).
     private func nudge(_ event: CalendarDayEvent, day: DateInterval, steps: Int, resize: Bool) {
-        guard let record = event.record, !writing, moved[event.id] == nil else { return }
+        guard let record = event.record, !session.writing, moved[event.id] == nil else { return }
         let dy = CGFloat(steps) * CalendarDayLayout.hourHeight / 4
         let span = resize
             ? CalendarPanelDrag.resized(start: record.startAt, end: record.endAt, by: dy, day: day)
@@ -550,7 +467,7 @@ struct CalendarPanelView: View {
     /// Measured in the window's space: the block moves under the pointer.
     private func dragGesture(_ event: CalendarDayEvent, day: DateInterval, resize: Bool) -> some Gesture {
         func span(_ dy: CGFloat) -> DateInterval? {
-            guard let record = event.record, !writing, moved[event.id] == nil else { return nil }
+            guard let record = event.record, !session.writing, moved[event.id] == nil else { return nil }
             return resize
                 ? CalendarPanelDrag.resized(start: record.startAt, end: record.endAt, by: dy, day: day)
                 : CalendarPanelDrag.moved(start: record.startAt, end: record.endAt, by: dy, day: day)
@@ -588,16 +505,16 @@ struct CalendarPanelView: View {
     /// (§10.3): the editor in the panel, as "+" opens it (DEC-132), with
     /// the slot's time.
     private func newEvent(fromY: CGFloat, toY: CGFloat, day: DateInterval) {
-        guard !offline else { writeMessage = CalendarPanelPermissions.offlineNote; return }
+        guard !offline else { session.writeMessage = CalendarPanelPermissions.offlineNote; return }
         let span = CalendarPanelNewEvent.span(fromY: fromY, toY: toY, day: day)
         guard let draft = newDraft(start: span.start, end: span.end) else {
-            writeMessage = Self.noWritableMessage
+            session.writeMessage = Self.noWritableMessage
             return
         }
         selected = nil
         Self.trace($selectionTrail, "new event")
         opened = nil
-        inline = Editing(draft: draft, original: nil, layout: .panel)
+        session.inline = Editing(draft: draft, original: nil, layout: .panel)
     }
 
     /// How long a request seen by the panel waits for the calendars.
@@ -622,13 +539,13 @@ struct CalendarPanelView: View {
         }
         guard let draft = newDraft(start: start, end: start.addingTimeInterval(CalendarPanelNewEvent.defaultLength))
         else {
-            writeMessage = Self.noWritableMessage
+            session.writeMessage = Self.noWritableMessage
             return
         }
         selected = nil
         Self.trace($selectionTrail, "create button")
         opened = nil
-        inline = Editing(draft: draft, original: nil, layout: .panel)
+        session.inline = Editing(draft: draft, original: nil, layout: .panel)
     }
 
     /// "Create event" from a message (§11): the full editor on the
@@ -640,8 +557,8 @@ struct CalendarPanelView: View {
         guard let request = integration.panelCreateRequest else { return }
         // Never over an editor with changes (the panel's is not modal):
         // the request waits until it closes, as Gmail keeps a draft.
-        if let open = inline ?? sheet, CalendarEventDraft.hasUnsavedChanges(from: open.initial, to: open.draft) {
-            writeMessage = Self.finishEditingMessage
+        if session.editorHasChanges {
+            session.writeMessage = Self.finishEditingMessage
             return
         }
         let now = Date()
@@ -660,7 +577,7 @@ struct CalendarPanelView: View {
         }
         guard !offline else {
             integration.panelCreateRequest = nil
-            writeMessage = CalendarPanelPermissions.offlineNote
+            session.writeMessage = CalendarPanelPermissions.offlineNote
             return
         }
         let all = await integration.panelCalendars(accountIds: [request.accountId])
@@ -679,7 +596,7 @@ struct CalendarPanelView: View {
                 return
             }
             integration.panelCreateRequest = nil
-            writeMessage = Self.noWritableMessage
+            session.writeMessage = Self.noWritableMessage
             return
         }
         integration.panelCreateRequest = nil
@@ -696,10 +613,10 @@ struct CalendarPanelView: View {
         draft.guests = request.guests
         selected = nil
         opened = nil
-        dayStart = calendar.startOfDay(for: start)
+        session.dayStart = calendar.startOfDay(for: start)
         Self.trace($selectionTrail, "create from message")
-        sheet = nil
-        inline = Editing(draft: draft, original: nil, layout: .panel,
+        session.sheet = nil
+        session.inline = Editing(draft: draft, original: nil, layout: .panel,
                          notice: request.encrypted ? CalendarMessageEvent.encryptedNote : nil)
     }
 
@@ -714,15 +631,15 @@ struct CalendarPanelView: View {
         let editing = Editing(draft: CalendarEventDraft(record, zone: calendar.timeZone,
                                                         calendarZone: calendarZone(of: record)),
                               original: record, layout: .panel)
-        inline = editing
+        session.inline = editing
         // The series' rule, for the "Repeat" menu's words: wherever the
         // editor is by then (expanded, or closed).
         guard record.recurringEventId != nil else { return }
         let isOffline = offline
         Task {
             guard let lines = await integration.panelSeriesRecurrence(record, offline: isOffline) else { return }
-            if inline?.id == editing.id { inline?.draft.recurrence = lines }
-            if sheet?.id == editing.id { sheet?.draft.recurrence = lines }
+            if session.inline?.id == editing.id { session.inline?.draft.recurrence = lines }
+            if session.sheet?.id == editing.id { session.sheet?.draft.recurrence = lines }
         }
     }
 
@@ -732,8 +649,8 @@ struct CalendarPanelView: View {
     }
 
     private func save(_ item: Editing) {
-        sheet = nil
-        inline = nil
+        session.sheet = nil
+        session.inline = nil
         let d = item.draft
         if let original = item.original {
             begin(PendingWrite(kind: .update(original, d), editing: item))
@@ -743,17 +660,17 @@ struct CalendarPanelView: View {
     }
 
     private func ask(_ prompt: CalendarGuestPrompt, _ write: PendingWrite) {
-        pendingWrite = write
-        pendingPrompt = prompt
-        promptAnswer = nil
-        promptShown = true
+        session.pendingWrite = write
+        session.pendingPrompt = prompt
+        session.promptAnswer = nil
+        session.promptShown = true
     }
 
     /// "Back to editing": the editor again, with what was typed; a drag
     /// goes back where it was.
     private func back(_ write: PendingWrite) {
         if let id = write.dragged { moved[id] = nil }
-        if let editing = write.editing { reopen(editing) }
+        if let editing = write.editing { session.reopen(editing) }
     }
 
     /// A delete waits out "Event deleted · Undo" first.
@@ -767,8 +684,8 @@ struct CalendarPanelView: View {
                 zone: calendar.timeZone)
             return
         }
-        writing = true
-        writeMessage = nil
+        session.writing = true
+        session.writeMessage = nil
         let window = CalendarPanelStore.window(around: Date(), calendar: calendar)
         let zone = calendar.timeZone
         let isOffline = offline
@@ -787,8 +704,8 @@ struct CalendarPanelView: View {
                 result = await integration.panelRespond(record, response: response, scope: write.scope,
                                                         offline: isOffline, window: window, zone: zone)
             }
-            writing = false
-            writeMessage = result.message
+            session.writing = false
+            session.writeMessage = result.message
             // A day outside the cached window is read again (before the
             // reload below, or it would draw the old copy).
             remoteDay = nil
@@ -802,7 +719,7 @@ struct CalendarPanelView: View {
             // event changed or went meanwhile (the editor's copy is stale).
             let stale = [CalendarIntegration.changedElsewhereMessage, CalendarIntegration.goneMessage]
                 .contains(result.message ?? "")
-            if !result.saved, !stale, let editing = write.editing { reopen(editing) }
+            if !result.saved, !stale, let editing = write.editing { session.reopen(editing) }
         }
     }
 
@@ -833,7 +750,7 @@ struct CalendarPanelView: View {
     }
 
     @ViewBuilder
-    private func editor(_ item: Editing, binding: Binding<CalendarEventDraft>) -> some View {
+    private func editor(_ item: Editing, binding: Binding<Editing>) -> some View {
         let permissions = item.original.map { integration.panelPermissions($0, calendars: calendars,
                                                                           offline: offline) }
             ?? Self.createPermissions
@@ -845,7 +762,7 @@ struct CalendarPanelView: View {
                 .filter { $0.accountId == original.accountId && $0.calendarId != original.calendarId }
             return own + others
         }()
-        let palette = (integration.panelPalettes[binding.wrappedValue.accountId]?.event ?? [:])
+        let palette = (integration.panelPalettes[binding.wrappedValue.draft.accountId]?.event ?? [:])
             .compactMap { key, pair in LabelRGB.normalizedHex(pair.background).map { (id: key, hex: $0) } }
             .sorted { (Int($0.id) ?? 0) < (Int($1.id) ?? 0) }
         let videoLink = item.original.flatMap {
@@ -854,26 +771,28 @@ struct CalendarPanelView: View {
         }
         let hasVideo = videoLink != nil || item.original?.conferenceStatus == "pending"
         CalendarEventEditor(
-            draft: binding, original: item.original, initial: item.initial, layout: item.layout,
+            draft: binding.draft, guestInput: binding.guestInput, original: item.original, initial: item.initial, layout: item.layout,
             calendars: choices, palette: palette,
-            permissions: permissions, videoLink: videoLink, hasVideo: hasVideo, busy: writing,
+            permissions: permissions, videoLink: videoLink, hasVideo: hasVideo, busy: session.writing,
             notice: item.notice,
             onSave: { draft in
                 var saved = item
                 saved.draft = draft
+                saved.guestInput = ""
                 save(saved)
             },
             onCancel: {
-                sheet = nil
-                inline = nil
+                session.sheet = nil
+                session.inline = nil
             },
             onExpand: item.layout != .panel ? nil : { draft in
                 // The same editor, as typed, in the large one.
                 var large = item
                 large.draft = draft
+                large.guestInput = ""
                 large.layout = .sheet
-                inline = nil
-                sheet = large
+                session.inline = nil
+                session.sheet = large
             },
             closeTick: item.layout == .panel ? inlineCloseTick : 0,
             expandTick: item.layout == .panel ? inlineExpandTick : 0)
@@ -924,7 +843,7 @@ struct CalendarPanelView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("calendarPanelWriteMessage")
             Spacer(minLength: 0)
-            Button { writeMessage = nil } label: { Label("Dismiss", systemImage: "xmark") }
+            Button { session.writeMessage = nil } label: { Label("Dismiss", systemImage: "xmark") }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
         }
@@ -983,7 +902,7 @@ struct CalendarPanelView: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Button("Today") { dayStart = calendar.startOfDay(for: Date()) }
+            Button("Today") { session.dayStart = calendar.startOfDay(for: Date()) }
                 .accessibilityIdentifier("calendarPanelToday")
                 .help("Today")
             Button { move(by: -1) } label: {
@@ -1018,9 +937,9 @@ struct CalendarPanelView: View {
             .accessibilityIdentifier("calendarPanelDate")
             .help("Choose a day")
             .popover(isPresented: $pickerShown, arrowEdge: .bottom) {
-                CalendarDatePicker(selected: dayStart, calendar: calendar,
+                CalendarDatePicker(selected: session.dayStart, calendar: calendar,
                                    onPick: { picked in
-                                       dayStart = calendar.startOfDay(for: picked)
+                                       session.dayStart = calendar.startOfDay(for: picked)
                                        pickerShown = false
                                    })
             }
@@ -1052,7 +971,7 @@ struct CalendarPanelView: View {
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
-            .disabled(offline || writing)
+            .disabled(offline || session.writing)
             .accessibilityIdentifier("calendarPanelCreate")
             .help(offline ? CalendarPanelPermissions.offlineNote : "Create event")
             picker
@@ -1074,8 +993,8 @@ struct CalendarPanelView: View {
     }
 
     private func move(by days: Int) {
-        if let next = calendar.date(byAdding: .day, value: days, to: dayStart) {
-            dayStart = calendar.startOfDay(for: next)
+        if let next = calendar.date(byAdding: .day, value: days, to: session.dayStart) {
+            session.dayStart = calendar.startOfDay(for: next)
         }
     }
 
@@ -1276,7 +1195,7 @@ struct CalendarPanelView: View {
                 }
             }
             .onAppear { scroll(reader, day: shownDay) }
-            .onChange(of: dayStart) { scroll(reader, day: day) }
+            .onChange(of: session.dayStart) { scroll(reader, day: day) }
         }
     }
 

@@ -20,6 +20,8 @@ import AppKit
 /// Nothing logs (DEC-113).
 struct CalendarEventEditor: View {
     @Binding var draft: CalendarEventDraft
+    /// The guests field's text not yet a chip.
+    @Binding var guestInput: String
     /// Nil for a new event.
     let original: CalendarPanelEventRecord?
     /// The draft as the editor opened: Cancel asks only when it changed.
@@ -49,9 +51,7 @@ struct CalendarEventEditor: View {
     var closeTick = 0
     var expandTick = 0
 
-    /// Where the editor is: the Calendar panel in place of the day, or the
-    /// large editor in a sheet.
-    enum Layout { case panel, sheet }
+    typealias Layout = CalendarPanelSession.EditorLayout
 
     /// The panel's narrowest width (`CalendarPanelLayout.minWidth`) less
     /// the padding and the icon column: what the guests' suggestions get.
@@ -62,8 +62,6 @@ struct CalendarEventEditor: View {
                               "6": "Tangerine", "7": "Peacock", "8": "Graphite", "9": "Blueberry",
                               "10": "Basil", "11": "Tomato"]
 
-    /// The guests field's text not yet a chip.
-    @State private var guestInput = ""
     @State private var datePicked: DateField?
     @FocusState private var titleFocused: Bool
     /// Bumped by "Remove all guests": focus goes back to the guest field.

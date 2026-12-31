@@ -79,6 +79,8 @@ struct ContentView: View {
     @AppStorage(CalendarPanelLayout.widthKey) private var calendarStoredWidth =
         Double(CalendarPanelLayout.defaultWidth)
     @State private var calendarPlacement: CalendarPanelLayout.Placement?
+    /// The event being written, kept while the layout rebuilds the panel.
+    @State private var calendarSession = CalendarPanelSession()
     /// The column the panel sits in, and the mailbox host, as last measured.
     @State private var calendarColumnWidth: CGFloat = 0
     @State private var calendarHostWidth: CGFloat = 0
@@ -3308,7 +3310,7 @@ private extension ContentView {
             Divider()
             // The demo's calendars come from its own integration, over a
             // fake transport and an in-memory database: never the network.
-            CalendarPanelView(integration: store.calendarPanelIntegration,
+            CalendarPanelView(session: calendarSession, integration: store.calendarPanelIntegration,
                               accountIds: store.accounts.map(\.id), scope: store.activeAccountId,
                               offline: store.isOffline, pushed: pushed,
                               onClose: { calendarShown = false },
@@ -3378,6 +3380,20 @@ private extension ContentView {
                 CalendarPanelCloseGuard.shared.close({ calendarShown = false },
                                                      onKeep: { store.showAskAI = false })
             }
+            // Here, not in the panel: Ask AI opening can change the layout,
+            // and the question would go with the old panel.
+            .alert("Discard unsaved changes?", isPresented: Binding(
+                get: { CalendarPanelCloseGuard.shared.pending != nil },
+                set: { if !$0 { CalendarPanelCloseGuard.shared.keep() } })) {
+                Button("Cancel", role: .cancel) { CalendarPanelCloseGuard.shared.keep() }
+                    .accessibilityIdentifier("calendarDiscardKeep")
+                Button("Discard", role: .destructive) {
+                    calendarSession.inline = nil
+                    calendarSession.sheet = nil
+                    CalendarPanelCloseGuard.shared.discard()
+                }
+                .accessibilityIdentifier("calendarDiscardConfirm")
+            }
             // A new layout (mode, peek, split compose) is a new column: the
             // panel is placed again in it.
             .onChange(of: calendarShownLayout) { calendarReplace() }
@@ -3412,6 +3428,8 @@ private extension ContentView {
         } else {
             // A delete waiting out its Undo notice goes now, as Gmail's.
             store.sendCalendarUndo()
+            // Opened again, the panel starts on today with no editor.
+            calendarSession = CalendarPanelSession()
             DispatchQueue.main.async { closeCalendarPanel() }
         }
     }

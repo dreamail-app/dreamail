@@ -4,7 +4,7 @@ import Observation
 /// The Calendar panel's editor holds changes (DEC-129): whatever would close
 /// the panel with it (the panel's button, ⌥⌘K, Ask AI opening, ⌘W or the
 /// window's close button) asks Gmail's "Discard unsaved changes?" first,
-/// as Cancel, Esc and the editor's x do. The panel shows the question
+/// as Cancel, Esc and the editor's x do. The main window shows the question
 /// while `pending` is set and answers with `discard()` or `keep()`.
 @MainActor
 @Observable

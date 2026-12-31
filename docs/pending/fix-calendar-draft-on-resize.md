@@ -1,0 +1,16 @@
+# fix/calendar-draft-on-resize
+
+## docs/piano-sviluppo.md: Stato
+
+| — | `fix/calendar-draft-on-resize` | — | Unito (livello standard): l'evento che si sta scrivendo nel pannello Calendar non si perde più quando cambia il layout della finestra. Il testo sta nella finestra principale (`CalendarPanelSession`) e non più nel pannello, che ogni layout ricrea. |
+
+## docs/piano-sviluppo.md: Prove
+
+- ☐ **C-568** Evento in scrittura e cambio di layout (branch `fix/calendar-draft-on-resize`), nella demo, con il pannello Calendar aperto, "+" e un titolo, un luogo e un ospite scritto a metà. Dopo ogni passo il testo è ancora nel pannello e non compare nessuna domanda: (1) finestra stretta sotto i tre pannelli e poi larga; (2) riquadro di lettura nascosto e mostrato (⌥⌘0); (3) conversazione a tutta finestra (⌘↩) ed Esc fuori dal pannello; (4) scrittura affiancata aperta e chiusa; (5) schermo intero, entrata e uscita; (6) cambio di account. Poi: (7) con l'editor grande (↗) aperto, ridimensiona la finestra: il testo torna nell'editor del pannello; (8) apri Ask AI: chiede "Discard unsaved changes?", Cancel lascia il testo e Ask AI chiuso, Discard chiude il pannello, che riaperto mostra oggi senza editor.
+
+## CHANGELOG.md: Unreleased
+
+- **An event being written stays when the window's layout changes.** Resizing
+  the window, hiding the reading pane or opening side-by-side compose rebuilt
+  the Calendar panel and dropped the event in its editor without asking. What
+  you typed now stays in the panel, and so does the day it shows.
