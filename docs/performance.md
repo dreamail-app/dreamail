@@ -170,13 +170,14 @@ field, which has no name, and typed a server name into Nimbra's port field.
 - DreaMail is a Release build with the switches of `make release` on and an
   ad-hoc signature. In the demo mailbox it does not sync, while the IMAP
   clients stay connected to the local server.
-- The same four plain-text messages for every app, in a window of 1320 x 1120
+- The same plain-text messages for every app, in a window of 1320 x 1120
   points that shows them all. Each is opened once, then ten times more for 40
   clicks: median, fastest, slowest and number of samples. A click, a memory or
   an at-rest sample without the message's text on the screen gives no figure.
-- After run 52724932153 the four messages are others, all from the ninth row
-  on: where rows are tall the list is scrolled until they are in sight, and the
-  text must be as long as that message's was when first opened.
+- After run 52724932153 there are three messages, opened 14 times each for 42
+  clicks, all from the ninth row on: where rows are tall the list is scrolled
+  until they are in sight, and the text must be as long as that message's was
+  when first opened.
 - Nimbra and Hyperbox replace themselves with a newer version when they quit.
   On the runner they cannot reach it, and an app whose version changed during
   the run has no figures.

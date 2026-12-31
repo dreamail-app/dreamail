@@ -12,7 +12,7 @@
 //   ui press PID REGEX                   presses the first button-like element that matches
 //   ui fields PID                        the text fields, as JSON
 //   ui fill PID INDEX TEXT               types TEXT into the INDEXth text field
-//   ui click X Y | ui type TEXT | ui key CODE [cmd] | ui scroll X Y LINES
+//   ui click X Y | ui type TEXT | ui key CODE [cmd] | ui scroll X Y LINES | ui wheel X Y POINTS
 //   ui raise PID                         activates the app and brings its window to the front
 //   ui state PID                         is it frontmost, is its window on the screen, is the display asleep?
 //   ui release                           lets go of every modifier key
@@ -334,6 +334,20 @@ struct UI {
             usleep(150_000)
             for _ in 0..<10 {
                 let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: Int32(number(args[2]) / 10), wheel2: 0, wheel3: 0)
+                event?.setIntegerValueField(.eventSourceUserData, value: ours)
+                event?.post(tap: .cghidEventTap)
+                usleep(30_000)
+            }
+        case "wheel":
+            // By points: an app takes them as they are, while it may speed up lines.
+            let place = CGPoint(x: number(args[0]), y: number(args[1]))
+            checkTarget(place)
+            let over = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: place, mouseButton: .left)
+            over?.setIntegerValueField(.eventSourceUserData, value: ours)
+            over?.post(tap: .cghidEventTap)
+            usleep(150_000)
+            for _ in 0..<10 {
+                let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(number(args[2]) / 10), wheel2: 0, wheel3: 0)
                 event?.setIntegerValueField(.eventSourceUserData, value: ours)
                 event?.post(tap: .cghidEventTap)
                 usleep(30_000)
