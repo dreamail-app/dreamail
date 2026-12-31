@@ -85,9 +85,9 @@ jobs:
       - name: Check the pending fragments
         run: python3 scripts/collect_docs.py --check
 
-      # Only a consolidation branch (`docs/collect-...`) edits the shared
-      # documents, and each branch edits only its own fragment. The branch
-      # name goes through the environment, never into the script text.
+      # Only a consolidation branch (`docs/collect-...`), or the release train
+      # that carries it, edits the shared documents, and each branch edits
+      # only its own fragment. The branch name goes through the environment, never into the script text.
       - name: Check that the shared documents are not edited directly
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'HEAD^1' || '' }}

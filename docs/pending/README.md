@@ -87,7 +87,9 @@ version rows by version, and changelog entries at the top of
 above them). It refuses, writing nothing, on a
 malformed fragment or a duplicate id; with no fragment it changes nothing.
 The pull request changes only `docs/` and `CHANGELOG.md`, so CI skips the
-macOS jobs for it.
+macOS jobs for it. Before a release the branch can also be the last one of a
+`ci/train-N-release` train (`CLAUDE.md`, "Process: CI trains"). The other
+branches of that train have no PR number yet, so their plan rows keep `—`.
 
 A revert of a merged pull request removes its fragment, or its entries if
 they were already collected: both are edits another branch may not make, so

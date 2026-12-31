@@ -11,11 +11,14 @@ the consolidation pull request, from a branch named `docs/collect-...`,
 folds them in with `make docs-collect`.
 
 It fails when the diff BASE..HEAD
-  * changes a shared document, unless BRANCH is a consolidation branch or
+  * changes a shared document, unless BRANCH is a consolidation branch, a
+    release train (`ci/train-N-release`, CLAUDE.md: the last train before a
+    release, never merged, whose last branch is the consolidation one) or
     one of GRANDFATHERED, the branches open when fragments came in (the
     Integrate dreamail-openpgp workflow's branch may change CHANGELOG.md);
   * changes a fragment other than BRANCH's own, unless BRANCH is a
-    consolidation branch or a CI train (`ci/train-N`, CLAUDE.md): a train
+    consolidation branch or a CI train (`ci/train-N`, with or without
+    `-release`, CLAUDE.md): a train
     merges several reviewed pull requests, each with its own fragment.
     Two pull requests never share a fragment.
 An empty BASE (not a pull request into main) checks nothing.
@@ -35,6 +38,8 @@ COLLECT_PREFIX = "docs/collect-"
 # A CI train: one draft pull request, never merged, that runs CI once for
 # several reviewed pull requests (CLAUDE.md, "Process: CI trains").
 TRAIN = re.compile(r"ci/train-[1-9][0-9]*")
+# The one train that may also carry the consolidation branch, as its last.
+RELEASE_TRAIN = re.compile(TRAIN.pattern + "-release")
 # The Integrate dreamail-openpgp workflow writes its CHANGELOG.md entry itself.
 AUTOMATED_PREFIX = "deps/dreamail-openpgp-v"
 # Open when the fragments came in (3 December 2026); they merge as they are.
@@ -65,7 +70,7 @@ def allowed(path: str, branch: str) -> bool:
 
 
 def violations(paths: list[str], branch: str) -> list[str]:
-    if branch.startswith(COLLECT_PREFIX):
+    if branch.startswith(COLLECT_PREFIX) or RELEASE_TRAIN.fullmatch(branch):
         return []
     errors = []
     own = fragment_for(branch)
