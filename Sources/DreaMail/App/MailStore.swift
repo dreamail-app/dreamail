@@ -211,6 +211,9 @@ final class MailStore {
     /// Conversation whose content is mounted in the reading pane. This can
     /// intentionally lag list focus while keyboard browsing coalesces repeats.
     private(set) var openedThreadId: String?
+    /// Opened by a press on its row that has not ended there as a click: not
+    /// marked read yet, and never if the press became a drag.
+    private(set) var pressedThreadId: String?
     private let readingPaneHold = ReadingPaneHold()
     /// The conversation the reading pane draws: the opened one, or for a
     /// moment the one before it (`ReadingPaneHold`). Actions go to
@@ -5704,7 +5707,10 @@ struct ComposeRequest: Identifiable {
     /// first click in a mailbox is exactly that case — so ContentView listens
     /// to this token and opens the selected conversation explicitly.
     private(set) var openSelectedToken = 0
-    func requestOpenSelected() { openSelectedToken &+= 1 }
+    func requestOpenSelected() {
+        pressedThreadId = nil
+        openSelectedToken &+= 1
+    }
 
     /// Thread ids in the order the list actually displays them (priority
     /// section first, then grouped) — kept in sync by ThreadListView so
@@ -5816,6 +5822,7 @@ struct ComposeRequest: Identifiable {
         PerfMetrics.measure(.navDetailOpen, meta: id == nil ? "close" : "open") {
             let previous = openedThreadId
             openedThreadId = id
+            pressedThreadId = nil
             if let id {
                 payloadMirror.keep(id)
                 Task { [threadDetailRepository] in await threadDetailRepository.keep(threadId: id) }
@@ -5972,6 +5979,18 @@ struct ComposeRequest: Identifiable {
                     suppressing: suppressed)
             }
         }
+    }
+
+    /// The mouse went down on a row that opens at once (`RowPress`): the open
+    /// a click makes. The List finds the row selected at the release.
+    func openPressedThread(_ id: String) {
+        selectThread(id, intent: .click)
+        pressedThreadId = id
+    }
+
+    /// `onRow`: the press was a click, so the wait to mark it read starts.
+    func releasePressedThread(onRow: Bool) {
+        if onRow, pressedThreadId != nil { pressedThreadId = nil }
     }
 
     /// The mouse went down on a row that a click would open: load its local

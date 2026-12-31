@@ -7,14 +7,16 @@ import SwiftUI
 /// the estimated height of rows not laid out yet (CI: 65% down). The view
 /// draws nothing and takes no clicks; it finds the table whose scroll view's
 /// centre lies inside it, as `SidebarSelectionBand` does.
-/// Also reports the mouse going down on a row: a monitor that only looks and
-/// passes the event on, because a gesture on the rows takes their clicks from
-/// the List (`ThreadRow`). And the pointer resting on a row: one tracking area
-/// for the whole list, not one per row.
+/// Also reports the mouse going down on a row, and up again: a monitor that
+/// only looks and passes the event on, because a gesture on the rows takes
+/// their clicks from the List (`ThreadRow`). And the pointer resting on a row:
+/// one tracking area for the whole list, not one per row.
 struct ListScrollToTop: NSViewRepresentable {
     let token: Int
     /// The table row under a press that can become a plain click.
-    let onPress: (Int) -> Void
+    let onPress: (RowPress) -> Void
+    /// The button is up again; true on the row it went down on.
+    var onRelease: (Bool) -> Void = { _ in }
     /// The table row the pointer has rested on, list and buttons still.
     var onRest: (Int) -> Void = { _ in }
 
@@ -22,12 +24,14 @@ struct ListScrollToTop: NSViewRepresentable {
         let view = ScrollerView()
         view.token = token
         view.onPress = onPress
+        view.onRelease = onRelease
         view.onRest = onRest
         return view
     }
 
     func updateNSView(_ view: ScrollerView, context: Context) {
         view.onPress = onPress
+        view.onRelease = onRelease
         view.onRest = onRest
         guard view.token != token else { return }
         view.token = token
@@ -37,9 +41,12 @@ struct ListScrollToTop: NSViewRepresentable {
 
     final class ScrollerView: NSView {
         var token = 0
-        var onPress: (Int) -> Void = { _ in }
+        var onPress: (RowPress) -> Void = { _ in }
+        var onRelease: (Bool) -> Void = { _ in }
         var onRest: (Int) -> Void = { _ in }
         private var pressMonitor: Any?
+        /// Where the pressed row was, in the window: the list may move meanwhile.
+        private var pressedFrame: NSRect?
 
         // MARK: Pointer at rest
 
@@ -84,9 +91,11 @@ struct ListScrollToTop: NSViewRepresentable {
                     rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
                     owner: self))
             }
-            pressMonitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) {
+            pressMonitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) {
                 [weak self] event in
-                MainActor.assumeIsolated { self?.press(event) }
+                MainActor.assumeIsolated {
+                    if event.type == .leftMouseDown { self?.press(event) } else { self?.release(event) }
+                }
                 return event
             }
         }
@@ -95,9 +104,25 @@ struct ListScrollToTop: NSViewRepresentable {
 
         /// Nothing for a click that selects several rows or opens a menu.
         func press(_ event: NSEvent) {
+            pressedFrame = nil
             guard event.modifierFlags.isDisjoint(with: [.command, .shift, .control]),
-                  event.window === window, let row = row(at: event.locationInWindow) else { return }
-            onPress(row)
+                  let window, event.window === window, let table, let row = row(at: event.locationInWindow),
+                  let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { return }
+            let point = table.convert(event.locationInWindow, from: nil)
+            let content = cell.convert(cell.bounds, to: table)
+            pressedFrame = table.convert(table.rect(ofRow: row), to: nil)
+            onPress(RowPress(
+                row: row,
+                isPlain: !event.modifierFlags.contains(.option) && window.isKeyWindow && !table.rowActionsVisible,
+                point: CGPoint(x: point.x - content.minX, y: point.y - content.minY), size: content.size))
+        }
+
+        /// Not called when a drag session takes the mouse: that press never
+        /// counts as a click.
+        func release(_ event: NSEvent) {
+            guard let frame = pressedFrame else { return }
+            pressedFrame = nil
+            onRelease(event.window === window && frame.contains(event.locationInWindow))
         }
 
         private func row(at location: NSPoint) -> Int? {

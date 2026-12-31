@@ -1241,7 +1241,7 @@ struct ContentView: View {
         } else if store.selectedView == .outbox {
             OutboxListView()
         } else {
-            ThreadListView()
+            ThreadListView(opensOnPress: layoutMode == .threePane)
         }
     }
 
