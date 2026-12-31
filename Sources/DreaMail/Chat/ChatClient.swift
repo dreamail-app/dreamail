@@ -447,16 +447,16 @@ actor ChatClient {
 
     /// Every space the user is a member of, following `nextPageToken`. A
     /// listing cut by an error throws: nothing is taken as gone (§9.3).
-    func spaces() async throws -> (spaces: [GChatSpace], pages: Int) {
+    func spaces() async throws -> [GChatSpace] {
         guard grant.canListSpaces else { throw ChatError.notGranted }
         var all: [GChatSpace] = []
         var pageToken: String?
-        for page in 1...Self.maxPages {
+        for _ in 0..<Self.maxPages {
             var query = ["pageSize": String(Self.pageSize), "fields": Self.spaceFields]
             query["pageToken"] = pageToken
-            let answer: GChatSpacePage = try await send("GET", "/spaces", query: query)
-            all += answer.spaces ?? []
-            guard let next = answer.nextPageToken, !next.isEmpty else { return (all, page) }
+            let page: GChatSpacePage = try await send("GET", "/spaces", query: query)
+            all += page.spaces ?? []
+            guard let next = page.nextPageToken, !next.isEmpty else { return all }
             pageToken = next
         }
         throw ChatError.badResponse

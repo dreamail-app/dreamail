@@ -130,6 +130,9 @@ final class ChatPaceTests: XCTestCase {
                                   at: String(format: "2026-12-01T10:%02d:00Z", minute), text: "text \(id)")
         }
 
+        /// Each request takes a second of the clock.
+        func slow(_ request: URLRequest) { note(request); clock.now.addTimeInterval(1) }
+
         private func note(_ request: URLRequest) { sent.append((request.url!.path, clock.now)) }
 
         /// Someone writes in space `i`.
@@ -200,10 +203,11 @@ final class ChatPaceTests: XCTestCase {
         }
     }
 
-    /// Another app frontmost, the window still in view: every 5 s, and
-    /// nothing is marked read. Frontmost: every 3 s, and marked read.
-    func testVisibleButNotFrontmostIsReadAndNotMarkedRead() async throws {
-        for (active, period, marks) in [(false, 5.0, 0), (true, 3.0, 1)] {
+    /// Another app frontmost, the window still in view: every 5 s;
+    /// frontmost: every 3 s. The loop marks nothing as read: coming to the
+    /// front for a moment would, without the panel's dwell.
+    func testVisibleButNotFrontmostIsReadAndTheLoopMarksNothing() async throws {
+        for (active, period) in [(false, 5.0), (true, 3.0)] {
             let p = try await Pace()
             p.context.openSpace = Self.key(9)
             p.context.appActive = active
@@ -213,9 +217,47 @@ final class ChatPaceTests: XCTestCase {
             let reads = p.times("/v1/spaces/S9/messages")
             XCTAssertEqual(Double(reads.count), 60 / period, accuracy: 1)
             XCTAssertEqual(Set(gaps(reads)), [period])
-            XCTAssertEqual(p.h.net.requests.filter { $0.httpMethod == "PATCH" }.count, marks)
-            XCTAssertEqual(p.chat.spaces.first { $0.key == Self.key(9) }?.unread, !active)
+            XCTAssertEqual(p.h.net.requests.filter { $0.httpMethod == "PATCH" }.count, 0)
+            XCTAssertEqual(p.chat.spaces.first { $0.key == Self.key(9) }?.unread, true)
         }
+    }
+
+    /// The panel marks read after 1 s in front: not when the app is behind,
+    /// the window covered or the screen locked at the end of that second.
+    func testThePanelMarksReadOnlyWhatStaysInFront() async throws {
+        let p = try await Pace()
+        let shell = ChatShell(demo: false, integration: p.chat)
+        var inFront = false
+        var asked = 0
+        shell.inFront = { asked += 1; return inFront }
+        shell.panelShown = true
+        func unread() -> Bool? { p.chat.spaces.first { $0.key == Self.key(9) }?.unread }
+        shell.open(Self.first + "|spaces/S9")
+        await p.until("the dwell of the opening ended") { asked == 1 }
+        shell.markSeen()
+        await p.until("the dwell of a message seen ended") { asked == 2 }
+        XCTAssertEqual(p.h.net.requests.filter { $0.httpMethod == "PATCH" }.count, 0)
+        XCTAssertEqual(unread(), true)
+        inFront = true
+        shell.markSeen()
+        XCTAssertEqual(unread(), true, "not before the dwell")
+        await p.until("marked read") { unread() == false }
+        XCTAssertEqual(asked, 3)
+    }
+
+    /// The app quits during the first purge: no round begins.
+    func testStoppingDuringThePurgeStartsNoRound() async throws {
+        let p = try await Pace()
+        let held = DispatchSemaphore(value: 0), db = p.h.db
+        DispatchQueue.global().async { try? db.write { _ in _ = held.wait(timeout: .now() + 5) } }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        p.start()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        let stopped = p.chat.stopSync()
+        held.signal()
+        await stopped?.value
+        XCTAssertEqual(p.sent.map(\.path), [])
+        XCTAssertNil(p.chat.listRound)
     }
 
     func testNotVisibleReadsNoMessage() async throws {
@@ -241,8 +283,11 @@ final class ChatPaceTests: XCTestCase {
         p.context.accountIds = [Self.first]
         p.context.openSpace = Self.key(0)
         let fake = p.fake
-        p.h.net.respond = { request, _ in
-            request.url!.path == "/v1/spaces" ? (429, "{}", ["Retry-After": "30"]) : fake.answer(request)
+        let before = p.h.net.requests.filter { $0.url!.path == "/v1/spaces" }.count
+        p.h.net.respond = { [net = p.h.net] request, _ in
+            // The first list only.
+            request.url!.path == "/v1/spaces" && net.requests.filter { $0.url!.path == "/v1/spaces" }.count == before + 1
+                ? (429, "{}", ["Retry-After": "30"]) : fake.answer(request)
         }
         let start = p.clock.now
         p.start()
@@ -251,7 +296,8 @@ final class ChatPaceTests: XCTestCase {
         let reads = p.times("/v1/spaces/S0/messages").map { $0.timeIntervalSince(start) }
         XCTAssertFalse(reads.contains { $0 > 0 && $0 < 30 }, "\(reads)")
         let back = try XCTUnwrap(reads.first { $0 >= 30 })
-        XCTAssertLessThanOrEqual(back, 33)
+        XCTAssertLessThanOrEqual(back, 30 * 1.25 + 3)
+        XCTAssertTrue(p.chat.pace.text.hasSuffix("longest=3.0s"), "a pause is no gap: \(p.chat.pace.text)")
     }
 
     /// The conversation in view meets the limit while a list round runs: the
@@ -304,6 +350,111 @@ final class ChatPaceTests: XCTestCase {
         await p.chat.noteFailure(ChatError.http(503, reason: nil), accountId: Self.first)
         p.clock.now.addTimeInterval(299)
         XCTAssertTrue(p.chat.isPaused(Self.first))
+    }
+
+    /// Google refuses the token refresh (a rate limit, a server failure, the
+    /// client): named, and backed off, not asked again at every check.
+    func testATokenRefreshThatKeepsFailingPausesTheAccount() async throws {
+        let p = try await Pace()
+        await p.chat.tokenSource(Self.first).invalidate()
+        p.h.refreshError = OAuthError.tokenExchangeFailed("x")
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertFalse(p.chat.isPaused(Self.first), "one skips a round")
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertTrue(p.chat.isPaused(Self.first))
+        XCTAssertNotNil(p.chat.failures[Self.first])
+        XCTAssertEqual(p.sent.map(\.path), [])
+        p.h.refreshError = nil
+        p.clock.now.addTimeInterval(65)
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertNil(p.chat.failures[Self.first])
+        XCTAssertFalse(p.chat.isPaused(Self.first))
+    }
+
+    /// The grant lost while a round runs: the round asks nothing more, and
+    /// the 7 days after which the cache is deleted keep counting (DEC-119).
+    func testAGrantLostDuringARoundStopsItAndKeepsItsClock() async throws {
+        for path in ["/v1/users/me/spaces/S7/spaceReadState", "/v1/spaces/S1/messages"] {
+            let p = try await Pace()
+            // With S1's messages, the round's last read of all.
+            if path.hasSuffix("/messages") {
+                for i in 7..<10 { p.fake.readStates["spaces/S\(i)"] = "2026-12-01T10:00:00Z" }
+                await p.chat.refresh(accountId: Self.first)
+                p.arrives(1, "2", minute: 30)
+            }
+            p.gate.close(path)
+            let round = Task { await p.chat.refresh(accountId: Self.first) }
+            await p.until("the round reads \(path)") { p.gate.arrived == 1 }
+            await p.chat.noteFailure(ChatError.notGranted, accountId: Self.first)
+            p.forget()
+            p.gate.open()
+            await round.value
+            XCTAssertEqual(p.sent.map(\.path), [], "nothing more is asked")
+            let lost = try await p.h.db.read { try ChatStore.account($0, accountId: Self.first)?.lostAt }
+            XCTAssertNotNil(lost, path)
+        }
+    }
+
+    // MARK: - One conversation that fails
+
+    /// One 503 on a conversation that moved: the next check has the message.
+    func testAConversationThatFailsOnceIsReadByTheNextCheck() async throws {
+        let p = try await Pace()
+        p.arrives(1, "2", minute: 10)
+        p.fake.status = ["/v1/spaces/S1/messages": 503]
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertEqual(try p.names(1), ["1"])
+        p.fake.status = [:]
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertEqual(try p.names(1), ["1", "2"])
+    }
+
+    /// An answer that cannot be read, a request always refused, or a server
+    /// failure twice in a row: that conversation waits, the others and the
+    /// account go on, and it is read once Google answers well.
+    func testAConversationThatKeepsFailingHoldsNothingBack() async throws {
+        for (code, failing) in [(200, 0), (400, 0), (503, 1)] {
+            let p = try await Pace()
+            p.arrives(2, "2", minute: 10)
+            p.arrives(1, "2", minute: 20)
+            let fake = p.fake, path = "/v1/spaces/S1/messages"
+            p.h.net.respond = { request, _ in
+                request.url!.path == path ? (code, "[odd", [:]) : fake.answer(request)
+            }
+            for _ in 0..<failing { await p.chat.refresh(accountId: Self.first, full: false) }
+            await p.chat.refresh(accountId: Self.first, full: false)
+            XCTAssertEqual(try p.names(2), ["1", "2"], "\(code)")
+            p.forget()
+            await p.chat.refresh(accountId: Self.first, full: false)
+            XCTAssertEqual(p.sent.map(\.path), ["/v1/spaces"], "not asked again at each check: \(code)")
+
+            // Open in the panel too, for an hour of whole rounds and checks.
+            p.context.accountIds = [Self.first]
+            p.context.openSpace = Self.key(1)
+            p.forget()
+            p.start()
+            await p.run(1800)
+            XCTAssertFalse(p.chat.isPaused(Self.first), "\(code)")
+            XCTAssertLessThan(p.times(path).count, 1800 / 64 * 2, "\(code)")
+            XCTAssertGreaterThan(p.times("/v1/spaces").count, 1800 / 11, "\(code)")
+            p.h.net.respond = { request, _ in fake.answer(request) }
+            await p.run(70)
+            await p.stop()
+            XCTAssertEqual(try p.names(1), ["1", "2"], "\(code)")
+        }
+    }
+
+    /// A round cut short stored a message: its sound plays all the same.
+    func testARoundCutShortStillPlaysTheSound() async throws {
+        let p = try await Pace()
+        var played = 0
+        p.chat.sound = ChatSound(enabled: { true }, chosen: { "Blow" }, sounds: { ["Blow"] }, play: { _ in played += 1 })
+        p.arrives(1, "2", minute: 20)
+        p.arrives(2, "2", minute: 10)
+        p.fake.status = ["/v1/spaces/S2/messages": 429]
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertEqual(try p.names(1), ["1", "2"])
+        XCTAssertEqual(played, 1)
     }
 
     // MARK: - Two readers of one conversation
@@ -398,6 +549,29 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertEqual(p.chat.spaces.first { $0.key == Self.key(9) }?.unread, false)
     }
 
+    /// A message sent while the conversation is being read: the answer
+    /// asked before it lacks it, and must not delete it.
+    func testAnOlderAnswerNeverDeletesTheMessageJustSent() async throws {
+        let p = try await Pace()
+        await p.chat.tokenSource(Self.first).invalidate()
+        p.h.grantedScope = ChatScope.consent.joined(separator: " ")
+        let path = "/v1/spaces/S0/messages"
+        p.gate.close(path, method: "GET")
+        let fake = p.fake
+        p.h.net.respond = { request, _ in
+            request.httpMethod == "POST"
+                ? (200, ChatSyncTests.message("S0", "sent", from: "users/1", at: "2026-12-01T10:30:00Z", text: "hi"), [:])
+                : fake.answer(request)
+        }
+        let tick = Task { await p.chat.refreshOpen(Self.key(0)) }
+        await p.until("S0 is being read") { p.gate.arrived == 1 }
+        _ = try await p.chat.send(Self.key(0), text: "hi", thread: nil, messageId: "client-1")
+        XCTAssertEqual(try p.names(0), ["1", "sent"])
+        p.gate.open()
+        await tick.value
+        XCTAssertEqual(try p.names(0), ["1", "sent"])
+    }
+
     // MARK: - Changes during a read
 
     func testSwitchingConversationDuringAReadShowsOnlyTheNewOne() async throws {
@@ -427,6 +601,22 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertTrue(p.chat.messages.isEmpty)
         XCTAssertTrue(p.chat.reading.isEmpty)
         XCTAssertEqual(try p.names(0, account: Self.second), ["1"], "the other account keeps its own")
+    }
+
+    /// Disconnected during a mark-as-read, then connected again: the read
+    /// states are stored as before.
+    func testDisconnectingDuringAMarkReadLeavesNoPairOpen() async throws {
+        let p = try await Pace()
+        p.gate.close("/v1/users/me/spaces/S9/spaceReadState", method: "PATCH")
+        let mark = Task { await p.chat.markRead(Self.key(9)) }
+        await p.until("the mark is on its way") { p.gate.arrived == 1 }
+        await p.chat.forget(accountId: Self.first)
+        p.gate.open()
+        await mark.value
+        let pair = p.chat.readMarks[Self.key(9)] ?? (0, 0)
+        XCTAssertEqual(pair.begun, pair.ended)
+        await p.chat.forget(accountId: Self.first)
+        XCTAssertTrue(p.chat.readMarks.isEmpty)
     }
 
     // MARK: - The list's quick check (DEC-339)
@@ -471,7 +661,52 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertEqual(p.chat.behind[Self.first], [], "nothing left to read")
     }
 
-    /// The panel on screen: a list every 8 s (±25 %), whatever app is
+    /// Many conversations moved at once: 20 a check, the newest first, and
+    /// none is lost.
+    func testACheckReadsAtMostTwentyConversations() async throws {
+        let p = try await Pace()
+        for i in 10..<35 {
+            p.fake.spaces.append(ChatSyncTests.space("S\(i)", name: "Space \(i)",
+                                                     active: "2026-12-01T10:\(i):00Z"))
+            p.fake.messages["spaces/S\(i)"] = [Pace.message(i, "1", minute: i)]
+        }
+        func read() -> Set<String> { Set(p.sent.map(\.path).filter { $0.hasSuffix("/messages") }) }
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertEqual(read(), Set((15..<35).map { "/v1/spaces/S\($0)/messages" }))
+        p.forget()
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertEqual(read(), Set((10..<15).map { "/v1/spaces/S\($0)/messages" }))
+        XCTAssertEqual(p.chat.behind[Self.first], [])
+    }
+
+    /// Renamed or left without a new message: shown by the check.
+    func testACheckShowsAConversationRenamedOrLeft() async throws {
+        let p = try await Pace()
+        p.fake.spaces[3] = ChatSyncTests.space("S3", name: "New name")
+        p.fake.spaces.remove(at: 5)
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertEqual(p.sent.map(\.path), ["/v1/spaces"])
+        XCTAssertEqual(p.chat.spaces.first { $0.key == Self.key(3) }?.displayName, "New name")
+        XCTAssertNil(p.chat.spaces.first { $0.key == Self.key(5) })
+    }
+
+    /// The list's times come with microseconds, the cache keeps
+    /// milliseconds: the same time is never news.
+    func testAnUnchangedTimeWithMicrosecondsIsNotNews() async throws {
+        let p = try await Pace()
+        try await p.h.db.write { db in
+            let spaces = (0..<1000).map { ms in
+                GChatSpace(name: "spaces/T\(ms)", spaceType: "SPACE", singleUserBotDm: nil,
+                           lastActiveTime: String(format: "2026-12-01T10:00:00.%03d457Z", ms), displayName: "T")
+            }
+            XCTAssertEqual(try ChatStore.saveSpaces(db, accountId: Self.first, spaces: spaces).count, 1000)
+            let before = db.totalChangesCount
+            XCTAssertEqual(try ChatStore.saveSpaces(db, accountId: Self.first, spaces: spaces), [])
+            XCTAssertEqual(db.totalChangesCount, before, "and nothing is written")
+        }
+    }
+
+    /// The panel on screen: a list every 8 s (±10 %), whatever app is
     /// frontmost; Low Power: every 30 s; not on screen: as mail, no check.
     func testTheListsPaceFollowsWhatCanBeSeen() async throws {
         for (shown, active, low, range) in [(true, true, false, 12...21), (true, false, false, 12...21),
@@ -485,7 +720,7 @@ final class ChatPaceTests: XCTestCase {
             await p.stop()
             let lists = p.times("/v1/spaces")
             XCTAssertTrue(range.contains(lists.count), "\(lists.count) in 2 minutes: \(shown) \(active) \(low)")
-            if shown, !low { XCTAssertTrue(gaps(lists).allSatisfy { $0 <= 10 }, "\(gaps(lists))") }
+            if shown, !low { XCTAssertTrue(gaps(lists).allSatisfy { $0 <= 8.8 }, "\(gaps(lists))") }
             let unread = p.times("/v1/users/me/spaces/S9/spaceReadState").count
             XCTAssertTrue((shown && !low ? 3...6 : 1...3).contains(unread), "the whole round keeps its pace: \(unread)")
         }
@@ -503,30 +738,6 @@ final class ChatPaceTests: XCTestCase {
         await p.run(0.5)
         await p.stop()
         XCTAssertEqual(p.times("/v1/spaces").count, 2, "one for each account")
-    }
-
-    /// An account whose list takes 3 pages is checked every third time: its
-    /// requests do not grow with its pages.
-    func testAnAccountWithManyPagesIsCheckedLessOften() async throws {
-        let p = try await Pace()
-        p.context.accountIds = [Self.first]
-        let fake = p.fake
-        p.h.net.respond = { request, _ in
-            guard request.url!.path == "/v1/spaces" else { return fake.answer(request) }
-            let page = Int(ChatStubTransport.query(request, "pageToken") ?? "1")!
-            let next = page < 3 ? #","nextPageToken":"\#(page + 1)""# : ""
-            return (200, #"{"spaces":[\#(page == 1 ? fake.spaces.joined(separator: ",") : "")]\#(next)}"#, [:])
-        }
-        await p.chat.refresh(accountId: Self.first)
-        XCTAssertEqual(p.chat.listPages[Self.first], 3)
-        XCTAssertEqual(try p.h.count("googleChatSpace"), 20, "every page is part of the list")
-        p.forget()
-        p.start()
-        await p.run(240)
-        await p.stop()
-        // At most 11 whole rounds and 40 / 3 checks, 3 requests each.
-        XCTAssertLessThanOrEqual(p.times("/v1/spaces").count, 3 * (11 + 14))
-        XCTAssertGreaterThan(p.chat.checks, 24, "the checks of the other accounts keep their pace")
     }
 
     /// A check due while a whole round runs waits for it: one list at a time
@@ -554,6 +765,60 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertEqual(try p.names(4), ["1", "2"])
         XCTAssertEqual(try p.names(4, account: Self.second), ["1", "2"])
         XCTAssertEqual(p.times("/v1/spaces/S4/messages").count, 2, "once for each account")
+    }
+
+    /// The next check is counted from the start of the round before it: 6 s
+    /// of round are not added to the wait.
+    func testARoundsLengthDoesNotDelayTheNextCheck() async throws {
+        let p = try await Pace()
+        p.context.accountIds = [Self.first]
+        p.context.openSpace = Self.key(0)
+        p.clock.roundsTakeTime = true
+        p.gate.close("/v1/users/me/spaces/S9/spaceReadState")
+        p.start()
+        p.clock.end = p.clock.now.addingTimeInterval(6)
+        await p.until("6 s of round went by") { p.times("/v1/spaces/S0/messages").count == 3 }
+        p.clock.roundsTakeTime = false
+        p.gate.open()
+        await p.run(4)
+        await p.stop()
+        XCTAssertEqual(p.times("/v1/spaces").count, 2)
+        // 9: the test's clock jumps by the 3 s of the open conversation. From the end it would be 13 at least.
+        XCTAssertTrue(gaps(p.times("/v1/spaces")).allSatisfy { (7.2...9).contains($0) }, "\(gaps(p.times("/v1/spaces")))")
+    }
+
+    /// A round longer than the check's pace, one second a request: it lists
+    /// again by itself and reads what moved before going on.
+    func testALongRoundChecksTheListByItself() async throws {
+        let p = try await Pace()
+        for i in 10..<35 { p.fake.spaces.append(ChatSyncTests.space("S\(i)", name: "Space \(i)")) }
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(p.chat.spaces.filter { $0.accountId == Self.first && $0.unread }.count, 28)
+        p.forget()
+        let clock = p.clock, fake = p.fake, news = Pace.message(2, "2", minute: 40)
+        let moved = ChatSyncTests.space("S2", name: "Space 2", active: "2026-12-01T10:40:00Z")
+        p.h.net.onRequest = { [weak p] request in await p?.slow(request) }
+        p.h.net.respond = { request, index in
+            // Written right after the round's own list.
+            defer {
+                if request.url!.path == "/v1/spaces", fake.spaces[2] != moved {
+                    fake.messages["spaces/S2"]?.insert(news, at: 0)
+                    fake.spaces[2] = moved
+                }
+            }
+            return fake.answer(request)
+        }
+        let start = clock.now
+        await p.chat.refresh(accountId: Self.first, checkEvery: 8)
+        let lists = p.times("/v1/spaces").map { $0.timeIntervalSince(start) }
+        XCTAssertEqual(lists.first, 0)
+        XCTAssertGreaterThan(lists.count, 3)
+        XCTAssertEqual(Set(gaps(p.times("/v1/spaces"))), [8], "\(lists)")
+        let read = try XCTUnwrap(p.times("/v1/spaces/S2/messages").first).timeIntervalSince(start)
+        XCTAssertLessThanOrEqual(read, 11, "before the rest of the round")
+        XCTAssertEqual(p.times("/v1/spaces/S2/messages").count, 1)
+        XCTAssertEqual(try p.names(2), ["1", "2"])
+        XCTAssertFalse(p.chat.refreshing.contains(Self.first))
     }
 
     // MARK: - Diagnostics

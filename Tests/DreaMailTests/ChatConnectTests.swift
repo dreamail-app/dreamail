@@ -327,9 +327,8 @@ final class ChatConnectTests: XCTestCase {
             XCTAssertTrue(request.url!.absoluteString.contains("pageToken=n%2B2"))
             return (200, #"{"spaces":[{"name":"spaces/B2"}]}"#, [:])
         }
-        let (spaces, pages) = try await client(net).spaces()
+        let spaces = try await client(net).spaces()
         XCTAssertEqual(spaces.map(\.name), ["spaces/A1", "spaces/B2"])
-        XCTAssertEqual(pages, 2)
         XCTAssertEqual(net.requests.count, 2)
         XCTAssertEqual(net.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer access-not-real")
     }
@@ -731,7 +730,7 @@ final class ChatConnectTests: XCTestCase {
     func test401ThenSuccessRetriesWithAFreshToken() async throws {
         let net = ChatStubTransport()
         net.respond = { _, index in index == 0 ? (401, "{}", [:]) : (200, #"{"spaces":[]}"#, [:]) }
-        let spaces = try await client(net).spaces().spaces
+        let spaces = try await client(net).spaces()
         XCTAssertEqual(spaces, [])
         XCTAssertEqual(net.requests.count, 2)
     }
@@ -926,11 +925,12 @@ final class ChatConnectTests: XCTestCase {
         h.net.respond = { _, _ in (429, "{}", ["Retry-After": "30"]) }
         try h.connectedAccount()
         await h.chat.refresh(accountId: Self.account)
-        XCTAssertEqual(h.chat.pausedUntil[Self.account], clock.addingTimeInterval(30))
+        let pause = try XCTUnwrap(h.chat.pausedUntil[Self.account]).timeIntervalSince(clock)
+        XCTAssertTrue((30...37.5).contains(pause), "\(pause)")
         XCTAssertEqual(h.chat.failures[Self.account], ChatIntegration.busyMessage)
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.net.requests.count, 1, "paused")
-        clock = clock.addingTimeInterval(31)
+        clock = clock.addingTimeInterval(38)
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.net.requests.count, 2)
     }

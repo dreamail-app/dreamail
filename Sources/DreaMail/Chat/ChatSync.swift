@@ -21,6 +21,9 @@ enum ChatPolling {
     /// then only the conversations that moved (DEC-339).
     static let listCheck: TimeInterval = 8
     static let listCheckLowPower: TimeInterval = 30
+    /// Conversations one quick check reads at most, the newest first; the
+    /// others wait for the next one.
+    static let checkReads = 20
     /// The retention rules run this often, network or not (§9.3).
     static let purgeEvery: TimeInterval = 3600
     /// Truncated exponential backoff (§5.4): 2, 4, 8 … 64 s.
@@ -62,18 +65,21 @@ enum ChatPolling {
     }
 
     /// `interval` ±25 % (`fraction` in −1…1, random in the app), as
-    /// Calendar does: Google asks clients to vary their schedules.
-    static func jittered(_ interval: TimeInterval, fraction: Double) -> TimeInterval {
-        interval * (1 + 0.25 * min(max(fraction, -1), 1))
+    /// Calendar does: Google asks clients to vary their schedules. The quick
+    /// check only ±10 %: its longest wait is the one the user sees.
+    static func jittered(_ interval: TimeInterval, fraction: Double, share: Double = 0.25) -> TimeInterval {
+        interval * (1 + share * min(max(fraction, -1), 1))
     }
 
     /// The pause after the `attempt`-th failure in a row (1, 2, …): 2, 4,
     /// 8 … 64 s plus up to a second of `jitter` (0…1); Google's Retry-After
-    /// when longer, capped at 15 minutes.
+    /// when longer, plus up to 25 % (every Mac on the shared quota gets the
+    /// same one), capped at 15 minutes.
     static func backoff(attempt: Int, retryAfter: TimeInterval?, jitter: Double) -> TimeInterval {
-        let base = min(pow(2, Double(min(max(attempt, 1), 10))), maxBackoff) + min(max(jitter, 0), 1)
+        let share = min(max(jitter, 0), 1)
+        let base = min(pow(2, Double(min(max(attempt, 1), 10))), maxBackoff) + share
         guard let retryAfter, retryAfter > base else { return base }
-        return min(retryAfter, maxRetryAfter)
+        return min(retryAfter * (1 + 0.25 * share), maxRetryAfter)
     }
 
     /// "Updated 10:42" once the last poll is older than two periods, with
@@ -242,6 +248,8 @@ extension ChatIntegration {
                 await purge()
                 nextPurge = now().addingTimeInterval(ChatPolling.purgeEvery)
             }
+            // Stopped meanwhile: a round begun now would be cancelled by nobody.
+            guard !Task.isCancelled else { break }
             if pollRequested, listRound == nil {
                 pollRequested = false
                 listedAll = .distantPast
@@ -250,23 +258,20 @@ extension ChatIntegration {
             // shown again is checked at once.
             let roundDue = listedAll.addingTimeInterval(ChatPolling.jittered(ChatPolling.listInterval(
                 panelShown: ctx.panelShown, appActive: ctx.appActive, lowPower: ctx.lowPower), fraction: listJitter))
-            let checkDue = ChatPolling.listCheckInterval(panelShown: ctx.panelShown, lowPower: ctx.lowPower)
-                .map { listedAt.addingTimeInterval(ChatPolling.jittered($0, fraction: listJitter)) }
-            let listDue = min(roundDue, checkDue ?? .distantFuture)
+            let checkEvery = ChatPolling.listCheckInterval(panelShown: ctx.panelShown, lowPower: ctx.lowPower)
+                .map { ChatPolling.jittered($0, fraction: listJitter, share: 0.1) }
+            let listDue = min(roundDue, checkEvery.map { listedAt.addingTimeInterval($0) } ?? .distantFuture)
             let openPeriod = ChatPolling.openInterval(panelShown: ctx.panelShown, appActive: ctx.appActive,
                                                       lowPower: ctx.lowPower)
             let ids = ctx.accountIds.filter(connected.contains)
             if ctx.openSpace == nil || openPeriod == nil || ctx.offline { pace.openStopped() }
             if !ctx.offline {
                 if !ids.isEmpty, listRound == nil, now() >= listDue {
-                    startListRound(ids, full: now() >= roundDue)
+                    startListRound(ids, full: now() >= roundDue, checkEvery: checkEvery)
                 }
                 if let open = ctx.openSpace, let period = openPeriod, now() >= nextOpen {
+                    // Marked read by the panel alone, after its 1 s dwell (`ChatShell.markSeen`).
                     await refreshOpen(open)
-                    let after = context()
-                    if after.openSpace == open, after.panelShown, after.appActive {
-                        await markRead(open)
-                    }
                     nextOpen = now().addingTimeInterval(period)
                 }
             }
@@ -281,22 +286,20 @@ extension ChatIntegration {
 
     /// One round (`full`) or quick check of the list, the accounts side by
     /// side, in its own task; it wakes the loop at its end.
-    private func startListRound(_ ids: [String], full: Bool) {
+    private func startListRound(_ ids: [String], full: Bool, checkEvery: TimeInterval?) {
         let started = now()
-        checks += 1
-        // An account whose list takes several pages is checked less often.
-        let due = ids.filter { full || checks % listPages[$0, default: 1] == 0 }
+        // From the start: what the round takes does not delay the next check.
+        listedAt = started
         listRound = Task {
             await withTaskGroup(of: Void.self) { group in
-                for id in due { group.addTask { await self.refresh(accountId: id, full: full) } }
+                for id in ids { group.addTask { await self.refresh(accountId: id, full: full, checkEvery: checkEvery) } }
             }
-            listedAt = now()
             listJitter = .random(in: -1...1)
-            let took = listedAt.timeIntervalSince(started)
+            let took = now().timeIntervalSince(started)
             if full {
-                listedAll = listedAt
+                listedAll = now()
                 pace.listRounds.add(took)
-            } else if !due.isEmpty {
+            } else {
                 pace.listChecks.add(took)
             }
             listRound = nil
@@ -321,17 +324,22 @@ extension ChatIntegration {
     }
 
     /// One list poll of one account; not `full`, a quick check: only the
-    /// conversations that moved, and nothing else read or written.
-    func refresh(accountId: String, full: Bool = true) async {
+    /// conversations that moved, and nothing else read or written. A whole
+    /// round longer than `checkEvery` makes the check itself (`inRound`),
+    /// between two conversations.
+    func refresh(accountId: String, full: Bool = true, checkEvery: TimeInterval? = nil, inRound: Bool = false) async {
         guard status(for: accountId) == .connected, !isPaused(accountId),
-              !refreshing.contains(accountId) else { return }
+              inRound || !refreshing.contains(accountId) else { return }
         // The first round reads them all: a check never stands in for it.
         guard full || swept.contains(accountId) else { return }
         let started = generation[accountId, default: 0]
         refreshing.insert(accountId)
-        defer { if isCurrent(accountId, started) { refreshing.remove(accountId) } }
+        defer { if !inRound, isCurrent(accountId, started) { refreshing.remove(accountId) } }
+        var nextCheck = checkEvery.map { now().addingTimeInterval($0) } ?? .distantFuture
         let tokens = tokenSource(accountId)
         let db = deps.database()
+        let firstPoll = !swept.contains(accountId)
+        var newIncoming: [ChatSpaceItem.Key: Int] = [:]
         do {
             let grant = try await tokens.currentGrant()
             guard isCurrent(accountId, started) else { return }
@@ -345,24 +353,29 @@ extension ChatIntegration {
                 return
             }
             let client = ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
-            let (listed, pages) = try await client.spaces()
+            let listed = try await client.spaces()
             guard isCurrent(accountId, started) else { return }
-            listPages[accountId] = pages
-            let moved = try await db.write { try ChatStore.saveSpaces($0, accountId: accountId, spaces: listed) }
+            let (moved, changed) = try await db.write { db in
+                let before = db.totalChangesCount
+                let moved = try ChatStore.saveSpaces(db, accountId: accountId, spaces: listed)
+                return (moved, db.totalChangesCount != before)
+            }
+            guard isCurrent(accountId, started) else { return }
             behind[accountId, default: []].formUnion(moved)
-            guard full || behind[accountId]?.isEmpty == false else { return }
-            // New activity shows at once; otherwise the reload at the end is enough.
-            if !moved.isEmpty { await reload() }
+            // New activity, a new name or a conversation left shows at once.
+            if changed { await reload() }
+            guard full || behind[accountId, default: []].contains(where: {
+                !isSetAside(ChatSpaceItem.Key(accountId: accountId, space: $0))
+            }) else { return }
             let (rows, cached) = try await db.read { db in
                 try (ChatSpaceRecord.filter(Column("accountId") == accountId).fetchAll(db),
                      Set(String.fetchAll(db, sql: """
                          SELECT DISTINCT spaceName FROM googleChatMessage WHERE accountId = ?
                          """, arguments: [accountId])))
             }
-            let firstPoll = !swept.contains(accountId)
             let unreadHere = Set(spaces.filter { $0.accountId == accountId && $0.unread }.map(\.name))
             let at = now()
-            var newIncoming: [ChatSpaceItem.Key: Int] = [:]
+            var checked = 0
             let work = rows
                 .filter { !$0.botDm && !ChatSpaceOrder.isNeverUsed($0.lastActive) }
                 .sorted { ($0.lastActive ?? .distantPast) > ($1.lastActive ?? .distantPast) }
@@ -370,12 +383,20 @@ extension ChatIntegration {
             // The others are never read: they would keep each check busy.
             behind[accountId]?.formIntersection(work.map(\.name))
             for row in work {
+                if full, let checkEvery, now() >= nextCheck {
+                    nextCheck = now().addingTimeInterval(checkEvery)
+                    await refresh(accountId: accountId, full: false, inRound: true)
+                }
+                let key = ChatSpaceItem.Key(accountId: accountId, space: row.name)
                 let reconcile = full && cached.contains(row.name) && Self.isDue(row.reconciledAt, at: at)
                 let readMessages = behind[accountId]?.contains(row.name) == true || reconcile
-                guard readMessages || full && (firstPoll || unreadHere.contains(row.name)) else { continue }
+                guard readMessages || full && (firstPoll || unreadHere.contains(row.name)),
+                      !isSetAside(key) else { continue }
                 guard isCurrent(accountId, started), !Task.isCancelled else { return }
-                // The open conversation's read met a rate limit meanwhile: this round stops too.
-                guard !isPaused(accountId) else { throw CancellationError() }
+                // The open conversation's read met a rate limit or a lost grant meanwhile: this round stops too.
+                guard status(for: accountId) == .connected, !isPaused(accountId) else { throw CancellationError() }
+                checked += 1
+                guard full || checked <= ChatPolling.checkReads else { break }
                 do {
                     guard let fresh = try await refreshSpace(
                         client, grant: grant, accountId: accountId, row: row,
@@ -383,16 +404,15 @@ extension ChatIntegration {
                             ? (reconcile ? ChatClient.cacheWindow : ChatClient.pollWindow) : nil,
                         userName: account.userName, started: started) else { continue }
                     if readMessages { behind[accountId]?.remove(row.name) }
-                    if fresh > 0 { newIncoming[ChatSpaceItem.Key(accountId: accountId, space: row.name)] = fresh }
-                } catch let error as ChatError {
-                    // One that Google keeps refusing must not hold the others back at each round.
-                    if case .http = error { behind[accountId]?.remove(row.name) }
-                    throw error
+                    if fresh > 0 { newIncoming[key] = fresh }
+                } catch where isCurrent(accountId, started) && setAside(key, after: error) {
+                    // Still behind; the others go on.
                 }
             }
             guard isCurrent(accountId, started) else { return }
             sound.notify(newIncoming: newIncoming, firstSync: firstPoll)
-            if full {
+            // The grant can go during the last read: marking the account polled would undo `markLost` (DEC-119).
+            if full, status(for: accountId) == .connected {
                 try await db.write { try ChatStore.markPolled($0, accountId: accountId, at: at) }
                 swept.insert(accountId)
                 // A pause set meanwhile by another read stands.
@@ -400,9 +420,43 @@ extension ChatIntegration {
                 await refreshAvatars(accountId: accountId, started: started)
             }
         } catch {
-            if isCurrent(accountId, started) { await noteFailure(error, accountId: accountId) }
+            if isCurrent(accountId, started) {
+                // A round cut short keeps what it stored: its sound too.
+                sound.notify(newIncoming: newIncoming, firstSync: firstPoll)
+                await noteFailure(error, accountId: accountId)
+            }
         }
         if isCurrent(accountId, started) { await reload() }
+    }
+
+    /// An error of one conversation's own answer (not a rate limit, the
+    /// grant or the network) sets that conversation aside with the backoff:
+    /// it neither stops a round nor pauses the account. A server failure
+    /// only at the second in a row: the first may be Google's as a whole.
+    private func setAside(_ key: ChatSpaceItem.Key, after error: Error) -> Bool {
+        switch error as? ChatError {
+        case .badResponse?, .http?: break
+        default: return false
+        }
+        let passing = Self.isServerFailure(error)
+        let count = stumbles[key, default: (0, .distantPast)].count + 1
+        guard !passing || count > 1 else {
+            stumbles[key] = (count, .distantPast)
+            return false
+        }
+        stumbles[key] = (count, now().addingTimeInterval(
+            ChatPolling.backoff(attempt: count, retryAfter: nil, jitter: .random(in: 0...1))))
+        pace.openStopped()
+        return true
+    }
+
+    private static func isServerFailure(_ error: Error) -> Bool {
+        if case .http(let code, _)? = error as? ChatError { return code >= 500 }
+        return false
+    }
+
+    private func isSetAside(_ key: ChatSpaceItem.Key) -> Bool {
+        stumbles[key].map { $0.until > now() } ?? false
     }
 
     /// The open conversation between list polls: its newest messages, one
@@ -412,7 +466,8 @@ extension ChatIntegration {
     func refreshOpen(_ key: ChatSpaceItem.Key) async {
         let accountId = key.accountId
         // Being read right now by the list round or its opening: that read brings the news.
-        guard status(for: accountId) == .connected, !isPaused(accountId), !reading.contains(key) else { return }
+        guard status(for: accountId) == .connected, !isPaused(accountId), !isSetAside(key),
+              !reading.contains(key) else { return }
         pace.openRead(key, at: now())
         await read(key, pageSize: ChatClient.pollWindow, readState: false)
     }
@@ -456,7 +511,13 @@ extension ChatIntegration {
                 sound.notify(newIncoming: [key: fresh], firstSync: false)
             }
         } catch {
-            if isCurrent(accountId, started) { await noteFailure(error, accountId: accountId) }
+            if isCurrent(accountId, started) {
+                if !setAside(key, after: error) {
+                    await noteFailure(error, accountId: accountId)
+                } else if !Self.isServerFailure(error) {
+                    failures[accountId] = Self.message(for: error)
+                }
+            }
         }
         guard isCurrent(accountId, started) else { return }
         // The 3 s tick (no read state) reads the heavy list again only when the conversation changed.
@@ -525,6 +586,7 @@ extension ChatIntegration {
             // That space only (Google refuses it, not the account: the
             // listing just worked). Its cache stays; the others go on.
         }
+        stumbles[key] = nil
         return fresh
     }
 
@@ -638,6 +700,8 @@ extension ChatIntegration {
                                 attachments: attachments)
         }
         guard isCurrent(accountId, started) else { return sent.name }
+        // A message list asked before the send lacks it: not stored (`changes`).
+        changes[accountId, default: 0] += 1
         // Sent: a cache write that fails only delays it to the next poll.
         try? await deps.database().write { db in
             try ChatStore.saveSent(db, accountId: accountId, space: key.space, message: sent,

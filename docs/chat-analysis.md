@@ -504,7 +504,7 @@ Per account with Chat connected:
 |---|---|---|
 | Chat panel open in a window on screen, app frontmost | The open conversation: `messages.list`, newest 50 (new messages, edits, reactions, deletions), no read state (DEC-152) | 3 s (10 s in Low Power) |
 | same, another app frontmost | same (DEC-339) | 5 s (10 s in Low Power) |
-| Chat panel open in a window on screen, whatever app is frontmost | Quick check: `spaces.list` (all pages), then read state and new messages only for spaces whose `lastActiveTime` moved (DEC-339) | 8 s times the pages of the list (30 s in Low Power) |
+| Chat panel open in a window on screen, whatever app is frontmost | Quick check: `spaces.list` (all pages), then read state and new messages only for spaces whose `lastActiveTime` moved, 20 at most (DEC-339) | 8 s (30 s in Low Power) |
 | same | Whole round: the same, plus the read state of every unread space, the daily reconciliation and photos | 30 s (300 s in Low Power) |
 | App frontmost, Chat not on screen | Whole round | 60 s (`PollCadence.active`) |
 | App in background or window not on screen | same | 180 s (`PollCadence.background`) |
@@ -514,22 +514,30 @@ Per account with Chat connected:
 - "On screen": not covered, minimized, or behind a locked or dark screen.
 - The list round runs beside the open conversation's reads, the accounts
   side by side; one conversation is read by one of them at a time (DEC-339).
-- Each list interval varies by ±25 %, as Calendar does.
+- Each whole round's interval varies by ±25 %, as Calendar does, the quick
+  check's by ±10 %. The check counts from the start of the round or check
+  before it, and a whole round longer than that makes the check itself
+  between two conversations (DEC-339).
 - Opening Chat, waking the Mac and the app becoming active each poll at
   once.
 - **Cost, Chat on screen (DEC-339):** 20 `messages.list` a minute for the
   open conversation (12 with another app frontmost), once per user; per
-  account, about 5.5 + 2p `spaces.list` (p = pages of 1,000 spaces) and 2u
+  account, about 8.5p `spaces.list` (p = pages of 1,000 spaces, 1 for nearly everyone) and 2u
   read states (u = unread spaces), plus one read state and one
   `messages.list` per space that moved. Google's quotas are 3,000 a minute
   per project for each of space, message and read-state reads
   (https://developers.google.com/workspace/chat/limits), shared by everyone
-  who uses the same OAuth client: about 150 open conversations, 400
+  who uses the same OAuth client: about 150 open conversations, 350
   one-account lists, or 1,500 unread spaces in all, on screen at once. Past
   any of them Google answers 429 and the accounts back off.
 - **429, `RESOURCE_EXHAUSTED`, or 403 with a rate-limit reason:** the
   account's pause, truncated exponential backoff from 2 s up to 64 s with
-  jitter, Retry-After if larger but capped at 15 minutes. The quota is per
+  jitter, Retry-After if larger, plus up to 25 %, capped at 15 minutes. A
+  token refresh that keeps failing pauses the account too.
+- **An error of one conversation** (an answer that cannot be read, a 4xx,
+  a server failure twice in a row) sets only that conversation aside, with
+  the same backoff; it stays to be read (DEC-339).
+- **Quota scope:** the quota is per
   project, so a 429 can hit every account at once: the first-launch
   read-state sweep runs at most 4 requests at a time.
 - **5xx and timeouts:** skip this round. Two in a row start the same

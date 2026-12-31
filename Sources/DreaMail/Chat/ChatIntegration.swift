@@ -98,8 +98,8 @@ final class ChatIntegration {
     /// Bumped by connect, disconnect and removal: work started before must
     /// not write its results back.
     @ObservationIgnored var generation: [String: Int] = [:]
-    /// Bumped when an edit or a delete starts and ends: a message list read
-    /// meanwhile may predate it and is not stored (DEC-154).
+    /// Bumped when an edit or a delete starts and ends, and when a message is
+    /// sent: a list read meanwhile may predate it and is not stored (DEC-154).
     @ObservationIgnored var changes: [String: Int] = [:]
     /// Messages deleted (or being deleted) here: no file copy is kept for them.
     @ObservationIgnored var deletedMessages: Set<String> = []
@@ -114,19 +114,19 @@ final class ChatIntegration {
     @ObservationIgnored var syncTask: Task<Void, Never>?
     /// The list round running, beside the open conversation's reads (DEC-339).
     @ObservationIgnored var listRound: Task<Void, Never>?
-    /// The end of the last whole list round, and of the last round or check.
+    /// The end of the last whole list round, and the start of the last round or check.
     @ObservationIgnored var listedAll = Date.distantPast
     @ObservationIgnored var listedAt = Date.distantPast
-    /// Where in ±25 % the next ones fall (`ChatPolling.jittered`).
+    /// Where in their random share the next ones fall (`ChatPolling.jittered`).
     @ObservationIgnored var listJitter = 0.0
-    /// List rounds and checks started, and the pages each account's list took.
-    @ObservationIgnored var checks = 0
-    @ObservationIgnored var listPages: [String: Int] = [:]
     /// Conversations whose messages are being read.
     @ObservationIgnored var reading: Set<ChatSpaceItem.Key> = []
     /// Conversations whose activity moved and whose messages are still to
     /// read, per account: a round cut short does not lose them.
     @ObservationIgnored var behind: [String: Set<String>] = [:]
+    /// Conversations whose own reads failed: how many in a row, and not
+    /// read again before then (`setAside`).
+    @ObservationIgnored var stumbles: [ChatSpaceItem.Key: (count: Int, until: Date)] = [:]
     /// Marks-as-read begun and ended: a read state asked before or during
     /// one may be older and is not stored.
     @ObservationIgnored var readMarks: [ChatSpaceItem.Key: (begun: Int, ended: Int)] = [:]
@@ -260,7 +260,10 @@ final class ChatIntegration {
         grants[accountId] = nil
         refreshing.remove(accountId)
         behind[accountId] = nil
-        listPages[accountId] = nil
+        stumbles = stumbles.filter { $0.key.accountId != accountId }
+        // A mark still running keeps its pair: cleared, `ended` would never meet `begun` again.
+        readMarks = readMarks.filter { $0.key.accountId != accountId || $0.value.begun != $0.value.ended }
+        pace.openStopped()
         swept.remove(accountId)
         spaces.removeAll { $0.accountId == accountId }
         messages = messages.filter { !$0.key.hasPrefix(accountId + "|") }
@@ -411,12 +414,11 @@ final class ChatIntegration {
             failures[accountId] = Self.message(for: error)
             skipRound(accountId)
         default:
-            if error is CancellationError { break }
-            if TransientNetworkError.isTransient(error) {
-                skipRound(accountId)
-            } else {
-                failures[accountId] = Self.message(for: error)
-            }
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { break }
+            // A token refresh Google refuses, an odd listing, the Keychain:
+            // named, and backed off as well.
+            if !TransientNetworkError.isTransient(error) { failures[accountId] = Self.message(for: error) }
+            skipRound(accountId)
         }
     }
 
@@ -433,6 +435,7 @@ final class ChatIntegration {
     private func pause(_ accountId: String, retryAfter: TimeInterval?) {
         let attempt = failuresInARow[accountId, default: 0] + 1
         failuresInARow[accountId] = attempt
+        pace.openStopped()
         // Two reads can fail at once: the second never shortens the first's Retry-After.
         pausedUntil[accountId] = max(pausedUntil[accountId] ?? .distantPast, now().addingTimeInterval(
             ChatPolling.backoff(attempt: attempt, retryAfter: retryAfter, jitter: Double.random(in: 0...1))))

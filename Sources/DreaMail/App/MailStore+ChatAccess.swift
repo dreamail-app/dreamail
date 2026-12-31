@@ -65,11 +65,9 @@ extension MailStore {
             quiet: { ChatSound.screenLocked() || NotchCenter.presenting() })
         chat.startSync { [weak self] in
             let shell = ChatShell.shared
-            // On screen: a minimized or covered window, or the screen asleep
-            // or locked, stops the open conversation's reads. Another app
-            // being frontmost does not (DEC-339).
-            let visible = (shell.panelWindow?.occlusionState.contains(.visible)
-                ?? NSApp?.occlusionState.contains(.visible) ?? true) && !ChatSound.screenLocked()
+            // Not on screen: no read of the open conversation. Another app
+            // being frontmost does not stop them (DEC-339).
+            let visible = shell.onScreen
             return ChatPollContext(
                 accountIds: self?.accounts.map(\.id).filter(ChatFeatures.isOffered(accountId:)) ?? [],
                 panelShown: shell.panelVisible && visible, openSpace: shell.openSpace,
@@ -87,18 +85,22 @@ extension MailStore {
         activityObservers.append(NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
         ) { _ in
-            Task { @MainActor in ChatIntegration.shared.wakeSync() }
+            Task { @MainActor in ChatIntegration.shared.wakeSync(); ChatShell.shared.markSeen() }
         })
         // The screen unlocked: the reads stopped by the lock start again now.
         activityObservers.append(DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
         ) { _ in
-            Task { @MainActor in ChatIntegration.shared.wakeSync() }
+            Task { @MainActor in ChatIntegration.shared.wakeSync(); ChatShell.shared.markSeen() }
         })
         activityObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { _ in
-            Task { @MainActor in ChatIntegration.shared.pollNow() }
+            Task { @MainActor in
+                // The time asleep is no gap between two reads.
+                ChatIntegration.shared.pace.openStopped()
+                ChatIntegration.shared.pollNow()
+            }
         })
     }
 
