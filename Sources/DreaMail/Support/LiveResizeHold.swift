@@ -8,26 +8,38 @@ import SwiftUI
 /// AppKit then ends the resize on each outline as it leaves the window: it
 /// builds every row of the List, and SwiftUI aborts reading the view graph it
 /// is taking down.
-struct LiveResizeHold<Layout>: ViewModifier {
+struct LiveResizeHold: ViewModifier {
     /// The layout on screen.
-    let current: Layout
+    let current: MailLayoutMode
     /// The layout to keep, nil when no resize is running.
-    @Binding var held: Layout?
+    @Binding var held: MailLayoutMode?
+    @State private var host = Host()
 
     func body(content: Content) -> some View {
         content
+            .background(HostView(host: host).frame(width: 0, height: 0))
             .onReceive(NotificationCenter.default.publisher(
-                for: NSWindow.willStartLiveResizeNotification)) { _ in held = current }
+                for: NSWindow.willStartLiveResizeNotification)) { if isHost($0) { held = current } }
             .onReceive(NotificationCenter.default.publisher(
-                for: NSWindow.didEndLiveResizeNotification)) { release(after: $0.object as? NSWindow) }
+                for: NSWindow.didEndLiveResizeNotification)) { if isHost($0) { release(by: .now() + 2) } }
+    }
+
+    /// Another window's resize must not start or end this one's hold.
+    private func isHost(_ notification: Notification) -> Bool {
+        guard let window = host.view?.window else { return false }
+        return notification.object as? NSWindow === window
     }
 
     /// The notification comes before the window's views end their own resize,
-    /// and a split view that animates its columns ends later still.
-    private func release(after window: NSWindow?) {
+    /// and a split view that animates its columns ends later still. Past the
+    /// deadline the layout applies whatever the Lists report.
+    private func release(by deadline: DispatchTime) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
-            if let view = window?.contentView, Self.hasResizingList(view) {
-                release(after: window)
+            let window = host.view?.window
+            // Dragged again meanwhile: the end of that resize releases.
+            if window?.inLiveResize == true { return }
+            if .now() < deadline, let view = window?.contentView, Self.hasResizingList(view) {
+                release(by: deadline)
             } else {
                 held = nil
             }
@@ -36,5 +48,20 @@ struct LiveResizeHold<Layout>: ViewModifier {
 
     private static func hasResizingList(_ view: NSView) -> Bool {
         (view as? NSTableView)?.inLiveResize ?? view.subviews.contains(where: hasResizingList)
+    }
+
+    /// Where the window is read from.
+    private final class Host { weak var view: NSView? }
+
+    private struct HostView: NSViewRepresentable {
+        let host: Host
+
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            host.view = view
+            return view
+        }
+
+        func updateNSView(_ view: NSView, context: Context) {}
     }
 }

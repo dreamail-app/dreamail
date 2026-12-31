@@ -6,7 +6,7 @@
 
 ## docs/piano-sviluppo.md: Prove
 
-- ☐ **C-566** Ridimensionare la finestra (branch `fix/resize-list-crash`, DEC-340), nella demo, con il riquadro di lettura: (1) trascina l'angolo fino alla misura minima e poi di nuovo in largo, dieci volte, senza lasciare e lasciando ogni volta: l'app resta aperta; (2) durante il trascinamento restano i tre pannelli, più stretti; al rilascio in stretto resta la lista, o la conversazione se era aperta, e in largo tornano i tre pannelli con le larghezze di prima, senza lampi; (3) dopo il rilascio ↓, ↩ ed Esc agiscono sulla lista visibile e la riga selezionata è la stessa; (4) lo stesso con la barra laterale ridotta, con Ask AI aperto e con il pannello Calendar aperto.
+- ☐ **C-566** Ridimensionare la finestra (branch `fix/resize-list-crash`, DEC-340), nella demo, con il riquadro di lettura: (1) trascina l'angolo fino alla misura minima e poi di nuovo in largo, dieci volte, senza lasciare e lasciando ogni volta: l'app resta aperta; (2) durante il trascinamento restano i tre pannelli, più stretti; al rilascio in stretto resta la lista, o la conversazione se era aperta, e in largo tornano i tre pannelli con le larghezze di prima, senza lampi; (3) dopo il rilascio ↓, ↩ ed Esc agiscono sulla lista visibile e la riga selezionata è la stessa; (4) lo stesso con la barra laterale ridotta e con il pannello Calendar aperto; (5) con Ask AI aperto la conversazione può sparire fino al rilascio del mouse, poi il layout è quello giusto; (6) una volta ciascuno: schermo intero (entrata e uscita), zoom con doppio clic sulla barra del titolo e affiancamento a metà schermo, in largo e in stretto: l'app resta aperta e il layout corrisponde alla larghezza.
 
 ## CHANGELOG.md: Unreleased
 
