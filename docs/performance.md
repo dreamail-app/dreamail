@@ -121,8 +121,37 @@ runner, so this comparison says nothing about HTML messages.
 Compare the apps within one table, never a figure of one table with a figure
 of another: the runners differ.
 
-**With Flectar Mail.** Run 52985034710, 31 December 2026: a virtual Mac of the
-same kind as below, in a window of 1320 x 1120 points. DreaMail is `main` at
+**With Flectar Mail and Nimbra.** Run 52998369149, 31 December 2026: a virtual
+M1 Mac without a GPU of its own, 3 cores, 7.5 GB, macOS 27.0.1, a window of
+1320 x 1120 points. DreaMail is `main` at 32451d07, after 0.14.7. Median
+(lowest – highest) of the valid samples. **DreaMail reads a local database
+filled before and does not sync; the other two had downloaded the mail and
+stayed connected to a local IMAP server.**
+
+| | Samples | DreaMail | Flectar Mail 0.1.0 | Nimbra 0.1.89 |
+|---|---:|---:|---:|---:|
+| Launch to window, ms | 5 | 1673 (1395 – 2190) | 464 (399 – 590) | 678 (663 – 697), 4 samples |
+| Launch to list, ms | 5 | 2820 (2279 – 3423) | 531 (499 – 674) | 691 (663 – 883) |
+| Click to first change, ms | 42 | 216 (181 – 325) | 99 (91 – 108) | 49 (39 – 68), 40 samples |
+| Click to whole message, ms | 42 | 216 (181 – 325) | 99 (91 – 108) | 49 (39 – 68), 40 samples |
+| Memory, footprint, MB | 2 | 146.6 (145.9 – 147.3) | 68.2 (68.1 – 68.2) | 79.2 (79.0 – 79.4) |
+| Memory, RSS summed, MB | 2 | 244.8 (244.1 – 245.4) | 252.1 (252.1 – 252.1) | 210.8 (210.5 – 211.0) |
+| CPU at rest, ms per s | 2 | 0.30 (0.29 – 0.30) | 0.35 (0.34 – 0.36) | 1.26 (1.24 – 1.28) |
+| Wakeups at rest, per s | 2 | 0.04 (0.03 – 0.05) | 0.37 (0.32 – 0.42) | 0.88 (0.83 – 0.93) |
+
+- The three messages, the same for every app: "Notes report deploy travel
+  metrics", "Budget planning release customer update" and "Hiring draft
+  quarterly customer partner".
+- Nimbra: one click opened nothing within 1.5 s, and the next one was then on
+  the message already open, so two of 42 clicks give no figure. In one launch
+  the time of the window could not be read.
+- Here Flectar Mail's memory and use at rest were taken like the others', 60 s
+  after the launch, unlike in the next table.
+- Hyperbox is left out: it accepts only certificates from public authorities.
+
+**With Flectar Mail, Thunderbird and Betterbird.** Run 52985034710,
+31 December 2026: the same kind of virtual Mac, in a window of
+1320 x 1120 points. DreaMail is `main` at
 32451d07, after 0.14.7. Median (lowest – highest), all samples valid. **DreaMail
 reads a local database filled before and does not sync; the others had all 860
 messages on the disk and stayed connected to a local IMAP server.**
@@ -145,15 +174,14 @@ expect.
 
 - This DreaMail loads a message's text when the mouse button goes down. The
   benchmark lets go of the button at once, so it gives that almost no time; a
-  person holds it longer. Its clicks here do not show what that change brings.
-- Hyperbox is left out: it accepts only certificates from public authorities.
-- Nimbra 0.1.89 has no figures: it connected and showed its list, but puts an
-  answer and its message in one row, so one of the three messages had no row of
-  its own and the script scrolled past the other two. Whether its message text
-  shows on this runner is not known.
+  person holds it longer. Its clicks here, as in the table above, do not show
+  what that change brings.
+- Nimbra 0.1.89 has no figures in this run: it connected and showed its list,
+  but puts an answer and its message in one row, so one of the three messages
+  had no row of its own and the script scrolled past the other two.
 
-**An earlier run.** Run 52724932153, 30 December 2026: a virtual M1 Mac without a GPU of its own,
-3 cores, 7.5 GB, macOS 27.0.1. Median (lowest – highest), all samples
+**An earlier run.** Run 52724932153, 30 December 2026: a virtual M1 Mac
+without a GPU of its own, 3 cores, 7.5 GB, macOS 27.0.1. Median (lowest – highest), all samples
 valid. DreaMail is v0.14.6. **It reads a local database filled before and does
 not sync, while the others stay connected to a local IMAP server**: this
 favours it at rest, and perhaps at launch.
@@ -187,8 +215,8 @@ launch of the same versions on the same kind of runner, in a window of
 | Launch to list, ms | 1839 (1748 – 2067) | 2410 (2268 – 2715) | 2190 (2099 – 2389) |
 
 The order changes from run to run. DreaMail showed its list before Thunderbird
-in these two runs and after it in the one of 31 December; before Betterbird
-here and after it in the two later runs. So the runs name no winner among
+in these two runs and after it in run 52985034710; before Betterbird here and
+after it in the two later runs with both. So the runs name no winner among
 these three.
 
 In run 52724932153 the script failed on Flectar Mail, Hyperbox and Nimbra.
