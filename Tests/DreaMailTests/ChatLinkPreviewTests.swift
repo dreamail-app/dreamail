@@ -556,8 +556,10 @@ final class ChatLinkPreviewTests: XCTestCase {
             try db.execute(sql: "INSERT INTO googleChatAccount (accountId) VALUES ('a@example.com')")
             for url in kept + [Self.redditPost, "https://www.reddit.com", "https://reddit.com?x=1",
                                "https://old.reddit.com/r/samplegardens/", "https://new.reddit.com/", "https://m.reddit.com/",
-                               "https://redd.it/1abc2d"] {
-                try ChatLinkPreviewRecord(accountId: "a@example.com", url: url, fetchedAt: Self.clock, title: "Reddit",
+                               "https://redd.it/1abc2d", "https://np.reddit.com/r/samplegardens/"] {
+                // Only the `np.` row goes for its title.
+                let title = url.contains("//np.") ? "Reddit" : "Reddit gardens"
+                try ChatLinkPreviewRecord(accountId: "a@example.com", url: url, fetchedAt: Self.clock, title: title,
                                           siteName: nil, summary: nil, imageData: nil, byteCount: 10).insert(db)
             }
         }
