@@ -386,8 +386,12 @@ final class ChatSyncTests: XCTestCase {
     func testCadence() {
         XCTAssertEqual(ChatPolling.listInterval(panelShown: true, appActive: true, lowPower: false), 30)
         XCTAssertEqual(ChatPolling.listInterval(panelShown: false, appActive: true, lowPower: false), 60)
-        XCTAssertEqual(ChatPolling.listInterval(panelShown: true, appActive: false, lowPower: false), 180)
+        XCTAssertEqual(ChatPolling.listInterval(panelShown: true, appActive: false, lowPower: false), 30)
+        XCTAssertEqual(ChatPolling.listInterval(panelShown: false, appActive: false, lowPower: false), 180)
         XCTAssertEqual(ChatPolling.listInterval(panelShown: true, appActive: true, lowPower: true), 300)
+        XCTAssertEqual(ChatPolling.listCheckInterval(panelShown: true, lowPower: false), 8)
+        XCTAssertEqual(ChatPolling.listCheckInterval(panelShown: true, lowPower: true), 30)
+        XCTAssertNil(ChatPolling.listCheckInterval(panelShown: false, lowPower: false))
         XCTAssertEqual(ChatPolling.openConversation, 3)
         XCTAssertEqual(ChatPolling.jittered(60, fraction: -1), 45)
         XCTAssertEqual(ChatPolling.jittered(60, fraction: 1), 75)

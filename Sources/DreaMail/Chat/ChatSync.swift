@@ -15,8 +15,12 @@ enum ChatPolling {
     static let openConversationInactive: TimeInterval = 5
     /// The same in Low Power Mode, as before DEC-152.
     static let openConversationLowPower: TimeInterval = 10
-    /// The list, with the panel on screen and the app frontmost.
+    /// The whole list round, with the panel on screen.
     static let panelList: TimeInterval = 30
+    /// Between two rounds, with the panel on screen: `spaces.list` alone,
+    /// then only the conversations that moved (DEC-339).
+    static let listCheck: TimeInterval = 8
+    static let listCheckLowPower: TimeInterval = 30
     /// The retention rules run this often, network or not (§9.3).
     static let purgeEvery: TimeInterval = 3600
     /// Truncated exponential backoff (§5.4): 2, 4, 8 … 64 s.
@@ -26,12 +30,18 @@ enum ChatPolling {
     /// Members and the whole cached window are read again once a day (§9.3).
     static let daily: TimeInterval = 24 * 3600
 
-    /// The list's period: 30 s with the panel on screen, then as mail
+    /// The whole round's period: 30 s with the panel on screen, then as mail
     /// (`PollCadence`: 60 s frontmost, 180 s background, 300 s Low Power).
     static func listInterval(panelShown: Bool, appActive: Bool, lowPower: Bool) -> TimeInterval {
         if lowPower { return PollCadence.lowPower }
-        guard appActive else { return PollCadence.background }
-        return panelShown ? panelList : PollCadence.active
+        if panelShown { return panelList }
+        return appActive ? PollCadence.active : PollCadence.background
+    }
+
+    /// The quick check's period; nil while the panel cannot be seen.
+    static func listCheckInterval(panelShown: Bool, lowPower: Bool) -> TimeInterval? {
+        guard panelShown else { return nil }
+        return lowPower ? listCheckLowPower : listCheck
     }
 
     /// The open conversation's period; nil while the panel cannot be seen:
@@ -121,7 +131,7 @@ struct ChatPace {
         }
     }
 
-    var listRounds = Stat()
+    var listRounds = Stat(), listChecks = Stat()
     private(set) var openGaps = Stat()
     private var lastOpen: (key: ChatSpaceItem.Key, at: Date)?
 
@@ -134,7 +144,10 @@ struct ChatPace {
     /// None is on screen: the next read has no gap to measure.
     mutating func openStopped() { lastOpen = nil }
 
-    var text: String { "list rounds \(listRounds.text); time between open conversation reads \(openGaps.text)" }
+    var text: String {
+        "list rounds \(listRounds.text); list checks \(listChecks.text); "
+            + "time between open conversation reads \(openGaps.text)"
+    }
 }
 
 // MARK: - Sync
@@ -148,6 +161,9 @@ struct ChatPace {
 ///   poll after launch: the read state, the members of a DM or group chat
 ///   (once a day), and the newest messages (the whole cached window once a
 ///   day). App DMs are kept, never read further (DEC-118).
+/// - With the panel on screen, a quick check between two rounds lists the
+///   spaces and reads only those that moved; with none it writes nothing
+///   (DEC-339).
 /// - Every write is made only if the account's generation is unchanged
 ///   since the poll started, and only while its `googleChatAccount` row
 ///   exists (`ChatStore` checks): a poll in flight when the user
@@ -228,16 +244,22 @@ extension ChatIntegration {
             }
             if pollRequested, listRound == nil {
                 pollRequested = false
-                nextList = .distantPast
+                listedAll = .distantPast
             }
+            // From the state now, not when the last round ended: a window
+            // shown again is checked at once.
+            let roundDue = listedAll.addingTimeInterval(ChatPolling.jittered(ChatPolling.listInterval(
+                panelShown: ctx.panelShown, appActive: ctx.appActive, lowPower: ctx.lowPower), fraction: listJitter))
+            let checkDue = ChatPolling.listCheckInterval(panelShown: ctx.panelShown, lowPower: ctx.lowPower)
+                .map { listedAt.addingTimeInterval(ChatPolling.jittered($0, fraction: listJitter)) }
+            let listDue = min(roundDue, checkDue ?? .distantFuture)
             let openPeriod = ChatPolling.openInterval(panelShown: ctx.panelShown, appActive: ctx.appActive,
                                                       lowPower: ctx.lowPower)
             let ids = ctx.accountIds.filter(connected.contains)
             if ctx.openSpace == nil || openPeriod == nil || ctx.offline { pace.openStopped() }
             if !ctx.offline {
-                if !ids.isEmpty, now() >= nextList {
-                    startListRound(ids, period: ChatPolling.listInterval(
-                        panelShown: ctx.panelShown, appActive: ctx.appActive, lowPower: ctx.lowPower))
+                if !ids.isEmpty, listRound == nil, now() >= listDue {
+                    startListRound(ids, full: now() >= roundDue)
                 }
                 if let open = ctx.openSpace, let period = openPeriod, now() >= nextOpen {
                     await refreshOpen(open)
@@ -250,21 +272,33 @@ extension ChatIntegration {
             }
             // No 1 s tick: the main actor stays asleep between due times.
             await sleepSync(until: ChatPolling.nextWake(
-                list: nextList, open: nextOpen, purge: nextPurge, connected: !ids.isEmpty,
-                offline: ctx.offline, openPeriod: ctx.openSpace == nil ? nil : openPeriod))
+                list: listRound == nil ? listDue : .distantFuture, open: nextOpen, purge: nextPurge,
+                connected: !ids.isEmpty, offline: ctx.offline, openPeriod: ctx.openSpace == nil ? nil : openPeriod))
         }
         // The database closes after this task: no round may outlive it.
         await listRound?.value
     }
 
-    /// One round of the list, in its own task; it wakes the loop at its end.
-    private func startListRound(_ ids: [String], period: TimeInterval) {
+    /// One round (`full`) or quick check of the list, the accounts side by
+    /// side, in its own task; it wakes the loop at its end.
+    private func startListRound(_ ids: [String], full: Bool) {
         let started = now()
-        nextList = .distantFuture
+        checks += 1
+        // An account whose list takes several pages is checked less often.
+        let due = ids.filter { full || checks % listPages[$0, default: 1] == 0 }
         listRound = Task {
-            for id in ids where !Task.isCancelled { await refresh(accountId: id) }
-            pace.listRounds.add(now().timeIntervalSince(started))
-            nextList = now().addingTimeInterval(ChatPolling.jittered(period, fraction: .random(in: -1...1)))
+            await withTaskGroup(of: Void.self) { group in
+                for id in due { group.addTask { await self.refresh(accountId: id, full: full) } }
+            }
+            listedAt = now()
+            listJitter = .random(in: -1...1)
+            let took = listedAt.timeIntervalSince(started)
+            if full {
+                listedAll = listedAt
+                pace.listRounds.add(took)
+            } else if !due.isEmpty {
+                pace.listChecks.add(took)
+            }
             listRound = nil
             wakeSync()
         }
@@ -286,10 +320,13 @@ extension ChatIntegration {
         if removed { await loadAvatars() }
     }
 
-    /// One list poll of one account.
-    func refresh(accountId: String) async {
+    /// One list poll of one account; not `full`, a quick check: only the
+    /// conversations that moved, and nothing else read or written.
+    func refresh(accountId: String, full: Bool = true) async {
         guard status(for: accountId) == .connected, !isPaused(accountId),
               !refreshing.contains(accountId) else { return }
+        // The first round reads them all: a check never stands in for it.
+        guard full || swept.contains(accountId) else { return }
         let started = generation[accountId, default: 0]
         refreshing.insert(accountId)
         defer { if isCurrent(accountId, started) { refreshing.remove(accountId) } }
@@ -308,10 +345,12 @@ extension ChatIntegration {
                 return
             }
             let client = ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
-            let listed = try await client.spaces()
+            let (listed, pages) = try await client.spaces()
             guard isCurrent(accountId, started) else { return }
+            listPages[accountId] = pages
             let moved = try await db.write { try ChatStore.saveSpaces($0, accountId: accountId, spaces: listed) }
             behind[accountId, default: []].formUnion(moved)
+            guard full || behind[accountId]?.isEmpty == false else { return }
             // New activity shows at once; otherwise the reload at the end is enough.
             if !moved.isEmpty { await reload() }
             let (rows, cached) = try await db.read { db in
@@ -328,10 +367,12 @@ extension ChatIntegration {
                 .filter { !$0.botDm && !ChatSpaceOrder.isNeverUsed($0.lastActive) }
                 .sorted { ($0.lastActive ?? .distantPast) > ($1.lastActive ?? .distantPast) }
                 .prefix(ChatClient.maxReadStates)
+            // The others are never read: they would keep each check busy.
+            behind[accountId]?.formIntersection(work.map(\.name))
             for row in work {
-                let reconcile = cached.contains(row.name) && Self.isDue(row.reconciledAt, at: at)
+                let reconcile = full && cached.contains(row.name) && Self.isDue(row.reconciledAt, at: at)
                 let readMessages = behind[accountId]?.contains(row.name) == true || reconcile
-                guard firstPoll || readMessages || unreadHere.contains(row.name) else { continue }
+                guard readMessages || full && (firstPoll || unreadHere.contains(row.name)) else { continue }
                 guard isCurrent(accountId, started), !Task.isCancelled else { return }
                 // The open conversation's read met a rate limit meanwhile: this round stops too.
                 guard !isPaused(accountId) else { throw CancellationError() }
@@ -351,11 +392,13 @@ extension ChatIntegration {
             }
             guard isCurrent(accountId, started) else { return }
             sound.notify(newIncoming: newIncoming, firstSync: firstPoll)
-            try await db.write { try ChatStore.markPolled($0, accountId: accountId, at: at) }
-            swept.insert(accountId)
-            // A pause set meanwhile by another read stands.
-            if !isPaused(accountId) { noteSuccess(accountId) }
-            await refreshAvatars(accountId: accountId, started: started)
+            if full {
+                try await db.write { try ChatStore.markPolled($0, accountId: accountId, at: at) }
+                swept.insert(accountId)
+                // A pause set meanwhile by another read stands.
+                if !isPaused(accountId) { noteSuccess(accountId) }
+                await refreshAvatars(accountId: accountId, started: started)
+            }
         } catch {
             if isCurrent(accountId, started) { await noteFailure(error, accountId: accountId) }
         }
@@ -433,11 +476,11 @@ extension ChatIntegration {
         var fresh = 0
         do {
             if readState, grant.canReadReadState {
-                let marks = readMarks[key]
+                let marks = readMarks[key, default: (0, 0)]
                 let read = try await client.readState(space: space).flatMap(ChatClient.parseTime)
                 guard isCurrent(accountId, started) else { return nil }
                 // Marked read here meanwhile: this answer may be older.
-                if readMarks[key] == marks {
+                if marks.begun == marks.ended, readMarks[key, default: (0, 0)].begun == marks.begun {
                     try await db.write {
                         try ChatStore.saveReadState($0, accountId: accountId, space: space, lastRead: read)
                     }
@@ -543,9 +586,8 @@ extension ChatIntegration {
             }
             guard let row = found.1, let newest = found.0 ?? row.lastActive,
                   isCurrent(accountId, started) else { return }
-            // As it starts and ends: a read state asked meanwhile may be older.
-            readMarks[key, default: 0] += 1
-            defer { readMarks[key, default: 0] += 1 }
+            readMarks[key, default: (0, 0)].begun += 1
+            defer { readMarks[key, default: (0, 0)].ended += 1 }
             try await db.write {
                 try ChatStore.saveReadState($0, accountId: accountId, space: key.space, lastRead: newest)
             }

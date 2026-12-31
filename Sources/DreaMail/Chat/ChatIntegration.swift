@@ -114,15 +114,22 @@ final class ChatIntegration {
     @ObservationIgnored var syncTask: Task<Void, Never>?
     /// The list round running, beside the open conversation's reads (DEC-339).
     @ObservationIgnored var listRound: Task<Void, Never>?
-    @ObservationIgnored var nextList = Date.distantPast
+    /// The end of the last whole list round, and of the last round or check.
+    @ObservationIgnored var listedAll = Date.distantPast
+    @ObservationIgnored var listedAt = Date.distantPast
+    /// Where in ±25 % the next ones fall (`ChatPolling.jittered`).
+    @ObservationIgnored var listJitter = 0.0
+    /// List rounds and checks started, and the pages each account's list took.
+    @ObservationIgnored var checks = 0
+    @ObservationIgnored var listPages: [String: Int] = [:]
     /// Conversations whose messages are being read.
     @ObservationIgnored var reading: Set<ChatSpaceItem.Key> = []
     /// Conversations whose activity moved and whose messages are still to
     /// read, per account: a round cut short does not lose them.
     @ObservationIgnored var behind: [String: Set<String>] = [:]
-    /// Bumped when marking read starts and ends: a read state asked before
-    /// may be older and is not stored.
-    @ObservationIgnored var readMarks: [ChatSpaceItem.Key: Int] = [:]
+    /// Marks-as-read begun and ended: a read state asked before or during
+    /// one may be older and is not stored.
+    @ObservationIgnored var readMarks: [ChatSpaceItem.Key: (begun: Int, ended: Int)] = [:]
     /// `reload`s started, and the last one shown: they can end out of order.
     @ObservationIgnored private var reloads = (started: 0, shown: 0)
     @ObservationIgnored var pace = ChatPace()
@@ -253,6 +260,7 @@ final class ChatIntegration {
         grants[accountId] = nil
         refreshing.remove(accountId)
         behind[accountId] = nil
+        listPages[accountId] = nil
         swept.remove(accountId)
         spaces.removeAll { $0.accountId == accountId }
         messages = messages.filter { !$0.key.hasPrefix(accountId + "|") }
@@ -301,7 +309,10 @@ final class ChatIntegration {
     }
 
     /// The grant a token refresh named (polls, `ChatSync`).
-    func noteGrant(_ grant: ChatGrant, accountId: String) { grants[accountId] = grant }
+    func noteGrant(_ grant: ChatGrant, accountId: String) {
+        // Only when changed: a check that finds nothing must not redraw the panel.
+        if grants[accountId] != grant { grants[accountId] = grant }
+    }
 
     // MARK: What the views read
 

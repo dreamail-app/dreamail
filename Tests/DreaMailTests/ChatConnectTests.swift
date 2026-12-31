@@ -327,8 +327,9 @@ final class ChatConnectTests: XCTestCase {
             XCTAssertTrue(request.url!.absoluteString.contains("pageToken=n%2B2"))
             return (200, #"{"spaces":[{"name":"spaces/B2"}]}"#, [:])
         }
-        let spaces = try await client(net).spaces()
+        let (spaces, pages) = try await client(net).spaces()
         XCTAssertEqual(spaces.map(\.name), ["spaces/A1", "spaces/B2"])
+        XCTAssertEqual(pages, 2)
         XCTAssertEqual(net.requests.count, 2)
         XCTAssertEqual(net.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer access-not-real")
     }
@@ -730,7 +731,7 @@ final class ChatConnectTests: XCTestCase {
     func test401ThenSuccessRetriesWithAFreshToken() async throws {
         let net = ChatStubTransport()
         net.respond = { _, index in index == 0 ? (401, "{}", [:]) : (200, #"{"spaces":[]}"#, [:]) }
-        let spaces = try await client(net).spaces()
+        let spaces = try await client(net).spaces().spaces
         XCTAssertEqual(spaces, [])
         XCTAssertEqual(net.requests.count, 2)
     }

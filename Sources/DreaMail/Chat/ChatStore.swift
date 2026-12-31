@@ -534,7 +534,7 @@ enum ChatStore {
                 historyOff: space.spaceHistoryState == "HISTORY_OFF", botDm: space.singleUserBotDm == true,
                 memberCount: space.membershipCount?.joinedDirectHumanUserCount,
                 reconciledAt: old?.reconciledAt, membersAt: old?.membersAt)
-            // Only rows that differ, compared as stored: the list is read every 30 s and mostly unchanged.
+            // Only rows that differ, compared as stored: the list is read every few seconds and mostly unchanged.
             if try old?.databaseDictionary != record.databaseDictionary { try record.save(db) }
         }
         return moved
