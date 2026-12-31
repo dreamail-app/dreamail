@@ -532,11 +532,13 @@ Per account with Chat connected:
   any of them Google answers 429 and the accounts back off.
 - **429, `RESOURCE_EXHAUSTED`, or 403 with a rate-limit reason:** the
   account's pause, truncated exponential backoff from 2 s up to 64 s with
-  jitter, Retry-After if larger, plus up to 25 %, capped at 15 minutes. A
+  jitter, Retry-After if larger, capped at 15 minutes, plus up to 25 %. A
   token refresh that keeps failing pauses the account too.
 - **An error of one conversation** (an answer that cannot be read, a 4xx,
   a server failure twice in a row) sets only that conversation aside, with
-  the same backoff; it stays to be read (DEC-339).
+  the same backoff; it stays to be read (DEC-339). When it is the open one,
+  the panel says so. A mark-as-read that fails is tried again by itself only
+  after the same backoff.
 - **Quota scope:** the quota is per
   project, so a 429 can hit every account at once: the first-launch
   read-state sweep runs at most 4 requests at a time.

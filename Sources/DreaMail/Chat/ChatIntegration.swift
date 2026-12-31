@@ -127,6 +127,8 @@ final class ChatIntegration {
     /// Conversations whose own reads failed: how many in a row, and not
     /// read again before then (`setAside`).
     @ObservationIgnored var stumbles: [ChatSpaceItem.Key: (count: Int, until: Date)] = [:]
+    /// The same for marks-as-read Google refused.
+    @ObservationIgnored var markStumbles: [ChatSpaceItem.Key: (count: Int, until: Date)] = [:]
     /// Marks-as-read begun and ended: a read state asked before or during
     /// one may be older and is not stored.
     @ObservationIgnored var readMarks: [ChatSpaceItem.Key: (begun: Int, ended: Int)] = [:]
@@ -214,6 +216,8 @@ final class ChatIntegration {
         failuresInARow[accountId] = nil
         failures[accountId] = nil
         swept.remove(accountId)
+        // A round of the connection before no longer clears it.
+        refreshing.remove(accountId)
         // The cache's row: a removal meanwhile deletes it (or the account
         // row is already gone and the insert fails), a disconnect too.
         do {
@@ -261,6 +265,7 @@ final class ChatIntegration {
         refreshing.remove(accountId)
         behind[accountId] = nil
         stumbles = stumbles.filter { $0.key.accountId != accountId }
+        markStumbles = markStumbles.filter { $0.key.accountId != accountId }
         // A mark still running keeps its pair: cleared, `ended` would never meet `begun` again.
         readMarks = readMarks.filter { $0.key.accountId != accountId || $0.value.begun != $0.value.ended }
         pace.openStopped()
@@ -449,9 +454,14 @@ final class ChatIntegration {
     func noteSuccess(_ accountId: String) {
         failuresInARow[accountId] = nil
         pausedUntil[accountId] = nil
+        // The open conversation still fails: its notice stays.
+        if let open = openKey, open.accountId == accountId,
+           stumbles[ChatSpaceItem.Key(accountId: accountId, space: open.space)] != nil { return }
         failures[accountId] = nil
     }
 
+    static let conversationMessage =
+        "New messages in the open conversation can't be loaded from Google Chat. DreaMail will try again shortly."
     static let busyMessage = "Google Chat is busy. DreaMail will try again shortly."
 
     /// One sentence for the UI, never a response body: an OAuth failure

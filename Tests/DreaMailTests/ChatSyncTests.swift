@@ -601,7 +601,7 @@ final class ChatSyncTests: XCTestCase {
         XCTAssertEqual(ChatPolling.backoff(attempt: 1, retryAfter: 30, jitter: 0), 30)
         XCTAssertEqual(ChatPolling.backoff(attempt: 6, retryAfter: 1, jitter: 0), 64, "a shorter Retry-After waits the backoff")
         XCTAssertEqual(ChatPolling.backoff(attempt: 1, retryAfter: 30, jitter: 1), 37.5, "not every Mac at once")
-        XCTAssertEqual(ChatPolling.backoff(attempt: 1, retryAfter: 100_000, jitter: 1), 900)
+        XCTAssertEqual(ChatPolling.backoff(attempt: 1, retryAfter: 100_000, jitter: 1), 1125, "not even at the cap")
     }
 
     /// Two server failures in a row start the backoff; one only skips a

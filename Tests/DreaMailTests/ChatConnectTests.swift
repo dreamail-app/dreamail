@@ -812,7 +812,9 @@ final class ChatConnectTests: XCTestCase {
         h.net.respond = { _, _ in (429, "{}", ["Retry-After": "100000"]) }
         try h.connectedAccount()
         await h.chat.refresh(accountId: Self.account)
-        XCTAssertEqual(h.chat.pausedUntil[Self.account], clock.addingTimeInterval(ChatPolling.maxRetryAfter))
+        // 15 minutes, plus up to 25 %.
+        let pause = try XCTUnwrap(h.chat.pausedUntil[Self.account]).timeIntervalSince(clock)
+        XCTAssertTrue((900...1125).contains(pause), "\(pause)")
     }
 
     @MainActor

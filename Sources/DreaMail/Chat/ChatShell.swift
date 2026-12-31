@@ -609,16 +609,18 @@ final class ChatShell {
     /// is picked from the list: the card shown or restored on it, a message
     /// arriving while it is on screen, the app coming to the front, the
     /// screen unlocked. Not while closed, minimized, covered or in the
-    /// background; the same 1 s dwell as `open` (the demo at once).
+    /// background; the same 1 s dwell as `open` (the demo at once), or the
+    /// backoff when Google just refused the mark.
     func markSeen() {
-        guard panelVisible, let id = openedId, space(id)?.unread == true else { return }
-        guard integration != nil else { return markRead(id) }
+        guard panelVisible, let id = openedId, let space = space(id), space.unread else { return }
+        guard let integration else { return markRead(id) }
+        let wait = max(Self.markReadDwell, UInt64(integration.markWait(space.key) * 1_000_000_000))
         seenTask?.cancel()
         seenTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.markReadDwell)
+            try? await Task.sleep(nanoseconds: wait)
             guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
                   self.inFront() else { return }
-            self.markRead(id)
+            Task { await integration.markRead(space.key, automatic: true) }
         }
     }
 

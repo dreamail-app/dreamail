@@ -73,13 +73,13 @@ enum ChatPolling {
 
     /// The pause after the `attempt`-th failure in a row (1, 2, …): 2, 4,
     /// 8 … 64 s plus up to a second of `jitter` (0…1); Google's Retry-After
-    /// when longer, plus up to 25 % (every Mac on the shared quota gets the
-    /// same one), capped at 15 minutes.
+    /// when longer, capped at 15 minutes, plus up to 25 % (every Mac on the
+    /// shared quota gets the same one).
     static func backoff(attempt: Int, retryAfter: TimeInterval?, jitter: Double) -> TimeInterval {
         let share = min(max(jitter, 0), 1)
         let base = min(pow(2, Double(min(max(attempt, 1), 10))), maxBackoff) + share
         guard let retryAfter, retryAfter > base else { return base }
-        return min(retryAfter * (1 + 0.25 * share), maxRetryAfter)
+        return min(retryAfter, maxRetryAfter) * (1 + 0.25 * share)
     }
 
     /// "Updated 10:42" once the last poll is older than two periods, with
@@ -383,7 +383,8 @@ extension ChatIntegration {
             // The others are never read: they would keep each check busy.
             behind[accountId]?.formIntersection(work.map(\.name))
             for row in work {
-                if full, let checkEvery, now() >= nextCheck {
+                // Not for a connection made meanwhile: its `refreshing` would stay set.
+                if full, let checkEvery, now() >= nextCheck, isCurrent(accountId, started) {
                     nextCheck = now().addingTimeInterval(checkEvery)
                     await refresh(accountId: accountId, full: false, inRound: true)
                 }
@@ -431,14 +432,16 @@ extension ChatIntegration {
 
     /// An error of one conversation's own answer (not a rate limit, the
     /// grant or the network) sets that conversation aside with the backoff:
-    /// it neither stops a round nor pauses the account. A server failure
-    /// only at the second in a row: the first may be Google's as a whole.
+    /// it neither stops a round nor pauses the account, and a refusal wipes
+    /// nothing (the listing just worked). A server failure only at the
+    /// second in a row: the first may be Google's as a whole.
     private func setAside(_ key: ChatSpaceItem.Key, after error: Error) -> Bool {
+        var passing = false
         switch error as? ChatError {
-        case .badResponse?, .http?: break
+        case .badResponse?: break
+        case .http(let code, _)?: passing = code >= 500
         default: return false
         }
-        let passing = Self.isServerFailure(error)
         let count = stumbles[key, default: (0, .distantPast)].count + 1
         guard !passing || count > 1 else {
             stumbles[key] = (count, .distantPast)
@@ -448,11 +451,6 @@ extension ChatIntegration {
             ChatPolling.backoff(attempt: count, retryAfter: nil, jitter: .random(in: 0...1))))
         pace.openStopped()
         return true
-    }
-
-    private static func isServerFailure(_ error: Error) -> Bool {
-        if case .http(let code, _)? = error as? ChatError { return code >= 500 }
-        return false
     }
 
     private func isSetAside(_ key: ChatSpaceItem.Key) -> Bool {
@@ -514,8 +512,8 @@ extension ChatIntegration {
             if isCurrent(accountId, started) {
                 if !setAside(key, after: error) {
                     await noteFailure(error, accountId: accountId)
-                } else if !Self.isServerFailure(error) {
-                    failures[accountId] = Self.message(for: error)
+                } else {
+                    failures[accountId] = Self.conversationMessage
                 }
             }
         }
@@ -582,9 +580,6 @@ extension ChatIntegration {
             // Left or deleted: it goes with its messages.
             guard isCurrent(accountId, started) else { return nil }
             try await db.write { try ChatStore.deleteSpace($0, accountId: accountId, space: space) }
-        } catch let error as ChatError where error.isRefusal {
-            // That space only (Google refuses it, not the account: the
-            // listing just worked). Its cache stays; the others go on.
         }
         stumbles[key] = nil
         return fresh
@@ -631,9 +626,11 @@ extension ChatIntegration {
     /// Marks a conversation read (§12): here at once, then on Google up to
     /// its newest message. Without `chat.users.readstate` only here (§7).
     /// When Google refuses, the conversation is unread again here and the
-    /// panel says why.
-    func markRead(_ key: ChatSpaceItem.Key) async {
+    /// panel says why. `automatic` (seen, not asked for) waits the backoff
+    /// after a failure: unread again, it would be tried every second.
+    func markRead(_ key: ChatSpaceItem.Key, automatic: Bool = false) async {
         let accountId = key.accountId
+        if automatic, markWait(key) > 0 { return }
         guard status(for: accountId) == .connected || status(for: accountId) == .needsConsent,
               spaces.first(where: { $0.key == key })?.unread == true else { return }
         let started = generation[accountId, default: 0]
@@ -664,9 +661,13 @@ extension ChatIntegration {
             // and Google moves a later time back to the newest message.
             try await ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
                 .markRead(space: key.space, at: ChatClient.formatTime(newest.addingTimeInterval(0.001)))
+            markStumbles[key] = nil
         } catch {
             guard isCurrent(accountId, started), !(error is CancellationError),
                   (error as? URLError)?.code != .cancelled else { return }
+            let count = markStumbles[key, default: (0, .distantPast)].count + 1
+            markStumbles[key] = (count, now().addingTimeInterval(
+                ChatPolling.backoff(attempt: count, retryAfter: nil, jitter: .random(in: 0...1))))
             // Google kept it unread: so does the cache, until the next poll,
             // unless a poll has saved Google's own read time meanwhile.
             if case .some(let previous) = restore, let mine = written {
@@ -679,6 +680,11 @@ extension ChatIntegration {
             await noteFailureQuietly(error, accountId: accountId)
             await reload()
         }
+    }
+
+    /// How long an automatic mark-as-read still waits after a failed one.
+    func markWait(_ key: ChatSpaceItem.Key) -> TimeInterval {
+        max(markStumbles[key]?.until.timeIntervalSince(now()) ?? 0, 0)
     }
 
     static func markReadMessage(_ error: Error) -> String {

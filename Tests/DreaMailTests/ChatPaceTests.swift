@@ -249,10 +249,19 @@ final class ChatPaceTests: XCTestCase {
     func testStoppingDuringThePurgeStartsNoRound() async throws {
         let p = try await Pace()
         let held = DispatchSemaphore(value: 0), db = p.h.db
-        DispatchQueue.global().async { try? db.write { _ in _ = held.wait(timeout: .now() + 5) } }
-        try await Task.sleep(nanoseconds: 50_000_000)
-        p.start()
-        try await Task.sleep(nanoseconds: 50_000_000)
+        final class Flag: @unchecked Sendable { var set = false }
+        let writing = Flag()
+        DispatchQueue.global().async {
+            try? db.write { _ in
+                writing.set = true
+                _ = held.wait(timeout: .now() + 5)
+            }
+        }
+        await p.until("the database is busy") { writing.set }
+        // From here the loop goes on by itself up to the purge's write, which waits.
+        var looked = false
+        p.chat.startSync { looked = true; return p.context }
+        await p.until("the loop started") { looked }
         let stopped = p.chat.stopSync()
         held.signal()
         await stopped?.value
@@ -413,7 +422,7 @@ final class ChatPaceTests: XCTestCase {
     /// failure twice in a row: that conversation waits, the others and the
     /// account go on, and it is read once Google answers well.
     func testAConversationThatKeepsFailingHoldsNothingBack() async throws {
-        for (code, failing) in [(200, 0), (400, 0), (503, 1)] {
+        for (code, failing) in [(200, 0), (400, 0), (403, 0), (503, 1)] {
             let p = try await Pace()
             p.arrives(2, "2", minute: 10)
             p.arrives(1, "2", minute: 20)
@@ -428,19 +437,25 @@ final class ChatPaceTests: XCTestCase {
             await p.chat.refresh(accountId: Self.first, full: false)
             XCTAssertEqual(p.sent.map(\.path), ["/v1/spaces"], "not asked again at each check: \(code)")
 
-            // Open in the panel too, for an hour of whole rounds and checks.
+            // Open in the panel too, for ten minutes of whole rounds and checks.
+            await p.chat.open(Self.key(1))
+            await p.chat.refresh(accountId: Self.first)
+            XCTAssertEqual(p.chat.failures[Self.first], ChatIntegration.conversationMessage,
+                           "a good round leaves the notice: \(code)")
             p.context.accountIds = [Self.first]
             p.context.openSpace = Self.key(1)
             p.forget()
             p.start()
-            await p.run(1800)
+            await p.run(600)
             XCTAssertFalse(p.chat.isPaused(Self.first), "\(code)")
-            XCTAssertLessThan(p.times(path).count, 1800 / 64 * 2, "\(code)")
-            XCTAssertGreaterThan(p.times("/v1/spaces").count, 1800 / 11, "\(code)")
+            XCTAssertLessThan(p.times(path).count, 20, "\(code)")
+            XCTAssertGreaterThan(p.times("/v1/spaces").count, 600 / 11, "\(code)")
+            XCTAssertEqual(p.chat.failures[Self.first], ChatIntegration.conversationMessage, "\(code)")
             p.h.net.respond = { request, _ in fake.answer(request) }
-            await p.run(70)
+            await p.run(110)
             await p.stop()
             XCTAssertEqual(try p.names(1), ["1", "2"], "\(code)")
+            XCTAssertNil(p.chat.failures[Self.first], "\(code)")
         }
     }
 
@@ -603,6 +618,57 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertEqual(try p.names(0, account: Self.second), ["1"], "the other account keeps its own")
     }
 
+    /// Google refuses the mark: the panel does not try again every second,
+    /// but after the backoff; the menu tries at once. The cache stays.
+    func testARefusedMarkReadWaitsBeforeTheNextAutomaticOne() async throws {
+        for code in [403, 503] {
+            let p = try await Pace()
+            let fake = p.fake
+            p.h.net.respond = { request, _ in
+                request.httpMethod == "PATCH" ? (code, #"{"error":{"status":"X"}}"#, [:]) : fake.answer(request)
+            }
+            func marks() -> Int { p.h.net.requests.filter { $0.httpMethod == "PATCH" }.count }
+            func unread() -> Bool? { p.chat.spaces.first { $0.key == Self.key(9) }?.unread }
+            await p.chat.markRead(Self.key(9), automatic: true)
+            XCTAssertEqual(marks(), 1)
+            XCTAssertEqual(unread(), true)
+            XCTAssertGreaterThanOrEqual(p.chat.markWait(Self.key(9)), 2)
+            let before = try changes(p)
+            await p.chat.markRead(Self.key(9), automatic: true)
+            XCTAssertEqual(marks(), 1, "\(code)")
+            XCTAssertEqual(try changes(p), before, "nothing changes here either")
+            await p.chat.markRead(Self.key(9))
+            XCTAssertEqual(marks(), 2, "the menu does not wait")
+            p.clock.now.addTimeInterval(3.5)
+            await p.chat.markRead(Self.key(9), automatic: true)
+            XCTAssertEqual(marks(), 2, "longer after the second")
+            p.clock.now.addTimeInterval(2)
+            p.h.net.respond = { request, _ in fake.answer(request) }
+            await p.chat.markRead(Self.key(9), automatic: true)
+            XCTAssertEqual(marks(), 3)
+            XCTAssertEqual(unread(), false)
+            XCTAssertEqual(p.chat.markWait(Self.key(9)), 0)
+            XCTAssertEqual(try p.names(9), ["1"], "a refused mark wipes nothing")
+            XCTAssertEqual(p.chat.status(for: Self.first), .connected)
+        }
+    }
+
+    /// The panel waits the backoff instead of its 1 s dwell.
+    func testThePanelWaitsAfterARefusedMark() async throws {
+        let p = try await Pace()
+        let shell = ChatShell(demo: false, integration: p.chat)
+        var asked = 0
+        shell.inFront = { asked += 1; return true }
+        shell.openedId = Self.first + "|spaces/S9"
+        p.chat.markStumbles[Self.key(9)] = (1, p.clock.now.addingTimeInterval(2))
+        shell.panelShown = true
+        try await Task.sleep(nanoseconds: 1_300_000_000)
+        XCTAssertEqual(asked, 0)
+        p.clock.now.addTimeInterval(2)
+        await p.until("marked after the wait") { p.chat.spaces.first { $0.key == Self.key(9) }?.unread == false }
+        XCTAssertEqual(asked, 1)
+    }
+
     /// Disconnected during a mark-as-read, then connected again: the read
     /// states are stored as before.
     func testDisconnectingDuringAMarkReadLeavesNoPairOpen() async throws {
@@ -617,6 +683,34 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertEqual(pair.begun, pair.ended)
         await p.chat.forget(accountId: Self.first)
         XCTAssertTrue(p.chat.readMarks.isEmpty)
+    }
+
+    /// Connected again while a round of the connection before is held, at
+    /// its list or in its conversations, late enough for its own check: the
+    /// account's list goes on.
+    func testConnectingAgainDuringARoundLeavesTheListGoing() async throws {
+        for path in ["/v1/spaces", "/v1/users/me/spaces/S8/spaceReadState"] {
+            let p = try await Pace()
+            final class First: @unchecked Sendable { var held = false, open = false }
+            let first = First()
+            p.h.net.onRequest = { request in
+                guard request.url!.path == path, !first.held else { return }
+                first.held = true
+                let limit = Date().addingTimeInterval(5)
+                while !first.open, Date() < limit { try? await Task.sleep(nanoseconds: 1_000_000) }
+            }
+            let round = Task { await p.chat.refresh(accountId: Self.first, checkEvery: 8) }
+            await p.until("the old round is held") { first.held }
+            let connected = try await p.chat.connect(accountId: Self.first)
+            XCTAssertTrue(connected)
+            p.clock.now.addTimeInterval(9)
+            first.open = true
+            await round.value
+            XCTAssertFalse(p.chat.refreshing.contains(Self.first), path)
+            let before = p.h.net.requests.count
+            await p.chat.refresh(accountId: Self.first)
+            XCTAssertEqual(p.h.net.requests.dropFirst(before).first?.url?.path, "/v1/spaces", path)
+        }
     }
 
     // MARK: - The list's quick check (DEC-339)
