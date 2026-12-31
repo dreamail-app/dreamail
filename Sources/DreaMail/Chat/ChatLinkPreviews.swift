@@ -21,7 +21,8 @@ struct ChatLinkPreview: Equatable, Sendable {
 /// image goes through the remote-image fetcher (2 MB, raster types only)
 /// and is downscaled. A YouTube video link's card comes from YouTube's
 /// oEmbed answer instead (DEC-280): its page holds the title far past the
-/// head. Nothing is logged, and nothing reaches AI, MCP or search.
+/// head; a Reddit post's too (DEC-336): its page holds no title at all.
+/// Nothing is logged, and nothing reaches AI, MCP or search.
 enum ChatLinkPreviews {
     /// The setting (Settings → General → Google Chat); on unless turned
     /// off, as in Google Chat.
@@ -79,13 +80,20 @@ enum ChatLinkPreviews {
                 let (data, _) = try await RemoteImageFetcher.download(
                     oEmbedURL(videoID: id), accept: oEmbedAccept, maxBytes: maxOEmbedBytes, transport: transport)
                 found = parseOEmbed(data)
+            } else if let link = redditLink(url) {
+                found = try await redditPage(link, transport: transport)
             } else {
                 let (data, http) = try await RemoteImageFetcher.download(
                     url, accept: acceptHeader, maxBytes: maxPageBytes, truncating: true, transport: transport)
                 let mime = (http.mimeType ?? "").lowercased()
-                found = mime == "text/html" || mime == "application/xhtml+xml"
-                    ? (http.url ?? URL(string: url)).flatMap { parse(data, pageURL: $0, charset: http.textEncodingName) }
-                    : nil
+                let landed = http.url ?? URL(string: url)
+                if let link = landed.flatMap({ redditLink($0.absoluteString) }) {
+                    // A shortener, or a Reddit host not listed (`np.`).
+                    found = try await redditPage(link, transport: transport)
+                } else {
+                    found = mime == "text/html" || mime == "application/xhtml+xml"
+                        ? landed.flatMap { parse(data, pageURL: $0, charset: http.textEncodingName) } : nil
+                }
             }
         } catch {
             if RemoteImageFetcher.isRefusal(error) { return nil }
@@ -224,7 +232,7 @@ enum ChatLinkPreviews {
 
     // MARK: YouTube (DEC-280)
 
-    /// YouTube's oEmbed answer is about 1 KB; a longer one is refused.
+    /// An oEmbed answer is about 1 KB; a longer one is refused.
     static let maxOEmbedBytes = 16 * 1_024
     static let oEmbedAccept = "application/json"
     private static let youTubeHosts: Set<String> = [
@@ -275,6 +283,73 @@ enum ChatLinkPreviews {
             .flatMap { RemoteImageFetchPolicy.isAllowedRequestURL($0) ? $0.absoluteString : nil }
         return Page(siteName: "YouTube", title: title, summary: channel?.isEmpty == false ? channel : nil,
                     imageURL: image)
+    }
+
+    // MARK: Reddit (DEC-336)
+
+    /// A link to Reddit. `other` (a community, a profile) has no card:
+    /// without scripts every page there is titled only "Reddit".
+    enum RedditLink: Equatable {
+        /// `sub` is the community the link names; `redd.it/<id>`,
+        /// `/comments/<id>` and `/gallery/<id>` name none.
+        case post(sub: String?, id: String)
+        /// `/r/<sub>/s/<token>`: Reddit redirects it to the post.
+        case share(sub: String, token: String)
+        case other
+    }
+
+    private static let redditHosts: Set<String> = [
+        "reddit.com", "www.reddit.com", "old.reddit.com", "new.reddit.com", "m.reddit.com", "redd.it",
+    ]
+
+    /// What a link on one of Reddit's hosts is, its parts checked; nil for
+    /// any other host, which keeps the page path.
+    static func redditLink(_ url: String) -> RedditLink? {
+        guard let components = URLComponents(string: url), components.scheme?.lowercased() == "https",
+              let host = components.host?.lowercased(), redditHosts.contains(host) else { return nil }
+        let path = components.path.split(separator: "/").map(String.init)
+        var sub: String?
+        var id: String?
+        if host == "redd.it" {
+            id = path.count == 1 ? path[0] : nil
+        } else if path.count >= 2, ["comments", "gallery"].contains(path[0]) {
+            id = path[1]
+        } else if path.count >= 4, path[0] == "r", path[1].wholeMatch(of: /[A-Za-z0-9_]{2,22}/) != nil {
+            if path[2] == "s", path.count == 4, path[3].wholeMatch(of: /[A-Za-z0-9_-]{1,32}/) != nil {
+                return .share(sub: path[1], token: path[3])
+            }
+            // After the id: the title's slug, or a comment of the post.
+            sub = path[1]
+            id = path[2] == "comments" ? path[3] : nil
+        }
+        guard let id, id.wholeMatch(of: /[a-z0-9]{1,10}/) != nil else { return .other }
+        return .post(sub: sub, id: id)
+    }
+
+    /// Reddit's oEmbed request for a checked community and id, never from
+    /// the message's text or a redirect's query. Reddit wants a community
+    /// in the address but answers for the id alone: any does without one.
+    static func redditOEmbedURL(sub: String?, id: String) -> String {
+        "https://www.reddit.com/oembed?url=https%3A%2F%2Fwww.reddit.com%2Fr%2F\(sub ?? "reddit")%2Fcomments%2F\(id)%2F"
+    }
+
+    /// The card of a post: its title, then its author and the community
+    /// the link names. A share link is followed first, only for the
+    /// address it ends at.
+    private static func redditPage(_ link: RedditLink, transport: RemoteImageTransport) async throws -> Page? {
+        var link = link
+        if case .share(let sub, let token) = link {
+            let (_, http) = try await RemoteImageFetcher.download(
+                "https://www.reddit.com/r/\(sub)/s/\(token)", accept: acceptHeader, maxBytes: 0, truncating: true,
+                transport: transport)
+            link = http.url.flatMap { redditLink($0.absoluteString) } ?? .other
+        }
+        guard case .post(let sub, let id) = link else { return nil }
+        let (data, _) = try await RemoteImageFetcher.download(
+            redditOEmbedURL(sub: sub, id: id), accept: oEmbedAccept, maxBytes: maxOEmbedBytes, transport: transport)
+        guard let post = parseOEmbed(data) else { return nil }
+        let line = [post.summary.map { "u/\($0)" }, sub.map { "r/\($0)" }].compactMap { $0 }.joined(separator: " in ")
+        return Page(siteName: "Reddit", title: post.title, summary: line.isEmpty ? nil : line, imageURL: nil)
     }
 }
 
