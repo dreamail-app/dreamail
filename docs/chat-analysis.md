@@ -797,7 +797,8 @@ code (`ComposePlacement`: gutters, card height, full-screen height).
   - Opening a conversation, with the reading pane staying on it for 1 s
     (`MarkReadOnOpen`) and the app frontmost, calls
     `updateSpaceReadState` with the `createTime` of the newest message
-    loaded in the panel [V coercion]; with none loaded nothing is marked.
+    loaded in the panel [V coercion]; with none loaded nothing is marked,
+    unless the conversation was read in full and is empty.
     The menu's "Mark as read" goes up to the newest activity.
   - New messages arriving while the conversation is open and the window
     key are marked read at the next poll.

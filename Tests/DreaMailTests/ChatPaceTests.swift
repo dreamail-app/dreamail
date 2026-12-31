@@ -755,6 +755,27 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertEqual(marks(p).count, 2)
     }
 
+    /// Google keeps answering 429 to the mark alone: every poll still lists
+    /// and reads, and the mark stays in the queue.
+    func testARateLimitOnMarksAloneNeverStopsTheList() async throws {
+        let p = try await markedInAPause()
+        let fake = p.fake
+        p.h.net.respond = { request, _ in
+            request.httpMethod == "PATCH" ? (429, "{}", [:]) : fake.answer(request)
+        }
+        for i in 1...4 {
+            p.forget()
+            if i == 3 { p.arrives(2, "2", minute: 20) }
+            await p.chat.refresh(accountId: Self.first, full: i == 2)
+            XCTAssertEqual(p.times("/v1/spaces").count, 1, "poll \(i)")
+            XCTAssertEqual(marks(p).count, i)
+            XCTAssertEqual(p.chat.unsentMarks.count, 1)
+            XCTAssertEqual(unread(p, 9), false)
+            p.clock.now.addTimeInterval(65)
+        }
+        XCTAssertEqual(try p.names(2), ["1", "2"])
+    }
+
     /// Two marks wait and the first is held on its way; the account is
     /// disconnected and connected again: the second is never sent.
     func testAMarkWaitingBehindAHeldOneGoesWithTheAccount() async throws {
@@ -763,11 +784,11 @@ final class ChatPaceTests: XCTestCase {
         await p.chat.markRead(Self.key(8))
         XCTAssertEqual(p.chat.unsentMarks.count, 2)
         p.clock.now.addTimeInterval(65)
-        let path = "/v1/users/me/spaces/"
         final class First: @unchecked Sendable { var path: String?, open = false }
         let first = First()
         p.h.net.onRequest = { request in
-            guard request.url!.path.hasPrefix(path), first.path == nil else { return }
+            let marked = ["/v1/users/me/spaces/S8/spaceReadState", "/v1/users/me/spaces/S9/spaceReadState"]
+            guard marked.contains(request.url!.path), first.path == nil else { return }
             first.path = request.url!.path
             let limit = Date().addingTimeInterval(5)
             while !first.open, Date() < limit { try? await Task.sleep(nanoseconds: 1_000_000) }
@@ -786,7 +807,8 @@ final class ChatPaceTests: XCTestCase {
     /// the older one is not sent any more.
     func testANewerMarkIsNotOvertakenByTheOneWaiting() async throws {
         let p = try await markedInAPause()
-        p.arrives(9, "2", minute: 30)
+        // Not in the list yet: the poll itself asks nothing about S9.
+        p.fake.messages["spaces/S9"]?.insert(Pace.message(9, "2", minute: 30), at: 0)
         await p.chat.refreshOpen(Self.key(9))
         let path = "/v1/users/me/spaces/S9/spaceReadState"
         p.gate.close(path, method: "GET")
@@ -829,12 +851,20 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertEqual(marks(p).count, 25)
     }
 
+    /// As a conversation just listed: no message in the cache, none read yet.
+    private func neverLoaded(_ p: Pace, _ i: Int) async throws {
+        try await p.h.db.write {
+            try $0.execute(sql: "DELETE FROM googleChatMessage WHERE spaceName = ?", arguments: ["spaces/S\(i)"])
+            try $0.execute(sql: "UPDATE googleChatSpace SET reconciledAt = NULL WHERE name = ?", arguments: ["spaces/S\(i)"])
+        }
+    }
+
     /// Opened with nothing to show (a pause, a failed load): not seen, so
     /// not marked, here or on Google, where the sender may be told. Once its
     /// messages load it is, up to the newest one loaded.
     func testAConversationWithNothingLoadedIsNotMarkedRead() async throws {
         let p = try await Pace()
-        try await p.h.db.write { try $0.execute(sql: "DELETE FROM googleChatMessage WHERE spaceName = 'spaces/S9'") }
+        try await neverLoaded(p, 9)
         await p.chat.reload()
         await p.chat.noteFailure(ChatError.rateLimited(retryAfter: nil), accountId: Self.first)
         let shell = ChatShell(demo: false, integration: p.chat)
@@ -858,6 +888,47 @@ final class ChatPaceTests: XCTestCase {
         await p.until("marked and sent") { self.marks(p).count == 1 }
         XCTAssertTrue(marks(p).first?.contains("2026-12-01T10:00:00.001Z") == true, "\(marks(p))")
         XCTAssertEqual(unread(p, 9), false)
+    }
+
+    /// Really empty (its messages expired): opening it marks it, as before.
+    /// Not when the load was paused or failed: something may be there.
+    func testAnEmptyConversationIsMarkedReadOnlyAfterAGoodLoad() async throws {
+        for (paused, code, marked) in [(false, 200, true), (true, 200, false), (false, 500, false)] {
+            let p = try await Pace()
+            p.clock.now = ISO8601DateFormatter().date(from: "2026-12-02T10:00:00Z")!
+            try await neverLoaded(p, 9)
+            await p.chat.reload()
+            p.fake.messages["spaces/S9"] = []
+            if code != 200 { p.fake.status = ["/v1/spaces/S9/messages": code] }
+            if paused { await p.chat.noteFailure(ChatError.rateLimited(retryAfter: nil), accountId: Self.first) }
+            XCTAssertEqual(unread(p, 9), true)
+            await p.chat.open(Self.key(9))
+            await p.chat.markRead(Self.key(9), automatic: true)
+            XCTAssertEqual(unread(p, 9), !marked, "\(paused) \(code)")
+            XCTAssertEqual(marks(p).count, marked ? 1 : 0, "\(paused) \(code)")
+            XCTAssertTrue(p.chat.unsentMarks.isEmpty)
+        }
+    }
+
+    /// Read further already (on the phone): what the panel shows does not
+    /// move the read time back, here or on Google. A mark waiting stays.
+    func testAnAutomaticMarkNeverGoesBack() async throws {
+        let p = try await Pace()
+        await p.chat.open(Self.key(9))
+        let later = ISO8601DateFormatter().date(from: "2026-12-01T10:20:00Z")!
+        try await p.h.db.write {
+            try ChatStore.saveReadState($0, accountId: Self.first, space: "spaces/S9", lastRead: later)
+        }
+        p.chat.unsentMarks[Self.key(9)] = (nil, later)
+        XCTAssertEqual(unread(p, 9), true, "not shown yet")
+        await p.chat.markRead(Self.key(9), automatic: true)
+        XCTAssertEqual(marks(p), [])
+        XCTAssertEqual(unread(p, 9), false, "shown now")
+        XCTAssertEqual(p.chat.unsentMarks[Self.key(9)]?.upTo, later)
+        let read = try await p.h.db.read {
+            try ChatSpaceRecord.fetchOne($0, key: ["accountId": Self.first, "name": "spaces/S9"])?.lastRead
+        }
+        XCTAssertEqual(read, later)
     }
 
     /// In the cache but not in the panel yet: the automatic mark stops at

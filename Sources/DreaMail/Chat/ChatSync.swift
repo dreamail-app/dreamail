@@ -346,14 +346,6 @@ extension ChatIntegration {
             let grant = try await tokens.currentGrant()
             guard isCurrent(accountId, started) else { return }
             noteGrant(grant, accountId: accountId)
-            // First: the read states asked below must not undo them.
-            for key in unsentMarks.keys.filter({ $0.accountId == accountId }).prefix(ChatPolling.unsentMarks) {
-                // Looked up again: gone or replaced while the one before was sent.
-                guard isCurrent(accountId, started), let mark = unsentMarks[key] else { continue }
-                await markRead(key, unsent: mark)
-            }
-            guard isCurrent(accountId, started) else { return }
-            guard status(for: accountId) == .connected, !isPaused(accountId) else { throw CancellationError() }
             let account = try await db.read { try ChatStore.account($0, accountId: accountId) }
             guard isCurrent(accountId, started) else { return }
             // The PR 1 consent, or a token from before the cache: a new
@@ -376,7 +368,10 @@ extension ChatIntegration {
             if changed { await reload() }
             guard full || behind[accountId, default: []].contains(where: {
                 !isSetAside(ChatSpaceItem.Key(accountId: accountId, space: $0))
-            }) else { return }
+            }) else {
+                if !inRound { await sendUnsentMarks(accountId: accountId, started: started) }
+                return
+            }
             let (rows, cached) = try await db.read { db in
                 try (ChatSpaceRecord.filter(Column("accountId") == accountId).fetchAll(db),
                      Set(String.fetchAll(db, sql: """
@@ -430,6 +425,7 @@ extension ChatIntegration {
                 if !isPaused(accountId) { noteSuccess(accountId) }
                 await refreshAvatars(accountId: accountId, started: started)
             }
+            if !inRound { await sendUnsentMarks(accountId: accountId, started: started) }
         } catch {
             if isCurrent(accountId, started) {
                 // A round cut short keeps what it stored: its sound too.
@@ -438,6 +434,17 @@ extension ChatIntegration {
             }
         }
         if isCurrent(accountId, started) { await reload() }
+    }
+
+    /// The marks-as-read made in a pause, after the poll's own reads: a rate
+    /// limit on them alone never stops the list.
+    private func sendUnsentMarks(accountId: String, started: Int) async {
+        for key in unsentMarks.keys.filter({ $0.accountId == accountId }).prefix(ChatPolling.unsentMarks) {
+            // Looked up again: gone or replaced while the one before was sent.
+            guard isCurrent(accountId, started), status(for: accountId) == .connected, !isPaused(accountId),
+                  !Task.isCancelled else { return }
+            if let mark = unsentMarks[key] { await markRead(key, unsent: mark) }
+        }
     }
 
     /// An error of one conversation's own answer (not a rate limit, the
@@ -640,18 +647,17 @@ extension ChatIntegration {
     /// its newest message. Without `chat.users.readstate` only here (§7).
     /// When Google refuses, the conversation is unread again here and the
     /// panel says why. `automatic` (seen, not asked for) goes no further than
-    /// the newest message loaded in the panel, and waits the backoff after a
-    /// failure: unread again, it would be tried every second. During a pause,
-    /// or when Google asks for one, only here: the next poll sends it (`unsent`).
+    /// the newest message loaded in the panel and never back, and waits the
+    /// backoff after a failure: unread again, it would be tried every second.
+    /// During a pause, or when Google asks for one, only here: the next poll
+    /// sends it (`unsent`).
     func markRead(_ key: ChatSpaceItem.Key, automatic: Bool = false,
                   unsent: (previous: Date?, upTo: Date)? = nil) async {
         let accountId = key.accountId
         let seen = automatic ? messages[accountId + "|" + key.space]?.map(\.created).max() : nil
-        if automatic, seen == nil || markWait(key) > 0 { return }
+        if automatic, markWait(key) > 0 { return }
         guard status(for: accountId) == .connected || status(for: accountId) == .needsConsent,
               unsent != nil || spaces.first(where: { $0.key == key })?.unread == true else { return }
-        // This mark takes the place of one still to send.
-        unsentMarks[key] = nil
         let started = generation[accountId, default: 0]
         let db = deps.database()
         // The read time before, once it was changed here.
@@ -663,8 +669,21 @@ extension ChatIntegration {
                 try (ChatStore.newestMessage(db, accountId: accountId, space: key.space),
                      ChatSpaceRecord.fetchOne(db, key: ["accountId": accountId, "name": key.space]))
             }
-            guard let row = found.1, let newest = unsent?.upTo ?? seen ?? found.0 ?? row.lastActive,
-                  isCurrent(accountId, started) else { return }
+            guard isCurrent(accountId, started) else { return }
+            // A waiting mark replaced meanwhile by a newer one.
+            if let unsent, unsentMarks[key]?.upTo != unsent.upTo { return }
+            guard let row = found.1, let newest = unsent?.upTo ?? seen ?? found.0 ?? row.lastActive else {
+                unsentMarks[key] = nil
+                return
+            }
+            if automatic {
+                // Nothing loaded: only when there is nothing to load (messages expired, history off).
+                guard seen != nil || found.0 == nil && (row.reconciledAt ?? .distantPast) >= newest else { return }
+                // Read this far already, here or elsewhere: never back.
+                if let read = row.lastRead, read >= newest { return await reload() }
+            }
+            // This mark takes the place of one still to send.
+            unsentMarks[key] = nil
             readMarks[key, default: (0, 0)].begun += 1
             turn = readMarks[key, default: (0, 0)].begun
             defer { readMarks[key, default: (0, 0)].ended += 1 }

@@ -499,8 +499,8 @@ struct ChatConversationView: View {
             .accessibilityIdentifier("chatPanel.conversation")
             // A message arriving while this is on screen is seen at once.
             .onChange(of: space.unread) { _, unread in if unread { shell.markSeen() } }
-            // Opened with nothing loaded, it was not marked read: now there is something to see.
-            .onChange(of: messages.isEmpty) { _, empty in if !empty { shell.markSeen() } }
+            // Unread all along: the first messages of one opened empty, or one more during the dwell.
+            .onChange(of: messages.last { !$0.isOwn }?.id) { _, id in if id != nil { shell.markSeen() } }
             if let notice = shell.reactionNotice[space.id] {
                 Text(notice)
                     .font(.caption)
