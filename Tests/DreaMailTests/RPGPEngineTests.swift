@@ -530,9 +530,10 @@ final class RPGPEngineTests: XCTestCase {
 
     /// Each half read on its own: which one's word the list takes.
     func testTheListTakesEachFactFromTheRightHalf() async throws {
-        func key(_ validity: String, expires: String = "null", signs: Bool, _ usability: String) -> String {
+        func key(_ validity: String, expires: String = "null", signs: Bool, _ usability: String,
+                 names: String = #""Alice <alice@example.org>""#) -> String {
             #"""
-            {"fingerprint":"AAAA0000","user_ids":["Alice <alice@example.org>"],"has_secret":false,"created":1700000000,
+            {"fingerprint":"AAAA0000","user_ids":[\#(names)],"has_secret":false,"created":1700000000,
              "expires":\#(expires),"validity":"\#(validity)","algorithm":"Ed25519","signing_usability":"\#(usability)",
              "can_sign_outbound":\#(signs),"subkeys":[{"fingerprint":"A1","algorithm":"X25519",
               "can_sign_outbound":false,"can_encrypt_outbound":\#(signs)}]}
@@ -560,6 +561,13 @@ final class RPGPEngineTests: XCTestCase {
         XCTAssertEqual(renewed.algorithms, ["Ed25519", "X25519"])
         XCTAssertEqual(renewed.expires, Date(timeIntervalSince1970: 1_900_000_000))
 
+        // An address added in the certificate, another revoked there.
+        let renamed = try await listed(
+            secret: key("valid", signs: true, "usable"),
+            certificate: key("valid", signs: true, "no_secret_key", names: #""Alice <alice@example.com>""#))
+        XCTAssertEqual(renamed.userIDs, ["Alice <alice@example.com>"])
+        XCTAssertTrue(renamed.hasSecretKey)
+
         // Only the certificate has an expiry, only the secret half says how
         // it is protected.
         let unprotected = try await listed(secret: key("valid", signs: true, "needs_reprotection"), certificate: valid)
@@ -572,6 +580,7 @@ final class RPGPEngineTests: XCTestCase {
 
         let unreadable = try await listed(secret: key("valid", signs: true, "usable"), certificate: nil)
         XCTAssertEqual(unreadable.validity, .unsupported)
+        XCTAssertEqual(unreadable.userIDs, ["Alice <alice@example.org>"], "the secret half still names the owner")
         for unknown in [brokenSecret, unreadable] { XCTAssertNil(PGPDisplay.expiryText(unknown)) }
         XCTAssertNotNil(PGPDisplay.expiryText(renewed))
     }
@@ -740,6 +749,24 @@ final class RPGPEngineTests: XCTestCase {
             let key: [UInt8] = [4, 0, 0, 0, 0, 19, 1, 0xAA, 0x02, 0x03] + body(100)
             let packets = Data([0xC5, UInt8(key.count)] + key + [0xC2, 4, 4, 0x28, 19, hash])
             XCTAssertEqual(PGPPackets.holdsRevocation(Data("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n\(packets.base64EncodedString())\n".utf8)), holds)
+        }
+    }
+
+    /// An old export, expired since, does not undo a renewal. A revocation
+    /// the stored copy does not have still counts.
+    func testAnExpiredCopyDoesNotReplaceARenewedCertificate() async throws {
+        let expired = aliceJSON.replacingOccurrences(of: #""valid""#, with: #""expired""#)
+        let subkeyRevocation = Data([0xC2, 4, 4, 0x28, 1, 8]).base64EncodedString()
+        let revoking = Data(("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n\(subkeyRevocation)\n"
+            + "-----END PGP PUBLIC KEY BLOCK-----\n").utf8)
+        for (file, stored, stays) in [(reserialized, reserialized, true), (revoking, reserialized, false), (revoking, revoking, true)] {
+            let store = MemoryStore()
+            store.stored[alice] = stored
+            let (engine, canned) = engine(#"{"ok":true,"keys":[\#(expired)]}"#, data: file, store: store)
+            canned.replies["inspectKeys"] = RPGPRawReply(json: Data(#"{"ok":true,"keys":[\#(aliceJSON)]}"#.utf8), data: Data())
+            let imported = try await engine.importKeys(Data("old export".utf8))
+            XCTAssertEqual(imported.map(\.validity), [stays ? .valid : .expired])
+            XCTAssertEqual(store.addedCertificates.last?.map(\.key), stays ? [] : [alice])
         }
     }
 

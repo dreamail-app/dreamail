@@ -546,8 +546,7 @@ enum PGPDisplay {
     /// Nil where the key, or its certificate, could not be read or trusted:
     /// nothing is known about its expiry.
     static func expiryText(_ key: PGPKeySummary) -> String? {
-        guard key.created != nil, !key.isUnusableCopy,
-              ![.unsupported, .broken].contains(key.validity) else { return nil }
+        guard !key.isUnusableCopy else { return nil }
         return key.expires.map { "Expires \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Does not expire"
     }
 

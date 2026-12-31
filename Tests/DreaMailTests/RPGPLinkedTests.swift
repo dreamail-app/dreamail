@@ -1042,22 +1042,29 @@ final class RPGPLinkedTests: XCTestCase {
     }
 
     /// The certificate was renewed, the secret copy says expired: signing
-    /// goes by the certificate, and so does the list.
+    /// goes by the certificate, and so does the list. An old export of the
+    /// key, imported later, does not undo the renewal.
     func testARenewedCertificateSignsWithTheOldSecretCopy() async throws {
         let fingerprint = try await gnupg.makeKey("Alice <alice@example.org>")
         let (engine, _, passphrases, _) = try makeEngine()
         try gnupg.setExpiry(fingerprint, "1y")
         let old = try await engine.reprotectSecretKey(try gnupg.secretKey(fingerprint), passphrase: alicePassphrase)
+        let oldExport = try gnupg.publicKey(fingerprint)
+        _ = try await engine.importSecretKeys(old)
         try gnupg.setExpiry(fingerprint, "never")
         let key = PGPKeyReference(fingerprint: fingerprint), body = Data("Hello\r\n".utf8)
-        try await engine.store.addCertificates([PGPArmoredKey(key: key, armored: try gnupg.publicKey(fingerprint))])
-        try await engine.store.addSecretKeys([PGPArmoredKey(key: key, armored: old)])
+        let renewed = try gnupg.publicKey(fingerprint)
+        try await engine.store.addCertificates([PGPArmoredKey(key: key, armored: renewed)])
         passphrases.set(alicePassphrase, accountId: account)
 
         let later = RPGPEngine(bindings: LinkedRPGPBindings(), store: engine.store,
                                now: { Date(timeIntervalSinceNow: 2 * 365 * 86_400) })
         let secretCopy = try await later.inspectKeys(old)
         XCTAssertEqual(secretCopy.map(\.validity), [.expired])
+        let imported = try await later.importKeys(oldExport)
+        XCTAssertEqual(imported.map(\.validity), [.valid])
+        let kept = try await engine.store.certificate(key)
+        XCTAssertEqual(kept?.armored, renewed)
         let listed = try await later.keys()
         XCTAssertEqual(listed.map(\.validity), [.valid])
         XCTAssertEqual(listed.map(PGPIdentityTable.canSign), [true])
