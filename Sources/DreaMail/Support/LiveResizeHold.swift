@@ -19,27 +19,27 @@ struct LiveResizeHold: ViewModifier {
         content
             .background(HostView(host: host).frame(width: 0, height: 0))
             .onReceive(NotificationCenter.default.publisher(
-                for: NSWindow.willStartLiveResizeNotification)) { if isHost($0) { held = current } }
+                for: NSWindow.willStartLiveResizeNotification)) {
+                // Another window's resize does not hold this one.
+                if $0.object as? NSWindow === host.view?.window { held = current }
+            }
             .onReceive(NotificationCenter.default.publisher(
-                for: NSWindow.didEndLiveResizeNotification)) { if isHost($0) { release(by: .now() + 2) } }
-    }
-
-    /// Another window's resize must not start or end this one's hold.
-    private func isHost(_ notification: Notification) -> Bool {
-        guard let window = host.view?.window else { return false }
-        return notification.object as? NSWindow === window
+                for: NSWindow.didEndLiveResizeNotification)) { _ in release(checks: 100) }
     }
 
     /// The notification comes before the window's views end their own resize,
-    /// and a split view that animates its columns ends later still. Past the
-    /// deadline the layout applies whatever the Lists report.
-    private func release(by deadline: DispatchTime) {
+    /// and a split view that animates its columns ends later still. After
+    /// the last check, 2 to 3 s, the layout applies whatever the Lists report.
+    /// Checks, not a time: a main thread blocked past a deadline would release
+    /// before the Lists had their turn to end.
+    private func release(checks: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
             let window = host.view?.window
-            // Dragged again meanwhile: the end of that resize releases.
+            // This window is dragged, again or still (the end was another
+            // window's): the end of that resize releases.
             if window?.inLiveResize == true { return }
-            if .now() < deadline, let view = window?.contentView, Self.hasResizingList(view) {
-                release(by: deadline)
+            if checks > 0, let view = window?.contentView, Self.hasResizingList(view) {
+                release(checks: checks - 1)
             } else {
                 held = nil
             }
