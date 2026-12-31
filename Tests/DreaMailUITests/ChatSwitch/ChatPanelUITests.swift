@@ -1043,6 +1043,37 @@ final class ChatPanelUITests: XCTestCase {
         attachScreenshot(app, "chat-opens-at-latest")
     }
 
+    /// After a scroll by hand, up and back to the end, each message sent
+    /// stays in view, and so does the preview card of its link, which loads
+    /// after the message shows (C-563).
+    func testSentMessagesAndTheirLinkCardsStayInView() {
+        let app = launch()
+        openPanel(app)
+        element(app, "chatPanel.row.spaces/demoBo").click()
+        fillConversation(app)
+        let conversation = element(app, "chatPanel.conversation"), box = element(app, "chatPanel.compose")
+        conversation.scroll(byDeltaX: 0, deltaY: 3000)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertFalse(inView(app, "Final message", timeout: 1), "scrolled up")
+        conversation.scroll(byDeltaX: 0, deltaY: -3000)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(inView(app, "Final message"), "and back to the end")
+        for (link, title) in [("https://trails.example.org/lake-loop", "Lake Loop"),
+                              ("https://youtu.be/abcdEFGH_12", "Quarterly update")] {
+            box.click()
+            box.typeText("\(link)\r")
+            let card = linkCard(app, title)
+            XCTAssertTrue(card.waitForExistence(timeout: 10), "\(title): the card shows")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            XCTAssertLessThanOrEqual(card.frame.maxY, conversation.frame.maxY + 1, "\(title): in full")
+        }
+        for n in 1...3 {
+            box.typeText("After the cards \(n)\r")
+            XCTAssertTrue(inView(app, "After the cards \(n)"), "message \(n)")
+        }
+        attachScreenshot(app, "chat-stays-at-end")
+    }
+
     /// Gmail Chat's minimize: "–" leaves the conversation's bar (name and
     /// badge); a click on it brings the card back as it was, the half-typed
     /// draft included. Close stays apart.

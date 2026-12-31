@@ -702,6 +702,8 @@ final class ChatConnectTests: XCTestCase {
         shell.outbox[id] = [ChatMessageItem(id: "client-1", senderName: "You", isOwn: true, created: Self.clock,
                                             text: "x", state: .failed)]
         shell.replyThread[id] = "spaces/OLD/threads/t"
+        shell.scrollAnchors = [id: "m1", other: "m2"]
+        shell.sends = [id: 1, other: 2]
         shell.reactionNotice[id] = "Couldn't add the reaction. Try again."
         shell.reactionDetails["spaces/OLD/messages/1"] = .init(base: [], reactions: [], names: ["👍": ["Bo"]],
                                                               at: Self.clock)
@@ -709,6 +711,8 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertEqual(shell.drafts, [other: "b"], "another account's stays")
         XCTAssertTrue(shell.outbox.isEmpty)
         XCTAssertTrue(shell.replyThread.isEmpty)
+        XCTAssertEqual(shell.scrollAnchors, [other: "m2"])
+        XCTAssertEqual(shell.sends, [other: 2])
         XCTAssertTrue(shell.reactionNotice.isEmpty)
         XCTAssertTrue(shell.reactionDetails.isEmpty, "no reactor names left in memory")
     }
