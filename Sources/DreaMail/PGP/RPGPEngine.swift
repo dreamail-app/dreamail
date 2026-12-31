@@ -193,7 +193,6 @@ struct RPGPEngine: OpenPGPEngine {
                 summaries.contains { $0.validity == worst }
             } ?? .unsupported)
         }
-        if kept.isEmpty, !summaries.isEmpty, summaries.allSatisfy(\.notUpdated) { throw PGPKeyImportError.notMerged }
         return (kept, summaries)
     }
 

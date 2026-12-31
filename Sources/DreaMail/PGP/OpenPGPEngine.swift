@@ -235,8 +235,6 @@ enum PGPKeyImportError: Error, Equatable {
     case secretKeyInPublicImport
     /// The import ran but the account's key list does not show the key.
     case notListed
-    /// The library refused to merge each key of the file into the stored one.
-    case notMerged
 }
 
 /// The copy of a key stored in the account cannot be read or trusted: it is

@@ -54,9 +54,6 @@ enum PGPErrorText {
         return consequence + revocationWarning(key.validity)
     }
 
-    private static let replacing = "To use the file’s copy, delete the key first, then import the file again. "
-        + "If it’s your own key, deleting it also deletes its secret key from this Mac: make sure you have a backup."
-
     /// What an import did. A key counts as imported where the file changed
     /// the stored certificate or its secret half went in.
     static func imported(_ keys: [PGPKeySummary]) -> String {
@@ -65,7 +62,11 @@ enum PGPErrorText {
         let known = keys.filter {
             $0.certificateUnchanged && !$0.notUpdated && !$0.hasSecretKey && !$0.secretHalfKept && [.valid, .expired].contains($0.validity)
         }.count
-        let notUpdated = keys.filter(\.notUpdated).map { $0.userIDs.first ?? $0.key.fingerprint }
+        // The fingerprint first: a key's owner chooses its names, and may
+        // write another contact's.
+        let notUpdated = keys.filter(\.notUpdated).map { key in
+            PGPDisplay.grouped(key.key.fingerprint) + (key.userIDs.first.map { " (\(PGPDisplay.safeUserID($0)))" } ?? "")
+        }
         let secretKept = keys.filter(\.secretHalfKept).count
         var sentences: [String] = []
         if stored > 0 { sentences.append(stored == 1 ? "Imported 1 key." : "Imported \(stored) keys.") }
@@ -83,7 +84,9 @@ enum PGPErrorText {
                 + " Keep the file if it holds a part this Mac doesn’t have.")
         }
         if !notUpdated.isEmpty {
-            sentences.append("Not updated, because DreaMail can’t add what the file says to its stored copy: \(notUpdated.joined(separator: ", ")). \(replacing)")
+            sentences.append("Not updated, because DreaMail can’t add what the file says to its stored copy: \(notUpdated.joined(separator: ", ")). "
+                + "To use the file’s copy, delete the key first, then import the file again. "
+                + "If it’s your own key, deleting it also deletes its secret key from this Mac: make sure you have a backup.")
         }
         return sentences.joined(separator: " ")
     }
@@ -107,8 +110,6 @@ enum PGPErrorText {
             return "That file holds a secret key. Use “Import your secret key…” to import it as your key."
         case .notListed?:
             return "The key was stored but doesn’t show as expected in this account’s list. Import it again."
-        case .notMerged?:
-            return "DreaMail can’t add what the file says to its stored copy of a key, so nothing was imported. \(replacing)"
         case nil: break
         }
         switch error as? PGPOutboundError {

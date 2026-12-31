@@ -792,9 +792,9 @@ final class RPGPEngineTests: XCTestCase {
         }
     }
 
-    /// Nothing is stored where the library can merge no key of the file, or
-    /// answers with another key.
-    func testAnImportThatCannotBeMergedStoresNothing() async {
+    /// Nothing is stored where the library cannot merge, or answers with
+    /// another key.
+    func testAnImportThatCannotBeMergedStoresNothing() async throws {
         for json in [#"{"ok":false,"error":"too_large"}"#,
                      #"{"ok":true,"keys":[\#(aliceJSON.replacingOccurrences(of: "AAAA0000", with: "BBBB1111"))]}"#] {
             let store = MemoryStore()
@@ -802,15 +802,11 @@ final class RPGPEngineTests: XCTestCase {
             let (engine, canned) = engine(#"{"ok":true,"keys":[\#(aliceJSON)]}"#, data: reserialized, store: store)
             canned.replies["mergeCertificates"] = RPGPRawReply(json: Data(json.utf8), data: reserialized)
             for secret in [false, true] {
-                do {
-                    _ = secret ? try await engine.importSecretKeys(Data("k".utf8)) : try await engine.importKeys(Data("k".utf8))
-                    XCTFail("stored")
-                } catch {
-                    XCTAssertEqual(error as? PGPKeyImportError, .notMerged)
-                }
+                let imported = secret ? try await engine.importSecretKeys(Data("k".utf8)) : try await engine.importKeys(Data("k".utf8))
+                XCTAssertEqual(imported.map(\.notUpdated), [true])
             }
-            XCTAssertEqual(store.addedCertificates, [])
-            XCTAssertEqual(store.addedSecretKeys, [])
+            XCTAssertEqual(store.addedCertificates.flatMap { $0 }, [])
+            XCTAssertEqual(store.addedSecretKeys.flatMap { $0 }, [])
         }
     }
 
@@ -835,7 +831,7 @@ final class RPGPEngineTests: XCTestCase {
             let marked = PGPArmoredKey(key: alice, armored: reserialized, revoked: true)
             XCTAssertEqual(store.addedCertificates, [(fileIs == "revoked" ? [marked] : []) + [PGPArmoredKey(key: bob, armored: other)]])
             XCTAssertEqual(store.addedSecretKeys, secret ? [[PGPArmoredKey(key: bob, armored: other)]] : [])
-            XCTAssertTrue(PGPErrorText.imported(imported).contains("stored copy: Alice <alice@example.org>."))
+            XCTAssertTrue(PGPErrorText.imported(imported).contains("stored copy: AAAA 0000 (Alice <alice@example.org>)."))
         }
     }
 

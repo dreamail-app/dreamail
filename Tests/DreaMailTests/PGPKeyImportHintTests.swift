@@ -65,9 +65,10 @@ final class PGPKeyImportHintTests: XCTestCase {
         let mixed = PGPErrorText.imported([key(), key(), key(.revoked), key(unchanged: true), key(unchanged: true, secretKept: true)])
         XCTAssertTrue(mixed.hasPrefix("Imported 3 keys. Revoked, expired or unsupported: 1."), mixed)
         XCTAssertTrue(mixed.contains("nothing new in the file: 1.") && mixed.contains("on this Mac: 1."), mixed)
-        for text in [PGPErrorText.imported([refused]), PGPErrorText.message(PGPKeyImportError.notMerged)] {
-            XCTAssertTrue(text.contains("also deletes its secret key"), text)
-        }
-        XCTAssertTrue(PGPErrorText.imported([refused]).contains(": AAAA. "), "no name: the fingerprint")
+        XCTAssertTrue(PGPErrorText.imported([refused]).contains("also deletes its secret key"))
+        XCTAssertTrue(PGPErrorText.imported([refused]).contains(": AAAA. "), "no name: the fingerprint alone")
+        // The owner of a key chooses its names: they cannot forge the text.
+        refused.userIDs = ["Bob\n\u{202E}Imported"]
+        XCTAssertTrue(PGPErrorText.imported([refused]).contains(": AAAA (Bob⟨U+000A⟩⟨U+202E⟩Imported). "))
     }
 }
