@@ -424,6 +424,11 @@ struct ThreadDetailPayload: Equatable {
     /// `fetchPayload`, so a collapsed message (no body loaded) agrees.
     var inlineShownByMessageId: [String: Set<String>] = [:]
 
+    /// Whether any text is on this Mac (headers can come first).
+    var hasBody: Bool {
+        messages.contains { !$0.bodyText.isEmpty || $0.bodyHTML != nil }
+    }
+
     /// Approximate resident size in UTF-8 bytes: the bodies, their prepared
     /// heads and documents, and the inlined bodies with theirs.
     /// shortcut: allowed-image documents assembled after the entry was cached
@@ -551,6 +556,10 @@ struct ThreadDetailLRU<Value> {
     private let cost: (Value) -> Int
     private(set) var values: [String: Value] = [:]
     private(set) var order: [String] = []
+    /// The one entry loaded for a resting pointer, not for an open: beside
+    /// `capacity`, within `byteBudget`, and always the first to leave, so it
+    /// never pushes another entry out. Opening it makes it an ordinary one.
+    private(set) var passing: String?
     private var costs: [String: Int] = [:]
 
     init(capacity: Int, byteBudget: Int = .max, cost: @escaping (Value) -> Int = { _ in 0 }) {
@@ -564,27 +573,49 @@ struct ThreadDetailLRU<Value> {
 
     mutating func value(for key: String) -> Value? {
         guard let value = values[key] else { return nil }
-        touch(key)
+        passing == key ? keep(key) : touch(key)
         return value
     }
 
-    mutating func insert(_ value: Value, for key: String) {
+    /// `passing` never demotes an entry that is already an ordinary one.
+    mutating func insert(_ value: Value, for key: String, passing: Bool = false) {
+        if passing, values[key] == nil {
+            if let old = self.passing { removeValue(for: old) }
+            self.passing = key
+        }
         values[key] = value
         costs[key] = cost(value)
         touch(key)
-        while order.count > capacity || (order.count > 1 && totalCost > byteBudget),
-              let evicted = order.first {
+        if passing { trim() } else { keep(key) }
+    }
+
+    /// The conversation was opened: no longer a passing entry.
+    mutating func keep(_ key: String) {
+        if passing == key {
+            passing = nil
+            touch(key)
+        }
+        trim()
+    }
+
+    private mutating func trim() {
+        while order.count > capacity + (passing == nil ? 0 : 1)
+                || (order.count > 1 && totalCost > byteBudget),
+              let evicted = totalCost > byteBudget ? passing ?? order.first
+                : order.first(where: { $0 != passing }) {
             removeValue(for: evicted)
         }
     }
 
     mutating func removeValue(for key: String) {
+        if passing == key { passing = nil }
         values.removeValue(forKey: key)
         costs.removeValue(forKey: key)
         order.removeAll { $0 == key }
     }
 
     mutating func removeAll() {
+        passing = nil
         values.removeAll(keepingCapacity: true)
         costs.removeAll(keepingCapacity: true)
         order.removeAll(keepingCapacity: true)
@@ -660,9 +691,11 @@ actor ThreadDetailRepository {
     /// The requested `revision` is the sole validity test — there is no
     /// force-reload escape hatch, because one would silently reintroduce the
     /// blanket invalidation this scoping exists to remove.
+    /// `passing`: read for a resting pointer (`ThreadDetailLRU.passing`).
     func payload(threadId: String, suppressingDrafts suppressedIds: Set<String>,
                  revision: ThreadContentRevision,
-                 fontScale: Double = 1.0, trashView: Bool = false) -> ThreadDetailLoad {
+                 fontScale: Double = 1.0, trashView: Bool = false,
+                 passing: Bool = false) -> ThreadDetailLoad {
         // The Trash view shows another selection of the same thread
         // (`TrashedMessages.inTrashView`): never from or into the cache.
         if trashView {
@@ -675,7 +708,7 @@ actor ThreadDetailRepository {
             return ThreadDetailLoad(payload: loaded.suppressingDrafts(suppressedIds),
                                     cacheHit: false)
         }
-        if let cached = cache.value(for: threadId),
+        if let cached = passing ? cache.values[threadId] : cache.value(for: threadId),
            cached.revision == revision {
             var payload = cached.payload
             if abs(cached.fontScale - fontScale) > 0.001 {
@@ -685,7 +718,7 @@ actor ThreadDetailRepository {
                         revision: revision,
                         fontScale: fontScale,
                         payload: payload),
-                    for: threadId)
+                    for: threadId, passing: passing)
             }
             return ThreadDetailLoad(
                 payload: payload.suppressingDrafts(suppressedIds),
@@ -706,7 +739,7 @@ actor ThreadDetailRepository {
                     revision: revision,
                     fontScale: fontScale,
                     payload: loaded),
-                for: threadId)
+                for: threadId, passing: passing)
         }
         return ThreadDetailLoad(
             payload: loaded.suppressingDrafts(suppressedIds),
@@ -745,6 +778,11 @@ actor ThreadDetailRepository {
     /// attachment Content-IDs). Safe no-op when the thread was never cached.
     func drop(threadId: String) {
         cache.removeValue(for: threadId)
+    }
+
+    /// The conversation was opened from the main-actor copy, without a read here.
+    func keep(threadId: String) {
+        cache.keep(threadId)
     }
 
     /// Release every payload a content change made unreachable.
