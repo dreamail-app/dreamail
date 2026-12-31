@@ -7,7 +7,7 @@ on:
         required: true
         default: v0.6.0
       clients:
-        description: "Instead: compare with other mail clients, of dreamail thunderbird betterbird flectar hyperbox nimbra"
+        description: "Instead: compare with other mail clients, of dreamail thunderbird betterbird flectar nimbra"
         required: false
         default: ''
       dreamail_ref:
@@ -146,21 +146,6 @@ jobs:
           name: clients-flectar
           path: |
             /Users/Shared/clients/out/flectar
-            /Users/Shared/clients/results.json
-          retention-days: 14
-      - name: Measure Hyperbox
-        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' hyperbox ') }}
-        continue-on-error: true
-        timeout-minutes: 16
-        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure hyperbox
-      - name: Upload Hyperbox
-        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' hyperbox ') }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: clients-hyperbox
-          path: |
-            /Users/Shared/clients/out/hyperbox
             /Users/Shared/clients/results.json
           retention-days: 14
       - name: Measure Nimbra

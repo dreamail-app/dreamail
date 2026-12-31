@@ -35,13 +35,14 @@ LAUNCHES, MEMORY_RUNS = 5, 2
 CLICKS = [1, 2, 3, 4, 5, 6, 0, 3, 1, 5, 2, 4]
 # Plain-text messages only: WebKit paints no HTML message on the virtual Macs
 # of GitHub (runs 52531291234 and 52631984611). main() turns it on. The three
-# are the same for every app: the first ones from the ninth row on, which are
-# close enough to be in sight together where the rows are tall, and no answer
-# to another message of the Inbox, which Nimbra shows as one conversation.
+# are the same for every app: the first ones from the ninth row on, close enough
+# to be in sight together where the rows are tall, that neither answer a message
+# nor have an answer: Nimbra shows those in one row.
 PLAIN, PLAIN_WINDOW = False, (0, 40, 1320, 1120)
 PLAIN_MESSAGES, PLAIN_FROM = 3, 8
 # A short run (QUICK=1) proves the set-up and the clicks: no memory, no rest.
 QUICK = os.environ.get("QUICK") == "true"
+WHEEL = 120  # points that one turn moves a list
 # Each was opened once before; then 14 times each, never twice in a row.
 PLAIN_CLICKS = [0, 1, 2, 0, 2, 1] * 7
 GITHUB = "https://github.com"
@@ -74,14 +75,6 @@ APPS = {
         "name": "Nimbra", "app": "/Applications/Nimbra.app", "wizard": True, "env": ["NIMBRA_UPDATE_FEED=http://127.0.0.1:9/none"],
         "url": f"{GITHUB}/nimbra-mail/desktop/releases/download/v0.1.89/Nimbra-0.1.89.dmg",
         "sha256": "4b1981f173eab89abb0b5ebd13718dc5ffbf1b775cdde68b1d76b357e21f7d33"},
-    "hyperbox": {
-        # The same: it asks this host for a newer version at each start.
-        "name": "Hyperbox", "app": "/Applications/Hyperbox.app", "wizard": True, "no_host": "api.github.com",
-        # It trusts a certificate of its own only from an address of this
-        # computer written as a number (crates/imap/src/pin.rs).
-        "server": "127.0.0.1",
-        "url": f"{GITHUB}/daedlock/hyperbox/releases/download/v0.1.85/Hyperbox-0.1.85-macos-arm64.dmg",
-        "sha256": "c3400cdbb5fe53b2b22b2f6c3d14df30ab5b69bc079c8657fb265819e2214956"},
     "mailspring": {
         "name": "Mailspring", "app": "/Applications/Mailspring.app", "wizard": True,
         "url": f"{GITHUB}/Foundry376/Mailspring/releases/download/2.0.3/Mailspring-AppleSilicon.zip",
@@ -211,7 +204,8 @@ class App:
         self.out = self.work / "out" / key
         self.out.mkdir(parents=True, exist_ok=True)
         self.pid = None
-        self.scrolls, self.bodies, self.data = 0, {}, None  # with PLAIN only
+        self.scrolls, self.restores, self.from_top = 0, False, False
+        self.wanted, self.wheel_at, self.bodies, self.data = [], None, {}, None  # these seven with PLAIN only
         self.arguments = list(self.spec.get("env", []))
         if self.spec.get("gecko"):
             self.arguments += ["--", "-profile", str(self.work / "profiles" / key)]
@@ -251,15 +245,6 @@ class App:
 
     def installed_version(self):
         return run("plutil", "-extract", "CFBundleShortVersionString", "raw", f"{self.path}/Contents/Info.plist")
-
-    def reachable(self, yes):
-        """For an app that updates itself, its update host on this throwaway
-        machine: gone while the app is measured, back afterwards."""
-        host = self.spec.get("no_host")
-        if host:
-            run("sudo", "sed", "-i", "", f"/ {re.escape(host)}$/d", "/etc/hosts")
-            if not yes:
-                run("sudo", "sh", "-c", f"echo '127.0.0.1 {host}' >> /etc/hosts")
 
     def downloaded(self):
         """How much mail the app has put on the disk: its bigger data files,
@@ -356,13 +341,12 @@ class App:
         """Adds the IMAP account through the app's own set-up pages, found by
         their accessibility labels. It never accepts terms or licences and
         never signs up for anything: those pages stop it."""
-        server = self.spec.get("server", "localhost")
         values = [(r"smtp.*port|outgoing.*port|port.*(smtp|outgoing)", str(SMTPS)), (r"imap.*port|incoming.*port|port.*(imap|incoming)", str(IMAPS)),
-                  (r"smtp|outgoing", server), (r"imap|incoming|^(host|server)", server),
+                  (r"smtp|outgoing", "localhost"), (r"imap|incoming|^(host|server)", "localhost"),
                   (r"password", PASSWORD), (r"user|login", USER), (r"mail|address", USER), (r"name", "Test User")]
         go = (r"^(connect account|connect|continue|next|add account|add|sign in|log in|check settings|save|finish|done|start|"
               r"trust this certificate|type settings)( \||$)")
-        by_hand, typed = False, set()
+        by_hand = False
         for step in range(14):
             time.sleep(3)
             self.ui("decline", 0, check=False)
@@ -379,12 +363,8 @@ class App:
                     continue
             fields = json.loads(self.ui("fields", self.pid, check=False) or "[]")
             for _ in range(2):  # the second time only what the first left wrong
-                # A password that reads as nothing even when typed is typed once.
-                wrong = [(field, value) for field, value in self.answers(fields, values)
-                         if not self.is_filled(field, value) and (field["x"], field["y"]) not in typed]
+                wrong = [(field, value) for field, value in self.answers(fields, values) if not self.is_filled(field, value)]
                 for field, value in wrong:
-                    if value == PASSWORD:
-                        typed.add((field["x"], field["y"]))
                     print(f"  field {field['index']} [{field['label']}] = {value}:", self.ui("fill", self.pid, field["index"], value, check=False)[-60:])
                 if not wrong:
                     break
@@ -408,12 +388,12 @@ class App:
     def answers(fields, values):
         """[(field, what belongs in it)], for the fields whose name says it."""
         ports, found = [str(IMAPS), str(SMTPS)], []
-        names = [field["label"].lower().strip(" *:") for field in fields]
-        for field, name in zip(fields, names):
+        for field in fields:
+            name = field["label"].lower().strip(" *:")
             if re.fullmatch(r"port( \| port)*", name):
                 value = ports.pop(0) if ports else None
-            elif field["secure"] or (not name and any(re.search(r"user|login", other) for other in names)):
-                value = PASSWORD  # Hyperbox gives its password field no name
+            elif field["secure"]:
+                value = PASSWORD
             else:
                 value = next((v for pattern, v in values if re.search(pattern, name)), None)
             if value is not None:
@@ -441,12 +421,14 @@ class App:
         if "subjects" in self.spec:
             self.plain = set()
             return [(subject, subject == self.spec["html"]) for subject in self.spec["subjects"]]
-        everything = [message for _, message, labels in mailbox.read_maildir(self.work / "Maildir") if "INBOX" in labels]
-        inbox = everything[:16]
+        mail = mailbox.read_maildir(self.work / "Maildir")
+        everything = [message for _, message, _ in mail]
+        inbox = [message for _, message, labels in mail if "INBOX" in labels][:20 if PLAIN else 16]
         pages = [message.get_body(("html",)) for message in inbox]
         self.plain = {message["Subject"] for message, page in zip(inbox, pages) if page is None}
-        ids = {message["Message-ID"] for message in everything}
-        self.answers_inbox = {message["Subject"] for message in inbox if ids & set((message["References"] or "").split())}
+        links = [(message["Message-ID"], (message["References"] or "").split()) for message in everything]
+        answered = {one for _, answers in links for one in answers}
+        self.alone = {message["Subject"] for message in inbox if not message["References"] and message["Message-ID"] not in answered}
         return [(message["Subject"], bool(page and 'class="wrap"' in page.get_content())) for message, page in zip(inbox, pages)]
 
     def rows_in(self, tree):
@@ -490,12 +472,15 @@ class App:
 
     def find_rows(self, name):
         """The rows of the newest messages, from the top: [{subject, x, y, ...}, ...]."""
+        enough = 3 if PLAIN else 5  # Nimbra has few messages with a row of their own
         tree = self.ui("tree", self.pid, check=False)
-        if len(self.rows_in(tree)) < 5:  # some apps build their tree only once somebody asks
+        if len(self.rows_in(tree)) < enough:  # some apps build their tree only once somebody asks
             time.sleep(2)
             tree = self.ui("tree", self.pid, check=False)
         (self.out / f"{name}.txt").write_text(tree)
-        rows = max(self.rows_in(tree), self.rows_on(name), key=len)
+        rows = self.rows_in(tree)
+        if len(rows) < enough:  # by the picture only then: it takes a sender for the subject that begins like it
+            rows = max(rows, self.rows_on(name), key=len)
         return sorted(rows, key=lambda row: row["y"])
 
     def click_inbox(self):
@@ -517,7 +502,6 @@ class App:
 
     def setup(self):
         self.install()
-        self.reachable(False)
         self.labels(True)
         self.launch()
         print(self.ui("decline", 30 if self.spec.get("gecko") else 2, check=False))
@@ -535,7 +519,7 @@ class App:
         self.rows = self.find_rows("inbox")
         for row in self.rows:
             print(f"  row at {row['x']:.0f},{row['y']:.0f} {row['width']:.0f}x{row['height']:.0f} by {row['by']}: {row['subject']}")
-        if len(self.rows) < 5:
+        if len(self.rows) < (3 if PLAIN else 5):
             raise RuntimeError(f"only {len(self.rows)} of the messages found in the list")
         if PLAIN:
             self.bring_in_sight()
@@ -553,55 +537,73 @@ class App:
         self.keep_state()
         self.try_out()
 
+    def in_sight(self, rows):
+        """Those of the messages to click that are wholly in sight, with room
+        to spare: a click on a row at the edge would move the list."""
+        found = [row for row in rows if row["subject"] in self.wanted and row["y"] > WINDOW[1] + 60 and row["y"] + row["height"] + 40 < WINDOW[1] + WINDOW[3]]
+        return sorted(found, key=lambda row: row["y"])
+
+    def seen_rows(self, name):
+        tree = self.ui("tree", self.pid, check=False)
+        (self.out / f"{name}.txt").write_text(tree)
+        return self.rows_in(tree)
+
     def bring_in_sight(self):
         """The messages to click, after as many turns of the wheel as the
         list of this app needs to show all of them."""
-        wanted = [subject for subject, _ in self.targets()[PLAIN_FROM:] if subject in self.plain - self.answers_inbox][:PLAIN_MESSAGES]
-        rows, self.wheel_at = self.rows, self.center(self.rows[len(self.rows) // 2])
-        for self.scrolls in range(16):
-            found = [row for row in rows if row["subject"] in wanted]
-            if len(found) == len(wanted):
+        self.wanted = [subject for subject, _ in self.targets()[PLAIN_FROM:] if subject in self.plain & self.alone][:PLAIN_MESSAGES]
+        rows, self.wheel_at, most = self.rows, self.center(self.rows[len(self.rows) // 2]), (0, 0)
+        for self.scrolls in range(20):
+            found = self.in_sight(rows)
+            most = max(most, (len(found), -self.scrolls))
+            if len(found) == len(self.wanted):
                 break
-            self.wheel(1)
-            tree = self.ui("tree", self.pid, check=False)
-            (self.out / "scrolled.txt").write_text(tree)
-            rows = sorted(self.rows_in(tree), key=lambda row: row["y"])
+            self.wheel(-WHEEL)
+            rows = self.seen_rows("scrolled")
+        else:  # never all of them together: where most of them are
+            self.scrolls = -most[1]
+            self.wheel(10_000)
+            self.wheel(-WHEEL * self.scrolls)
+            found = self.in_sight(self.seen_rows("scrolled"))
+            self.wanted = [row["subject"] for row in found]
         self.shot("scrolled")
         if len(found) < 2:
             raise RuntimeError(f"only {len(found)} of the plain-text messages in sight")
         self.rows, self.plain_rows = found, []
-        print(f"  {len(found)} of {len(wanted)} messages in sight after {self.scrolls} turns of the wheel:")
+        print(f"  {len(found)} messages are in sight after {self.scrolls} turns of the wheel:")
         for row in found:
             print(f"    at {row['x']:.0f},{row['y']:.0f} {row['width']:.0f}x{row['height']:.0f}: {row['subject']}")
 
-    def wheel(self, turns):
-        """Down by 250 points a turn; up if negative."""
-        for _ in range(abs(turns)):
-            self.ui("wheel", *self.wheel_at, -250 if turns > 0 else 250)
-            time.sleep(1)
+    def wheel(self, points):
+        self.ui("wheel", *self.wheel_at, points)
+        time.sleep(1)
 
-    def scroll_back(self):
-        """After a launch, the list as it was when the messages were found:
-        the picture of it must be the same."""
+    def show_rows(self):
+        """After a launch: brings the messages in sight again, blindly."""
+        if self.scrolls and not self.restores:
+            if self.from_top:
+                self.wheel(10_000)
+            self.wheel(-WHEEL * self.scrolls)
+
+    def find_again(self, rows):
+        """Not timed: where the messages are after a launch. Flectar opens
+        where it was left; another list starts at the top, or elsewhere."""
         if not self.scrolls:
             return
-        left, right = min(row["x"] for row in self.rows), max(row["x"] + row["width"] for row in self.rows)
-        rows = self.area((left, self.rows[0]["y"], right - left, self.rows[-1]["y"] + self.rows[-1]["height"] - self.rows[0]["y"]))
-        for attempt in range(3):
-            if attempt:
-                self.wheel(-20)
-            self.wheel(self.scrolls)
-            try:
-                where = self.screen("diff", self.out / "scrolled.png", self.shot("scrolled-again"), rows)
-            except RuntimeError:  # no difference
-                print("  the list is where it was")
-                return
-            print("  the list is not where it was, it differs in", where)
-        wanted = [row["subject"] for row in self.rows]
-        found = [row for row in self.rows_in(self.ui("tree", self.pid, check=False)) if row["subject"] in wanted]
-        if len(found) == len(wanted):
-            self.rows = sorted(found, key=lambda row: row["y"])
-            print("  the messages were found again by accessibility:", [round(row["y"]) for row in self.rows])
+        found = self.in_sight(rows)
+        self.restores, self.from_top = len(found) == len(self.wanted), self.targets()[0][0] not in [row["subject"] for row in rows]
+        if not self.restores:
+            for _ in range(2):
+                self.show_rows()
+                found = self.in_sight(self.seen_rows("found-again"))
+                if len(found) == len(self.wanted):
+                    break
+                self.from_top = True  # it was not where it seemed
+                time.sleep(5)
+            if len(found) < len(self.wanted):
+                raise RuntimeError(f"after a launch only {len(found)} of the {len(self.wanted)} messages come in sight")
+        self.rows = found
+        print(f"  after a launch the list is {'where it was left' if self.restores else 'scrolled again'}, the messages at", [round(row["y"]) for row in found])
 
     def learn_bodies(self):
         """Opens each message once and remembers how much dark text it shows:
@@ -617,7 +619,7 @@ class App:
             self.bodies[row["subject"]] = seen["dark_pixels"]
 
     def keep_state(self):
-        (self.out / "state.json").write_text(json.dumps({key: getattr(self, key) for key in ("version", "frame", "rows", "plain_rows", "pane", "shown", "scrolls", "wheel_at", "bodies", "data")}))
+        (self.out / "state.json").write_text(json.dumps({key: getattr(self, key) for key in ("version", "frame", "rows", "plain_rows", "pane", "shown", "scrolls", "wheel_at", "wanted", "bodies", "data")}))
 
     def load(self):
         state = json.loads((self.out / "state.json").read_text())
@@ -676,8 +678,12 @@ class App:
             end = top + height - 10
             if PLAIN:
                 below, end = top + 90, int(self.rows[0]["y"] - 40)
-                if end - below < 150:  # rows this tall are found whole, so what changes right of them is the message
+                if self.scrolls:  # rows this tall are found whole, so what changes right of them is the message
                     end, edge = top + height - 10, edge + 24
+                    seen = json.loads(self.screen("body", shots[-1], self.area((edge, below, left + width - edge, end - below))))
+                    print("  the first message opened, right of the list:", seen)
+                    if seen["dark_pixels"] < 1500:
+                        raise RuntimeError("it shows no text of a message on this machine")
             x, _, wide, _ = map(int, self.screen("diff", *shots, f"{edge},{below},{left + width - edge},{end - below}").split())
             self.pane = (x, top + 90, wide - 20, height - 100)
         print("  reading pane:", self.pane)
@@ -695,9 +701,13 @@ class App:
         time.sleep((7 if PLAIN else self.spec.get("seconds", 10)))
         self.opened = self.bounds()
         rows = self.find_rows("reopened")
+        if len(rows) < 3:  # a slow start
+            time.sleep(10)
+            rows = self.find_rows("reopened")
         print(f"  the window comes back at {self.opened}, {len(rows)} rows found")
         if len(rows) < 3:
             raise RuntimeError("the app does not open with the mail list")
+        self.find_again(rows)
         self.quit()
         self.labels(False)
         first = rows[:3]
@@ -766,7 +776,12 @@ class App:
         wait_quiet(self.pid, limit=60)
         count = len(self.rows)
         if PLAIN:
-            self.scroll_back()
+            self.show_rows()
+            if self.scrolls:  # is it the right message? Else where are they?
+                self.ui("click", *self.center(count - 1))
+                time.sleep(3)
+                if not self.body_on_screen("before-clicks", count - 1):
+                    self.find_again(self.seen_rows("before-clicks"))
             try:
                 clicks = self.time_clicks([*range(count), *self.plain_order()])
                 result["first_opens"], result["clicks"] = clicks[:count], clicks[count:]
@@ -799,7 +814,7 @@ class App:
         self.launch()
         time.sleep(10)
         self.ensure_place()
-        self.scroll_back()
+        self.show_rows()
         self.ui("click", *self.center(self.shown))
         time.sleep(12)
         if not self.body_on_screen(f"body-{number}", self.shown):
@@ -911,7 +926,6 @@ def main():
                 app.load()
             if mode == "measure":
                 result = {}
-                app.reachable(False)
                 try:
                     app.measure(result)
                     if app.installed_version() != app.version:
@@ -934,11 +948,10 @@ def main():
                 print("no picture of it:", again)
         finally:
             signal.alarm(90)
-            for tidy in (app.clean_up, lambda: app.reachable(True)):
-                try:
-                    tidy()
-                except Exception as error:
-                    print("clean up:", error)
+            try:
+                app.clean_up()
+            except Exception as error:
+                print("clean up:", error)
             signal.alarm(0)
         print("::endgroup::", flush=True)
     for key, why in failed.items():

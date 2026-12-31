@@ -111,7 +111,7 @@ self-compare passes. A failure still deserves a second look.
 GitHub macOS runner, after the method of Flectar Mail's own
 [performance page](https://github.com/flectar/mail/blob/main/docs/performance.md).
 Start it by hand on a branch: workflow "Inbox latency", input `clients`, for
-example `dreamail thunderbird betterbird flectar hyperbox nimbra`. They are
+example `dreamail thunderbird betterbird flectar nimbra`. They are
 measured in that order, each one's results are uploaded as soon as it is done,
 and a run that measures none ends red.
 
@@ -146,8 +146,7 @@ expect.
 - This DreaMail loads a message's text when the mouse button goes down. The
   benchmark lets go of the button at once, so it gives that almost no time; a
   person holds it longer. Its clicks here do not show what that change brings.
-- Hyperbox 0.1.85 has no figures: when an account is added by hand it accepts
-  no test certificate, neither for `localhost` nor for 127.0.0.1.
+- Hyperbox is left out: it accepts only certificates from public authorities.
 - Nimbra 0.1.89 has no figures: it connected and showed its list, but puts an
   answer and its message in one row, so one of the three messages had no row of
   its own and the script scrolled past the other two. Whether its message text
@@ -209,11 +208,10 @@ In run 52724932153 the script failed on Flectar Mail, Hyperbox and Nimbra.
 - After run 52724932153 there are three messages, opened 14 times each for 42
   clicks, all from the ninth row on: where rows are tall the list is scrolled
   until they are in sight, and the text must be as long as that message's was
-  when first opened.
-- Nimbra and Hyperbox replace themselves with a newer version when they quit.
-  On the runner they cannot reach it, and an app whose version changed during
-  the run has no figures.
-- By default Hyperbox keeps the mail of the last 14 days, not all 860 messages.
+  when first opened. After run 52985034710 they are three without an answer and
+  not an answer themselves, which every app shows in a row of their own.
+- Nimbra replaces itself with a newer version when it quits. In the run it
+  cannot reach one, and an app whose version changed has no figures.
 - Memory: `footprint` and RSS 60 s after launch with one of these messages
   open, summed over the app, its descendants and every process macOS holds it
   responsible for (WebKit's).
