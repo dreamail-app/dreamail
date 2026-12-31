@@ -423,10 +423,13 @@ final class SettingsWindowUITests: XCTestCase {
         RunLoop.current.run(until: launched.addingTimeInterval(10))
         let (settings, report) = openDiagnostics(app)
         func text() -> String { (report.value as? String ?? "") + report.label }
-        // Records from earlier runs of the UI-test app may be there too.
+        // Records from earlier runs of the UI-test app may be there too. The
+        // report cuts the start to the whole second (CI run 52942136372:
+        // 10:58:10 against a limit of 10:58:10.06), so cut the limit too.
+        let earliest = Date(timeIntervalSince1970: (launched.timeIntervalSince1970 + 2).rounded(.down))
         func forcedHang() -> Bool {
             hangRecords(text()).contains {
-                $0.start >= launched.addingTimeInterval(2) && $0.duration >= 5 && $0.duration < 8
+                $0.start >= earliest && $0.duration >= 5 && $0.duration < 8
             }
         }
         let refresh = element("diagnostics.refresh", in: settings)
