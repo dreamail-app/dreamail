@@ -672,6 +672,75 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertEqual(asked, 1)
     }
 
+    // MARK: - Marked read while the account is paused
+
+    /// S9 marked read here during a pause, with nothing sent.
+    private func markedInAPause() async throws -> Pace {
+        let p = try await Pace()
+        await p.chat.noteFailure(ChatError.rateLimited(retryAfter: nil), accountId: Self.first)
+        await p.chat.markRead(Self.key(9))
+        XCTAssertEqual(unread(p, 9), false, "read here at once")
+        XCTAssertEqual(marks(p), [])
+        p.clock.now.addTimeInterval(65)
+        return p
+    }
+
+    private func unread(_ p: Pace, _ i: Int) -> Bool? { p.chat.spaces.first { $0.key == Self.key(i) }?.unread }
+
+    private func marks(_ p: Pace) -> [String] {
+        p.h.net.requests.filter { $0.httpMethod == "PATCH" }.map { String(data: $0.httpBody ?? Data(), encoding: .utf8)! }
+    }
+
+    /// Google learns of it when the pause ends, once, up to what was read:
+    /// a message that came meanwhile stays unread.
+    func testAMarkMadeInAPauseIsSentWhenItEnds() async throws {
+        let p = try await markedInAPause()
+        p.arrives(9, "2", minute: 30)
+        // In the cache before the mark goes: the open conversation can be read first.
+        await p.chat.refreshOpen(Self.key(9))
+        XCTAssertEqual(try p.names(9), ["1", "2"])
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertTrue(marks(p).first?.contains("2026-12-01T10:00:00.001Z") == true, "\(marks(p))")
+        XCTAssertEqual(unread(p, 9), true, "the new message")
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(marks(p).count, 1, "once")
+    }
+
+    /// Read further on the phone meanwhile: the older time is not sent.
+    func testAMarkMadeInAPauseNeverMovesGoogleBack() async throws {
+        let p = try await markedInAPause()
+        p.fake.readStates["spaces/S9"] = "2026-12-01T10:20:00Z"
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(marks(p), [])
+        XCTAssertEqual(unread(p, 9), false)
+    }
+
+    /// Google refuses it: unread again here, as for any mark.
+    func testAMarkMadeInAPauseAndRefusedIsUnreadAgain() async throws {
+        let p = try await markedInAPause()
+        let fake = p.fake
+        p.h.net.respond = { request, _ in
+            request.httpMethod == "PATCH" ? (503, "{}", [:]) : fake.answer(request)
+        }
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertEqual(unread(p, 9), true)
+    }
+
+    /// Disconnected or removed in the pause: nothing is sent, not even once
+    /// connected again.
+    func testAMarkMadeInAPauseGoesWithTheAccount() async throws {
+        let p = try await markedInAPause()
+        XCTAssertEqual(p.chat.unsentMarks.count, 1)
+        try await p.chat.disconnect(accountId: Self.first)
+        XCTAssertTrue(p.chat.unsentMarks.isEmpty)
+        let connected = try await p.chat.connect(accountId: Self.first)
+        XCTAssertTrue(connected)
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(marks(p), [])
+    }
+
     /// Disconnected during a mark-as-read, then connected again: the read
     /// states are stored as before.
     func testDisconnectingDuringAMarkReadLeavesNoPairOpen() async throws {

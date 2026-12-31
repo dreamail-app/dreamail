@@ -132,6 +132,10 @@ final class ChatIntegration {
     /// Marks-as-read begun and ended: a read state asked before or during
     /// one may be older and is not stored.
     @ObservationIgnored var readMarks: [ChatSpaceItem.Key: (begun: Int, ended: Int)] = [:]
+    /// Marked read here while the account was paused: Google is told at the
+    /// next poll. `previous` is the read time before.
+    /// shortcut: in memory, so quitting in the pause loses them; store them if that is reported.
+    @ObservationIgnored var unsentMarks: [ChatSpaceItem.Key: (previous: Date?, upTo: Date)] = [:]
     /// `reload`s started, and the last one shown: they can end out of order.
     @ObservationIgnored private var reloads = (started: 0, shown: 0)
     @ObservationIgnored var pace = ChatPace()
@@ -266,6 +270,7 @@ final class ChatIntegration {
         behind[accountId] = nil
         stumbles = stumbles.filter { $0.key.accountId != accountId }
         markStumbles = markStumbles.filter { $0.key.accountId != accountId }
+        unsentMarks = unsentMarks.filter { $0.key.accountId != accountId }
         // A mark still running keeps its pair: cleared, `ended` would never meet `begun` again.
         readMarks = readMarks.filter { $0.key.accountId != accountId || $0.value.begun != $0.value.ended }
         pace.openStopped()

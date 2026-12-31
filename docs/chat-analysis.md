@@ -538,7 +538,8 @@ Per account with Chat connected:
   a server failure twice in a row) sets only that conversation aside, with
   the same backoff; it stays to be read (DEC-339). When it is the open one,
   the panel says so. A mark-as-read that fails is tried again by itself only
-  after the same backoff.
+  after the same backoff. One made during an account's pause shows here
+  at once and is sent at the first poll after it (kept in memory only).
 - **Quota scope:** the quota is per
   project, so a 429 can hit every account at once: the first-launch
   read-state sweep runs at most 4 requests at a time.

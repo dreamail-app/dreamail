@@ -344,6 +344,10 @@ extension ChatIntegration {
             let grant = try await tokens.currentGrant()
             guard isCurrent(accountId, started) else { return }
             noteGrant(grant, accountId: accountId)
+            // First: the read states asked below must not undo them.
+            for (key, mark) in unsentMarks where key.accountId == accountId { await markRead(key, unsent: mark) }
+            guard isCurrent(accountId, started) else { return }
+            guard status(for: accountId) == .connected, !isPaused(accountId) else { throw CancellationError() }
             let account = try await db.read { try ChatStore.account($0, accountId: accountId) }
             guard isCurrent(accountId, started) else { return }
             // The PR 1 consent, or a token from before the cache: a new
@@ -629,12 +633,16 @@ extension ChatIntegration {
     /// its newest message. Without `chat.users.readstate` only here (§7).
     /// When Google refuses, the conversation is unread again here and the
     /// panel says why. `automatic` (seen, not asked for) waits the backoff
-    /// after a failure: unread again, it would be tried every second.
-    func markRead(_ key: ChatSpaceItem.Key, automatic: Bool = false) async {
+    /// after a failure: unread again, it would be tried every second. During
+    /// a pause only here; the next poll sends it (`unsent`).
+    func markRead(_ key: ChatSpaceItem.Key, automatic: Bool = false,
+                  unsent: (previous: Date?, upTo: Date)? = nil) async {
         let accountId = key.accountId
         if automatic, markWait(key) > 0 { return }
         guard status(for: accountId) == .connected || status(for: accountId) == .needsConsent,
-              spaces.first(where: { $0.key == key })?.unread == true else { return }
+              unsent != nil || spaces.first(where: { $0.key == key })?.unread == true else { return }
+        // This mark takes the place of one still to send.
+        unsentMarks[key] = nil
         let started = generation[accountId, default: 0]
         let db = deps.database()
         // The read time before, once it was changed here.
@@ -645,24 +653,35 @@ extension ChatIntegration {
                 try (ChatStore.newestMessage(db, accountId: accountId, space: key.space),
                      ChatSpaceRecord.fetchOne(db, key: ["accountId": accountId, "name": key.space]))
             }
-            guard let row = found.1, let newest = found.0 ?? row.lastActive,
+            guard let row = found.1, let newest = unsent?.upTo ?? found.0 ?? row.lastActive,
                   isCurrent(accountId, started) else { return }
             readMarks[key, default: (0, 0)].begun += 1
             defer { readMarks[key, default: (0, 0)].ended += 1 }
-            try await db.write {
-                try ChatStore.saveReadState($0, accountId: accountId, space: key.space, lastRead: newest)
+            if unsent == nil {
+                try await db.write {
+                    try ChatStore.saveReadState($0, accountId: accountId, space: key.space, lastRead: newest)
+                }
             }
-            restore = .some(row.lastRead)
+            let previous = unsent.map(\.previous) ?? row.lastRead
+            restore = .some(previous)
             written = newest
             await reload()
-            guard status(for: accountId) == .connected, !isPaused(accountId) else { return }
+            guard status(for: accountId) == .connected else { return }
+            guard !isPaused(accountId) else {
+                if isCurrent(accountId, started) { unsentMarks[key] = (previous, newest) }
+                return
+            }
             let tokens = tokenSource(accountId)
             let grant = try await tokens.currentGrant()
             guard grant.canMarkRead, isCurrent(accountId, started) else { return }
             // A millisecond past it: the stored time is cut to milliseconds,
             // and Google moves a later time back to the newest message.
-            try await ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
-                .markRead(space: key.space, at: ChatClient.formatTime(newest.addingTimeInterval(0.001)))
+            let client = ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
+            // Read further elsewhere since: an older time would make it unread there.
+            if unsent != nil, let read = try await client.readState(space: key.space).flatMap(ChatClient.parseTime),
+               read >= newest { return }
+            guard isCurrent(accountId, started) else { return }
+            try await client.markRead(space: key.space, at: ChatClient.formatTime(newest.addingTimeInterval(0.001)))
             markStumbles[key] = nil
         } catch {
             guard isCurrent(accountId, started), !(error is CancellationError),
