@@ -168,6 +168,8 @@ enum PGPOutboundError: Error, Sendable, Equatable {
     case policyViolation
     case keyExpired
     case keyRevoked
+    /// Not the library's: the stored copy holds a revocation (DEC-338).
+    case keyMayBeRevoked
     /// The sender's key has no usable signing subkey.
     case noSigningKey
     /// A recipient's key has no usable encryption subkey.

@@ -1,4 +1,5 @@
 #if canImport(DreaMailRPGP)
+import CryptoKit
 import XCTest
 import GRDB
 
@@ -104,6 +105,17 @@ final class RPGPLinkedTests: XCTestCase {
             let listing = String(decoding: try run(["--with-colons", "--list-keys", userID]), as: UTF8.self)
             return String(try XCTUnwrap(listing.split(separator: "\n")
                 .first { $0.hasPrefix("fpr:") }?.split(separator: ":", omittingEmptySubsequences: false)[9]))
+        }
+
+        /// Primary key and subkeys: `never`, or e.g. `1y` from now.
+        func setExpiry(_ fpr: String, _ expiry: String) throws {
+            try run(unlock("") + ["--quick-set-expire", fpr, expiry])
+            try run(unlock("") + ["--quick-set-expire", fpr, expiry, "*"])
+        }
+
+        func revokeSubkey(_ fpr: String) throws {
+            try run(unlock("") + ["--command-fd", "0", "--edit-key", fpr],
+                    input: Data("key 1\nrevkey\ny\n0\n\ny\nsave\n".utf8))
         }
 
         func publicKey(_ fpr: String) throws -> Data { try run(["--armor", "--export", fpr]) }
@@ -436,7 +448,7 @@ final class RPGPLinkedTests: XCTestCase {
         func storedValidity() async throws -> PGPKeyValidity? {
             let stored = try await engine.store.certificate(alice.summary.key)
             let cert = try XCTUnwrap(stored)
-            return try await engine.inspectKeys(cert).first { $0.key == alice.summary.key }?.validity
+            return try await engine.inspectKeys(cert.armored).first { $0.key == alice.summary.key }?.validity
         }
         // The check of a key just made reads it as the import did.
         let readBack = try await engine.readSecretKeys(alice.secretKey)
@@ -751,6 +763,403 @@ final class RPGPLinkedTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? PGPComposeEncryptionError, .recipientsNotReady(["dave@example.org"]))
         }
+    }
+
+    /// One stored key the library cannot read (here Bob's) affects only
+    /// that key: the others verify, decrypt, are listed and take mail; mail
+    /// to Bob is refused by name; and a file with a good copy of his key
+    /// still imports its other keys. Bob's key is once cut short, which every
+    /// version refuses, and once has a v6 subkey under its v4 primary key,
+    /// which the library refuses since v0.4.2 and reads before.
+    @MainActor
+    func testAStoredKeyTheLibraryCannotReadAffectsOnlyItself() async throws {
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>")
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>")
+        let carol = try await gnupg.makeKey("Carol <carol@example.org>")
+        let bobKey = PGPKeyReference(fingerprint: bob), from = "alice@example.org"
+        let part = Data("Content-Type: text/plain\r\n\r\nHello\r\n".utf8)
+        let signature = try gnupg.detachedSignature(part, by: carol)
+        let clearsigned = try gnupg.clearsign("Hello\n", by: carol)
+        let message = try gnupg.encrypt(part, to: alice, signedBy: carol)
+        let byBob = try gnupg.detachedSignature(part, by: bob)
+
+        func armor(_ packets: [(tag: UInt8, body: Data)], _ kind: String, dropLast cut: Int = 0) -> Data {
+            let bytes = packets.reduce(into: Data()) { out, packet in
+                out.append(contentsOf: [0xC0 | packet.tag, 255])
+                out.append(contentsOf: withUnsafeBytes(of: UInt32(packet.body.count).bigEndian, Array.init))
+                out.append(packet.body)
+            }
+            let text = bytes.dropLast(cut).base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+            return Data("-----BEGIN PGP \(kind) KEY BLOCK-----\n\n\(text)\n-----END PGP \(kind) KEY BLOCK-----\n".utf8)
+        }
+        let publicPackets = PGPPackets.read(try gnupg.publicKey(bob))
+        let secretPackets = PGPPackets.read(try gnupg.secretKey(bob))
+        let (maker, _, _, _) = try makeEngine()
+        let v6 = try await maker.generateKey(PGPKeyGenerationRequest(userID: "V6 <v6@example.org>"),
+                                             passphrase: bobPassphrase)
+        func subkey(_ armored: Data) -> [(tag: UInt8, body: Data)] {
+            Array(PGPPackets.read(armored).drop { ![7, 14].contains($0.tag) }.prefix(2))
+        }
+        XCTAssertEqual(subkey(v6.publicKey).map(\.tag), [14, 2])
+        let mixed = armor(publicPackets + subkey(v6.publicKey), "PUBLIC")
+        let readsMixed = (try? await maker.inspectKeys(mixed)) != nil
+
+        for (name, certificate, secret, reads) in [
+            ("cut short", armor(publicPackets, "PUBLIC", dropLast: 9), armor(secretPackets, "PRIVATE", dropLast: 9), false),
+            ("no last line", Data(armor(publicPackets, "PUBLIC").dropLast(35)),
+             Data(armor(secretPackets, "PRIVATE").dropLast(36)), false),
+            ("v6 subkey", mixed, armor(secretPackets + subkey(v6.secretKey), "PRIVATE"), readsMixed)] {
+            let (engine, secrets, _, q) = try makeEngine()
+            _ = try await engine.importSecretKeys(try gnupg.secretKey(alice))
+            _ = try await engine.importKeys(try gnupg.publicKey(carol))
+            try await engine.store.addCertificates([PGPArmoredKey(key: bobKey, armored: certificate)])
+            try await engine.store.addSecretKeys([PGPArmoredKey(key: bobKey, armored: secret)])
+
+            let detached = try await engine.verifyDetached(signedData: part, signature: signature)
+            let cleartext = try await engine.verifyCleartext(clearsigned)
+            let decrypted = try await engine.decrypt(message)
+            XCTAssertEqual(decrypted.plaintext, part, name)
+            for results in [detached, cleartext.signatures, decrypted.signatures] {
+                guard results.count == 1, case .good(let signer)? = results.first else {
+                    XCTFail("\(name): \(results)")
+                    continue
+                }
+                XCTAssertEqual(signer.key.fingerprint, carol, name)
+            }
+
+            let bobs = try await engine.verifyDetached(signedData: part, signature: byBob)
+            if reads {
+                guard case .good? = bobs.first else { return XCTFail("\(name): \(bobs)") }
+            } else {
+                XCTAssertEqual(bobs, [.unsupported], "\(name): stored, so not an unknown key")
+            }
+
+            let listed = try await engine.keys()
+            XCTAssertEqual(Set(listed.map(\.key.fingerprint)), [alice, bob, carol], name)
+            let row = try XCTUnwrap(listed.first { $0.key == bobKey }, name)
+            XCTAssertEqual(row.validity, reads ? .valid : .unsupported, name)
+            XCTAssertEqual(row.userIDs, ["Bob <bob@example.org>"], "\(name): the row says whose key it is")
+            XCTAssertTrue(row.hasSecretKey, name)
+
+            // Compose.
+            try await q.write {
+                try PGPIdentityTable.set($0, accountId: self.account, address: from,
+                                         key: PGPKeyReference(fingerprint: alice))
+            }
+            let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                                   makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                                   forgetSendPermission: { _ in })
+            let readiness = await center.encryptionReadiness(
+                accountId: account, address: from,
+                recipients: ["carol@example.org", "bob@example.org", "dave@example.org"])
+            XCTAssertEqual(readiness?.recipients.map(\.state),
+                           [.ready(PGPKeyReference(fingerprint: carol)), reads ? .ready(bobKey) : .unsupported, .noKey], name)
+            var envelope = MIMEBuilder.Envelope(from: from, to: "carol@example.org", cc: "", subject: "Plan",
+                                                messageId: "<1@example.org>")
+            let content = MIMEBuilder.Content(bodyText: "The plan\n")
+            _ = try await center.encryptedMessage(envelope, content, accountId: account, address: from,
+                                                  sign: false, passphrase: nil)
+            guard !reads else { continue }
+            envelope.cc = "Bob <bob@example.org>"
+            do {
+                _ = try await center.encryptedMessage(envelope, content, accountId: account, address: from,
+                                                      sign: false, passphrase: nil)
+                XCTFail("\(name): nobody may be left out")
+            } catch {
+                XCTAssertEqual(error as? PGPComposeEncryptionError, .recipientsNotReady(["bob@example.org"]), name)
+            }
+            // Bob's own unreadable key as the sender's.
+            try await q.write { try PGPIdentityTable.set($0, accountId: self.account, address: from, key: bobKey) }
+            let asSender = await center.encryptionReadiness(accountId: account, address: from,
+                                                            recipients: ["carol@example.org"])
+            XCTAssertEqual(asSender?.sender, .unsupported, name)
+
+            // A good copy waits for the unreadable one to be deleted (it may
+            // be revoked); the other key of the file goes in.
+            let dave = try await gnupg.makeKey("Dave \(name) <dave@example.org>")
+            let file = try gnupg.publicKey(bob) + gnupg.publicKey(dave)
+            let first = try await engine.importKeys(file)
+            XCTAssertEqual(first.map(\.validity), [.unsupported, .valid], name)
+            let kept = try await engine.store.certificate(bobKey)
+            XCTAssertEqual(kept?.armored, certificate, name)
+            // The same for secret keys; and alone, the stored copy is blamed.
+            let bobSecret = try gnupg.secretKey(bob)
+            let secrets1 = try await engine.importSecretKeys(bobSecret + gnupg.secretKey(dave))
+            XCTAssertEqual(Dictionary(uniqueKeysWithValues: secrets1.map { ($0.key.fingerprint, $0.hasSecretKey) }),
+                           [bob: false, dave: true], name)
+            let bobStored = try await engine.store.secretKey(bobKey)
+            XCTAssertEqual(bobStored, secret, name)
+            for blamed in [{ _ = try await center.importKeys(bobSecret, accountId: self.account, secret: true) },
+                           { _ = try await center.exportPublicKey(bobKey, accountId: self.account) }]
+                as [() async throws -> Void] {
+                do {
+                    try await blamed()
+                    XCTFail(name)
+                } catch {
+                    XCTAssertEqual(error as? PGPStoredKeyUnreadable, PGPStoredKeyUnreadable(validity: .unsupported), name)
+                }
+            }
+            try await engine.deleteKey(bobKey)
+            let second = try await engine.importKeys(file)
+            XCTAssertEqual(second.map(\.validity), [.valid, .valid], name)
+        }
+    }
+
+    /// DEC-338: a key stored as revoked before the mark existed is marked at
+    /// launch, and stays revoked once the library no longer says so (here the
+    /// stored certificate loses its revocation), until it is deleted.
+    @MainActor
+    func testARevokedKeyStaysRevokedWhateverTheLibrarySaysLater() async throws {
+        let q = try DatabaseQueue(), secrets = MemorySecretKeys(), passphrases = PGPPassphrases()
+        try AppDatabase.migrator.migrate(q, upTo: "v112")
+        let engine = RPGPEngine(bindings: LinkedRPGPBindings(), store: DatabasePGPKeyStore(
+            accountId: account, database: q, secrets: secrets, passphrases: passphrases))
+        let alice = try await engine.generateKey(PGPKeyGenerationRequest(userID: "Alice <alice@example.org>"),
+                                                 passphrase: alicePassphrase)
+        let bob = try await engine.generateKey(PGPKeyGenerationRequest(userID: "Bob <bob@example.org>"),
+                                               passphrase: bobPassphrase)
+        let bobKey = bob.summary.key
+        try await q.write { db in
+            try Account(id: self.account, displayName: self.account, historyId: nil, lastSyncAt: nil,
+                        senderName: "").insert(db)
+            for (key, certificate) in [(alice.summary.key, alice.publicKey), (bobKey, bob.revocation)] {
+                try db.execute(sql: "INSERT INTO pgpKey VALUES (?, ?, ?, 0, ?, NULL)",
+                               arguments: [self.account, key.fingerprint, certificate, Date()])
+            }
+        }
+        try AppDatabase.migrator.migrate(q)
+        try await engine.store.addSecretKeys([alice, bob].map {
+            PGPArmoredKey(key: $0.summary.key, armored: $0.secretKey)
+        })
+        await PGPCenter.rememberRevokedKeys(database: q, secrets: secrets)
+        try await q.write { db in
+            try PGPIdentityTable.set(db, accountId: self.account, address: "alice@example.org", key: alice.summary.key)
+            try PGPIdentityTable.set(db, accountId: self.account, address: "bob@example.org", key: bobKey)
+            try db.execute(sql: "UPDATE pgpKey SET certificate = ? WHERE fingerprint = ?",
+                           arguments: [bob.publicKey, bobKey.fingerprint])
+        }
+        let reading = try await engine.inspectKeys(bob.publicKey)
+        XCTAssertEqual(reading.map(\.validity), [.valid], "the library no longer says revoked")
+
+        let listed = try await engine.keys()
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: listed.map { ($0.key, $0.validity) }),
+                       [alice.summary.key: .valid, bobKey: .revoked])
+        let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                               makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                               forgetSendPermission: { _ in })
+        let toBob = await center.encryptionReadiness(accountId: account, address: "alice@example.org",
+                                                     recipients: ["bob@example.org"])
+        XCTAssertEqual(toBob?.recipients.map(\.state), [.revoked])
+        let fromBob = await center.encryptionReadiness(accountId: account, address: "bob@example.org",
+                                                       recipients: ["alice@example.org"])
+        XCTAssertEqual(fromBob?.sender, .revoked)
+
+        passphrases.set(bobPassphrase, accountId: account)
+        let body = Data("Hello\r\n".utf8)
+        await assertOutbound(.keyRevoked) { _ = try await engine.signDetached(body, signer: bobKey) }
+        let (elsewhere, _, theirPassphrases, _) = try makeEngine()
+        _ = try await elsewhere.importSecretKeys(bob.secretKey)
+        theirPassphrases.set(bobPassphrase, accountId: account)
+        let signature = try await elsewhere.signDetached(body, signer: bobKey).armored
+        let checked = try await engine.verifyDetached(signedData: body, signature: signature)
+        guard case .keyNotValid(let signer)? = checked.first else { return XCTFail("\(checked)") }
+        XCTAssertEqual(signer.validity, .revoked)
+
+        let copy = try await engine.importKeys(bob.publicKey)
+        XCTAssertEqual(copy.map(\.validity), [.revoked], "DEC-064: a copy does not undo it")
+        try await engine.deleteKey(bobKey)
+        let afterDelete = try await engine.importKeys(bob.publicKey)
+        XCTAssertEqual(afterDelete.map(\.validity), [.valid])
+        // An import marks a revoked key itself.
+        _ = try await engine.importKeys(bob.revocation)
+        let marked = try await engine.store.certificate(bobKey)
+        XCTAssertEqual(marked?.revoked, true)
+    }
+
+    /// The user's own key, whose certificate alone cannot be read: its secret
+    /// half still decrypts, but a signature by it is not good, since the
+    /// certificate may hold a revocation (and here does, in the second case).
+    func testASignatureByAKeyWithAnUnreadableCertificateIsNotGood() async throws {
+        let (engine, _, passphrases, _) = try makeEngine()
+        let alice = try await generatedKey("Alice <alice@example.org>", passphrase: alicePassphrase, into: engine)
+        let key = alice.summary.key, body = Data("Hello\r\n".utf8)
+        passphrases.set(alicePassphrase, accountId: account)
+        let message = try await engine.signEncrypt(body, PGPEncryptionRequest(sender: key, recipients: [key])).armored
+        for (certificate, validity) in [(alice.publicKey, PGPKeyValidity.unsupported), (alice.revocation, .maybeRevoked)] {
+            // The last packet loses its end.
+            let packets = PGPPackets.read(certificate)
+            let bytes = packets.reduce(into: Data()) { out, packet in
+                let count = UInt32(packet.body.count)
+                out += Data([0xC0 | packet.tag, 255]) + withUnsafeBytes(of: count.bigEndian) { Data($0) } + packet.body
+            }
+            let cut = Data("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n\(bytes.dropLast(9).base64EncodedString())\n-----END PGP PUBLIC KEY BLOCK-----\n".utf8)
+            for stored in [cut, Data(certificate.dropLast(36))] {
+                try await engine.store.addCertificates([PGPArmoredKey(key: key, armored: stored)])
+                let decrypted = try await engine.decrypt(message)
+                XCTAssertEqual(decrypted.plaintext, body)
+                if validity == .maybeRevoked {
+                    guard case .keyNotValid(let signer)? = decrypted.signatures.first else {
+                        return XCTFail("\(decrypted.signatures)")
+                    }
+                    XCTAssertEqual(signer.validity, .maybeRevoked)
+                } else {
+                    XCTAssertEqual(decrypted.signatures, [.unsupported])
+                }
+                let listed = try await engine.keys()
+                XCTAssertEqual(listed.map(\.validity), [validity])
+                XCTAssertEqual(listed.map(\.hasSecretKey), [true])
+                await assertOutbound(validity == .maybeRevoked ? .keyMayBeRevoked : .malformed) {
+                    _ = try await engine.signDetached(body, signer: key)
+                }
+            }
+        }
+    }
+
+    /// A P-256 key, or its encryption subkey, revoked with SHA-1: v0.4.2 no
+    /// longer counts that revocation. GnuPG does not make one, so the test
+    /// builds the certificate. The key was stored by a version without the
+    /// mark: it is revoked if this library still counts it, else it may be.
+    @MainActor
+    func testARevocationWithAShortHashStillCounts() async throws {
+        for (name, revoked, sha1) in [("key, SHA-1", UInt8(0x20), true), ("subkey, SHA-1", 0x28, true),
+                                      ("subkey, SHA-256", 0x28, false)] {
+            let certificate = try Self.p256Certificate("Bob <bob@example.org>", revoking: revoked, sha1: sha1)
+            let (engine, secrets, _, q) = try makeEngine()
+            let alice = try await generatedKey("Alice <alice@example.org>", passphrase: alicePassphrase, into: engine)
+            let read = try await engine.inspectKeys(certificate)
+            let bobKey = try XCTUnwrap(read.first?.key, name)
+            let expected: PGPKeyValidity = read[0].validity == .revoked ? .revoked : sha1 ? .maybeRevoked : .valid
+            try await engine.store.addCertificates([PGPArmoredKey(key: bobKey, armored: certificate)])
+            try await q.write {
+                try PGPIdentityTable.set($0, accountId: self.account, address: "alice@example.org", key: alice.summary.key)
+            }
+            await PGPCenter.rememberRevokedKeys(database: q, secrets: secrets)
+            let listed = try await engine.keys()
+            XCTAssertEqual(listed.first { $0.key == bobKey }?.validity, expected, name)
+            let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                                   makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                                   forgetSendPermission: { _ in })
+            let readiness = await center.encryptionReadiness(accountId: account, address: "alice@example.org",
+                                                             recipients: ["bob@example.org"])
+            XCTAssertEqual(readiness?.recipients.map(\.state), [
+                expected == .revoked ? .revoked : expected == .maybeRevoked ? .maybeRevoked : .unsupported], name)
+        }
+    }
+
+    /// An old export, still valid, does not bring back a subkey revoked since.
+    func testAnOldExportDoesNotUndoASubkeyRevocation() async throws {
+        let fingerprint = try await gnupg.makeKey("Alice <alice@example.org>")
+        let (engine, _, _, _) = try makeEngine()
+        let old = try gnupg.publicKey(fingerprint)
+        try gnupg.revokeSubkey(fingerprint)
+        let new = try gnupg.publicKey(fingerprint)
+        for (file, kept) in [(old, false), (new, false), (old, true), (new, false)] {
+            let imported = try await engine.importKeys(file)
+            XCTAssertEqual(imported.map(\.keptOverOlderCopy), [kept])
+            XCTAssertEqual(imported.map(\.validity), [.valid])
+        }
+        let listed = try await engine.keys()
+        XCTAssertEqual(listed.map(\.canEncryptOutbound), [false])
+    }
+
+    /// The certificate was renewed, the secret copy says expired: signing
+    /// goes by the certificate, and so does the list. An old export of the
+    /// key, imported later, does not undo the renewal.
+    func testARenewedCertificateSignsWithTheOldSecretCopy() async throws {
+        let fingerprint = try await gnupg.makeKey("Alice <alice@example.org>")
+        let (engine, _, passphrases, _) = try makeEngine()
+        try gnupg.setExpiry(fingerprint, "1y")
+        let old = try await engine.reprotectSecretKey(try gnupg.secretKey(fingerprint), passphrase: alicePassphrase)
+        let oldExport = try gnupg.publicKey(fingerprint)
+        _ = try await engine.importSecretKeys(old)
+        try gnupg.setExpiry(fingerprint, "never")
+        let key = PGPKeyReference(fingerprint: fingerprint), body = Data("Hello\r\n".utf8)
+        let renewed = try gnupg.publicKey(fingerprint)
+        try await engine.store.addCertificates([PGPArmoredKey(key: key, armored: renewed)])
+        passphrases.set(alicePassphrase, accountId: account)
+
+        let later = RPGPEngine(bindings: LinkedRPGPBindings(), store: engine.store,
+                               now: { Date(timeIntervalSinceNow: 2 * 365 * 86_400) })
+        let secretCopy = try await later.inspectKeys(old)
+        XCTAssertEqual(secretCopy.map(\.validity), [.expired])
+        let imported = try await later.importKeys(oldExport)
+        XCTAssertEqual(imported.map(\.validity), [.valid])
+        let kept = try await engine.store.certificate(key)
+        XCTAssertEqual(kept?.armored, renewed)
+        let listed = try await later.keys()
+        XCTAssertEqual(listed.map(\.validity), [.valid])
+        XCTAssertEqual(listed.map(PGPIdentityTable.canSign), [true])
+        let signature = try await later.signDetached(body, signer: key)
+        guard case .good? = try await later.verifyDetached(signedData: body, signature: signature.armored).first else {
+            return XCTFail("the signature does not verify")
+        }
+    }
+
+    /// A user ID revoked with SHA-1 makes v0.4.2 read the key as broken, with
+    /// no user IDs: it still counts for its address, so no other key is
+    /// chosen there. A library that counts the revocation drops the user ID.
+    func testABrokenKeyStillCountsForItsAddress() async throws {
+        let (engine, _, _, _) = try makeEngine()
+        let first = try Self.p256Certificate("Bob <bob@example.org>", revoking: 0x30, sha1: true)
+        let second = try Self.p256Certificate("Bob <bob@example.org>", revoking: 0x28, sha1: false)
+        let read = try await engine.inspectKeys(first + second)
+        XCTAssertEqual(read.map(\.userIDs.count), [0, 1])
+        XCTAssertEqual(read.last?.validity, .valid)
+        try await engine.store.addCertificates(zip(read, [first, second]).map { PGPArmoredKey(key: $0.key, armored: $1) })
+        let state = PGPComposeEncryption.candidate(for: "bob@example.org", in: try await engine.keys())
+        XCTAssertEqual(state, read[0].validity == .broken ? .severalKeys : .ready(read[1].key), "\(read[0].validity)")
+    }
+
+    /// A v4 certificate: P-256 primary key, one user ID, a P-256 encryption
+    /// subkey, and a revocation (type 0x20, 0x28 or 0x30), all signed with SHA-256
+    /// but the revocation with `sha1`.
+    private static func p256Certificate(_ userID: String, revoking type: UInt8, sha1: Bool) throws -> Data {
+        func big(_ value: Int, _ octets: Int) -> Data {
+            Data((0..<octets).reversed().map { UInt8(truncatingIfNeeded: value >> (8 * $0)) })
+        }
+        func mpi(_ bytes: Data) -> Data {
+            let value = Data(bytes.drop { $0 == 0 })
+            return big(value.count * 8 - (value.first?.leadingZeroBitCount ?? 0), 2) + value
+        }
+        let signing = P256.Signing.PrivateKey(), created = Int(Date().timeIntervalSince1970) - 3600
+        let curve = Data([8, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07])
+        func key(_ algorithm: UInt8, _ point: Data) -> Data {
+            Data([4]) + big(created, 4) + Data([algorithm]) + curve + mpi(point)
+        }
+        let primary = key(19, signing.publicKey.x963Representation)
+        let subkey = key(18, P256.KeyAgreement.PrivateKey().publicKey.x963Representation) + Data([3, 1, 8, 7])
+        func framed(_ key: Data) -> Data { Data([0x99]) + big(key.count, 2) + key }
+        let fingerprint = Data(Insecure.SHA1.hash(data: framed(primary)))
+        func signature(_ type: UInt8, over signed: Data, flags: UInt8? = nil, sha1: Bool = false) throws -> Data {
+            var subpackets = Data([5, 2]) + big(created, 4) + Data([22, 33, 4]) + fingerprint
+            if let flags { subpackets += Data([2, 27, flags]) }
+            let head = Data([4, type, 19, sha1 ? 2 : 8]) + big(subpackets.count, 2) + subpackets
+            let hashed = framed(primary) + signed + head + Data([4, 0xFF]) + big(head.count, 4)
+            let raw: Data, digest: Data
+            if sha1 {
+                let hash = Insecure.SHA1.hash(data: hashed)
+                (raw, digest) = (try signing.signature(for: hash).rawRepresentation, Data(hash))
+            } else {
+                let hash = SHA256.hash(data: hashed)
+                (raw, digest) = (try signing.signature(for: hash).rawRepresentation, Data(hash))
+            }
+            return head + big(0, 2) + digest.prefix(2) + mpi(raw.prefix(32)) + mpi(raw.suffix(32))
+        }
+        let name = Data(userID.utf8), identity = Data([0xB4]) + big(name.count, 4) + name
+        var packets: [(tag: UInt8, body: Data)] = [
+            (6, primary), (13, name),
+            (2, try signature(0x13, over: identity, flags: 3)),
+            (14, subkey), (2, try signature(0x18, over: framed(subkey), flags: 12))]
+        if type == 0x20 {
+            packets.insert((2, try signature(type, over: Data(), sha1: sha1)), at: 1)
+        } else if type == 0x30 {
+            packets.insert((2, try signature(type, over: identity, sha1: sha1)), at: 3)
+        } else {
+            packets.append((2, try signature(type, over: framed(subkey), sha1: sha1)))
+        }
+        let bytes = packets.reduce(into: Data()) { $0 += Data([0xC0 | $1.tag, 255]) + big($1.body.count, 4) + $1.body }
+        let text = bytes.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+        return Data("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n\(text)\n-----END PGP PUBLIC KEY BLOCK-----\n".utf8)
     }
 
     /// A message signed in the app (A's key, made at run time) as each
