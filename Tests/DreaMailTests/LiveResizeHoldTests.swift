@@ -73,9 +73,9 @@ final class LiveResizeHoldTests: XCTestCase {
     private func startLiveResize(_ window: NSWindow) { window.perform(NSSelectorFromString("_startLiveResize")) }
     private func endLiveResize(_ window: NSWindow) { window.perform(NSSelectorFromString("_endLiveResize")) }
 
-    private func assertLayoutChanges(_ window: NSWindow, from before: [NSTableView], within seconds: Double = 5,
-                                     _ message: String, line: UInt = #line) {
-        settle(window, seconds) { Set(lists(window)).isDisjoint(with: before) }
+    private func assertLayoutChanges(_ window: NSWindow, from before: [NSTableView], _ message: String,
+                                     line: UInt = #line) {
+        settle(window) { Set(lists(window)).isDisjoint(with: before) }
         XCTAssertTrue(Set(lists(window)).isDisjoint(with: before), message, line: line)
     }
 
@@ -118,8 +118,23 @@ final class LiveResizeHoldTests: XCTestCase {
         assertLayoutChanges(window, from: before, "released by its own")
     }
 
+    /// The main thread busy right after the mouse went up: the Lists still end
+    /// their resize before they are removed.
+    func testABlockedMainThreadDoesNotReleaseEarly() {
+        let window = makeWindow()
+        let before = lists(window)
+        startLiveResize(window)
+        resize(window, to: narrow)
+        endLiveResize(window)
+        Thread.sleep(forTimeInterval: 2.1)
+        assertLayoutChanges(window, from: before, "then the layout changes")
+        for list in before {
+            XCTAssertLessThan(list.subviews.count, 50, "removed after its own resize ended")
+        }
+    }
+
     /// Lists that never report the end of their resize: the layout applies
-    /// 2 s after the window's end, and a drag begun meanwhile keeps it.
+    /// 2 to 3 s after the window's end, and a drag begun meanwhile keeps it.
     func testTheWaitForTheListsHasADeadline() throws {
         let window = makeWindow()
         try XCTUnwrap(window.contentView).addSubview(StuckList())
@@ -131,10 +146,10 @@ final class LiveResizeHoldTests: XCTestCase {
         XCTAssertEqual(lists(window), before, "waits for the Lists")
 
         startLiveResize(window)
-        settle(window, 2)
+        settle(window, 3)
         XCTAssertEqual(lists(window), before, "the first deadline does not end the second drag")
         endLiveResize(window)
-        assertLayoutChanges(window, from: before, within: 3, "applied past the deadline")
+        assertLayoutChanges(window, from: before, "applied past the deadline")
     }
 
     /// The main window goes through it: its mode comes from the held one.
