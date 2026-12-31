@@ -39,14 +39,17 @@ final class ChatTranscriptScrollTests: XCTestCase {
                     LazyVStack(alignment: .leading, spacing: 6) {
                         let firstUnread = messages.firstIndex(where: \.unread)
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                            if index == firstUnread { Text("Unread").id(ChatTranscriptScroll.unreadId) }
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(message.text)
-                                if shell.editing?.messageId == message.id { Color.clear.frame(height: 60) }
-                                // Nothing until the card is there, as a link's.
-                                Color.clear.frame(height: chat.cards.contains(message.text) ? 84 : 0)
+                            VStack(alignment: .leading, spacing: 6) {
+                                if index == firstUnread { Text("Unread") }
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(message.text)
+                                    if shell.editing?.messageId == message.id { Color.clear.frame(height: 60) }
+                                    // Nothing until the card is there, as a link's.
+                                    Color.clear.frame(height: chat.cards.contains(message.text) ? 84 : 0)
+                                }
+                                .background(RowMark(id: message.id))
                             }
-                            .background(RowMark(id: message.id))
+                            .modifier(ChatTranscriptScroll.Row(id: message.id))
                             .id(message.id)
                         }
                     }
@@ -66,16 +69,20 @@ final class ChatTranscriptScrollTests: XCTestCase {
 
     private func message(_ n: Int, unread: Bool = false) -> ChatMessageItem {
         ChatMessageItem(id: "m\(n)", senderName: "Bo", isOwn: false, created: Date(timeIntervalSince1970: Double(n)),
-                        text: Array(repeating: "Message \(n)", count: 1 + n * 7 % 5).joined(separator: "\n"),
+                        text: Array(repeating: "Message \(n)", count: 1 + abs(n) * 7 % 5).joined(separator: "\n"),
                         unread: unread)
     }
 
     /// Opens a conversation of 40 messages, the last `unread` ones unread.
     private func open(unread: Int = 0) {
+        open(cached: (0..<40).map { message($0, unread: $0 >= 40 - unread) })
+    }
+
+    private func open(cached: [ChatMessageItem]) {
         shell = ChatShell(demo: true)
         shell.openedId = bo
         chat = Chat()
-        chat.cached = (0..<40).map { message($0, unread: $0 >= 40 - unread) }
+        chat.cached = cached
         window = makeWindow()
         settle()
     }
@@ -239,14 +246,15 @@ final class ChatTranscriptScrollTests: XCTestCase {
 
     func testOpensAtTheUnreadLineAndARestoreKeepsThePlace() {
         open(unread: 25)
-        XCTAssertEqual(shell.scrollAnchors[bo], ChatTranscriptScroll.unreadId)
+        XCTAssertEqual(shell.scrollAnchors[bo], "m15")
+        XCTAssertEqual(place(of: "m15")?.top ?? 0, 22, accuracy: 1, "below the line")
         let line = gap
         XCTAssertGreaterThan(line, 100, "not at the end")
         restore()
         XCTAssertEqual(gap, line, accuracy: 1, "restored at the line")
         scroll(-300)
         let top = shell.scrollAnchors[bo]
-        XCTAssertNotEqual(top, ChatTranscriptScroll.unreadId)
+        XCTAssertNotEqual(top, "m15")
         // The message at the top, in full: at most its height away.
         let place = gap
         restore()
@@ -277,7 +285,7 @@ final class ChatTranscriptScrollTests: XCTestCase {
         let place = offset
         shell.openedId = bo
         XCTAssertFalse(shell.atEnd)
-        XCTAssertEqual(shell.scrollAnchors[bo], ChatTranscriptScroll.unreadId)
+        XCTAssertEqual(shell.scrollAnchors[bo], "m15")
         chat.cached.append(message(40, unread: true))
         chat.cards.insert(message(39).text)
         settle()
@@ -323,11 +331,9 @@ final class ChatTranscriptScrollTests: XCTestCase {
 
     /// The order SwiftUI gave after a width change.
     func testTheTopIsTheFirstMessageInWhateverOrderTheRowsCome() {
-        let messages = (0..<40).map { message($0, unread: $0 >= 27) }, line = ChatTranscriptScroll.unreadId
+        let messages = (0..<40).map { message($0) }
         func top(_ ids: String...) -> String? { ChatTranscriptScroll.top(of: ids, in: messages) }
-        XCTAssertEqual(top("m27", "m31", line, "m28", "m22", "m23", "m26"), "m22")
-        XCTAssertEqual(top("m28", "m27", line), line)
-        XCTAssertEqual(top("m30", "m29"), "m29", "the line is further up")
+        XCTAssertEqual(top("m27", "m31", "m28", "m22", "m23", "m26"), "m22")
         XCTAssertNil(top())
     }
 
@@ -376,5 +382,101 @@ final class ChatTranscriptScrollTests: XCTestCase {
         chat.cached.append(message(41))
         settle(1)
         assertAtEnd("a short one after it")
+    }
+
+    // MARK: - Older messages above
+
+    /// The cached messages show first, then up to 200 from Google.
+    private func addOlder(_ count: Int) {
+        chat.cached = (1...count).reversed().map { message(-$0) } + chat.cached
+        settle()
+    }
+
+    private func assertStays(_ row: String, at top: CGFloat, accuracy: CGFloat = 1, _ what: String,
+                             line: UInt = #line) throws {
+        XCTAssertEqual(try XCTUnwrap(place(of: row), what, line: line).top, top, accuracy: accuracy, what, line: line)
+    }
+
+    func testOlderMessagesAboveDoNotMoveTheRows() throws {
+        for count in [1, 5, 20, 50, 150] {
+            for unread in [25, 0] {
+                open(unread: unread)
+                if unread == 0 { scroll(500) }
+                let row = try XCTUnwrap(chat.cached.first { (place(of: $0.id)?.top ?? -1) > 50 }).id
+                let top = try XCTUnwrap(place(of: row)).top, saved = shell.scrollAnchors[bo]
+                addOlder(count)
+                try assertStays(row, at: top, "\(count) older, \(unread) unread")
+                XCTAssertEqual(shell.scrollAnchors[bo], saved, "\(count) older, \(unread) unread")
+                chat.cached.append(message(40))
+                settle()
+                try assertStays(row, at: top, "then a new one, \(count) older, \(unread) unread")
+            }
+        }
+    }
+
+    func testOlderMessagesAboveDoNotMoveTheMessageBeingEdited() throws {
+        for count in [1, 10, 150] {
+            for id in ["m39", "m36"] {
+                open()
+                shell.editing = .init(spaceId: bo, messageId: id)
+                settle(0.8)
+                let top = try XCTUnwrap(place(of: id)).top
+                addOlder(count)
+                // At the very end, up to the next layout, SwiftUI may count
+                // the new content a few points short.
+                try assertStays(id, at: top, accuracy: 10, "\(count) older, editing \(id)")
+                shell.editing = nil
+                settle()
+                assertAtEnd("closed, \(count) older, \(id)")
+            }
+        }
+    }
+
+    func testOlderMessagesAboveLeaveTheViewAtTheEnd() {
+        for count in [1, 50, 150] {
+            open()
+            addOlder(count)
+            assertAtEnd("\(count) older")
+        }
+    }
+
+    /// A full window drops its oldest message for each new one.
+    func testTheOldestMessageDroppedForANewOneDoesNotMoveTheRows() throws {
+        open()
+        scroll(500)
+        let row = try XCTUnwrap(chat.cached.first { (place(of: $0.id)?.top ?? -1) > 50 }).id
+        let top = try XCTUnwrap(place(of: row)).top
+        for n in 40...44 {
+            chat.cached.removeFirst()
+            chat.cached.append(message(n))
+            settle()
+            try assertStays(row, at: top, "message \(n)")
+        }
+    }
+
+    // MARK: - Back to the end
+
+    /// The compose box grew during the edit by more than its field takes.
+    func testTheEditClosedNearTheEndGoesToTheEnd() {
+        open()
+        shell.editing = .init(spaceId: bo, messageId: "m39")
+        settle(0.8)
+        chat.composeHeight = 140
+        settle()
+        shell.editing = nil
+        settle()
+        assertAtEnd("closed")
+    }
+
+    func testAShortUnreadConversationFollowsATallMessage() {
+        open(cached: [message(0), message(1), message(2, unread: true)])
+        var tall = message(3)
+        tall.text = Array(repeating: "line", count: 60).joined(separator: "\n")
+        chat.cached.append(tall)
+        settle()
+        assertAtEnd("the tall message")
+        chat.cached.append(message(4))
+        settle()
+        assertAtEnd("and the next")
     }
 }

@@ -4,7 +4,8 @@ import SwiftUI
 /// stays at the end, whatever grows (a new message, a link's card that loads
 /// later, the compose box); scrolled up to read, nothing moves; a message
 /// sent from here always shows. Around the conversation's rows, each with
-/// its message's id. In Chat/, so the unit tests drive it.
+/// its message's id and a `Row` (the "Unread" line is in the row of the first
+/// unread message). In Chat/, so the unit tests drive it.
 struct ChatTranscriptScroll: ViewModifier {
     let shell: ChatShell
     let spaceId: String
@@ -15,8 +16,8 @@ struct ChatTranscriptScroll: ViewModifier {
     /// This view is at the end, and stays there. Its own: another window may
     /// show the same conversation further up.
     @State private var atEnd = true
+    @State private var layout = Layout()
 
-    static let unreadId = "chatPanel.unreadLine"
     /// The whole content, padding included. The last row is not the end: a
     /// view that stops a few points short of it no longer follows.
     private static let contentId = "chatPanel.content"
@@ -28,8 +29,16 @@ struct ChatTranscriptScroll: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        // Here, before the new rows are laid out: after, the place is lost.
+        let _ = layout.update(messages, holds: placed && (!atEnd || editing))
         ScrollViewReader { proxy in
-            ScrollView { content.scrollTargetLayout().id(Self.contentId) }
+            ScrollView {
+                content.scrollTargetLayout()
+                    .coordinateSpace(.named(Self.contentId))
+                    .environment(\.chatTranscriptLayout, layout)
+                    .background { MessageScrollHold.Marker(hold: layout.content) }
+                    .id(Self.contentId)
+            }
                 .defaultScrollAnchor(.bottom)
                 // A message being edited stays where it is (nil would mean
                 // the anchor above).
@@ -37,13 +46,13 @@ struct ChatTranscriptScroll: ViewModifier {
                 // Read only: a two-way `scrollPosition(id:)` holds the message
                 // it last saw at the top, and goes back to it at every change.
                 .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { ids in
-                    if placed { shell.scrollAnchors[spaceId] = Self.top(of: ids, in: messages) }
+                    if placed, layout.held == nil { shell.scrollAnchors[spaceId] = Self.top(of: ids, in: messages) }
                 }
                 .onScrollGeometryChange(for: AskAILayout.ScrollMetrics.self) {
                     .init(offsetY: $0.contentOffset.y, containerHeight: $0.containerSize.height,
                           contentHeight: $0.contentSize.height)
                 } action: { old, new in
-                    guard placed else { return }
+                    guard placed, layout.held == nil else { return }
                     // Only a scroll leaves the end, never a size that changes.
                     let resized = old.containerHeight != new.containerHeight
                         || (old.contentHeight != new.contentHeight && abs(old.offsetY - new.offsetY) <= 0.5)
@@ -58,6 +67,11 @@ struct ChatTranscriptScroll: ViewModifier {
                 // The first messages of a transcript that loads after opening.
                 .onChange(of: messages.isEmpty) { _, empty in if !placed, !empty { place(proxy) } }
                 .onChange(of: shell.sends[spaceId]) { scroll(proxy, to: nil) }
+                // Older messages came in above: back to the rows on screen.
+                .onChange(of: messages.first?.id) {
+                    if let held = layout.held { scroll(proxy, to: held.row, at: held.anchor) }
+                }
+                .onChange(of: editing) { _, open in if !open, atEnd { scroll(proxy, to: nil) } }
                 .onChange(of: shell.editing) { _, open in
                     guard let open, open.spaceId == spaceId else { return }
                     withAnimation { proxy.scrollTo(open.messageId) }
@@ -68,7 +82,7 @@ struct ChatTranscriptScroll: ViewModifier {
     /// Restored from the bar (or a layout change): where it was. Else the
     /// "Unread" line when there are unread messages, else the end.
     private func place(_ proxy: ScrollViewProxy) {
-        let unread = messages.contains(where: \.unread) ? Self.unreadId : nil
+        let unread = messages.first(where: \.unread)?.id
         let row = (shell.atEnd ? nil : shell.scrollAnchors[spaceId]) ?? unread
         atEnd = row == nil
         shell.atEnd = atEnd
@@ -77,20 +91,71 @@ struct ChatTranscriptScroll: ViewModifier {
     }
 
     /// The topmost of the visible rows: after a width change they come in no
-    /// certain order. The "Unread" line is above an unread message.
+    /// certain order.
     static func top(of ids: [String], in messages: [ChatMessageItem]) -> String? {
-        let first = messages.first { ids.contains($0.id) }
-        return first?.unread == true && ids.contains(unreadId) ? unreadId : first?.id
+        messages.first { ids.contains($0.id) }?.id
     }
 
-    /// `row` at the top, or the end. Again after layout, twice: rows not laid
+    /// `row` at `anchor`, or the end. Again after layout, twice: rows not laid
     /// out yet are estimates, and the first pass lays out those it lands on.
-    private func scroll(_ proxy: ScrollViewProxy, to row: String?) {
-        func go() { proxy.scrollTo(row ?? Self.contentId, anchor: row == nil ? .bottom : .top) }
+    private func scroll(_ proxy: ScrollViewProxy, to row: String?, at anchor: UnitPoint = .top) {
+        func go() { proxy.scrollTo(row ?? Self.contentId, anchor: row == nil ? .bottom : anchor) }
         go()
         DispatchQueue.main.async {
             go()
-            DispatchQueue.main.async { go(); placed = true }
+            DispatchQueue.main.async {
+                go()
+                placed = true
+                layout.held = nil
+            }
         }
     }
+
+    /// On each message's row: tells the view where it is.
+    struct Row: ViewModifier {
+        let id: String
+        @Environment(\.chatTranscriptLayout) private var layout
+
+        func body(content: Content) -> some View {
+            // In the content, not in the view: nothing to do on a scroll.
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChatTranscriptScroll.contentId)) }
+                action: { layout?.rows[id] = $0 }
+                .onDisappear { layout?.rows[id] = nil }
+        }
+    }
+
+    /// Where the rows are. Not observed: only read to keep the place when
+    /// older messages come in above.
+    @MainActor
+    final class Layout {
+        var rows: [String: CGRect] = [:]
+        /// Only for its view behind the content, which knows what is on
+        /// screen: SwiftUI may not report the last of several scrolls.
+        let content = MessageScrollHold()
+        private var messages: [ChatMessageItem] = []
+        /// The row to put back, and where: the same point of the row and of
+        /// the view (`scrollTo`'s anchor).
+        var held: (row: String, anchor: UnitPoint)?
+
+        /// Older messages above, not the oldest one gone: a full window drops
+        /// one for each that arrives.
+        func update(_ new: [ChatMessageItem], holds: Bool) {
+            defer { messages = new }
+            guard holds, held == nil, let first = new.first?.id, first != messages.first?.id,
+                  !messages.contains(where: { $0.id == first }),
+                  let marker = content.marker, let clip = marker.enclosingScrollView?.contentView else { return }
+            let view = marker.convert(clip.bounds, from: clip)
+            // The topmost on screen, unless it is gone.
+            guard let top = messages.first(where: { message in
+                (rows[message.id]?.maxY ?? -.infinity) > view.minY && new.contains { $0.id == message.id }
+            })?.id, let row = rows[top] else { return }
+            // Not within 0...1 for a row partly out of the view.
+            let room = view.height - row.height
+            held = (top, abs(room) > 1 ? UnitPoint(x: 0, y: (row.minY - view.minY) / room) : .top)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry fileprivate var chatTranscriptLayout: ChatTranscriptScroll.Layout?
 }

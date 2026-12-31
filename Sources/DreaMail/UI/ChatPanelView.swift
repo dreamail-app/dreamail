@@ -479,15 +479,19 @@ struct ChatConversationView: View {
             LazyVStack(alignment: .leading, spacing: 6) {
                 let firstUnread = messages.firstIndex(where: \.unread)
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                    if index == firstUnread { unreadLine.id(ChatTranscriptScroll.unreadId) }
-                    ChatPanelMessageRow(shell: shell, spaceId: space.id, accountId: space.accountId,
-                                        message: message,
-                                        showsHeader: Self.startsGroup(messages, at: index),
-                                        onReply: { shell.reply(to: message, in: space.id) },
-                                        onRetry: {
-                                            Task { await shell.retry(space.id, messageId: message.id) }
-                                        })
-                        .id(message.id)
+                    // One row with its message: scrolling to that shows both.
+                    VStack(alignment: .leading, spacing: 6) {
+                        if index == firstUnread { unreadLine }
+                        ChatPanelMessageRow(shell: shell, spaceId: space.id, accountId: space.accountId,
+                                            message: message,
+                                            showsHeader: Self.startsGroup(messages, at: index),
+                                            onReply: { shell.reply(to: message, in: space.id) },
+                                            onRetry: {
+                                                Task { await shell.retry(space.id, messageId: message.id) }
+                                            })
+                    }
+                    .modifier(ChatTranscriptScroll.Row(id: message.id))
+                    .id(message.id)
                 }
             }
             .padding(12)
@@ -524,7 +528,7 @@ struct ChatConversationView: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Unread")
-        .accessibilityIdentifier(ChatTranscriptScroll.unreadId)
+        .accessibilityIdentifier("chatPanel.unreadLine")
     }
 
     static func startsGroup(_ messages: [ChatMessageItem], at index: Int) -> Bool {
