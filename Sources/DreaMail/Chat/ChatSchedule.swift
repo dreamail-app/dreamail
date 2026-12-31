@@ -250,6 +250,7 @@ extension ChatShell {
                                    threadName: row.threadName, state: .sending)
         outbox[id, default: []].removeAll { $0.id == row.messageId }
         outbox[id, default: []].append(item)
+        sends[id, default: 0] += 1
         await deliver(id, messageId: row.messageId)
         if outbox[id]?.contains(where: { $0.id == row.messageId && $0.state == .failed }) == true {
             // Shown once, as the scheduled row's "Not sent".
