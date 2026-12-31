@@ -256,9 +256,7 @@ struct PGPKeySettings: View {
             Button("Delete", role: .destructive) { Task { await delete(key) } }
             Button("Cancel", role: .cancel) {}
         } message: { key in
-            Text(key.hasSecretKey
-                 ? "The key and its secret half are removed from this Mac. Mail encrypted to it can no longer be read here."
-                 : "Signatures by this key will read “Can’t verify” again.")
+            Text(PGPErrorText.deletion(of: key))
         }
     }
 
@@ -395,9 +393,9 @@ struct PGPKeySettings: View {
                         Text("Created \(created.formatted(date: .abbreviated, time: .omitted))")
                             .font(.system(size: 11))
                     }
-                    Text(key.expires.map { "Expires \($0.formatted(date: .abbreviated, time: .omitted))" }
-                         ?? "Does not expire")
-                        .font(.system(size: 11))
+                    if let expiry = PGPDisplay.expiryText(key) {
+                        Text(expiry).font(.system(size: 11))
+                    }
                 }
                 .padding(.leading, 22)
             }
@@ -419,6 +417,7 @@ struct PGPKeySettings: View {
         case .valid: return "Valid"
         case .expired: return "Expired"
         case .revoked: return "Revoked"
+        case .maybeRevoked: return "May be revoked"
         case .broken: return "Broken"
         case .unsupported: return "Unsupported"
         }
@@ -533,9 +532,7 @@ struct PGPKeySettings: View {
             // The status belongs to the list on screen: another account's
             // import says nothing about it.
             guard pending.accountId == accountId else { return }
-            let notValid = imported.filter { $0.validity == .revoked || $0.validity == .expired }.count
-            importResult = (imported.count == 1 ? "Imported 1 key." : "Imported \(imported.count) keys.")
-                + (notValid > 0 ? " Revoked or expired: \(notValid). A stored revoked or expired copy is kept; delete the key first to replace it." : "")
+            importResult = PGPErrorText.imported(imported)
         } catch {
             if pending.accountId == accountId { importResult = Self.message(error, secretImport: pending.kind == .secretKeys) }
         }

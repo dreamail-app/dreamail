@@ -95,6 +95,7 @@ struct PGPSignatureLine: Sendable, Equatable {
         case unknownKey = "Can’t verify: unknown key"
         case expired = "Key expired"
         case revoked = "Key revoked"
+        case maybeRevoked = "Key may be revoked"
         case unsupported = "Can’t verify: unsupported"
     }
 
@@ -222,7 +223,7 @@ enum PGPDisplay {
         case .signerIsNotSender: return ("Signed, but not by the sender", "exclamationmark.triangle.fill")
         case .unknownKey: return ("Can’t verify the signature: unknown key", "questionmark.circle")
         case .badSignature: return ("Invalid signature", "xmark.seal.fill")
-        case .keyNotValid: return ("Signed with an expired or revoked key", "exclamationmark.triangle.fill")
+        case .keyNotValid: return ("Signed with an expired, revoked or possibly revoked key", "exclamationmark.triangle.fill")
         case .unsupported, .notChecked: return ("Can’t verify the signature", "questionmark.circle")
         case .decryptionUnavailable: return ("Encrypted", "lock")
         // Not the green "Encrypted" of a decrypted message.
@@ -295,7 +296,12 @@ enum PGPDisplay {
                 return PGPSignatureLine(status: .valid, userIDs: signer.userIDs,
                                         keyIdentifier: signer.key.fingerprint)
             case .keyNotValid(let signer):
-                return PGPSignatureLine(status: signer.validity == .revoked ? .revoked : .expired,
+                let status: PGPSignatureLine.Status = switch signer.validity {
+                case .revoked: .revoked
+                case .maybeRevoked: .maybeRevoked
+                default: .expired
+                }
+                return PGPSignatureLine(status: status,
                                         userIDs: signer.userIDs, keyIdentifier: signer.key.fingerprint)
             case .bad:
                 return PGPSignatureLine(status: .invalid, userIDs: [], keyIdentifier: "")
@@ -535,6 +541,13 @@ enum PGPDisplay {
         String(String.UnicodeScalarView(text.trimmingCharacters(in: .whitespaces).unicodeScalars.map {
             (0x41...0x5A).contains($0.value) ? Unicode.Scalar($0.value + 0x20)! : $0
         }))
+    }
+
+    /// Nil where the key, or its certificate, could not be read or trusted:
+    /// nothing is known about its expiry.
+    static func expiryText(_ key: PGPKeySummary) -> String? {
+        guard !key.isUnusableCopy else { return nil }
+        return key.expires.map { "Expires \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Does not expire"
     }
 
     /// For each key about to be imported, the addresses of its user IDs
