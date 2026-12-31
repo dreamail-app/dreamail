@@ -394,10 +394,12 @@ struct PGPKeySettings: View {
                     if let created = key.created {
                         Text("Created \(created.formatted(date: .abbreviated, time: .omitted))")
                             .font(.system(size: 11))
+                        // Without a creation date the key could not be read:
+                        // nothing is known about its expiry either.
+                        Text(key.expires.map { "Expires \($0.formatted(date: .abbreviated, time: .omitted))" }
+                             ?? "Does not expire")
+                            .font(.system(size: 11))
                     }
-                    Text(key.expires.map { "Expires \($0.formatted(date: .abbreviated, time: .omitted))" }
-                         ?? "Does not expire")
-                        .font(.system(size: 11))
                 }
                 .padding(.leading, 22)
             }
@@ -533,9 +535,9 @@ struct PGPKeySettings: View {
             // The status belongs to the list on screen: another account's
             // import says nothing about it.
             guard pending.accountId == accountId else { return }
-            let notValid = imported.filter { $0.validity == .revoked || $0.validity == .expired }.count
+            let notValid = imported.filter { $0.validity != .valid }.count
             importResult = (imported.count == 1 ? "Imported 1 key." : "Imported \(imported.count) keys.")
-                + (notValid > 0 ? " Revoked or expired: \(notValid). A stored revoked or expired copy is kept; delete the key first to replace it." : "")
+                + (notValid > 0 ? " Revoked, expired or unsupported: \(notValid). A stored copy in that state is kept; delete the key first to replace it." : "")
         } catch {
             if pending.accountId == accountId { importResult = Self.message(error, secretImport: pending.kind == .secretKeys) }
         }

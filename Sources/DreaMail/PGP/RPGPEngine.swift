@@ -35,17 +35,21 @@ struct RPGPEngine: OpenPGPEngine {
         try Self.checkSize(signedData, signature)
         let certs = try await store.certificates()
         let now = unixNow
-        let reply = try await call { $0.verifyDetached(signedData, signature, certs, now) }
-        return try RPGPReply.decode(reply.json).signatures()
+        return try await withReadable([certs]) { keys in
+            let reply = try await call { $0.verifyDetached(signedData, signature, keys[0], now) }
+            return try RPGPReply.decode(reply.json).signatures()
+        }
     }
 
     func verifyCleartext(_ message: Data) async throws -> PGPCleartextResult {
         try Self.checkSize(message)
         let certs = try await store.certificates()
         let now = unixNow
-        let reply = try await call { $0.verifyCleartext(message, certs, now) }
-        let decoded = try RPGPReply.decode(reply.json)
-        return PGPCleartextResult(signedText: reply.data, signatures: try decoded.signatures())
+        return try await withReadable([certs]) { keys in
+            let reply = try await call { $0.verifyCleartext(message, keys[0], now) }
+            let decoded = try RPGPReply.decode(reply.json)
+            return PGPCleartextResult(signedText: reply.data, signatures: try decoded.signatures())
+        }
     }
 
     /// Plaintext leaves only with the library's explicit statement that an
@@ -58,10 +62,31 @@ struct RPGPEngine: OpenPGPEngine {
         let certs = try await store.certificates()
         let passphrase = try await store.passphrase()
         let now = unixNow
-        let reply = try await call { $0.decrypt(message, secrets, passphrase, certs, now) }
-        let decoded = try RPGPReply.decode(reply.json)
-        guard decoded.integrityProtected == true else { throw PGPEngineError.notIntegrityProtected }
-        return PGPDecryptionResult(plaintext: reply.data, signatures: try decoded.signatures())
+        return try await withReadable([secrets, certs]) { keys in
+            let reply = try await call { $0.decrypt(message, keys[0], passphrase, keys[1], now) }
+            let decoded = try RPGPReply.decode(reply.json)
+            guard decoded.integrityProtected == true else { throw PGPEngineError.notIntegrityProtected }
+            return PGPDecryptionResult(plaintext: reply.data, signatures: try decoded.signatures())
+        }
+    }
+
+    /// Runs `body` with each list of stored keys joined. One key the library
+    /// cannot read makes it refuse the whole input as `.malformed`, as a
+    /// damaged message does: `body` then runs once more without such keys,
+    /// if there are any.
+    private func withReadable<T>(_ lists: [[PGPArmoredKey]],
+                                 _ body: ([Data]) async throws -> T) async throws -> T {
+        do {
+            return try await body(lists.map(\.joined))
+        } catch PGPEngineError.malformed {
+            var readable: [[PGPArmoredKey]] = []
+            for list in lists {
+                let refused = Set(try await inspect(stored: list).filter { $0.validity == .unsupported }.map(\.key))
+                readable.append(list.filter { !refused.contains($0.key) })
+            }
+            guard readable != lists else { throw PGPEngineError.malformed }
+            return try await body(readable.map(\.joined))
+        }
     }
 
     func inspectKeys(_ data: Data) async throws -> [PGPKeySummary] {
@@ -92,7 +117,8 @@ struct RPGPEngine: OpenPGPEngine {
     /// older self-signature, must not make a revoked or expired key valid
     /// again: where the stored certificate is revoked (and the new one is
     /// not) or expired (and the new one is valid), the stored one stays, and
-    /// its summary is what the import reports. shortcut: a renewed key
+    /// its summary is what the import reports. So does one the library can
+    /// no longer read: it may be revoked. shortcut: a renewed key
     /// (later expiry) is also kept out until the old one is deleted; telling
     /// a renewal from a replay, by merging certificates, belongs in the
     /// library.
@@ -100,21 +126,14 @@ struct RPGPEngine: OpenPGPEngine {
         async throws -> ([PGPArmoredKey], [PGPKeySummary]) {
         var kept: [PGPArmoredKey] = []
         var summaries: [PGPKeySummary] = []
-        let now = unixNow
         for (block, key) in zip(blocks, keys) {
             var block = block
             if let stored = try await store.certificate(block.key) {
-                // A revocation goes in even when the stored copy cannot be
-                // read: `old` is then nil and the verified mark drops.
-                let reference = block.key
-                func readStored() async throws -> PGPKeySummary? {
-                    let reply = try await call { $0.inspectKeys(stored, now) }
-                    return try RPGPReply.decode(reply.json).keys?.first(where: { $0.key == reference })
-                }
-                let old: PGPKeySummary?
-                if key.validity == .revoked { old = try? await readStored() } else { old = try await readStored() }
+                let old = try await inspect(stored: [PGPArmoredKey(key: block.key, armored: stored)])
+                    .first { $0.key == block.key }
                 if key.validity != .revoked, let old,
-                   old.validity == .revoked || (old.validity == .expired && key.validity == .valid) {
+                   [.revoked, .unsupported].contains(old.validity)
+                    || (old.validity == .expired && key.validity == .valid) {
                     summaries.append(old)
                     continue
                 }
@@ -133,7 +152,9 @@ struct RPGPEngine: OpenPGPEngine {
     /// so a key's secret half is never stored without its certificate).
     func importSecretKeys(_ data: Data) async throws -> [PGPKeySummary] {
         let read = try await parsedSecretKeys(data)
-        let (kept, _) = try await keepingRevocations(read.publicBlocks, read.publicKeys)
+        let (kept, summaries) = try await keepingRevocations(read.publicBlocks, read.publicKeys)
+        // No new secret half beside a stored certificate that cannot be read.
+        guard !summaries.contains(where: { $0.validity == .unsupported }) else { throw PGPEngineError.malformed }
         try await store.addCertificates(kept)
         try await store.addSecretKeys(read.secretBlocks)
         return read.keys
@@ -171,11 +192,8 @@ struct RPGPEngine: OpenPGPEngine {
         var merged: [PGPKeySummary] = []
         let secretKeys = try await store.secretKeys()
         let certificates = try await store.certificates()
-        let now = unixNow
-        for (blob, secret) in [(secretKeys, true), (certificates, false)] where !blob.isEmpty {
-            let reply = try await call { $0.inspectKeys(blob, now) }
-            let listed = try RPGPReply.decode(reply.json).keys ?? []
-            for key in listed where !merged.contains(where: { $0.key == key.key }) {
+        for (stored, secret) in [(secretKeys, true), (certificates, false)] {
+            for key in try await inspect(stored: stored) where !merged.contains(where: { $0.key == key.key }) {
                 merged.append(secret && !key.hasSecretKey ? key.withSecret : key)
             }
         }
@@ -255,6 +273,75 @@ struct PGPArmoredKey: Sendable, Equatable {
     var addsUserIDs = false
 }
 
+extension [PGPArmoredKey] {
+    var joined: Data { reduce(into: Data()) { $0.append($1.armored) } }
+}
+
+extension OpenPGPEngine {
+    /// What stored keys are, one bad key never hiding the others: where the
+    /// library refuses them together, each is read on its own, and one it
+    /// cannot read (e.g. with a subkey of another version, since v0.4.2) is
+    /// listed as `.unsupported`, with the user IDs in its packets.
+    func inspect(stored keys: [PGPArmoredKey]) async throws -> [PGPKeySummary] {
+        guard !keys.isEmpty else { return [] }
+        do {
+            return try await inspectKeys(keys.joined)
+        } catch PGPEngineError.malformed {}
+        var out: [PGPKeySummary] = []
+        for key in keys {
+            do {
+                out += try await inspectKeys(key.armored)
+            } catch PGPEngineError.malformed {
+                let userIDs = PGPPackets.read(key.armored).filter { $0.tag == PGPPackets.userID }
+                    .map { String(decoding: $0.body, as: UTF8.self) }
+                out.append(PGPKeySummary(key: key.key, userIDs: userIDs, hasSecretKey: false,
+                                         created: nil, expires: nil, validity: .unsupported))
+            }
+        }
+        return out
+    }
+}
+
+/// The packets of one armored key (RFC 9580 §4.2), only to name the owner of
+/// a stored key the library cannot read. No verdict ever comes from here.
+enum PGPPackets {
+    static let userID: UInt8 = 13
+
+    /// Stops at the first packet that is not whole.
+    static func read(_ armored: Data) -> [(tag: UInt8, body: Data)] {
+        let lines = String(decoding: PGPArmorBlocks.split(armored).first ?? Data(), as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        let base64 = lines.drop { !$0.isEmpty }.dropFirst()
+            .prefix { !$0.hasPrefix("=") && !$0.hasPrefix("-----") }.joined()
+        var rest = Data(base64Encoded: base64) ?? Data()
+        func number(_ octets: Int) -> Int? {
+            guard rest.count >= octets else { return nil }
+            defer { rest = rest.dropFirst(octets) }
+            return rest.prefix(octets).reduce(0) { $0 << 8 | Int($1) }
+        }
+        var packets: [(tag: UInt8, body: Data)] = []
+        while let header = rest.popFirst(), header & 0x80 != 0 {
+            let tag: UInt8, length: Int?
+            if header & 0x40 != 0 {
+                tag = header & 0x3F
+                switch number(1) {
+                case let first? where first < 192: length = first
+                case let first? where first < 224: length = number(1).map { (first - 192) << 8 + $0 + 192 }
+                case 255?: length = number(4)
+                default: length = nil
+                }
+            } else {
+                tag = (header >> 2) & 0x0F
+                length = header & 3 == 3 ? nil : number(1 << Int(header & 3))
+            }
+            guard let length, length <= rest.count else { break }
+            packets.append((tag, Data(rest.prefix(length))))
+            rest = rest.dropFirst(length)
+        }
+        return packets
+    }
+}
+
 /// Splits concatenated armored blocks (the library's own output) at their
 /// framing lines. Framing only: nothing inside a block is read.
 enum PGPArmorBlocks {
@@ -282,12 +369,12 @@ enum PGPArmorBlocks {
 /// (`remove` leaves nothing behind, DEC-019); an account's keys go with the
 /// account. It only ever receives keys the library re-serialized.
 protocol PGPKeyStore: Sendable {
-    /// Every certificate (public key), concatenated, armored or binary.
-    func certificates() async throws -> Data
+    /// Every certificate (public key).
+    func certificates() async throws -> [PGPArmoredKey]
     /// The stored certificate of one key, if any.
     func certificate(_ key: PGPKeyReference) async throws -> Data?
-    /// Every secret key, concatenated.
-    func secretKeys() async throws -> Data
+    /// Every secret key.
+    func secretKeys() async throws -> [PGPArmoredKey]
     /// The secret key of one key, if it is stored.
     func secretKey(_ key: PGPKeyReference) async throws -> Data?
     /// The passphrase for the secret keys; empty when they have none.

@@ -395,22 +395,23 @@ struct DatabasePGPKeyStore: PGPKeyStore {
         PGPSecretKeyOwner(accountId: accountId, key: key)
     }
 
-    func certificates() async throws -> Data {
+    func certificates() async throws -> [PGPArmoredKey] {
         let account = accountId
         let rows = try await database.read { try PGPKeyTable.rows($0, accountId: account) }
-        return rows.reduce(into: Data()) { $0.append($1.certificate) }
+        return rows.map { PGPArmoredKey(key: PGPKeyReference(fingerprint: $0.fingerprint), armored: $0.certificate) }
     }
 
     /// The secret keys the database lists, read from the Keychain. A row
     /// whose Keychain item is missing is skipped (the key cannot decrypt);
     /// an unreadable Keychain fails the call.
-    func secretKeys() async throws -> Data {
+    func secretKeys() async throws -> [PGPArmoredKey] {
         let account = accountId
         let rows = try await database.read { try PGPKeyTable.rows($0, accountId: account) }
-        var out = Data()
+        var out: [PGPArmoredKey] = []
         for row in rows where row.hasSecretKey {
-            if let key = try secrets.secretKey(of: owner(PGPKeyReference(fingerprint: row.fingerprint))) {
-                out.append(key)
+            let key = PGPKeyReference(fingerprint: row.fingerprint)
+            if let secret = try secrets.secretKey(of: owner(key)) {
+                out.append(PGPArmoredKey(key: key, armored: secret))
             }
         }
         return out

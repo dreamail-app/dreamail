@@ -903,10 +903,7 @@ final class PGPCenter {
         guard let sender = await planned([]) else { return nil }
         let stored: [PGPKeySummary]
         do {
-            let certificates = try await DatabasePGPKeyStore(accountId: accountId, database: database,
-                                                             secrets: secrets, passphrases: PGPPassphrases())
-                .certificates()
-            stored = certificates.isEmpty ? [] : try await engine.inspectKeys(certificates)
+            stored = try await engine.inspect(stored: publicStore(accountId: accountId).certificates())
         } catch is CancellationError {
             return nil
         } catch {

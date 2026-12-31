@@ -158,7 +158,8 @@ enum PGPKeyValidity: String, Sendable, Equatable {
     case valid, expired, revoked
     /// A self-signature does not verify or uses a rejected hash: not stored.
     case broken
-    /// An algorithm the engine refuses (Ed448, X448): not stored.
+    /// An algorithm the engine refuses (Ed448, X448): not stored. Also a
+    /// stored key a newer library cannot read (`inspect(stored:)`).
     case unsupported
 }
 

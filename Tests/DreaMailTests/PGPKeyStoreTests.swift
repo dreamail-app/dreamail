@@ -89,10 +89,10 @@ final class PGPKeyStoreTests: XCTestCase {
         let certsB = try await storeB.certificates()
         let secretsA = try await storeA.secretKeys()
         let secretsB = try await storeB.secretKeys()
-        XCTAssertEqual(certsA, cert("1") + cert("2"))
-        XCTAssertEqual(certsB, cert("b2"))
-        XCTAssertEqual(secretsA, secret("1"))
-        XCTAssertEqual(secretsB, Data())
+        XCTAssertEqual(certsA, [PGPArmoredKey(key: k1, armored: cert("1")), PGPArmoredKey(key: k2, armored: cert("2"))])
+        XCTAssertEqual(certsB.map(\.armored), [cert("b2")])
+        XCTAssertEqual(secretsA, [PGPArmoredKey(key: k1, armored: secret("1"))])
+        XCTAssertEqual(secretsB, [])
         XCTAssertEqual(secrets.stored, [PGPSecretKeyOwner(accountId: a, key: k1): secret("1")])
 
         try await q.read { db in
@@ -124,8 +124,8 @@ final class PGPKeyStoreTests: XCTestCase {
         try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1 updated"))])
         let certs = try await storeA.certificates()
         let keys = try await storeA.secretKeys()
-        XCTAssertEqual(certs, cert("1 updated"))
-        XCTAssertEqual(keys, secret("1"))
+        XCTAssertEqual(certs.map(\.armored), [cert("1 updated")])
+        XCTAssertEqual(keys.map(\.armored), [secret("1")])
     }
 
     /// One key's secret half (for signing) only where its row says it is
@@ -196,7 +196,7 @@ final class PGPKeyStoreTests: XCTestCase {
         let otherAccount = try await q.read { try PGPKeyTable.secretKeyReferences($0, accountId: self.b) }
         XCTAssertEqual(otherAccount, [])
         let none = try await storeA.secretKeys()
-        XCTAssertEqual(none, Data(), "a missing item is skipped, not an error")
+        XCTAssertEqual(none, [], "a missing item is skipped, not an error")
 
         try await storeA.addSecretKeys([PGPArmoredKey(key: k1, armored: secret("1"))])
         let key = try await storeA.secretKey(k1)

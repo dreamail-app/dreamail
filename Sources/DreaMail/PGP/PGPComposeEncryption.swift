@@ -50,7 +50,8 @@ enum PGPRecipientState: Sendable, Equatable {
         switch error as? PGPOutboundError {
         case .keyExpired?: return .expired
         case .keyRevoked?: return .revoked
-        case .policyViolation?, .noCommonAlgorithm?, .noEncryptionKey?: return .unsupported
+        // `.malformed`: the library cannot read the key at all.
+        case .policyViolation?, .noCommonAlgorithm?, .noEncryptionKey?, .malformed?: return .unsupported
         case .recipientKeyNotAccepted?: return .noKey
         default: return .unchecked
         }

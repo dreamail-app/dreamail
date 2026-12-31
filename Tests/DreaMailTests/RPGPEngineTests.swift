@@ -87,8 +87,11 @@ final class RPGPEngineTests: XCTestCase {
         private(set) var addedCertificates: [[PGPArmoredKey]] = []
         private(set) var addedSecretKeys: [[PGPArmoredKey]] = []
         private(set) var removed: [PGPKeyReference] = []
-        func certificates() async throws -> Data { certs }
-        func secretKeys() async throws -> Data { secrets }
+        func certificates() async throws -> [PGPArmoredKey] { listed(certs) }
+        func secretKeys() async throws -> [PGPArmoredKey] { listed(secrets) }
+        private func listed(_ data: Data) -> [PGPArmoredKey] {
+            data.isEmpty ? [] : [PGPArmoredKey(key: PGPKeyReference(fingerprint: "AAAA0000"), armored: data)]
+        }
         func secretKey(_ key: PGPKeyReference) async throws -> Data? {
             if unreadable { throw CocoaError(.fileReadNoPermission) }
             return secretByKey[key]
@@ -480,15 +483,52 @@ final class RPGPEngineTests: XCTestCase {
     }
 
     /// A revocation is stored even when the stored copy cannot be read; the
-    /// mark drops. Any other copy still fails then.
+    /// mark drops. Any other copy is not: the stored one may be revoked.
     func testARevocationGoesInWhenTheStoredCopyIsUnreadable() async throws {
         let alice = "Alice <alice@example.org>"
         let revoked = try await addsUserIDs(incoming: [alice], "revoked", stored: nil)
         XCTAssertEqual(revoked, true)
-        do {
-            _ = try await addsUserIDs(incoming: [alice], "valid", stored: nil)
-            XCTFail("expected the unreadable stored copy to fail the import")
-        } catch {}
+        let valid = try await addsUserIDs(incoming: [alice], "valid", stored: nil)
+        XCTAssertNil(valid, "nothing is stored")
+    }
+
+    /// A secret key is not stored beside a certificate that cannot be read.
+    func testASecretImportOverAnUnreadableCertificateStoresNothing() async {
+        let store = MemoryStore()
+        store.stored[alice] = Data("stored cert".utf8)
+        let (engine, canned) = engine(#"{"ok":true,"keys":[\#(aliceJSON)]}"#, data: reserialized, store: store)
+        canned.replies["inspectKeys"] = RPGPRawReply(json: Data(#"{"ok":false,"error":"malformed"}"#.utf8), data: Data())
+        await assertThrows(.malformed) { _ = try await engine.importSecretKeys(Data("k".utf8)) }
+        XCTAssertEqual(store.addedCertificates, [])
+        XCTAssertEqual(store.addedSecretKeys, [])
+    }
+
+    /// A damaged message is not run again when every stored key reads.
+    func testAMalformedMessageWithReadableKeysIsTriedOnce() async {
+        let (engine, canned) = engine(#"{"ok":false,"error":"malformed"}"#)
+        canned.replies["inspectKeys"] = RPGPRawReply(json: Data(#"{"ok":true,"keys":[\#(aliceJSON)]}"#.utf8), data: Data())
+        await assertThrows(.malformed) {
+            _ = try await engine.verifyDetached(signedData: Data("x".utf8), signature: Data("s".utf8))
+        }
+        XCTAssertEqual(canned.calls, ["verifyDetached", "inspectKeys"])
+    }
+
+    /// Both header formats and every length form; anything not whole ends
+    /// the reading, never past the data.
+    func testPacketsAreReadWithinTheirBounds() {
+        func read(_ bytes: [UInt8]) -> [Int] {
+            PGPPackets.read(Data("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n\(Data(bytes).base64EncodedString())\n-----END PGP PUBLIC KEY BLOCK-----\n".utf8))
+                .map { Int($0.tag) * 100_000 + $0.body.count }
+        }
+        func body(_ count: Int) -> [UInt8] { [UInt8](repeating: 0x41, count: count) }
+        XCTAssertEqual(read([0xCD, 3] + body(3) + [0xC2, 192, 0] + body(192) + [0xCD, 255, 0, 0, 1, 0] + body(256)),
+                       [1_300_003, 200_192, 1_300_256], "new format: one, two and five octets")
+        XCTAssertEqual(read([0xB4, 3] + body(3) + [0x89, 1, 0] + body(256) + [0xB6, 0, 0, 0, 2] + body(2)),
+                       [1_300_003, 200_256, 1_300_002], "old format: one, two and four octets")
+        for cut: [UInt8] in [[0xCD], [0xCD, 9, 1], [0xCD, 192], [0xCD, 255, 0, 0], [0xCD, 224, 1], [0xB7, 1], [0x41]] {
+            XCTAssertEqual(read([0xCD, 1, 0x41] + cut), [1_300_001], "\(cut)")
+        }
+        XCTAssertEqual(PGPPackets.read(Data("not armor".utf8)).count, 0)
     }
 
     /// Round 2: an older copy cannot bring an expired key back either.

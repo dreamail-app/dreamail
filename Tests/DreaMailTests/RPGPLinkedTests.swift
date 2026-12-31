@@ -753,6 +753,119 @@ final class RPGPLinkedTests: XCTestCase {
         }
     }
 
+    /// One stored key the library cannot read (here Bob's) affects only
+    /// that key: the others verify, decrypt, are listed and take mail; mail
+    /// to Bob is refused by name; and a file with a good copy of his key
+    /// still imports its other keys. Bob's key is once cut short, which every
+    /// version refuses, and once has a v6 subkey under its v4 primary key,
+    /// which the library refuses since v0.4.2 and reads before.
+    @MainActor
+    func testAStoredKeyTheLibraryCannotReadAffectsOnlyItself() async throws {
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>")
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>")
+        let carol = try await gnupg.makeKey("Carol <carol@example.org>")
+        let bobKey = PGPKeyReference(fingerprint: bob), from = "alice@example.org"
+        let part = Data("Content-Type: text/plain\r\n\r\nHello\r\n".utf8)
+        let signature = try gnupg.detachedSignature(part, by: carol)
+        let clearsigned = try gnupg.clearsign("Hello\n", by: carol)
+        let message = try gnupg.encrypt(part, to: alice, signedBy: carol)
+
+        func armor(_ packets: [(tag: UInt8, body: Data)], _ kind: String, dropLast cut: Int = 0) -> Data {
+            let bytes = packets.reduce(into: Data()) { out, packet in
+                out.append(contentsOf: [0xC0 | packet.tag, 255])
+                out.append(contentsOf: withUnsafeBytes(of: UInt32(packet.body.count).bigEndian, Array.init))
+                out.append(packet.body)
+            }
+            let text = bytes.dropLast(cut).base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+            return Data("-----BEGIN PGP \(kind) KEY BLOCK-----\n\n\(text)\n-----END PGP \(kind) KEY BLOCK-----\n".utf8)
+        }
+        let publicPackets = PGPPackets.read(try gnupg.publicKey(bob))
+        let secretPackets = PGPPackets.read(try gnupg.secretKey(bob))
+        let (maker, _, _, _) = try makeEngine()
+        let v6 = try await maker.generateKey(PGPKeyGenerationRequest(userID: "V6 <v6@example.org>"),
+                                             passphrase: bobPassphrase)
+        func subkey(_ armored: Data) -> [(tag: UInt8, body: Data)] {
+            Array(PGPPackets.read(armored).drop { ![7, 14].contains($0.tag) }.prefix(2))
+        }
+        XCTAssertEqual(subkey(v6.publicKey).map(\.tag), [14, 2])
+        let mixed = armor(publicPackets + subkey(v6.publicKey), "PUBLIC")
+        let readsMixed = (try? await maker.inspectKeys(mixed)) != nil
+
+        for (name, certificate, secret, reads) in [
+            ("cut short", armor(publicPackets, "PUBLIC", dropLast: 9), armor(secretPackets, "PRIVATE", dropLast: 9), false),
+            ("v6 subkey", mixed, armor(secretPackets + subkey(v6.secretKey), "PRIVATE"), readsMixed)] {
+            let (engine, secrets, _, q) = try makeEngine()
+            _ = try await engine.importSecretKeys(try gnupg.secretKey(alice))
+            _ = try await engine.importKeys(try gnupg.publicKey(carol))
+            try await engine.store.addCertificates([PGPArmoredKey(key: bobKey, armored: certificate)])
+            try await engine.store.addSecretKeys([PGPArmoredKey(key: bobKey, armored: secret)])
+
+            let detached = try await engine.verifyDetached(signedData: part, signature: signature)
+            let cleartext = try await engine.verifyCleartext(clearsigned)
+            let decrypted = try await engine.decrypt(message)
+            XCTAssertEqual(decrypted.plaintext, part, name)
+            for results in [detached, cleartext.signatures, decrypted.signatures] {
+                guard results.count == 1, case .good(let signer)? = results.first else {
+                    XCTFail("\(name): \(results)")
+                    continue
+                }
+                XCTAssertEqual(signer.key.fingerprint, carol, name)
+            }
+
+            let listed = try await engine.keys()
+            XCTAssertEqual(Set(listed.map(\.key.fingerprint)), [alice, bob, carol], name)
+            let row = try XCTUnwrap(listed.first { $0.key == bobKey }, name)
+            XCTAssertEqual(row.validity, reads ? .valid : .unsupported, name)
+            XCTAssertEqual(row.userIDs, ["Bob <bob@example.org>"], "\(name): the row says whose key it is")
+            XCTAssertTrue(row.hasSecretKey, name)
+
+            // Compose.
+            try await q.write {
+                try PGPIdentityTable.set($0, accountId: self.account, address: from,
+                                         key: PGPKeyReference(fingerprint: alice))
+            }
+            let center = PGPCenter(database: q, enabled: true, secrets: secrets,
+                                   makeEngine: { RPGPEngine(bindings: LinkedRPGPBindings(), store: $0) },
+                                   forgetSendPermission: { _ in })
+            let readiness = await center.encryptionReadiness(
+                accountId: account, address: from,
+                recipients: ["carol@example.org", "bob@example.org", "dave@example.org"])
+            XCTAssertEqual(readiness?.recipients.map(\.state),
+                           [.ready(PGPKeyReference(fingerprint: carol)), reads ? .ready(bobKey) : .unsupported, .noKey], name)
+            var envelope = MIMEBuilder.Envelope(from: from, to: "carol@example.org", cc: "", subject: "Plan",
+                                                messageId: "<1@example.org>")
+            let content = MIMEBuilder.Content(bodyText: "The plan\n")
+            _ = try await center.encryptedMessage(envelope, content, accountId: account, address: from,
+                                                  sign: false, passphrase: nil)
+            guard !reads else { continue }
+            envelope.cc = "Bob <bob@example.org>"
+            do {
+                _ = try await center.encryptedMessage(envelope, content, accountId: account, address: from,
+                                                      sign: false, passphrase: nil)
+                XCTFail("\(name): nobody may be left out")
+            } catch {
+                XCTAssertEqual(error as? PGPComposeEncryptionError, .recipientsNotReady(["bob@example.org"]), name)
+            }
+            // Bob's own unreadable key as the sender's.
+            try await q.write { try PGPIdentityTable.set($0, accountId: self.account, address: from, key: bobKey) }
+            let asSender = await center.encryptionReadiness(accountId: account, address: from,
+                                                            recipients: ["carol@example.org"])
+            XCTAssertEqual(asSender?.sender, .unsupported, name)
+
+            // A good copy waits for the unreadable one to be deleted (it may
+            // be revoked); the other key of the file goes in.
+            let dave = try await gnupg.makeKey("Dave \(name) <dave@example.org>")
+            let file = try gnupg.publicKey(bob) + gnupg.publicKey(dave)
+            let first = try await engine.importKeys(file)
+            XCTAssertEqual(first.map(\.validity), [.unsupported, .valid], name)
+            let kept = try await engine.store.certificate(bobKey)
+            XCTAssertEqual(kept, certificate, name)
+            try await engine.deleteKey(bobKey)
+            let second = try await engine.importKeys(file)
+            XCTAssertEqual(second.map(\.validity), [.valid, .valid], name)
+        }
+    }
+
     /// A message signed in the app (A's key, made at run time) as each
     /// account sees it, through `PGPCenter.check` as the message view runs
     /// it: A's Sent copy is signed; B's Inbox copy, as Gmail delivers it,
