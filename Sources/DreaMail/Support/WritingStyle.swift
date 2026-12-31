@@ -171,8 +171,8 @@ struct WritingHabits: Equatable, Sendable {
 // MARK: - Reading one message
 
 extension WritingHabits.OfMessage {
-    /// `text`: `WritingStyle.authoredText`. `language` as `HelpMeWrite.languageName` gives it.
-    /// `block`: `WritingStyle.signatureLines`.
+    /// `language` as `HelpMeWrite.languageName` gives it.
+    /// `text` and `block`: `WritingStyle.authored`.
     init(_ text: String, language: String?, name: SenderName = .init(), block: [String] = []) {
         let lines = text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -185,7 +185,7 @@ extension WritingHabits.OfMessage {
         let closing = Self.closing(in: lines).flatMap { $0.line > greeted ? $0 : nil }
         self.closing = closing?.0 ?? (Self.endsInProse(lines) ? .nothing : nil)
         signs = Self.signs(lines, closing: closing?.line, inProse: self.closing == .nothing, name: name,
-                           block: name.form(in: block))
+                           block: block.isEmpty ? .nothing : name.form(in: block))
         let body = lines[greeted..<max(greeted, closing?.line ?? lines.count)].joined(separator: "\n")
         words = HelpMeWrite.wordCount(body)
         let tokenizer = NLTokenizer(unit: .sentence)
@@ -248,21 +248,21 @@ extension WritingHabits.OfMessage {
 
     /// How the user signs: on the closing's line, on the next one or, with no
     /// closing read, on one of the last (a P.S. or a legal notice may follow).
-    /// With no name typed, as the signature `block` does. Nil when other text
-    /// may be a signature.
+    /// With no name typed, as the signature `block` does (`nothing` without
+    /// one). Nil when other text may be a signature.
     private static func signs(_ lines: [String], closing: Int?, inProse: Bool, name: SenderName,
                               block: SenderName.Form?) -> SenderName.Form? {
         guard !name.texts.isEmpty, let last = lines.last else { return nil }
         guard let closing else {
             let end = lines.dropFirst(lines.count > 1 ? 1 : 0).suffix(6)
             if let form = end.reversed().lazy.compactMap({ name.form(of: $0) }).first { return form }
-            return inProse && !end.contains(where: InlineSuggestions.isName) ? block ?? .nothing : nil
+            return inProse && !end.contains(where: isSignatureLine) ? block : nil
         }
         if let form = name.form(of: lines[closing], closes: true) { return form }
         guard closing + 1 == lines.count else { return name.form(of: lines[closing + 1]) }
         // "Grazie Marco" may name either of the two.
         let line = last.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " ,.!;:"))
-        return block ?? (InlineSuggestions.closings.contains(line) ? .nothing : nil)
+        return block != .nothing || InlineSuggestions.closings.contains(line) ? block : nil
     }
 
     /// The mail stops with a sentence. False when it may have a signature, a
@@ -511,9 +511,8 @@ struct WritingStyle: Equatable, Sendable {
             message.bodyText = row["text"]
             message.bodyHTML = row["html"]
         }
-        let plain = plainBody(message)
-        let text = authoredText(ofPlain: plain)
-        return text.isEmpty ? nil : (text, signatureLines(plain))
+        let own = authored(plainBody(message))
+        return own.text.isEmpty ? nil : own
     }
 
     // Quote headers `QuotedReply.splitText` does not know: Gmail and Apple
@@ -540,28 +539,41 @@ struct WritingStyle: Equatable, Sendable {
         return text.contains("-----BEGIN PGP") ? "" : text
     }
 
-    /// The first three lines under each "-- " line, also one below the quote.
-    /// Used only to look for the user's own name (`SenderName`).
-    static func signatureLines(_ plain: String) -> [String] {
-        let lines = plain.components(separatedBy: "\n")
-        return lines.indices.filter { ComposeSignature.isDelimiter(lines[$0]) }.flatMap { index in
-            lines[(index + 1)...].lazy.filter { !$0.hasPrefix(">") && !$0.allSatisfy(\.isWhitespace) }.prefix(3)
-        }
-    }
-
-    /// Only what the user wrote in a `plainBody`: no quote, forwarded or
-    /// attached message, no signature.
-    static func authoredText(ofPlain plain: String) -> String {
+    /// What the user wrote in a `plainBody`: no quote, forwarded or attached
+    /// message. `block`: the first lines of the signature that was cut, used
+    /// only to look for the user's own name (`SenderName`).
+    static func authored(_ plain: String) -> (text: String, block: [String]) {
         var text = plain
         if let attached = text.range(of: EmbeddedMessage.textSeparator) { text = String(text[..<attached.lowerBound]) }
         // The mark stands for a text above: `splitText` leaves a body that is
         // only a quote or a forwarded message whole.
         let mark = "·\n"
         text = mark + text
-        text = QuotedReply.splitText(text)?.head ?? text
-        text = text.replacingOccurrences(of: quoteHeader, with: "", options: .regularExpression)
-        text = text.components(separatedBy: "\n").filter { !$0.hasPrefix(">") }.joined(separator: "\n")
-        return ComposeSignature.authoredText(ofHead: String(text.dropFirst()))
+        var own = QuotedReply.splitText(text)?.head ?? text
+        own = own.replacingOccurrences(of: quoteHeader, with: "", options: .regularExpression)
+        let below = text.hasPrefix(own) ? signatureBelowQuote(text.dropFirst(own.count)) : []
+        own = own.components(separatedBy: "\n").filter { !$0.hasPrefix(">") }.joined(separator: "\n")
+        let block = ComposeSignature.lastDelimiter(in: own).map { firstLines(own[$0.signatureStart...]) } ?? []
+        return (ComposeSignature.authoredText(ofHead: String(own.dropFirst())), block + below)
+    }
+
+    private static func firstLines(_ block: Substring) -> [String] {
+        Array(block.split(separator: "\n").lazy.map(String.init).filter { !$0.allSatisfy(\.isWhitespace) }.prefix(3))
+    }
+
+    /// The signature right below a quote marked with ">". Without the marks,
+    /// or under a forwarded message, a signature may be someone else's.
+    private static func signatureBelowQuote(_ quote: Substring) -> [String] {
+        let lines = quote.split(separator: "\n").filter { !$0.allSatisfy(\.isWhitespace) }
+        // None, or "On 1 Jan 2026, Anna <…> wrote:" on one or two lines; a
+        // forward's "Begin forwarded message:" has no date.
+        let header = lines.prefix { !$0.hasPrefix(">") }
+        let isReply = header.count <= 2 && header.last?.trimmingCharacters(in: .whitespaces).hasSuffix(":") == true
+            && header.contains { $0.contains(where: \.isNumber) }
+        let below = lines[header.endIndex...].drop { $0.hasPrefix(">") }
+        guard header.isEmpty || isReply, below.startIndex > header.endIndex,
+              let first = below.first, ComposeSignature.isDelimiter(first) else { return [] }
+        return below.dropFirst().prefix(3).map(String.init)
     }
 }
 

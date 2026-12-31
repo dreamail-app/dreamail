@@ -16,19 +16,27 @@ struct SenderName: Equatable, Sendable {
 
     /// Empty with no usable sender name.
     private(set) var texts: [Form: String] = [:]
+    /// `texts` as `key` compares them, without the empty ones ("✨").
+    private let keys: [Form: String]
 
     init(_ configured: String = "") {
+        texts = Self.forms(configured)
+        keys = texts.mapValues(Self.key).filter { !$0.value.isEmpty }
+    }
+
+    private static func forms(_ configured: String) -> [Form: String] {
+        var texts: [Form: String] = [:]
         let clean = ChatText.line(configured, limit: 100).filter { !"\"<>".contains($0) }
         let turned = !clean.contains(",")
         let ordered = GreetingAutocomplete.normalizedDisplayName(clean)
         // "Rossi, Mario, Example": which part is which cannot be told.
-        guard !ordered.contains(",") else { return }
+        guard !ordered.contains(",") else { return texts }
         var names = ordered.split(whereSeparator: \.isWhitespace).map(String.init)
         while names.count > 1, WritingHabits.OfMessage.isTitle(names[0]) { names.removeFirst() }
-        guard let first = names.first, !clean.contains("@"), clean.contains(where: \.isLetter) else { return }
+        guard let first = names.first, !clean.contains("@"), clean.contains(where: \.isLetter) else { return texts }
         guard names.count > 1 else {
             texts[.firstName] = first
-            return
+            return texts
         }
         texts[.fullName] = names.joined(separator: " ")
         // "De Luca Maria": the particle and the word after it are the surname.
@@ -36,7 +44,9 @@ struct SenderName: Equatable, Sendable {
         let surname = particles == 0 ? 1 : particles + 1
         // "Rossi Mario": the surname leads, unless the last word is part of
         // one ("Alex Di Marco"). Never the surname as the first name.
-        var given = particles > 0 ? [] : [first] + names.dropFirst().dropLast().prefix(while: GivenNames.contains)
+        // "Van Porter" may be a first name too.
+        var given = [first]
+        if particles == 0 { given += names.dropFirst().dropLast().prefix(while: GivenNames.contains) }
         if turned, names.count > surname, !GivenNames.contains(first), GivenNames.contains(names[names.count - 1]),
            !GreetingAutocomplete.surnameParticles.contains(names[names.count - 2].lowercased()) {
             given = names.dropFirst(surname).reversed().prefix(while: GivenNames.contains).reversed()
@@ -44,6 +54,7 @@ struct SenderName: Equatable, Sendable {
         }
         texts[.firstName] = given.first
         if given.count > 1 { texts[.firstNames] = given.joined(separator: " ") }
+        return texts
     }
 
     /// The form `line` is, whole, or ends with after a stop or a comma
@@ -52,8 +63,8 @@ struct SenderName: Equatable, Sendable {
     /// is none.
     func form(of line: String, closes: Bool = false) -> Form? {
         let line = Self.key(line)
-        guard let form = Form.allCases.first(where: { texts[$0].map { line.hasSuffix(Self.key($0)) } == true }),
-              let name = texts[form].map(Self.key), !name.isEmpty else { return nil }
+        guard let form = Form.allCases.first(where: { keys[$0].map(line.hasSuffix) == true }),
+              let name = keys[form] else { return nil }
         let before = line.dropLast(name.count)
         if before.isEmpty { return form }
         let words = before.split(separator: " ")
@@ -63,18 +74,19 @@ struct SenderName: Equatable, Sendable {
         return closes || stops ? form : nil
     }
 
-    /// The form on one of the lines of `block` (`WritingStyle.signatureLines`).
+    /// The form on one of the lines of `block` (`WritingStyle.authored`).
     func form(in block: [String]) -> Form? {
-        block.lazy.compactMap { line in Form.allCases.first { texts[$0].map(Self.key) == Self.key(Self.nameCell(line)) } }.first
+        block.lazy.map { Self.key(Self.nameCell($0)) }.compactMap { line in Form.allCases.first { keys[$0] == line } }.first
     }
 
     /// `form`, or `nothing` when the draft's signature block already says it.
+    /// An unknown form is `nothing` when the block has the full name.
     func form(_ form: Form?, above signature: String) -> Form? {
-        guard let form, form != .nothing else { return form }
-        let full = [.fullName, .firstNamesThenSurname].compactMap { texts[$0].map(Self.key) }
+        guard form != .nothing else { return form }
+        let full = [.fullName, .firstNamesThenSurname].compactMap { keys[$0] }
+        let anyFull = form == nil || form == .fullName || form == .firstNamesThenSurname
         let repeats = signature.prefix(SignatureStore.maxBodyLength).split(whereSeparator: \.isNewline).contains { line in
-            Self.key(Self.nameCell(line)) == texts[form].map(Self.key)
-                || (form == .fullName || form == .firstNamesThenSurname) && full.contains(where: Self.key(String(line)).contains)
+            form.flatMap { keys[$0] } == Self.key(Self.nameCell(line)) || anyFull && full.contains(where: Self.key(String(line)).contains)
         }
         return repeats ? .nothing : form
     }
