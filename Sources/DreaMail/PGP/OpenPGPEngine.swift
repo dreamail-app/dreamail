@@ -131,7 +131,7 @@ struct PGPKeySummary: Sendable, Equatable {
     var hasSecretKey: Bool
     let created: Date?
     let expires: Date?
-    let validity: PGPKeyValidity
+    var validity: PGPKeyValidity
     /// The key signs under the outbound policy (DEC-097, DEC-230): the
     /// library's own verdict (`can_sign_outbound`) for some subkey or the
     /// primary key, false where it says nothing.
@@ -156,6 +156,9 @@ struct PGPKeySummary: Sendable, Equatable {
 /// A key's standing when the engine looked at it.
 enum PGPKeyValidity: String, Sendable, Equatable {
     case valid, expired, revoked
+    /// The stored copy holds a revocation the library does not count (or it
+    /// cannot read the copy): treated as revoked, never as proof (DEC-338).
+    case maybeRevoked
     /// A self-signature does not verify or uses a rejected hash: not stored.
     case broken
     /// An algorithm the engine refuses (Ed448, X448): not stored. Also a
@@ -221,6 +224,13 @@ enum PGPKeyImportError: Error, Equatable {
     case secretKeyInPublicImport
     /// The import ran but the account's key list does not show the key.
     case notListed
+}
+
+/// The copy of a key stored in the account cannot be read or trusted: it is
+/// not exported, and an import does not replace it.
+struct PGPStoredKeyUnreadable: Error, Equatable {
+    /// It is or may be revoked.
+    let mayBeRevoked: Bool
 }
 
 /// "Export public key…" refused to write anything.

@@ -256,9 +256,7 @@ struct PGPKeySettings: View {
             Button("Delete", role: .destructive) { Task { await delete(key) } }
             Button("Cancel", role: .cancel) {}
         } message: { key in
-            Text(key.hasSecretKey
-                 ? "The key and its secret half are removed from this Mac. Mail encrypted to it can no longer be read here."
-                 : "Signatures by this key will read “Can’t verify” again.")
+            Text(PGPErrorText.deletion(of: key))
         }
     }
 
@@ -421,6 +419,7 @@ struct PGPKeySettings: View {
         case .valid: return "Valid"
         case .expired: return "Expired"
         case .revoked: return "Revoked"
+        case .maybeRevoked: return "May be revoked"
         case .broken: return "Broken"
         case .unsupported: return "Unsupported"
         }

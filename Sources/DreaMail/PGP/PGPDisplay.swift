@@ -95,6 +95,7 @@ struct PGPSignatureLine: Sendable, Equatable {
         case unknownKey = "Can’t verify: unknown key"
         case expired = "Key expired"
         case revoked = "Key revoked"
+        case maybeRevoked = "Key may be revoked"
         case unsupported = "Can’t verify: unsupported"
     }
 
@@ -295,7 +296,12 @@ enum PGPDisplay {
                 return PGPSignatureLine(status: .valid, userIDs: signer.userIDs,
                                         keyIdentifier: signer.key.fingerprint)
             case .keyNotValid(let signer):
-                return PGPSignatureLine(status: signer.validity == .revoked ? .revoked : .expired,
+                let status: PGPSignatureLine.Status = switch signer.validity {
+                case .revoked: .revoked
+                case .maybeRevoked: .maybeRevoked
+                default: .expired
+                }
+                return PGPSignatureLine(status: status,
                                         userIDs: signer.userIDs, keyIdentifier: signer.key.fingerprint)
             case .bad:
                 return PGPSignatureLine(status: .invalid, userIDs: [], keyIdentifier: "")

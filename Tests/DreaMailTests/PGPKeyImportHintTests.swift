@@ -22,4 +22,18 @@ final class PGPKeyImportHintTests: XCTestCase {
     func testOtherSecretImportErrorsHaveNoHint() {
         XCTAssertFalse(PGPErrorText.message(PGPEngineError.tooLarge, secretImport: true).contains("gpg"))
     }
+
+    /// The stored copy is at fault, not the file; and what deleting a
+    /// revoked key loses is said before.
+    func testAnUnreadableStoredKeySaysWhatToDo() {
+        let plain = PGPErrorText.message(PGPStoredKeyUnreadable(mayBeRevoked: false), secretImport: true)
+        XCTAssertTrue(plain.contains("stored copy") && plain.contains("Delete the key"), plain)
+        XCTAssertFalse(plain.contains("file") || plain.contains("revoked"), plain)
+        XCTAssertTrue(PGPErrorText.message(PGPStoredKeyUnreadable(mayBeRevoked: true)).contains("may be revoked"))
+        for (validity, warns) in [(PGPKeyValidity.valid, false), (.revoked, true), (.maybeRevoked, true)] {
+            let key = PGPKeySummary(key: PGPKeyReference(fingerprint: "AAAA"), userIDs: [], hasSecretKey: false,
+                                    created: nil, expires: nil, validity: validity)
+            XCTAssertEqual(PGPErrorText.deletion(of: key).contains("revoked"), warns, "\(validity)")
+        }
+    }
 }

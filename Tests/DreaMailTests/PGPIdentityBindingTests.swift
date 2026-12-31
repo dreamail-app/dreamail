@@ -74,7 +74,10 @@ final class PGPIdentityBindingTests: XCTestCase {
 
     func testAnUnusableBindingIsTakenOverAndAUsableOneKept() async throws {
         for (oldState, expected) in [((PGPKeyValidity.expired, true), new), ((.valid, false), new),
-                                     ((.revoked, true), new), ((.valid, true), old)] {
+                                     ((.revoked, true), new), ((.broken, false), new),
+                                     // Not known to be unusable: the user decides.
+                                     ((.unsupported, false), old), ((.maybeRevoked, true), old),
+                                     ((.valid, true), old)] {
             let engine = FakeOpenPGPEngine()
             engine.importable = [summary(old, oldState.0, signs: oldState.1), summary(new)]
             let (center, q) = try makeCenter(engine, boundOld: true)

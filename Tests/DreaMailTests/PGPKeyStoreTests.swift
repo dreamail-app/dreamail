@@ -67,12 +67,35 @@ final class PGPKeyStoreTests: XCTestCase {
         DatabasePGPKeyStore(accountId: account, database: q, secrets: secrets, passphrases: passphrases)
     }
 
+    /// DEC-338: a revoked key stays revoked through a new copy, and only for
+    /// its account; deleting it drops the mark.
+    func testARevokedKeyStaysRevokedUntilItIsDeleted() async throws {
+        let q = try makeDB()
+        let secrets = MemorySecretKeys()
+        let storeA = store(a, q, secrets), storeB = store(b, q, secrets)
+        try await storeB.addCertificates([PGPArmoredKey(key: k1, armored: cert("one"))])
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("one"), revoked: true)])
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("two"))])
+        try await storeA.markRevoked([PGPArmoredKey(key: k2, armored: cert("gone"))])
+        let kept = try await storeA.certificates(), other = try await storeB.certificates()
+        XCTAssertEqual(kept, [PGPArmoredKey(key: k1, armored: cert("two"), revoked: true)])
+        XCTAssertEqual(other.map(\.revoked), [false])
+        try await storeA.remove(k1)
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("two"))])
+        let again = try await storeA.certificates()
+        XCTAssertEqual(again.map(\.revoked), [false])
+        // Replaced since it was read: not marked.
+        try await storeA.markRevoked([PGPArmoredKey(key: k1, armored: cert("one"))])
+        let replaced = try await storeA.certificates()
+        XCTAssertEqual(replaced.map(\.revoked), [false])
+    }
+
     func testMigrationCreatesATableWithNoPlaceForSecretKeys() throws {
         let q = try makeDB()
         try q.read { db in
             XCTAssertTrue(try AppDatabase.migrator.appliedIdentifiers(db).contains("v62"))
             XCTAssertEqual(try db.columns(in: "pgpKey").map(\.name),
-                           ["accountId", "fingerprint", "certificate", "hasSecretKey", "addedAt", "verifiedAt"])
+                           ["accountId", "fingerprint", "certificate", "hasSecretKey", "addedAt", "verifiedAt", "revoked"])
         }
     }
 

@@ -45,7 +45,7 @@ enum RPGPAcceptedKeys {
     /// Reading secret keys back stores nothing: this store is never used.
     private struct NoKeys: PGPKeyStore {
         func certificates() async throws -> [PGPArmoredKey] { [] }
-        func certificate(_ key: PGPKeyReference) async throws -> Data? { nil }
+        func certificate(_ key: PGPKeyReference) async throws -> PGPArmoredKey? { nil }
         func secretKeys() async throws -> [PGPArmoredKey] { [] }
         func secretKey(_ key: PGPKeyReference) async throws -> Data? { nil }
         func passphrase() async throws -> Data { Data() }

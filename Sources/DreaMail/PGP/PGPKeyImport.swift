@@ -36,11 +36,25 @@ enum PGPErrorText {
     static let gnupgPassphraseHint = "If this key comes from GnuPG and has no passphrase, set one and export it again: "
         + "gpg --passwd <your address>, then gpg --armor --export-secret-keys <your address>."
 
+    static let revokedKeyWarning = "It is or may be revoked: once it is deleted, DreaMail no longer knows that."
+
+    /// Asked before a stored key is deleted.
+    static func deletion(of key: PGPKeySummary) -> String {
+        let consequence = key.hasSecretKey
+            ? "The key and its secret half are removed from this Mac. Mail encrypted to it can no longer be read here."
+            : "Signatures by this key will read “Can’t verify” again."
+        return [.revoked, .maybeRevoked].contains(key.validity) ? consequence + " " + revokedKeyWarning : consequence
+    }
+
     /// `secretImport`: the error comes from "Import your secret key…", where
     /// an unreadable file gets the GnuPG hint after the generic line.
     static func message(_ error: Error, secretImport: Bool = false) -> String {
         let unusable = "That file holds no key DreaMail can use."
             + (secretImport ? "\n" + gnupgPassphraseHint : "")
+        if let stored = error as? PGPStoredKeyUnreadable {
+            return "DreaMail can’t read its stored copy of this key. Delete the key from the list, then import it again."
+                + (stored.mayBeRevoked ? " " + revokedKeyWarning : "")
+        }
         switch error as? PGPKeyExportError {
         case .notStored?: return "That key is no longer stored in this account."
         case .notPublic?: return "That key can’t be exported: its stored copy isn’t a public key alone."

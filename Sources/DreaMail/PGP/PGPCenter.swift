@@ -473,7 +473,9 @@ final class PGPCenter {
             throw PGPEngineError.keysUnavailable
         }
         for key in imported {
-            guard let row = listed.first(where: { $0.key == key.key }), !secret || row.hasSecretKey else {
+            // One whose stored copy cannot be read got no secret half.
+            guard let row = listed.first(where: { $0.key == key.key }),
+                  !secret || row.hasSecretKey || !key.hasSecretKey else {
                 throw PGPKeyImportError.notListed
             }
         }
@@ -495,8 +497,11 @@ final class PGPCenter {
     func exportPublicKey(_ key: PGPKeyReference, accountId: String) async throws -> Data {
         guard enabled else { throw PGPEngineError.unavailable }
         let store = publicStore(accountId: accountId)
-        guard let certificate = try await store.certificate(key) else { throw PGPKeyExportError.notStored }
-        let read = try await makeEngine(store).inspectKeys(certificate)
+        guard let stored = try await store.certificate(key) else { throw PGPKeyExportError.notStored }
+        let certificate = stored.armored
+        var read: [PGPKeySummary] = []
+        do { read = try await makeEngine(store).inspectKeys(certificate) } catch PGPEngineError.malformed {}
+        guard !read.isEmpty else { throw PGPStoredKeyUnreadable(mayBeRevoked: stored.mayBeRevoked) }
         guard Self.isPublicExport(certificate, read, of: key) else { throw PGPKeyExportError.notPublic }
         return certificate
     }
@@ -611,7 +616,8 @@ final class PGPCenter {
     /// is missing or can no longer sign (gone, no secret half, expired,
     /// revoked, or refused by the outbound policy); the first candidate
     /// wins an address. `replaceable` are those unusable keys' fingerprints.
-    /// A bound key the library cannot read counts as usable. Bound keys are
+    /// A bound key the library cannot read, or that only may be revoked,
+    /// counts as usable: the user decides, not DreaMail. Bound keys are
     /// judged as stored with their secret half (`keys()`), so one whose
     /// protection must still be renewed (DEC-230) is replaceable. Nil when
     /// the keys cannot be read.
@@ -630,7 +636,9 @@ final class PGPCenter {
         for fingerprint in Set(bound.values.map(\.fingerprint)) {
             guard secretRows[fingerprint] != nil else { replaceable.insert(fingerprint); continue }
             guard let key = stored.first(where: { $0.key.fingerprint == fingerprint }) else { continue }
-            if !PGPIdentityTable.canSign(key) { replaceable.insert(fingerprint) }
+            if !PGPIdentityTable.canSign(key), ![.unsupported, .maybeRevoked].contains(key.validity) {
+                replaceable.insert(fingerprint)
+            }
         }
         var free = sendingAddresses.map(PGPIdentityTable.normalized).filter { address in
             bound[address].map { replaceable.contains($0.fingerprint) } ?? true
@@ -1046,6 +1054,27 @@ final class PGPCenter {
         _ = try? await PGPSecretKeyLock.shared.run {
             let keep = try await database.read { try PGPKeyTable.secretKeyOwners($0) }
             try secrets.deleteAll(except: keep)
+        }
+    }
+
+    /// At launch: a stored key read as revoked is marked so for good, whether
+    /// or not a later library still counts its revocation (DEC-338). At every
+    /// launch, for keys stored before the mark existed; an import marks its
+    /// own (`RPGPEngine.keepingRevocations`).
+    nonisolated static func rememberRevokedKeys(
+        database: any DatabaseWriter,
+        secrets: any PGPSecretKeyStorage = KeychainPGPSecretKeys(),
+        makeEngine: (any PGPKeyStore) -> any OpenPGPEngine = PGPEngines.engine(store:)) async {
+        let accounts = try? await database.read {
+            try String.fetchAll($0, sql: "SELECT DISTINCT accountId FROM pgpKey WHERE NOT revoked")
+        }
+        for accountId in accounts ?? [] {
+            let store = DatabasePGPKeyStore(accountId: accountId, database: database,
+                                            secrets: secrets, passphrases: PGPPassphrases())
+            guard let keys = try? await store.certificates(),
+                  let read = try? await makeEngine(store).inspect(stored: keys) else { continue }
+            let revoked = Set(read.filter { $0.validity == .revoked }.map(\.key))
+            try? await store.markRevoked(keys.filter { !$0.revoked && revoked.contains($0.key) })
         }
     }
 }

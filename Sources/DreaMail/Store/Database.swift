@@ -3514,6 +3514,11 @@ final class AppDatabase: @unchecked Sendable {
                 t.column("undoneAt", .datetime)
             }
         }
+        // v114: a key once read as revoked stays revoked (DEC-338). Filled at
+        // launch (`PGPCenter.rememberRevokedKeys`) and by imports.
+        m.registerMigration("v114") { db in
+            try PGPKeyTable.addRevokedColumn(db)
+        }
         return m
     }
 }
