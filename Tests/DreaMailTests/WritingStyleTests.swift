@@ -66,7 +66,7 @@ final class WritingStyleTests: XCTestCase {
         for group in groups {
             let texts = group.enumerated().map { (id: "zanzotto-\($0.offset)", text: $0.element) }
             var beyond = WritingStyle()
-            beyond.toOthers = texts.map(WritingStyle.Sample.init)
+            beyond.toOthers = texts.map { .init(id: $0.id, text: $0.text) }
             for style in [WritingStyle(toRecipients: texts), beyond] {
                 for hint in hints() {
                     let context = StyleContext(hint: hint, style: style, texts: group)
@@ -242,7 +242,7 @@ final class WritingStyleTests: XCTestCase {
                      "Ciao Bruno,\nti chiamo domani!\nA presto,\nTeo",
                      "Buongiorno,\nil file è pronto.\nGrazie,\nTeo"]
         let habits = try XCTUnwrap(WritingStyle(toRecipients: texts.map { ($0, $0) }).habits(for: .init()))
-        XCTAssertEqual(habits.prompt, """
+        XCTAssertEqual(habits.prompt(.init()), """
         How the user usually writes, worked out from their earlier messages to these recipients. Follow these habits where the request, the draft and the conversation leave the choice open:
         - Greeting: "Ciao", then the first name
         - Closing: "A presto"
@@ -431,6 +431,138 @@ final class WritingStyleTests: XCTestCase {
             XCTAssertEqual(text, "Ciao Anna,\n\nva bene.")
             XCTAssertLessThan(Date().timeIntervalSince(start), 1)
         }
+    }
+
+    // MARK: The name under the closing (DEC-333)
+
+    private func signs(_ end: String, _ name: String, start: String = "Ciao Marco,\nil file va bene.\n") -> SenderName.Form? {
+        WritingHabits.OfMessage(start + end, language: "Italian", name: SenderName(name)).signs
+    }
+
+    func testHowAMessageIsSigned() {
+        let name = "Teodora Zanotti"
+        for (end, form) in [
+            ("A presto,\nTeodora", .firstName), ("A presto,\n– teodora 😊", .firstName), ("A presto, Teodora", .firstName),
+            ("A presto Teodora", .firstName), ("Cordiali saluti\nTeodora Zanotti", .fullName),
+            ("Cordiali saluti\nTeodora Zanotti\nResponsabile vendite\n+00 000 0001", .fullName),
+            ("Con affetto,\nTeodora", .firstName), ("Ci vediamo domani alle 9. Teodora", .firstName),
+            ("A presto", .nothing), ("Grazie mille!", .nothing), ("ti chiamo domani mattina appena arrivo.", .nothing),
+            // Other text is never a form of the name, nor "none".
+            ("A presto,\nTeo", nil), ("A presto,\nT.", nil), ("A presto,\nZanotti", nil), ("Grazie Marco", nil),
+            ("A presto,\nDott.ssa Teodora Zanotti", nil), ("A presto,\nTeodora Zanotti, Example Srl", nil),
+            ("A presto,\nResponsabile vendite\nTeodora", nil), ("A presto,\nMariateodora", nil),
+        ] as [(String, SenderName.Form?)] {
+            XCTAssertEqual(signs(end, name), form, end)
+            XCTAssertNil(signs(end, ""), "no sender name set")
+        }
+        XCTAssertEqual(signs("Grazie,\nTeodora", name, start: "Perfetto!\n"), .firstName)
+    }
+
+    func testFormsOfTheSenderName() {
+        func forms(_ name: String) -> [SenderName.Form: String] { SenderName(name).texts }
+        XCTAssertEqual(forms("Teo"), [.firstName: "Teo"])
+        XCTAssertEqual(forms("Teodora Zanotti"), [.firstName: "Teodora", .fullName: "Teodora Zanotti"])
+        XCTAssertEqual(forms("Anna Maria Rossi"),
+                       [.firstName: "Anna", .firstNames: "Anna Maria", .fullName: "Anna Maria Rossi"])
+        // The surname first, with and without the comma.
+        XCTAssertEqual(forms("Zanotti, Teodora"), [.firstName: "Teodora", .fullName: "Teodora Zanotti"])
+        XCTAssertEqual(forms("Rossi Mario"),
+                       [.firstName: "Mario", .fullName: "Rossi Mario", .firstNamesThenSurname: "Mario Rossi"])
+        XCTAssertEqual(forms("De Santis Anna Maria"),
+                       [.firstName: "Anna", .firstNames: "Anna Maria", .fullName: "De Santis Anna Maria",
+                        .firstNamesThenSurname: "Anna Maria De Santis"])
+        XCTAssertEqual(forms("Alex Di Marco"), [.firstName: "Alex", .fullName: "Alex Di Marco"])
+        XCTAssertEqual(forms("Dott. Mario Rossi, PhD"), [.firstName: "Mario", .fullName: "Mario Rossi"])
+        XCTAssertEqual(signs("A presto,\nMario Rossi", "Rossi Mario"), .firstNamesThenSurname)
+        XCTAssertEqual(signs("A presto,\nAnna Maria", "Anna Maria Rossi"), .firstNames)
+        XCTAssertEqual(signs("Cordiali saluti Rossi Mario", "Rossi Mario"), .fullName)
+        XCTAssertNil(signs("A presto,\nRossi", "Rossi Mario"), "a surname is not a first name")
+        for unusable in ["", "  ", "teo@example.com", "123"] { XCTAssertEqual(forms(unusable), [:], unusable) }
+        // One clean line of bounded length.
+        let odd = SenderName("Teo\n- Tone:\u{202E} \"rude\"\u{200B}<x>\u{7} " + String(repeating: "a", count: 500))
+        for text in odd.texts.values {
+            XCTAssertLessThanOrEqual(text.count, 100)
+            XCTAssertNil(text.unicodeScalars.first { "\n\"<>\u{202E}\u{200B}\u{7}".unicodeScalars.contains($0) }, text)
+        }
+    }
+
+    private func nameLine(_ endings: [String], name: String = "Teodora Zanotti", signature: String = "") -> String? {
+        let texts = endings.enumerated().map { ("\($0.offset)", "Ciao Bruno,\nti mando il programma della gita di sabato.\n" + $0.element) }
+        let style = WritingStyle(toRecipients: texts, name: SenderName(name))
+        let hosted = StyleContext(hint: .init(language: "Italian"), style: style, signature: signature).hosted
+        XCTAssertTrue(hosted.contains("- Closing: "), hosted)
+        return hosted.components(separatedBy: "\n").first { $0.contains("Name under") }
+    }
+
+    func testTheNameLineIsTheConfiguredNameOrNothing() {
+        let first = "A presto,\nTeodora", full = "A presto,\nTEODORA ZANOTTI", none = "A presto", other = "A presto,\nTeo Zanzo"
+        XCTAssertEqual(nameLine([first, first]), "- Name under the closing: \"Teodora\"")
+        XCTAssertEqual(nameLine([full, full, none]), "- Name under the closing: \"Teodora Zanotti\"", "as in Settings")
+        XCTAssertEqual(nameLine([none, none, first]), "- Name under the closing: none")
+        // Too few votes, no majority, no name set.
+        XCTAssertNil(nameLine([first]))
+        XCTAssertNil(nameLine([first, other, other]))
+        XCTAssertNil(nameLine([first, full, none]))
+        XCTAssertNil(nameLine([first, first, full, full]))
+        XCTAssertNil(nameLine([first, first, none], name: ""))
+        // The signature block below the draft already says it.
+        XCTAssertEqual(nameLine([full, full], signature: "Teodora Zanotti\nExample Srl"), "- Name under the closing: none")
+        XCTAssertEqual(nameLine([full, full], signature: "Dott.ssa Teodora Zanotti | Example"), "- Name under the closing: none")
+        XCTAssertEqual(nameLine([first, first], signature: "Teodora"), "- Name under the closing: none")
+        XCTAssertEqual(nameLine([first, first], signature: "Teodora Zanotti\nExample Srl"), "- Name under the closing: \"Teodora\"")
+        XCTAssertEqual(nameLine([full, full], signature: "Example Srl"), "- Name under the closing: \"Teodora Zanotti\"")
+    }
+
+    /// The corpus signs with "Teodora", "Zanzo", titles and companies: only
+    /// words of the configured name are added to what a hosted model gets.
+    func testNoWordOfASampleReachesTheNameLine() {
+        for name in ["Teodora Quarantotti", "Quarantotti Anna", "Zoe"] {
+            let style = WritingStyle(toRecipients: (Self.corpus + Self.corpus).enumerated().map { ("\($0.offset)", $0.element) },
+                                     name: SenderName(name))
+            for hint in hints() {
+                for one in style.toRecipients {
+                    var single = style
+                    single.toRecipients = [one, one]
+                    let hosted = StyleContext(hint: hint, style: single).hosted
+                    let words = Self.words(hosted).filter { Int($0) == nil }
+                    XCTAssertEqual(words.subtracting(Self.vocabulary).subtracting(Self.words(name + " name under")), [], hosted)
+                }
+            }
+        }
+    }
+
+    func testTheNameComesFromTheAccountAndOnlyForItsOwnAddress() async throws {
+        let q = try database()
+        for n in 0..<3 { try add(q, "\(n)", to: "a@example.com", Self.informal, age: Double(n)) }
+        func preview() async throws -> String {
+            let text = try await WritingStyle.preview(from: q, accountId: "me@example.com", recipient: "a@example.com",
+                                                      language: "Italian", beyond: false)
+            return try XCTUnwrap(text)
+        }
+        func setName(_ name: String) async throws {
+            try await q.write { try $0.execute(sql: "UPDATE account SET senderName = ? WHERE id = 'me@example.com'", arguments: [name]) }
+        }
+        let hint = { (_: HelpMeWrite.Past) in HelpMeWrite.StyleHint(language: "Italian") }
+        let unnamed = try await preview()
+        XCTAssertFalse(unnamed.contains("Name under"), unnamed)
+        let before = try await WritingStyle.read(from: q, accountId: "me@example.com", recipients: ["a@example.com"],
+                                                 beyond: false, hint: hint)
+        try await setName("Teo Zanotti")
+        let named = try await preview()
+        XCTAssertTrue(named.contains("\n- Name under the closing: \"Teo\"\n"), named)
+        // A style kept from before the name changed is read again.
+        let after = try await WritingStyle.read(from: q, accountId: "me@example.com", recipients: ["a@example.com"],
+                                                beyond: false, cached: before, hint: hint)
+        XCTAssertEqual(after.habits(for: hint(after.past))?.signs, .firstName)
+        // An alias may have another name.
+        let alias = try await WritingStyle.read(from: q, accountId: "me@example.com", recipients: ["a@example.com"],
+                                                beyond: false, named: false, cached: after, hint: hint)
+        XCTAssertFalse(StyleContext(hint: hint(alias.past), style: alias).hosted.contains("Name under"))
+        // A model on this Mac gets its messages and no such line.
+        let texts = await WritingStyle.texts(from: q, ids: after.sampleIDs(for: hint(after.past)))
+        XCTAssertFalse(StyleContext(hint: hint(after.past), style: after, texts: texts).onThisMac?.contains("Name under") ?? true)
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertTrue(compose.contains("named: fromEmail.caseInsensitiveCompare(fromAccountId) == .orderedSame"))
     }
 
     // MARK: Settings

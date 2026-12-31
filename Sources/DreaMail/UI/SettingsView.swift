@@ -2738,7 +2738,7 @@ struct AISettings: View {
                         .accentTextTint()
                         .accessibilityIdentifier("settings.aiSeeWhatIsSent")
                 } footer: {
-                    Text("Help me write and writing suggestions follow your messages to the same people; this adds your other sent messages when those are few. A hosted model gets a description of your habits in place of those messages.")
+                    Text("Help me write and writing suggestions follow your messages to the same people; this adds your other sent messages when those are few. A hosted model gets a description of your habits in place of those messages, with your “Send as” name if you sign with it.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

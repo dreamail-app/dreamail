@@ -155,7 +155,8 @@ enum LLMPrompts {
     /// (`StyleContext`, DEC-330). Appended to a draft or refine prompt. Those
     /// messages may quote others, so they are untrusted data too.
     static func styleContext(hint: HelpMeWrite.StyleHint, pastMessages: [String] = [],
-                             someToOthers: Bool = false, habits: WritingHabits? = nil) -> String {
+                             someToOthers: Bool = false, habits: WritingHabits? = nil,
+                             name: SenderName = .init()) -> String {
         var lines: [String] = []
         if let language = hint.language {
             lines.append(hint.keepsDraftLanguage ? "The draft is in \(language)." : "Write in: \(language)")
@@ -175,7 +176,7 @@ enum LLMPrompts {
             lines.append("\(to). Use them \(use); never take other people's names, facts, dates, amounts or topics from them:\n"
                          + untrustedMail(past.joined(separator: "\n---\n")))
         }
-        if let habits { lines.append(habits.prompt) }
+        if let habits { lines.append(habits.prompt(name)) }
         return lines.isEmpty ? "" : "\n" + lines.joined(separator: "\n")
     }
 
