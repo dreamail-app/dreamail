@@ -183,6 +183,22 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
         XCTAssertEqual(events(app, titled: "Unsaved plan").count, 0, "nothing saved")
     }
 
+    /// What else the accessibility tree has at the middle of `frame`, outside
+    /// the Calendar panel: type, identifier and frame, outermost first.
+    private func elementsOverThePanel(_ app: XCUIApplication, at frame: CGRect) -> String {
+        guard let root = try? app.snapshot() else { return "no snapshot" }
+        var found: [String] = []
+        func walk(_ node: XCUIElementSnapshot) {
+            if node.identifier == "calendarPanel" { return }
+            if node.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+                found.append("type \(node.elementType.rawValue) '\(node.identifier)' \(node.frame)")
+            }
+            node.children.forEach(walk)
+        }
+        walk(root)
+        return found.joined(separator: "; ")
+    }
+
     /// Another layout rebuilds the panel in another column: what was typed
     /// stays, a guest not yet a chip included, and nothing is asked. The
     /// keyboard stays where it was: the mail's after a click on a mail, the
@@ -265,8 +281,20 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
 
         // An existing event: its fields wait for the calendars' permissions,
         // and still get the cursor back, whichever had it.
-        events(app, titled: "Daily stand-up").firstMatch.doubleClick()
-        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5), "the stand-up's details")
+        // A real double click at its place, as in `clickInto`: beside an open
+        // conversation the accessibility tree gave no hit point for the day.
+        let standUp = events(app, titled: "Daily stand-up").firstMatch
+        XCTAssertTrue(standUp.appears(timeout: 5))
+        let grid = app.scrollViews.containing(.any, identifier: "calendarPanelGrid").firstMatch.frame
+        if standUp.frame.minY < grid.minY || standUp.frame.maxY > grid.maxY {
+            element(app, "calendarPanel").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .scroll(byDeltaX: 0, deltaY: grid.midY - standUp.frame.midY)
+        }
+        let over = standUp.isHittable ? "nothing" : elementsOverThePanel(app, at: standUp.frame)
+        print("over the Calendar panel: \(over)")
+        standUp.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleClick()
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5),
+                      "the stand-up's details (event \(standUp.frame), day \(grid), over it: \(over))")
         element(app, "calendarPopoverEdit").click()
         XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5), "edited in the panel")
         for (id, hidden) in [("calendarEditorTitle", true), ("calendarEditorLocation", false),
