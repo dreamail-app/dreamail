@@ -538,7 +538,9 @@ Per account with Chat connected:
   a server failure twice in a row) sets only that conversation aside, with
   the same backoff; it stays to be read (DEC-339). When it is the open one,
   the panel says so. A mark-as-read that fails is tried again by itself only
-  after the same backoff.
+  after the same backoff. One made during an account's pause, or
+  answered with a 429, shows here at once and is sent at the first poll after
+  the pause, 20 a poll at most (kept in memory only).
 - **Quota scope:** the quota is per
   project, so a 429 can hit every account at once: the first-launch
   read-state sweep runs at most 4 requests at a time.
@@ -794,8 +796,10 @@ code (`ComposePlacement`: gutters, card height, full-screen height).
 - **Marking read:**
   - Opening a conversation, with the reading pane staying on it for 1 s
     (`MarkReadOnOpen`) and the app frontmost, calls
-    `updateSpaceReadState` with the newest message's `createTime` [V
-    coercion].
+    `updateSpaceReadState` with the `createTime` of the newest message
+    loaded in the panel [V coercion]; with none loaded nothing is marked,
+    unless the conversation was read in full and is empty.
+    The menu's "Mark as read" goes up to the newest activity.
   - New messages arriving while the conversation is open and the window
     key are marked read at the next poll.
   - Not marked read while the window is in the background or the
