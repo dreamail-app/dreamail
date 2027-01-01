@@ -890,6 +890,139 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertEqual(unread(p, 9), false)
     }
 
+    /// Scrolled up, a new message is below the view: not seen, so the sender
+    /// is not told. Seen once the end is in view.
+    func testANewMessageBelowTheViewIsMarkedReadOnlyAtTheEnd() async throws {
+        let p = try await Pace()
+        let shell = ChatShell(demo: false, integration: p.chat)
+        var asked = 0
+        shell.inFront = { asked += 1; return true }
+        shell.panelShown = true
+        shell.open(Self.first + "|spaces/S9")
+        await p.until("the opening marks") { self.marks(p).count == 1 && self.unread(p, 9) == false }
+        shell.atEnd = false
+        p.arrives(9, "2", minute: 30)
+        await p.chat.refresh(accountId: Self.first)
+        await p.chat.refreshOpen(Self.key(9))
+        shell.markSeen()
+        await p.until("the dwell ended") { asked == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertEqual(unread(p, 9), true)
+        shell.atEnd = true
+        shell.markSeen()
+        await p.until("marked at the end") { self.marks(p).count == 2 }
+        XCTAssertEqual(unread(p, 9), false)
+    }
+
+    /// Opening marks everything, also below the "Unread" line: tried again
+    /// when Google refused it, and when the messages load later.
+    func testTheOpeningMarksAlsoWhatIsBelowTheView() async throws {
+        for empty in [false, true] {
+            let p = try await Pace()
+            if empty {
+                try await neverLoaded(p, 9)
+                await p.chat.reload()
+                p.fake.status = ["/v1/spaces/S9/messages": 500]
+            }
+            let fake = p.fake
+            p.h.net.respond = { request, _ in
+                request.httpMethod == "PATCH" ? (503, "{}", [:]) : fake.answer(request)
+            }
+            let shell = ChatShell(demo: false, integration: p.chat)
+            var asked = 0
+            shell.inFront = { asked += 1; return true }
+            shell.panelShown = true
+            shell.open(Self.first + "|spaces/S9")
+            shell.atEnd = false
+            await p.until("the dwell of the opening ended") { asked == 1 }
+            if !empty { await p.until("refused") { p.chat.markWait(Self.key(9)) > 0 && self.unread(p, 9) == true } }
+            let refused = marks(p).count
+            XCTAssertEqual(refused, empty ? 0 : 1)
+            p.fake.status = [:]
+            p.h.net.respond = { request, _ in fake.answer(request) }
+            p.clock.now.addTimeInterval(65)
+            await p.chat.refreshOpen(Self.key(9))
+            shell.markSeen()
+            await p.until("marked, empty \(empty)") { self.marks(p).count == refused + 1 }
+            XCTAssertEqual(unread(p, 9), false)
+        }
+    }
+
+    /// The panel in front with S9 opened in it, `asked` counting the dwells
+    /// that ended.
+    private func openPanel(_ p: Pace, restored: Bool = false) -> (shell: ChatShell, asked: () -> Int) {
+        let shell = ChatShell(demo: false, integration: p.chat)
+        var asked = 0
+        shell.inFront = { asked += 1; return true }
+        shell.panelShown = true
+        shell.open(Self.first + "|spaces/S9", restored: restored)
+        return (shell, { asked })
+    }
+
+    /// Put back by an account switch, not opened: what came meanwhile may be
+    /// below the view, and is read at the end only.
+    func testARestoredConversationIsMarkedReadOnlyAtTheEnd() async throws {
+        let p = try await Pace()
+        let (shell, asked) = openPanel(p, restored: true)
+        shell.atEnd = false
+        await p.until("the dwell ended") { asked() == 1 }
+        shell.markSeen()
+        await p.until("the dwell of the panel ended") { asked() == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(marks(p), [])
+        XCTAssertEqual(unread(p, 9), true)
+        shell.atEnd = true
+        shell.markSeen()
+        await p.until("marked at the end") { self.marks(p).count == 1 }
+        XCTAssertEqual(unread(p, 9), false)
+    }
+
+    /// Opened with only the user's own messages in it: the first reply is
+    /// new, not part of the opening.
+    func testTheFirstReplyBelowTheViewIsNotPartOfTheOpening() async throws {
+        let p = try await Pace()
+        try await neverLoaded(p, 9)
+        p.fake.messages["spaces/S9"] = [
+            ChatSyncTests.message("S9", "1", from: "users/1", at: "2026-12-01T10:00:00Z", text: "mine")]
+        await p.chat.reload()
+        let (shell, asked) = openPanel(p)
+        await p.until("the dwell of the opening ended") { asked() == 1 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(p.chat.messages[Self.first + "|spaces/S9"]?.map(\.isOwn), [true])
+        let before = marks(p).count
+        shell.atEnd = false
+        p.arrives(9, "2", minute: 30)
+        await p.chat.refresh(accountId: Self.first)
+        await p.chat.refreshOpen(Self.key(9))
+        XCTAssertEqual(unread(p, 9), true)
+        shell.markSeen()
+        await p.until("the dwell of the panel ended") { asked() == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(marks(p).count, before)
+        XCTAssertEqual(unread(p, 9), true)
+    }
+
+    /// Its row clicked again while it is open, scrolled up: the view does not
+    /// move, so a newer message is still below it.
+    func testOpeningTheOpenConversationAgainDoesNotMarkWhatIsBelow() async throws {
+        let p = try await Pace()
+        let (shell, asked) = openPanel(p)
+        // A double click: the second opening is still the first one.
+        shell.open(Self.first + "|spaces/S9")
+        await p.until("the opening marks") { self.marks(p).count == 1 && self.unread(p, 9) == false }
+        XCTAssertEqual(asked(), 1)
+        shell.atEnd = false
+        p.arrives(9, "2", minute: 30)
+        await p.chat.refresh(accountId: Self.first)
+        shell.open(Self.first + "|spaces/S9")
+        await p.until("the dwell ended") { asked() == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(p.chat.messages[Self.first + "|spaces/S9"]?.count, 2)
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertEqual(unread(p, 9), true)
+    }
+
     /// Really empty (its messages expired): opening it marks it, as before.
     /// Not when the load was paused or failed: something may be there.
     func testAnEmptyConversationIsMarkedReadOnlyAfterAGoodLoad() async throws {

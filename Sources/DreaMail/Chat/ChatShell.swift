@@ -316,8 +316,14 @@ final class ChatShell {
     /// The message at the top of each conversation's view, so a restored
     /// card shows what it showed (`ChatTranscriptScroll`).
     @ObservationIgnored var scrollAnchors: [String: String] = [:]
-    /// The open conversation's view was at its end: a restore goes there.
+    /// The end of the open conversation is in view: a restore goes there.
+    /// shortcut: one for all windows, the last that changed it wins (a message
+    /// seen in another may stay unread, or be read unseen); one per window if it matters.
     @ObservationIgnored var atEnd = true
+    /// The newest message there was at the opening, which marks everything
+    /// read; a later one is read at the end only. Nil: none loaded yet; empty:
+    /// put back on screen by an account switch, nothing was opened.
+    @ObservationIgnored private var openingNewest: String?
     /// Bumped by each message the user sends from here, per conversation:
     /// its view goes to the end.
     var sends: [String: Int] = [:]
@@ -329,6 +335,7 @@ final class ChatShell {
             if openedId != oldValue {
                 scrollAnchors = [:]
                 atEnd = true
+                openingNewest = nil
             }
             if openedId == nil { markReadTask?.cancel(); integration?.close() }
         }
@@ -390,7 +397,7 @@ final class ChatShell {
     /// started before one never overwrites it.
     @ObservationIgnored fileprivate var reactionChanges: [String: Int] = [:]
     @ObservationIgnored fileprivate var noticeSerial = 0
-    private var demoSpaces: [ChatSpaceItem]
+    var demoSpaces: [ChatSpaceItem]
     private var demoMessages: [String: [ChatMessageItem]]
     private let demoAvatars: [String: NSImage]
     /// The real conversations; nil in the demo and in tests.
@@ -401,14 +408,24 @@ final class ChatShell {
     /// for key routing.
     @ObservationIgnored var panelWindowFrame: CGRect = .zero
     @ObservationIgnored weak var panelWindow: NSWindow?
-    /// The panel's window can be seen: not covered, in the Dock, or behind a
-    /// dark or locked screen.
+    /// A view in each window's card: `panelWindow` is only the last one's, and
+    /// nil once any of them closes.
+    @ObservationIgnored let cards = NSHashTable<NSView>.weakObjects()
+    /// The windows showing the card, not only its title bar.
+    var cardWindows: [NSWindow] { cards.allObjects.compactMap(\.window) }
+    /// A window with the card can be seen (without cards, any of the app's):
+    /// not covered, in the Dock, or behind a dark or locked screen.
     var onScreen: Bool {
-        (panelWindow?.occlusionState.contains(.visible) ?? NSApp?.occlusionState.contains(.visible) ?? true)
-            && !ChatSound.screenLocked()
+        let windows = cardWindows
+        let visible = windows.isEmpty ? NSApp?.occlusionState.contains(.visible) ?? true
+            : windows.contains { $0.occlusionState.contains(.visible) }
+        return visible && !ChatSound.screenLocked()
     }
     /// The user has it in front: what marks messages read. A test sets it.
-    @ObservationIgnored lazy var inFront: () -> Bool = { [unowned self] in (NSApp?.isActive ?? false) && onScreen }
+    /// No card: it shrank to its title bar beside a compose card.
+    @ObservationIgnored lazy var inFront: () -> Bool = { [unowned self] in
+        (NSApp?.isActive ?? false) && !cardWindows.isEmpty && onScreen
+    }
     /// A focusable view covering the card: where Esc in the compose box
     /// leaves the focus, so the next Esc still belongs to the panel.
     @ObservationIgnored weak var focusAnchor: NSView?
@@ -591,25 +608,27 @@ final class ChatShell {
 
     /// Opens a conversation: its messages, read again from Google, and
     /// after a 1 s dwell with the app frontmost it is marked read (§12).
-    /// The demo marks it read in memory at once.
-    func open(_ id: String) {
+    /// The demo marks it read in memory at once. `restored` (an account
+    /// switch) or open already: what came since is read at the end only.
+    func open(_ id: String, restored: Bool = false) {
         guard let space = self.space(id) else { return }
+        let again = openedId == id
         openedId = id
+        if restored { openingNewest = "" }
         mention = nil
         reactionNotice[id] = nil
         guard let integration else {
-            if let index = demoSpaces.firstIndex(where: { $0.id == id }) {
-                demoSpaces[index].unread = false
-                demoSpaces[index].mentioned = false
-            }
+            if !restored { markRead(id) }
             return
         }
         markReadTask?.cancel()
         markReadTask = Task { [weak self] in
             await integration.open(space.key)
             try? await Task.sleep(nanoseconds: Self.markReadDwell)
-            guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
-                  self.inFront() else { return }
+            guard let self, !Task.isCancelled, self.openedId == id else { return }
+            if !again, !restored { self.openingNewest = nil }
+            let seen = self.allSeen(id)
+            guard self.panelVisible, self.inFront(), seen else { return }
             // Only the dwell is cancelled by leaving: a request already sent
             // runs to its end in a task of its own.
             // Opened again: tried at once, whatever failed before.
@@ -623,7 +642,8 @@ final class ChatShell {
     /// arriving while it is on screen, the app coming to the front, the
     /// screen unlocked. Not while closed, minimized, covered or in the
     /// background; the same 1 s dwell as `open` (the demo at once), or the
-    /// backoff when Google just refused the mark.
+    /// backoff when Google just refused the mark. A message that came after
+    /// the opening is seen when the end is in view.
     func markSeen() {
         guard panelVisible, let id = openedId, let space = space(id), space.unread else { return }
         guard let integration else { return markRead(id) }
@@ -632,9 +652,18 @@ final class ChatShell {
         seenTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: wait)
             guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
-                  self.inFront() else { return }
+                  self.inFront(), self.allSeen(id) else { return }
             Task { await integration.markRead(space.key, automatic: true) }
         }
+    }
+
+    /// The end is in view, or nothing came since the opening.
+    private func allSeen(_ id: String) -> Bool {
+        let loaded = integration?.messages[id]
+        let newest = (loaded?.last { !$0.isOwn } ?? loaded?.last)?.id
+        // Opened with nothing loaded: these are its first messages.
+        if openingNewest == nil { openingNewest = newest }
+        return atEnd || newest == openingNewest
     }
 
     /// "Mark as read" in the list's menu (Gmail's label).

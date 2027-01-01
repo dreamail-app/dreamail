@@ -544,6 +544,30 @@ final class ChatShellTests: XCTestCase {
         XCTAssertFalse(shell.minimized, "Close leaves nothing minimized for the next open")
     }
 
+    /// Two main windows with the card: closing one leaves the other's.
+    func testClosingAWindowLeavesTheCardOfTheOther() {
+        let shell = ChatShell(demo: true)
+        XCTAssertEqual(shell.cardWindows, [])
+        let windows = (0..<2).map { _ in
+            NSWindow(contentRect: .init(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless,
+                     backing: .buffered, defer: true)
+        }
+        let views = windows.map { window in
+            let view = NSView()
+            shell.cards.add(view)
+            window.contentView?.addSubview(view)
+            return view
+        }
+        XCTAssertEqual(Set(shell.cardWindows), Set(windows))
+        // What the closed card leaves behind.
+        shell.panelWindow = nil
+        views[1].removeFromSuperview()
+        XCTAssertEqual(shell.cardWindows, [windows[0]])
+        XCTAssertFalse(shell.onScreen, "never shown")
+        views[0].removeFromSuperview()
+        XCTAssertEqual(shell.cardWindows, [], "only title bars")
+    }
+
     /// Owner's report on 0.8.0: Chat opened from the rail onto the
     /// conversation left open showed the new reply, and the badge stayed.
     /// Seen is read (Gmail): showing or restoring the card on it marks it.
