@@ -1023,6 +1023,37 @@ final class ChatPaceTests: XCTestCase {
         XCTAssertEqual(unread(p, 9), true)
     }
 
+    /// Two windows, the last one at its end: the message is below the view in
+    /// the other, which may be the one in front.
+    func testAMessageBelowOneOfTwoWindowsIsNotMarkedRead() async throws {
+        let p = try await Pace()
+        let (shell, asked) = openPanel(p)
+        await p.until("the opening marks") { self.marks(p).count == 1 && self.unread(p, 9) == false }
+        let cards = [ChatCard(), ChatCard()]
+        let windows = cards.map { card in
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 9, height: 9), styleMask: .borderless,
+                                  backing: .buffered, defer: true)
+            card.view = window.contentView
+            shell.cards.add(card)
+            return window
+        }
+        cards[1].atEnd = true
+        XCTAssertTrue(shell.atEnd)
+        p.arrives(9, "2", minute: 30)
+        await p.chat.refresh(accountId: Self.first)
+        await p.chat.refreshOpen(Self.key(9))
+        shell.markSeen()
+        await p.until("the dwell ended") { asked() == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertEqual(unread(p, 9), true)
+        cards[0].atEnd = true
+        shell.markSeen()
+        await p.until("marked at the end") { self.marks(p).count == 2 }
+        XCTAssertEqual(unread(p, 9), false)
+        withExtendedLifetime(windows) {}
+    }
+
     /// Really empty (its messages expired): opening it marks it, as before.
     /// Not when the load was paused or failed: something may be there.
     func testAnEmptyConversationIsMarkedReadOnlyAfterAGoodLoad() async throws {

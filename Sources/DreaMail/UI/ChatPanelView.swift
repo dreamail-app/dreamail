@@ -102,6 +102,7 @@ struct ChatPanelView: View {
     /// The collapsed bar's click: makes room, then the card shows again.
     let onExpand: () -> Void
     @State private var infoShown = false
+    @State private var chatCard = ChatCard()
 
     var body: some View {
         if frame.collapsed { collapsedBar } else { card }
@@ -144,11 +145,11 @@ struct ChatPanelView: View {
             }
             if frame.sideBySide {
                 HStack(spacing: 0) {
-                    ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.chatPanelAccounts)
+                    ChatListView(shell: shell, card: chatCard, scope: store.activeAccountId, accounts: store.chatPanelAccounts)
                         .frame(width: ChatPanelLayout.listWidth)
                     Divider()
                     if let opened {
-                        ChatConversationView(shell: shell, space: opened).id(opened.id)
+                        ChatConversationView(shell: shell, card: chatCard, space: opened).id(opened.id)
                     } else {
                         Text("Select a conversation")
                             .foregroundStyle(.secondary)
@@ -156,14 +157,14 @@ struct ChatPanelView: View {
                     }
                 }
             } else if let opened {
-                ChatConversationView(shell: shell, space: opened).id(opened.id)
+                ChatConversationView(shell: shell, card: chatCard, space: opened).id(opened.id)
             } else {
-                ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.chatPanelAccounts)
+                ChatListView(shell: shell, card: chatCard, scope: store.activeAccountId, accounts: store.chatPanelAccounts)
             }
         }
         .frame(width: frame.width, height: frame.height)
         .background(Color.mailContent)
-        .background(ChatPanelFrameReader(shell: shell).accessibilityHidden(true))
+        .background(ChatCardReader(shell: shell, card: chatCard).accessibilityHidden(true))
         .clipShape(RoundedRectangle(cornerRadius: PMRadius.lg))
         .pmCardElevation(cornerRadius: PMRadius.lg, intense: true)
         .environment(\.openURL, OpenURLAction { url in
@@ -283,41 +284,24 @@ struct PanelCollapsedBar<Badge: View>: View {
     }
 }
 
-/// Records the panel card's frame in window coordinates: the key monitor
-/// sends keys to the panel only while the focus is inside it.
-private struct ChatPanelFrameReader: NSViewRepresentable {
+/// The card's view in its window (`ChatCard`): the key monitor sends keys to
+/// the panel only while the focus is inside it.
+private struct ChatCardReader: NSViewRepresentable {
     let shell: ChatShell
+    let card: ChatCard
 
-    func makeNSView(context: Context) -> FrameView {
-        let view = FrameView()
-        view.shell = shell
-        shell.cards.add(view)
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        card.view = view
+        shell.cards.add(card)
         return view
     }
 
-    func updateNSView(_ view: FrameView, context: Context) { view.report() }
+    func updateNSView(_ view: AnchorView, context: Context) {}
 
-    static func dismantleNSView(_ view: FrameView, coordinator: ()) {
-        view.shell?.panelWindowFrame = .zero
-        view.shell?.panelWindow = nil
-    }
-
-    final class FrameView: NSView {
-        weak var shell: ChatShell?
+    final class AnchorView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func layout() { super.layout(); report() }
-        override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); report() }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
-
-        override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); report() }
-        /// The focus anchor: Esc in the compose box leaves the focus here.
         override var acceptsFirstResponder: Bool { true }
-
-        func report() {
-            shell?.panelWindowFrame = window == nil ? .zero : convert(bounds, to: nil)
-            shell?.panelWindow = window
-            if window != nil { shell?.focusAnchor = self }
-        }
     }
 }
 
@@ -325,6 +309,7 @@ private struct ChatPanelFrameReader: NSViewRepresentable {
 
 struct ChatListView: View {
     @Bindable var shell: ChatShell
+    let card: ChatCard
     let scope: String?
     let accounts: [String]
     /// The highlighted row: arrows, j and k move it; a click or Return opens.
@@ -373,12 +358,12 @@ struct ChatListView: View {
                     if let id, type == .leftMouseDown || type == .leftMouseUp { shell.open(id) }
                 }
                 .focused($focused)
-                .onChange(of: focused) { _, now in shell.listFocused = now }
+                .onChange(of: focused) { _, now in card.listFocused = now }
                 .accessibilityIdentifier("chatPanel.list")
             }
         }
         .onAppear { highlighted = shell.openedId }
-        .onDisappear { shell.listFocused = false }
+        .onDisappear { card.listFocused = false }
     }
 
     private var emptyText: String {
@@ -472,6 +457,7 @@ private struct ChatRow: View {
 
 struct ChatConversationView: View {
     @Bindable var shell: ChatShell
+    let card: ChatCard
     let space: ChatSpaceItem
 
     var body: some View {
@@ -483,7 +469,7 @@ struct ChatConversationView: View {
                     // One row with its message: scrolling to that shows both.
                     VStack(alignment: .leading, spacing: 6) {
                         if index == firstUnread { unreadLine }
-                        ChatPanelMessageRow(shell: shell, spaceId: space.id, accountId: space.accountId,
+                        ChatPanelMessageRow(shell: shell, card: card, spaceId: space.id, accountId: space.accountId,
                                             message: message,
                                             showsHeader: Self.startsGroup(messages, at: index),
                                             onReply: { shell.reply(to: message, in: space.id) },
@@ -496,7 +482,7 @@ struct ChatConversationView: View {
                 }
             }
             .padding(12)
-            .modifier(ChatTranscriptScroll(shell: shell, spaceId: space.id, messages: messages))
+            .modifier(ChatTranscriptScroll(shell: shell, card: card, spaceId: space.id, messages: messages))
             .accessibilityIdentifier("chatPanel.conversation")
             // A message arriving while this is on screen is seen at once.
             .onChange(of: space.unread) { _, unread in if unread { shell.markSeen() } }
@@ -517,7 +503,7 @@ struct ChatConversationView: View {
                 ChatScheduledList(shell: shell, rows: scheduled)
             }
             Divider()
-            ChatComposeBox(shell: shell, space: space)
+            ChatComposeBox(shell: shell, card: card, space: space)
         }
     }
 
@@ -541,6 +527,7 @@ struct ChatConversationView: View {
 
 private struct ChatPanelMessageRow: View {
     let shell: ChatShell
+    let card: ChatCard
     let spaceId: String
     let accountId: String
     let message: ChatMessageItem
@@ -981,7 +968,7 @@ private struct ChatPanelMessageRow: View {
             if tooLong { Text("Message too long").font(.caption).foregroundStyle(.red) }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                Button("Cancel") { shell.cancelEdit() }
+                Button("Cancel") { shell.leaveEdit() }
                     .accessibilityIdentifier("chatPanel.editCancel")
                 Button("Save") { Task { await shell.saveEdit() } }
                     .disabled(blank || tooLong)
@@ -992,13 +979,13 @@ private struct ChatPanelMessageRow: View {
         .task {
             // Once the ⋮ menu has closed: a focus given while it closes is lost.
             try? await Task.sleep(nanoseconds: 150_000_000)
+            guard shell.editTakesFocus(card) else { return }
             editFocused = true
             // Focusing selects all: typing would replace the text.
             try? await Task.sleep(nanoseconds: 50_000_000)
             (NSApp.keyWindow?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
         }
-        .onChange(of: editFocused) { shell.editFocused = editFocused }
-        .onDisappear { shell.editFocused = false }
+        .modifier(ChatCardFocus(card: card, field: \.editFocused, focused: editFocused))
         .onChange(of: text) {
             let field = (NSApp.keyWindow?.firstResponder as? NSTextView).flatMap { $0.string == text ? $0 : nil }
             shell.noteComposeChange(key, text: text, caret: field?.selectedRange().location ?? (text as NSString).length)
@@ -1225,6 +1212,7 @@ private struct ChatPanelNotices: View {
 private struct ChatComposeBox: View {
     @Environment(MailStore.self) private var store
     @Bindable var shell: ChatShell
+    let card: ChatCard
     let space: ChatSpaceItem
     @FocusState private var focused: Bool
     /// Where the picked emoji goes: the field's selection when the button opened the picker.
@@ -1382,9 +1370,9 @@ private struct ChatComposeBox: View {
             ComposeAttachmentDrop.fileURLs(from: providers) { shell.attach(urls: $0, to: id) }
             return providers.contains { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         }
-        .onChange(of: focused) { shell.composeFocused = focused }
-        .onDisappear { shell.composeFocused = false }
+        .modifier(ChatCardFocus(card: card, field: \.composeFocused, focused: focused))
         .onChange(of: shell.composeFocusRequest) {
+            guard shell.takesFocus(card) else { return }
             focused = true
             // Focusing selects all: typing would replace the quote.
             DispatchQueue.main.async {

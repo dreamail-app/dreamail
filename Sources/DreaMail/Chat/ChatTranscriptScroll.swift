@@ -8,6 +8,7 @@ import SwiftUI
 /// unread message). In Chat/, so the unit tests drive it.
 struct ChatTranscriptScroll: ViewModifier {
     let shell: ChatShell
+    let card: ChatCard
     let spaceId: String
     let messages: [ChatMessageItem]
     /// The opening position is set, once the first messages are there. Until
@@ -63,7 +64,8 @@ struct ChatTranscriptScroll: ViewModifier {
                         noteEnd(new, follows: atEnd && resized)
                     }
                 }
-                .onAppear { if !messages.isEmpty { place(proxy) } }
+                // Empty, its end is in view.
+                .onAppear { if messages.isEmpty { card.atEnd = true } else { place(proxy) } }
                 // The first messages of a transcript that loads after opening.
                 .onChange(of: messages.isEmpty) { _, empty in if !placed, !empty { place(proxy) } }
                 // Rows came in or left above: back to those on screen.
@@ -86,6 +88,7 @@ struct ChatTranscriptScroll: ViewModifier {
         let unread = messages.first(where: \.unread)?.id
         let row = (shell.atEnd ? nil : shell.scrollAnchors[spaceId]) ?? unread
         atEnd = row == nil
+        card.atEnd = atEnd
         shell.atEnd = atEnd
         shell.scrollAnchors[spaceId] = row
         scroll(proxy, to: row)
@@ -94,10 +97,11 @@ struct ChatTranscriptScroll: ViewModifier {
     /// What is below the view is seen when the end comes into it. `follows`:
     /// held by an edit, the view goes back to the end after it, in view or not.
     private func noteEnd(_ metrics: AskAILayout.ScrollMetrics, follows: Bool) {
-        let before = shell.atEnd
-        shell.atEnd = AskAILayout.isNearBottom(metrics)
-        atEnd = follows || shell.atEnd
-        if shell.atEnd, !before { shell.markSeen() }
+        let before = card.atEnd
+        card.atEnd = AskAILayout.isNearBottom(metrics)
+        shell.atEnd = card.atEnd
+        atEnd = follows || card.atEnd
+        if card.atEnd, !before { shell.markSeen() }
     }
 
     /// The topmost of the visible rows: after a width change they come in no
