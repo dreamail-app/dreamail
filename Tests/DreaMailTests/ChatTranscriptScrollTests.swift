@@ -29,6 +29,7 @@ final class ChatTranscriptScrollTests: XCTestCase {
 
     private struct Conversation: View {
         let shell: ChatShell
+        let card: ChatCard
         let chat: Chat
         let id: String
 
@@ -54,7 +55,7 @@ final class ChatTranscriptScrollTests: XCTestCase {
                         }
                     }
                     .padding(12)
-                    .modifier(ChatTranscriptScroll(shell: shell, spaceId: id, messages: messages))
+                    .modifier(ChatTranscriptScroll(shell: shell, card: card, spaceId: id, messages: messages))
                     Color.clear.frame(height: chat.composeHeight)
                 }
             } else {
@@ -87,11 +88,11 @@ final class ChatTranscriptScrollTests: XCTestCase {
         settle()
     }
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow(_ card: ChatCard? = nil) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 500),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Conversation(shell: shell, chat: chat, id: bo))
+        window.contentView = NSHostingView(rootView: Conversation(shell: shell, card: card ?? ChatCard(), chat: chat, id: bo))
         return window
     }
 
@@ -268,6 +269,117 @@ final class ChatTranscriptScrollTests: XCTestCase {
         assertAtEnd("restored at the end")
     }
 
+    // MARK: - Read at the end
+
+    private var unread: Bool {
+        get { shell.demoSpaces.first { $0.id == bo }!.unread }
+        set { shell.demoSpaces[shell.demoSpaces.firstIndex { $0.id == bo }!].unread = newValue }
+    }
+
+    /// A message that came below the view is read when the end is reached,
+    /// by a scroll or by a send. Not async: the view's steps on the main
+    /// queue would wait for the test.
+    func testReachingTheEndMarksTheConversationRead() {
+        for sends in [false, true] {
+            open()
+            shell.panelShown = true
+            scroll(500)
+            unread = true
+            chat.cached.append(message(40, unread: true))
+            settle()
+            scroll(-100)
+            XCTAssertTrue(unread, "still below")
+            if sends { shell.sends[bo, default: 0] += 1; settle() } else { scroll(-3000) }
+            XCTAssertTrue(shell.atEnd, "sent \(sends)")
+            XCTAssertFalse(unread, "at the end, sent \(sends)")
+        }
+    }
+
+    /// Restored at the "Unread" line of a message that fits: the end is in
+    /// view, and no scroll says so.
+    func testARestoreThatShowsTheEndIsAtTheEnd() {
+        open()
+        chat.shown = false
+        settle()
+        shell.panelShown = true
+        unread = true
+        chat.cached.append(message(40, unread: true))
+        chat.shown = true
+        settle()
+        XCTAssertTrue(shell.atEnd)
+        XCTAssertFalse(unread)
+        chat.shown = false
+        settle()
+        unread = true
+        chat.cached += (41..<70).map { message($0, unread: true) }
+        chat.shown = true
+        settle()
+        XCTAssertFalse(shell.atEnd, "the line is far from the end")
+        XCTAssertTrue(unread)
+    }
+
+    /// While a message is edited the view does not follow: what comes below
+    /// is read once the edit is closed. Also in a full window, where each new
+    /// message takes the oldest away and the rows are held in place.
+    func testAMessageBelowTheOneBeingEditedIsReadAfterTheEdit() {
+        for full in [false, true] {
+            let count = full ? 200 : 40
+            open(cached: (0..<count).map { message($0) })
+            shell.panelShown = true
+            shell.editing = .init(spaceId: bo, messageId: "m\(count - 1)")
+            settle(0.8)
+            XCTAssertTrue(shell.atEnd, "the end is still in view, full \(full)")
+            unread = true
+            // Five lines each: more than what still counts as the end, also
+            // once the edit's field is gone.
+            let new = [2, 7, 12].map { message(count + $0, unread: true) }
+            XCTAssertEqual(new.map { $0.text.components(separatedBy: "\n").count }, [5, 5, 5])
+            chat.cached = (full ? Array(chat.cached.dropFirst(new.count)) : chat.cached) + new
+            settle()
+            XCTAssertFalse(shell.atEnd, "full \(full)")
+            XCTAssertTrue(unread, "full \(full)")
+            shell.editing = nil
+            settle()
+            assertAtEnd("closed, full \(full)")
+            XCTAssertTrue(shell.atEnd, "full \(full)")
+            XCTAssertFalse(unread, "full \(full)")
+        }
+    }
+
+    /// Deleted elsewhere while edited: `editing` stays set, and the view
+    /// follows again, so what comes is seen.
+    func testAnEditedMessageThatIsGoneLeavesTheEndInView() {
+        open()
+        shell.editing = .init(spaceId: bo, messageId: "m39")
+        settle(0.8)
+        chat.cached.append(message(42, unread: true))
+        settle()
+        XCTAssertFalse(shell.atEnd)
+        chat.cached.removeAll { $0.id == "m39" }
+        settle()
+        XCTAssertNotNil(shell.editing)
+        XCTAssertTrue(shell.atEnd)
+        chat.cached.append(message(47, unread: true))
+        settle()
+        assertAtEnd("a message after")
+        XCTAssertTrue(shell.atEnd)
+    }
+
+    /// The same in a conversation shorter than the view.
+    func testARestoredShortConversationIsRead() {
+        open(cached: (0..<3).map { message($0) })
+        chat.shown = false
+        settle()
+        shell.panelShown = true
+        unread = true
+        chat.cached.append(message(3, unread: true))
+        chat.shown = true
+        settle()
+        XCTAssertLessThan(scrollView.documentView!.frame.height, scrollView.frame.height + 1, "all in view")
+        XCTAssertTrue(shell.atEnd)
+        XCTAssertFalse(unread)
+    }
+
     // MARK: - Leaving the end, and coming back
 
     /// The last, tiny steps of a scroll are a scroll too: no size changed.
@@ -310,6 +422,44 @@ final class ChatTranscriptScrollTests: XCTestCase {
             assertAtEnd("message \(n), the other window")
             window = reading
         }
+    }
+
+    /// Each window's card says whether its own end is in view, and reaching
+    /// it marks the conversation read, wherever the other one is.
+    func testEachWindowKnowsItsOwnEnd() {
+        open()
+        let cards = [ChatCard(), ChatCard()], windows = cards.map { makeWindow($0) }
+        settle()
+        shell.panelShown = true
+        window = windows[0]
+        scroll(500)
+        XCTAssertEqual(cards.map(\.atEnd), [false, true])
+        unread = true
+        chat.cached.append(message(42, unread: true))
+        settle()
+        XCTAssertEqual(cards.map(\.atEnd), [false, true])
+        // The other one speaks last, still at its end.
+        window = windows[1]
+        scroll(20)
+        XCTAssertTrue(shell.atEnd)
+        XCTAssertTrue(unread)
+        window = windows[0]
+        scroll(-3000)
+        XCTAssertEqual(cards.map(\.atEnd), [true, true])
+        XCTAssertFalse(unread)
+    }
+
+    /// Nothing in it, its end is in view; the first messages to load say
+    /// where the view is.
+    func testAnEmptyConversationIsAtItsEnd() {
+        open(cached: [])
+        let card = ChatCard()
+        window = makeWindow(card)
+        settle()
+        XCTAssertTrue(card.atEnd)
+        chat.cached = (0..<40).map { message($0, unread: $0 >= 15) }
+        settle()
+        XCTAssertFalse(card.atEnd, "at the unread line")
     }
 
     /// The message being edited is deleted elsewhere: `editing` stays set.

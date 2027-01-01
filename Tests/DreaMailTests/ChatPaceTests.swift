@@ -632,6 +632,7 @@ final class ChatPaceTests: XCTestCase {
             }
             func marks() -> Int { p.h.net.requests.filter { $0.httpMethod == "PATCH" }.count }
             func unread() -> Bool? { p.chat.spaces.first { $0.key == Self.key(9) }?.unread }
+            await p.chat.open(Self.key(9))
             await p.chat.markRead(Self.key(9), automatic: true)
             XCTAssertEqual(marks(), 1)
             XCTAssertEqual(unread(), true)
@@ -662,6 +663,7 @@ final class ChatPaceTests: XCTestCase {
         let shell = ChatShell(demo: false, integration: p.chat)
         var asked = 0
         shell.inFront = { asked += 1; return true }
+        await p.chat.open(Self.key(9))
         shell.openedId = Self.first + "|spaces/S9"
         p.chat.markStumbles[Self.key(9)] = (1, p.clock.now.addingTimeInterval(2))
         shell.panelShown = true
@@ -670,6 +672,457 @@ final class ChatPaceTests: XCTestCase {
         p.clock.now.addTimeInterval(2)
         await p.until("marked after the wait") { p.chat.spaces.first { $0.key == Self.key(9) }?.unread == false }
         XCTAssertEqual(asked, 1)
+    }
+
+    // MARK: - Marked read while the account is paused
+
+    /// S9 marked read here during a pause, with nothing sent.
+    private func markedInAPause() async throws -> Pace {
+        let p = try await Pace()
+        await p.chat.noteFailure(ChatError.rateLimited(retryAfter: nil), accountId: Self.first)
+        await p.chat.markRead(Self.key(9))
+        XCTAssertEqual(unread(p, 9), false, "read here at once")
+        XCTAssertEqual(marks(p), [])
+        p.clock.now.addTimeInterval(65)
+        return p
+    }
+
+    private func unread(_ p: Pace, _ i: Int) -> Bool? { p.chat.spaces.first { $0.key == Self.key(i) }?.unread }
+
+    private func marks(_ p: Pace) -> [String] {
+        p.h.net.requests.filter { $0.httpMethod == "PATCH" }.map { String(data: $0.httpBody ?? Data(), encoding: .utf8)! }
+    }
+
+    /// Google learns of it when the pause ends, once, up to what was read:
+    /// a message that came meanwhile stays unread.
+    func testAMarkMadeInAPauseIsSentWhenItEnds() async throws {
+        let p = try await markedInAPause()
+        p.arrives(9, "2", minute: 30)
+        // In the cache before the mark goes: the open conversation can be read first.
+        await p.chat.refreshOpen(Self.key(9))
+        XCTAssertEqual(try p.names(9), ["1", "2"])
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertTrue(marks(p).first?.contains("2026-12-01T10:00:00.001Z") == true, "\(marks(p))")
+        XCTAssertEqual(unread(p, 9), true, "the new message")
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(marks(p).count, 1, "once")
+    }
+
+    /// Read further on the phone meanwhile: the older time is not sent.
+    func testAMarkMadeInAPauseNeverMovesGoogleBack() async throws {
+        let p = try await markedInAPause()
+        p.fake.readStates["spaces/S9"] = "2026-12-01T10:20:00Z"
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(marks(p), [])
+        XCTAssertEqual(unread(p, 9), false)
+    }
+
+    /// Google refuses it: unread again here, as for any mark.
+    func testAMarkMadeInAPauseAndRefusedIsUnreadAgain() async throws {
+        let p = try await markedInAPause()
+        let fake = p.fake
+        p.h.net.respond = { request, _ in
+            request.httpMethod == "PATCH" ? (503, "{}", [:]) : fake.answer(request)
+        }
+        await p.chat.refresh(accountId: Self.first, full: false)
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertEqual(unread(p, 9), true)
+    }
+
+    /// Google answers 429 to the mark itself: read here throughout, whatever
+    /// a round reads, and sent once after the pause.
+    func testAMarkAnsweredWithARateLimitIsSentLater() async throws {
+        let p = try await Pace()
+        let fake = p.fake, respond = p.h.net.respond
+        p.h.net.respond = { request, _ in
+            request.httpMethod == "PATCH" ? (429, "{}", [:]) : fake.answer(request)
+        }
+        await p.chat.markRead(Self.key(9))
+        XCTAssertTrue(p.chat.isPaused(Self.first))
+        XCTAssertEqual(unread(p, 9), false, "still read here")
+        XCTAssertEqual(p.chat.failures[Self.first], ChatIntegration.busyMessage)
+        p.clock.now.addTimeInterval(65)
+        // The conversation is read before the mark is sent: Google's older time is not stored.
+        await p.chat.open(Self.key(9))
+        XCTAssertEqual(unread(p, 9), false, "Google's time is the old one")
+        p.h.net.respond = respond
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(marks(p).count, 2, "one refused, one sent")
+        XCTAssertEqual(unread(p, 9), false)
+        XCTAssertTrue(p.chat.unsentMarks.isEmpty)
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(marks(p).count, 2)
+    }
+
+    /// Google keeps answering 429 to the mark alone: every poll still lists
+    /// and reads, and the mark stays in the queue.
+    func testARateLimitOnMarksAloneNeverStopsTheList() async throws {
+        let p = try await markedInAPause()
+        let fake = p.fake
+        p.h.net.respond = { request, _ in
+            request.httpMethod == "PATCH" ? (429, "{}", [:]) : fake.answer(request)
+        }
+        for i in 1...4 {
+            p.forget()
+            if i == 3 { p.arrives(2, "2", minute: 20) }
+            await p.chat.refresh(accountId: Self.first, full: i == 2)
+            XCTAssertEqual(p.times("/v1/spaces").count, 1, "poll \(i)")
+            XCTAssertEqual(marks(p).count, i)
+            XCTAssertEqual(p.chat.unsentMarks.count, 1)
+            XCTAssertEqual(unread(p, 9), false)
+            p.clock.now.addTimeInterval(65)
+        }
+        XCTAssertEqual(try p.names(2), ["1", "2"])
+    }
+
+    /// Two marks wait and the first is held on its way; the account is
+    /// disconnected and connected again: the second is never sent.
+    func testAMarkWaitingBehindAHeldOneGoesWithTheAccount() async throws {
+        let p = try await markedInAPause()
+        await p.chat.noteFailure(ChatError.rateLimited(retryAfter: nil), accountId: Self.first)
+        await p.chat.markRead(Self.key(8))
+        XCTAssertEqual(p.chat.unsentMarks.count, 2)
+        p.clock.now.addTimeInterval(65)
+        final class First: @unchecked Sendable { var path: String?, open = false }
+        let first = First()
+        p.h.net.onRequest = { request in
+            let marked = ["/v1/users/me/spaces/S8/spaceReadState", "/v1/users/me/spaces/S9/spaceReadState"]
+            guard marked.contains(request.url!.path), first.path == nil else { return }
+            first.path = request.url!.path
+            let limit = Date().addingTimeInterval(5)
+            while !first.open, Date() < limit { try? await Task.sleep(nanoseconds: 1_000_000) }
+        }
+        let round = Task { await p.chat.refresh(accountId: Self.first) }
+        await p.until("the first mark is held") { first.path != nil }
+        try await p.chat.disconnect(accountId: Self.first)
+        let connected = try await p.chat.connect(accountId: Self.first)
+        XCTAssertTrue(connected)
+        first.open = true
+        await round.value
+        XCTAssertEqual(marks(p), [])
+    }
+
+    /// Marked again, further, while the older mark asks Google's read time:
+    /// the older one is not sent any more.
+    func testANewerMarkIsNotOvertakenByTheOneWaiting() async throws {
+        let p = try await markedInAPause()
+        // Not in the list yet: the poll itself asks nothing about S9.
+        p.fake.messages["spaces/S9"]?.insert(Pace.message(9, "2", minute: 30), at: 0)
+        await p.chat.refreshOpen(Self.key(9))
+        let path = "/v1/users/me/spaces/S9/spaceReadState"
+        p.gate.close(path, method: "GET")
+        // Google's answer to that question is from before the newer mark.
+        final class Once: @unchecked Sendable { var used = false }
+        let once = Once(), respond = p.h.net.respond
+        p.h.net.respond = { request, index in
+            guard request.httpMethod == "GET", request.url!.path == path, !once.used else { return respond(request, index) }
+            once.used = true
+            return (200, "{}", [:])
+        }
+        let round = Task { await p.chat.refresh(accountId: Self.first, full: false) }
+        await p.until("the older mark asks Google's time") { p.gate.arrived == 1 }
+        await p.chat.reload()
+        await p.chat.markRead(Self.key(9))
+        p.gate.open()
+        await round.value
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertTrue(marks(p).last?.contains("2026-12-01T10:30:00.001Z") == true, "\(marks(p))")
+        XCTAssertEqual(unread(p, 9), false)
+    }
+
+    /// Many marks made in one pause: 20 a poll, none lost, and those still
+    /// waiting stay read here.
+    func testAPollSendsAtMostTwentyMarks() async throws {
+        let p = try await Pace()
+        for i in 10..<35 {
+            p.fake.spaces.append(ChatSyncTests.space("S\(i)", name: "Space \(i)"))
+            p.fake.messages["spaces/S\(i)"] = [Pace.message(i, "1", minute: 0)]
+        }
+        await p.chat.refresh(accountId: Self.first)
+        await p.chat.noteFailure(ChatError.rateLimited(retryAfter: nil), accountId: Self.first)
+        for i in 10..<35 { await p.chat.markRead(Self.key(i)) }
+        XCTAssertEqual(p.chat.unsentMarks.count, 25)
+        p.clock.now.addTimeInterval(65)
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(marks(p).count, 20)
+        XCTAssertEqual((10..<35).filter { unread(p, $0) != false }, [])
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(marks(p).count, 25)
+    }
+
+    /// As a conversation just listed: no message in the cache, none read yet.
+    private func neverLoaded(_ p: Pace, _ i: Int) async throws {
+        try await p.h.db.write {
+            try $0.execute(sql: "DELETE FROM googleChatMessage WHERE spaceName = ?", arguments: ["spaces/S\(i)"])
+            try $0.execute(sql: "UPDATE googleChatSpace SET reconciledAt = NULL WHERE name = ?", arguments: ["spaces/S\(i)"])
+        }
+    }
+
+    /// Opened with nothing to show (a pause, a failed load): not seen, so
+    /// not marked, here or on Google, where the sender may be told. Once its
+    /// messages load it is, up to the newest one loaded.
+    func testAConversationWithNothingLoadedIsNotMarkedRead() async throws {
+        let p = try await Pace()
+        try await neverLoaded(p, 9)
+        await p.chat.reload()
+        await p.chat.noteFailure(ChatError.rateLimited(retryAfter: nil), accountId: Self.first)
+        let shell = ChatShell(demo: false, integration: p.chat)
+        var asked = 0
+        shell.inFront = { asked += 1; return true }
+        shell.panelShown = true
+        shell.open(Self.first + "|spaces/S9")
+        await p.until("the dwell of the opening ended") { asked == 1 }
+        shell.markSeen()
+        await p.until("the dwell of the panel ended") { asked == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(p.chat.unsentMarks.isEmpty)
+        XCTAssertEqual(marks(p), [])
+        XCTAssertEqual(unread(p, 9), true)
+
+        p.clock.now.addTimeInterval(65)
+        await p.chat.refreshOpen(Self.key(9))
+        // As the panel does when the first messages show. One more, not loaded yet, is only listed.
+        p.arrives(9, "2", minute: 30)
+        shell.markSeen()
+        await p.until("marked and sent") { self.marks(p).count == 1 }
+        XCTAssertTrue(marks(p).first?.contains("2026-12-01T10:00:00.001Z") == true, "\(marks(p))")
+        XCTAssertEqual(unread(p, 9), false)
+    }
+
+    /// Scrolled up, a new message is below the view: not seen, so the sender
+    /// is not told. Seen once the end is in view.
+    func testANewMessageBelowTheViewIsMarkedReadOnlyAtTheEnd() async throws {
+        let p = try await Pace()
+        let shell = ChatShell(demo: false, integration: p.chat)
+        var asked = 0
+        shell.inFront = { asked += 1; return true }
+        shell.panelShown = true
+        shell.open(Self.first + "|spaces/S9")
+        await p.until("the opening marks") { self.marks(p).count == 1 && self.unread(p, 9) == false }
+        shell.atEnd = false
+        p.arrives(9, "2", minute: 30)
+        await p.chat.refresh(accountId: Self.first)
+        await p.chat.refreshOpen(Self.key(9))
+        shell.markSeen()
+        await p.until("the dwell ended") { asked == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertEqual(unread(p, 9), true)
+        shell.atEnd = true
+        shell.markSeen()
+        await p.until("marked at the end") { self.marks(p).count == 2 }
+        XCTAssertEqual(unread(p, 9), false)
+    }
+
+    /// Opening marks everything, also below the "Unread" line: tried again
+    /// when Google refused it, and when the messages load later.
+    func testTheOpeningMarksAlsoWhatIsBelowTheView() async throws {
+        for empty in [false, true] {
+            let p = try await Pace()
+            if empty {
+                try await neverLoaded(p, 9)
+                await p.chat.reload()
+                p.fake.status = ["/v1/spaces/S9/messages": 500]
+            }
+            let fake = p.fake
+            p.h.net.respond = { request, _ in
+                request.httpMethod == "PATCH" ? (503, "{}", [:]) : fake.answer(request)
+            }
+            let shell = ChatShell(demo: false, integration: p.chat)
+            var asked = 0
+            shell.inFront = { asked += 1; return true }
+            shell.panelShown = true
+            shell.open(Self.first + "|spaces/S9")
+            shell.atEnd = false
+            await p.until("the dwell of the opening ended") { asked == 1 }
+            if !empty { await p.until("refused") { p.chat.markWait(Self.key(9)) > 0 && self.unread(p, 9) == true } }
+            let refused = marks(p).count
+            XCTAssertEqual(refused, empty ? 0 : 1)
+            p.fake.status = [:]
+            p.h.net.respond = { request, _ in fake.answer(request) }
+            p.clock.now.addTimeInterval(65)
+            await p.chat.refreshOpen(Self.key(9))
+            shell.markSeen()
+            await p.until("marked, empty \(empty)") { self.marks(p).count == refused + 1 }
+            XCTAssertEqual(unread(p, 9), false)
+        }
+    }
+
+    /// The panel in front with S9 opened in it, `asked` counting the dwells
+    /// that ended.
+    private func openPanel(_ p: Pace, restored: Bool = false) -> (shell: ChatShell, asked: () -> Int) {
+        let shell = ChatShell(demo: false, integration: p.chat)
+        var asked = 0
+        shell.inFront = { asked += 1; return true }
+        shell.panelShown = true
+        shell.open(Self.first + "|spaces/S9", restored: restored)
+        return (shell, { asked })
+    }
+
+    /// Put back by an account switch, not opened: what came meanwhile may be
+    /// below the view, and is read at the end only.
+    func testARestoredConversationIsMarkedReadOnlyAtTheEnd() async throws {
+        let p = try await Pace()
+        let (shell, asked) = openPanel(p, restored: true)
+        shell.atEnd = false
+        await p.until("the dwell ended") { asked() == 1 }
+        shell.markSeen()
+        await p.until("the dwell of the panel ended") { asked() == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(marks(p), [])
+        XCTAssertEqual(unread(p, 9), true)
+        shell.atEnd = true
+        shell.markSeen()
+        await p.until("marked at the end") { self.marks(p).count == 1 }
+        XCTAssertEqual(unread(p, 9), false)
+    }
+
+    /// Opened with only the user's own messages in it: the first reply is
+    /// new, not part of the opening.
+    func testTheFirstReplyBelowTheViewIsNotPartOfTheOpening() async throws {
+        let p = try await Pace()
+        try await neverLoaded(p, 9)
+        p.fake.messages["spaces/S9"] = [
+            ChatSyncTests.message("S9", "1", from: "users/1", at: "2026-12-01T10:00:00Z", text: "mine")]
+        await p.chat.reload()
+        let (shell, asked) = openPanel(p)
+        await p.until("the dwell of the opening ended") { asked() == 1 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(p.chat.messages[Self.first + "|spaces/S9"]?.map(\.isOwn), [true])
+        let before = marks(p).count
+        shell.atEnd = false
+        p.arrives(9, "2", minute: 30)
+        await p.chat.refresh(accountId: Self.first)
+        await p.chat.refreshOpen(Self.key(9))
+        XCTAssertEqual(unread(p, 9), true)
+        shell.markSeen()
+        await p.until("the dwell of the panel ended") { asked() == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(marks(p).count, before)
+        XCTAssertEqual(unread(p, 9), true)
+    }
+
+    /// Its row clicked again while it is open, scrolled up: the view does not
+    /// move, so a newer message is still below it.
+    func testOpeningTheOpenConversationAgainDoesNotMarkWhatIsBelow() async throws {
+        let p = try await Pace()
+        let (shell, asked) = openPanel(p)
+        // A double click: the second opening is still the first one.
+        shell.open(Self.first + "|spaces/S9")
+        await p.until("the opening marks") { self.marks(p).count == 1 && self.unread(p, 9) == false }
+        XCTAssertEqual(asked(), 1)
+        shell.atEnd = false
+        p.arrives(9, "2", minute: 30)
+        await p.chat.refresh(accountId: Self.first)
+        shell.open(Self.first + "|spaces/S9")
+        await p.until("the dwell ended") { asked() == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(p.chat.messages[Self.first + "|spaces/S9"]?.count, 2)
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertEqual(unread(p, 9), true)
+    }
+
+    /// Two windows, the last one at its end: the message is below the view in
+    /// the other, which may be the one in front.
+    func testAMessageBelowOneOfTwoWindowsIsNotMarkedRead() async throws {
+        let p = try await Pace()
+        let (shell, asked) = openPanel(p)
+        await p.until("the opening marks") { self.marks(p).count == 1 && self.unread(p, 9) == false }
+        let cards = [ChatCard(), ChatCard()]
+        let windows = cards.map { card in
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 9, height: 9), styleMask: .borderless,
+                                  backing: .buffered, defer: true)
+            card.view = window.contentView
+            shell.cards.add(card)
+            return window
+        }
+        cards[1].atEnd = true
+        XCTAssertTrue(shell.atEnd)
+        p.arrives(9, "2", minute: 30)
+        await p.chat.refresh(accountId: Self.first)
+        await p.chat.refreshOpen(Self.key(9))
+        shell.markSeen()
+        await p.until("the dwell ended") { asked() == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(marks(p).count, 1)
+        XCTAssertEqual(unread(p, 9), true)
+        cards[0].atEnd = true
+        shell.markSeen()
+        await p.until("marked at the end") { self.marks(p).count == 2 }
+        XCTAssertEqual(unread(p, 9), false)
+        withExtendedLifetime(windows) {}
+    }
+
+    /// Really empty (its messages expired): opening it marks it, as before.
+    /// Not when the load was paused or failed: something may be there.
+    func testAnEmptyConversationIsMarkedReadOnlyAfterAGoodLoad() async throws {
+        for (paused, code, marked) in [(false, 200, true), (true, 200, false), (false, 500, false)] {
+            let p = try await Pace()
+            p.clock.now = ISO8601DateFormatter().date(from: "2026-12-02T10:00:00Z")!
+            try await neverLoaded(p, 9)
+            await p.chat.reload()
+            p.fake.messages["spaces/S9"] = []
+            if code != 200 { p.fake.status = ["/v1/spaces/S9/messages": code] }
+            if paused { await p.chat.noteFailure(ChatError.rateLimited(retryAfter: nil), accountId: Self.first) }
+            XCTAssertEqual(unread(p, 9), true)
+            await p.chat.open(Self.key(9))
+            await p.chat.markRead(Self.key(9), automatic: true)
+            XCTAssertEqual(unread(p, 9), !marked, "\(paused) \(code)")
+            XCTAssertEqual(marks(p).count, marked ? 1 : 0, "\(paused) \(code)")
+            XCTAssertTrue(p.chat.unsentMarks.isEmpty)
+        }
+    }
+
+    /// Read further already (on the phone): what the panel shows does not
+    /// move the read time back, here or on Google. A mark waiting stays.
+    func testAnAutomaticMarkNeverGoesBack() async throws {
+        let p = try await Pace()
+        await p.chat.open(Self.key(9))
+        let later = ISO8601DateFormatter().date(from: "2026-12-01T10:20:00Z")!
+        try await p.h.db.write {
+            try ChatStore.saveReadState($0, accountId: Self.first, space: "spaces/S9", lastRead: later)
+        }
+        p.chat.unsentMarks[Self.key(9)] = (nil, later)
+        XCTAssertEqual(unread(p, 9), true, "not shown yet")
+        await p.chat.markRead(Self.key(9), automatic: true)
+        XCTAssertEqual(marks(p), [])
+        XCTAssertEqual(unread(p, 9), false, "shown now")
+        XCTAssertEqual(p.chat.unsentMarks[Self.key(9)]?.upTo, later)
+        let read = try await p.h.db.read {
+            try ChatSpaceRecord.fetchOne($0, key: ["accountId": Self.first, "name": "spaces/S9"])?.lastRead
+        }
+        XCTAssertEqual(read, later)
+    }
+
+    /// In the cache but not in the panel yet: the automatic mark stops at
+    /// what the panel shows, the menu's goes on.
+    func testAnAutomaticMarkStopsAtTheNewestMessageLoaded() async throws {
+        let p = try await Pace()
+        await p.chat.open(Self.key(9))
+        let shown = p.chat.messages
+        p.arrives(9, "2", minute: 30)
+        await p.chat.refresh(accountId: Self.first)
+        p.chat.messages = shown
+        await p.chat.markRead(Self.key(9), automatic: true)
+        XCTAssertTrue(marks(p).last?.contains("2026-12-01T10:00:00.001Z") == true, "\(marks(p))")
+        XCTAssertEqual(unread(p, 9), true, "the message not shown")
+        await p.chat.markRead(Self.key(9))
+        XCTAssertTrue(marks(p).last?.contains("2026-12-01T10:30:00.001Z") == true, "\(marks(p))")
+        XCTAssertEqual(unread(p, 9), false)
+    }
+
+    /// Disconnected or removed in the pause: nothing is sent, not even once
+    /// connected again.
+    func testAMarkMadeInAPauseGoesWithTheAccount() async throws {
+        let p = try await markedInAPause()
+        XCTAssertEqual(p.chat.unsentMarks.count, 1)
+        try await p.chat.disconnect(accountId: Self.first)
+        XCTAssertTrue(p.chat.unsentMarks.isEmpty)
+        let connected = try await p.chat.connect(accountId: Self.first)
+        XCTAssertTrue(connected)
+        await p.chat.refresh(accountId: Self.first)
+        XCTAssertEqual(marks(p), [])
     }
 
     /// Disconnected during a mark-as-read, then connected again: the read
