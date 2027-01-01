@@ -47,32 +47,6 @@ struct MenuBarMenu: View {
     }
 }
 
-/// The mail window, brought forward from outside it (menu bar icon, Dock menu).
-@MainActor
-enum MainWindow {
-    /// Set by the main window when it appears; the Dock menu has no SwiftUI
-    /// environment of its own to open a window with.
-    static var openAction: OpenWindowAction?
-
-    /// Brings the mail window forward, or opens it again when it was closed
-    /// (the app keeps running without it). `openWindow` alone would add a
-    /// second window next to an open one.
-    static func show(_ openWindow: OpenWindowAction? = nil) {
-        // A hidden app's (⌘H) windows are not visible: unhide first, or the
-        // search below misses the window and opens a second one.
-        NSApp.unhide(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.windows.first(where: {
-            $0.identifier?.rawValue.hasPrefix("main") == true && ($0.isVisible || $0.isMiniaturized)
-        }) {
-            window.deminiaturize(nil)
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            (openWindow ?? openAction)?(id: "main")
-        }
-    }
-}
-
 /// The icon: an envelope with the Dock badge's text next to it.
 struct MenuBarLabel: View {
     @Environment(MailStore.self) private var store

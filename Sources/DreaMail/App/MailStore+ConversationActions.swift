@@ -126,6 +126,7 @@ extension MailStore {
     /// only when one flips (`ContentView`'s `MenuFactsObserver`), so the
     /// menu bar does not rebuild on every open and list change.
     var currentMenuFacts: MenuFacts {
+        guard !MainWindow.isHidden else { return MenuFacts() }
         let selected = selectedThread != nil
         return MenuFacts(hasSelection: selected || !checkedThreadIds.isEmpty,
                          hasSingleSelection: selected,

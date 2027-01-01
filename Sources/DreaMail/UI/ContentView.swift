@@ -47,6 +47,8 @@ struct ContentView: View {
     /// Toolbar bridge for the split-compose conversation column.
     @State private var splitToolbarModel = ThreadToolbarModel()
     @State private var layoutMode: MailLayoutMode = .list
+    /// The layout kept while the window is resized (`LiveResizeHold`).
+    @State private var heldLayoutMode: MailLayoutMode?
     // Persisted so the layout survives relaunch, like the sidebar state.
     @AppStorage("readingPaneHidden") private var readingPaneHidden = false
     // Gmail-style (default): the conversation shows in a reading pane
@@ -186,7 +188,7 @@ struct ContentView: View {
                 enabled: store.showAskAI && AIFeatures.isEnabled)
             let panelWidth = askAIVisible
                 ? AskAILayout.panelWidth(hostWidth: proxy.size.width) : 0
-            let mode = MailLayout.mode(
+            let mode = heldLayoutMode ?? MailLayout.mode(
                 width: MailLayout.modeWidth(host: proxy.size.width, askAIPanel: panelWidth,
                                             stripShown: sidebarStripOnScreen),
                 readingPaneHidden: readingPaneHidden,
@@ -254,6 +256,7 @@ struct ContentView: View {
                 calendarHostWidth = proxy.size.width
             }
             .onChange(of: mode) { layoutMode = mode }
+            .modifier(LiveResizeHold(current: mode, held: $heldLayoutMode))
             .onChange(of: panelWidth) { askAIPanelWidth = panelWidth }
             .onChange(of: proxy.size.width) { calendarHostResized(proxy.size.width) }
         }
@@ -315,6 +318,7 @@ struct ContentView: View {
             ListFocusObserver(facts: $focusFacts, onFocusChange: handleListFocusChange)
             MenuFactsObserver()
             SearchClearObserver()
+            MainWindowCloseHook { installViewCommands() }
         }
         // A click on the row that is already selected (e.g. the pre-highlighted
         // top row) produces no selection change — open it via this token.
@@ -406,7 +410,6 @@ struct ContentView: View {
         .onDisappear {
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             keyMonitor = nil
-            store.viewCommandHandler = nil
             detailSelectionTask?.cancel()
             detailSelectionTask = nil
         }
@@ -593,9 +596,6 @@ struct ContentView: View {
         .overlay(alignment: .bottomTrailing) {
             if ChatFeatures.isEnabled, ChatShell.shared.panelShown { chatPanel }
             if ContactsPanelShell.shared.panelShown { contactsPanel }
-        }
-        .onChange(of: ChatShell.shared.panelShown) { _, shown in
-            if shown { ContactsPanelShell.shared.panelShown = false }
         }
         // Single ComposeView host for both floating and inline so presentation
         // flips keep editor state. Floating = bottom-trailing card; inline =
@@ -1173,7 +1173,7 @@ struct ContentView: View {
         let frame = ChatPanelLayout.frame(host: host, fullScreen: false, composeSpan: composeSpan)
         return ContactsPanelView(shell: .shared, frame: frame, onExpand: {
             // No room to free (inline or full-screen compose): close, not a dead click.
-            makeRoomForPanel { ContactsPanelShell.shared.panelShown = false }
+            makeRoomForPanel { ContactsPanelShell.shared.close() }
         })
             .padding(.bottom, frame.bottom)
             .padding(.trailing, frame.trailing + askAIPanelWidth + calendarComposeInset)
@@ -1512,10 +1512,9 @@ private extension ContentView {
         showDefaultMailPrompt = true
     }
 
-    /// Gmail-style single-key shortcuts plus Cmd-K. Ignores events when a
-    /// text field, the search bar, or a sheet has focus.
-    private func installKeyMonitor() {
-        guard keyMonitor == nil else { return }
+    /// Again whenever the window becomes key: with two windows the commands
+    /// are the front one's, also after the other one closed.
+    private func installViewCommands() {
         store.viewCommandHandler = { command in
             switch command {
             case .open: openSelectedFromKeyboard()
@@ -1537,8 +1536,16 @@ private extension ContentView {
             default: break
             }
         }
+    }
+
+    /// Gmail-style single-key shortcuts plus Cmd-K. Ignores events when a
+    /// text field, the search bar, or a sheet has focus.
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        installViewCommands()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak store] event in
-            guard let store else { return event }
+            // Hidden: the key is for Settings, or for no window at all.
+            guard let store, !MainWindow.isHidden else { return event }
             // The notch pill's keys (its reply field, Esc) are its own.
             if event.window is NotchPanel { return event }
             // Settings is capturing a key for rebinding — don't run shortcuts.
@@ -1610,8 +1617,7 @@ private extension ContentView {
             // Esc in the Contacts panel clears its search, then closes it.
             if event.keyCode == 53, ContactsPanelShell.shared.escape(from: event.window) { return nil }
             // The Contacts list's arrows, Return and letters are the list's own.
-            if ContactsPanelShell.shared.listOwnsKeys(in: event.window),
-               event.modifierFlags.isDisjoint(with: [.command, .control, .option]) { return event }
+            if ContactsPanelShell.shared.ownsKeys(in: event.window, modifiers: event.modifierFlags) { return event }
             // The Chat panel's keys, while the focus is in it: no mail
             // shortcut fires there; Esc closes it unless typing (DEC-118).
             if ChatFeatures.isEnabled {
@@ -2404,6 +2410,8 @@ struct Sidebar: View {
                 // The account switcher lives in the rail (AccountRail).
                 Spacer(minLength: 0)
                 Button {
+                    // ⌘N with the window hidden: it comes back as it was.
+                    if MainWindow.isHidden { return MainWindow.show() }
                     store.openCompose(.init(replyTo: nil))
                 } label: {
                     // Monochrome like the sidebar glyphs: a borderless

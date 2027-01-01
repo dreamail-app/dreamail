@@ -145,6 +145,7 @@ struct DatePickSheet: View {
     private func installKeys() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard !MainWindow.isHidden else { return event }
             switch event.keyCode {
             case 125:  // down
                 highlight = min(highlight + 1, max(options.count - 1, 0))
