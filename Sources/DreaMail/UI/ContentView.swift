@@ -47,6 +47,8 @@ struct ContentView: View {
     /// Toolbar bridge for the split-compose conversation column.
     @State private var splitToolbarModel = ThreadToolbarModel()
     @State private var layoutMode: MailLayoutMode = .list
+    /// The layout kept while the window is resized (`LiveResizeHold`).
+    @State private var heldLayoutMode: MailLayoutMode?
     // Persisted so the layout survives relaunch, like the sidebar state.
     @AppStorage("readingPaneHidden") private var readingPaneHidden = false
     // Gmail-style (default): the conversation shows in a reading pane
@@ -186,7 +188,7 @@ struct ContentView: View {
                 enabled: store.showAskAI && AIFeatures.isEnabled)
             let panelWidth = askAIVisible
                 ? AskAILayout.panelWidth(hostWidth: proxy.size.width) : 0
-            let mode = MailLayout.mode(
+            let mode = heldLayoutMode ?? MailLayout.mode(
                 width: MailLayout.modeWidth(host: proxy.size.width, askAIPanel: panelWidth,
                                             stripShown: sidebarStripOnScreen),
                 readingPaneHidden: readingPaneHidden,
@@ -254,6 +256,7 @@ struct ContentView: View {
                 calendarHostWidth = proxy.size.width
             }
             .onChange(of: mode) { layoutMode = mode }
+            .modifier(LiveResizeHold(current: mode, held: $heldLayoutMode))
             .onChange(of: panelWidth) { askAIPanelWidth = panelWidth }
             .onChange(of: proxy.size.width) { calendarHostResized(proxy.size.width) }
         }
