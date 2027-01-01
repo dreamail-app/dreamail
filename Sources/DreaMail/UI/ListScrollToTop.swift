@@ -16,7 +16,7 @@ struct ListScrollToTop: NSViewRepresentable {
     /// The table row under a press that can become a plain click.
     let onPress: (Int) -> Void
     /// The table row the pointer has rested on, list and buttons still.
-    var onRest: (Int) -> Void = { _ in }
+    let onRest: (Int) -> Void
 
     func makeNSView(context: Context) -> ScrollerView {
         let view = ScrollerView()

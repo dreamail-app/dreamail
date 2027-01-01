@@ -272,6 +272,7 @@ final class MailStore {
     /// Cancels in-flight neighbor header/body warm when selection moves.
     @ObservationIgnored
     private var neighborPrefetchTask: Task<Void, Never>?
+    @ObservationIgnored
     private var restLoadTask: Task<Void, Never>?
     /// In-flight contacts rebuild (full-table `message` scan); must be
     /// cancelled and awaited before the DatabasePool is closed on quit.

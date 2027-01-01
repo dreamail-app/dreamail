@@ -162,6 +162,8 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
         wait()
         XCTAssertEqual(rested, [2, 1], "the next move asks again")
         XCTAssertEqual(hook.trackingAreas.count, 1, "one for the whole list")
+        XCTAssertTrue(try XCTUnwrap(hook.trackingAreas.first).options
+            .isSuperset(of: [.mouseMoved, .mouseEnteredAndExited, .inVisibleRect]))
     }
 
     /// A press loads the local payload an open loads, and does nothing else
@@ -185,15 +187,28 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
     /// A resting pointer: the same load, one at a time, beside the others.
     func testARestingPointerOnlyLoads() throws {
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
-        let start = try XCTUnwrap(store.range(of: "func warmRestedThread(_ id: String) {"))
-        let end = try XCTUnwrap(store.range(of: "\n    }\n", range: start.upperBound..<store.endIndex))
-        let body = store[start.upperBound..<end.lowerBound]
+        func source(of function: String) throws -> Substring {
+            let start = try XCTUnwrap(store.range(of: "    func \(function)("), function)
+            let end = try XCTUnwrap(store.range(of: "\n    }\n", range: start.upperBound..<store.endIndex))
+            return store[start.upperBound..<end.lowerBound]
+        }
+        let body = try source(of: "warmRestedThread")
         for step in ["previous?.cancel()", "await previous?.value", "needsWarming(id)",
                      "threadDetailPayload(threadId: id, passing: true)"] {
             XCTAssertTrue(body.contains(step), step)
         }
         for effect in ["selectThread", "openDetail", "setRead", "noteUsed"] {
             XCTAssertFalse(body.contains(effect), effect)
+        }
+        // Opening it makes it an ordinary entry, in both copies: else the
+        // next rest throws the open conversation out of memory.
+        let open = try source(of: "openDetail")
+        for step in ["payloadMirror.keep(id)", "threadDetailRepository.keep(threadId: id)"] {
+            XCTAssertTrue(open.contains(step), step)
+        }
+        let load = try source(of: "threadDetailPayload")
+        for rule in ["passing && !load.payload.hasBody", "passing && openedThreadId != threadId"] {
+            XCTAssertTrue(load.contains(rule), rule)
         }
         XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ThreadListView.swift")
             .contains("store.warmRestedThread(id)"))
