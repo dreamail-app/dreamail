@@ -685,6 +685,8 @@ final class CalendarPanelDataTests: XCTestCase {
             "Sources/DreaMail/Calendar/CalendarPanelStore.swift",
             "Sources/DreaMail/Calendar/CalendarPanelSync.swift",
             "Sources/DreaMail/Calendar/CalendarPanelEdit.swift",
+            // The panel's own state, kept while the layout rebuilds it.
+            "Sources/DreaMail/Calendar/CalendarPanelSession.swift",
             // The panel's "This and following" writes (PR 5), split out of
             // CalendarPanelEdit.swift: Calendar folder, panel code.
             "Sources/DreaMail/Calendar/CalendarPanelSplit.swift",
@@ -713,6 +715,14 @@ final class CalendarPanelDataTests: XCTestCase {
                          "CalendarEventDraft", "panelCreate(", "panelUpdate(", "panelDelete("]
             where source.contains(name) {
                 XCTAssertTrue(allowed.contains(relative), "\(name) in \(relative)")
+            }
+            // The event being written: the main window keeps it for the panel.
+            if source.contains("CalendarPanelSession") {
+                XCTAssertTrue(["Sources/DreaMail/Calendar/CalendarPanelSession.swift",
+                               "Sources/DreaMail/UI/CalendarPanelView.swift",
+                               "Sources/DreaMail/UI/CalendarEventEditor.swift",
+                               "Sources/DreaMail/UI/ContentView.swift"].contains(relative),
+                              "CalendarPanelSession in \(relative)")
             }
         }
     }

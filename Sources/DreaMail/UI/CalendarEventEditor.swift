@@ -20,6 +20,10 @@ import AppKit
 /// Nothing logs (DEC-113).
 struct CalendarEventEditor: View {
     @Binding var draft: CalendarEventDraft
+    /// The guests field's text not yet a chip.
+    @Binding var guestInput: String
+    /// The field with the cursor, or that gets it when the editor appears.
+    @Binding var focusedField: CalendarPanelSession.EditorField?
     /// Nil for a new event.
     let original: CalendarPanelEventRecord?
     /// The draft as the editor opened: Cancel asks only when it changed.
@@ -49,9 +53,7 @@ struct CalendarEventEditor: View {
     var closeTick = 0
     var expandTick = 0
 
-    /// Where the editor is: the Calendar panel in place of the day, or the
-    /// large editor in a sheet.
-    enum Layout { case panel, sheet }
+    typealias Layout = CalendarPanelSession.EditorLayout
 
     /// The panel's narrowest width (`CalendarPanelLayout.minWidth`) less
     /// the padding and the icon column: what the guests' suggestions get.
@@ -62,10 +64,8 @@ struct CalendarEventEditor: View {
                               "6": "Tangerine", "7": "Peacock", "8": "Graphite", "9": "Blueberry",
                               "10": "Basil", "11": "Tomato"]
 
-    /// The guests field's text not yet a chip.
-    @State private var guestInput = ""
     @State private var datePicked: DateField?
-    @FocusState private var titleFocused: Bool
+    @FocusState private var focus: CalendarPanelSession.EditorField?
     /// Bumped by "Remove all guests": focus goes back to the guest field.
     @State private var guestFocus = 0
     /// "Discard unsaved changes?" is up.
@@ -129,6 +129,8 @@ struct CalendarEventEditor: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calendarEventEditor")
         .onExitCommand { if layout == .panel { requestCancel() } }
+        .onAppear { focus = focusedField }
+        .onChange(of: focus) { focusedField = focus }
         .onChange(of: closeTick) { requestCancel() }
         .onChange(of: expandTick) { onExpand?(committed) }
         .sheet(isPresented: $customDialog) { customDialogView }
@@ -155,6 +157,7 @@ struct CalendarEventEditor: View {
                     TextField("Add location", text: $draft.location)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
+                        .focused($focus, equals: .location)
                         .disabled(!permissions.editFields || original?.locationLossy == true)
                         .accessibilityIdentifier("calendarEditorLocation")
                     // A pasted Zoom, Teams, Meet or Webex link: its join
@@ -215,19 +218,18 @@ struct CalendarEventEditor: View {
             // Fixed: the field measures 25 or 18 pt from one update to the
             // next, and the form jumped 7 pt under a click (#712).
             .frame(height: 25)
-            .focused($titleFocused)
+            .focused($focus, equals: .title)
             .padding(.leading, Self.iconColumn + 6)
             .padding(.vertical, 4)
             // No border; Google's underline, blue and thicker on focus.
             .overlay(alignment: .bottom) {
                 Rectangle()
-                    .fill(titleFocused ? Color.accentColor : Color.secondary.opacity(0.25))
-                    .frame(height: titleFocused ? 2 : 1)
+                    .fill(focus == .title ? Color.accentColor : Color.secondary.opacity(0.25))
+                    .frame(height: focus == .title ? 2 : 1)
                     .padding(.leading, Self.iconColumn + 6)
             }
             .disabled(!permissions.editFields || original?.titleLossy == true)
             .accessibilityIdentifier("calendarEditorTitle")
-            .onAppear { if original == nil { titleFocused = true } }
     }
 
     // MARK: Time
@@ -585,6 +587,7 @@ struct CalendarEventEditor: View {
             fieldIdentifier: "calendarEditorGuests",
             suggestionWidth: width.map { $0 - 70 } ?? Self.panelSuggestionWidth,
             focusRequest: guestFocus)
+            .focused($focus, equals: .guests)
             .disabled(!permissions.editGuests)
             .help("Email addresses: Return, comma or Tab makes each a guest")
     }
@@ -645,6 +648,7 @@ struct CalendarEventEditor: View {
             TextEditor(text: $draft.details)
                 .font(.system(size: 13))
                 .scrollContentBackground(.hidden)
+                .focused($focus, equals: .description)
                 .padding(4)
                 .frame(height: layout == .sheet ? 110 : 60)
                 .overlay(alignment: .topLeading) {

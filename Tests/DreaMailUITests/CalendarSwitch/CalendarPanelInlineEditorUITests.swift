@@ -183,6 +183,154 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
         XCTAssertEqual(events(app, titled: "Unsaved plan").count, 0, "nothing saved")
     }
 
+    /// What else the accessibility tree has at the middle of `frame`, outside
+    /// the Calendar panel: type, identifier and frame, outermost first.
+    private func elementsOverThePanel(_ app: XCUIApplication, at frame: CGRect) -> String {
+        guard let root = try? app.snapshot() else { return "no snapshot" }
+        var found: [String] = []
+        func walk(_ node: XCUIElementSnapshot) {
+            if node.identifier == "calendarPanel" { return }
+            if node.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+                found.append("type \(node.elementType.rawValue) '\(node.identifier)' \(node.frame)")
+            }
+            node.children.forEach(walk)
+        }
+        walk(root)
+        return found.joined(separator: "; ")
+    }
+
+    /// Another layout rebuilds the panel in another column: what was typed
+    /// stays, a guest not yet a chip included, and nothing is asked. The
+    /// keyboard stays where it was: the mail's after a click on a mail, the
+    /// field's that had the cursor, on a new event and on an existing one. The red button still asks.
+    func testALayoutChangeKeepsTheEventBeingWritten() {
+        let app = launch()
+        // The pane's state is kept between runs: start with it shown.
+        let show = app.buttons.matching(NSPredicate(format: "label == 'Show Reading Pane'")).firstMatch
+        let hide = app.buttons.matching(NSPredicate(format: "label == 'Hide Reading Pane'")).firstMatch
+        XCTAssertTrue(UITestWait.until { show.exists || hide.exists }, "the pane's button is there")
+        if show.exists { show.click() }
+        XCTAssertTrue(hide.appears(timeout: 5), "starts with the pane shown")
+        openPanel(app)
+        create(app)
+        type(app, into: "calendarEditorGuests", "kim@exam")
+        type(app, into: "calendarEditorTitle", "Kept plan")
+        // The description's placeholder has the same identifier: its text view.
+        func field(_ id: String) -> XCUIElement {
+            id == "calendarEditorDescription" ? app.textViews.matching(identifier: id).firstMatch : element(app, id)
+        }
+        func hasKeyboard(_ id: String) -> Bool {
+            field(id).value(forKey: "hasKeyboardFocus") as? Bool ?? false
+        }
+        // A real click at the field's place: `click()` asks the accessibility
+        // tree first, and refused fields of the panel beside an open
+        // conversation. Whether the click lands is the cursor's check.
+        func clickInto(_ id: String) {
+            XCTAssertTrue(field(id).appears(timeout: 5), id)
+            let middle = CGVector(dx: 0.5, dy: 0.5)
+            let save = element(app, "calendarEditorSave").frame, header = element(app, "calendarPanelEditor").frame
+            let below = field(id).frame.maxY - save.minY + 16, above = header.maxY + 8 - field(id).frame.minY
+            if below > 0 || above > 0 {
+                element(app, "calendarPanel").coordinate(withNormalizedOffset: middle)
+                    .scroll(byDeltaX: 0, deltaY: below > 0 ? -below : above)
+            }
+            field(id).coordinate(withNormalizedOffset: middle).click()
+            XCTAssertTrue(UITestWait.until(5) { hasKeyboard(id) },
+                          "\(id): the cursor (field \(field(id).frame), hittable \(field(id).isHittable), "
+                              + "panel \(element(app, "calendarPanel").frame), pages \(app.webViews.allElementsBoundByIndex.map(\.frame)))")
+        }
+        func titleHasKeyboard() -> Bool { hasKeyboard("calendarEditorTitle") }
+        XCTAssertTrue(UITestWait.until(5) { titleHasKeyboard() }, "typing in the title")
+        element(app, "threadRow.you@example.com:t1").click()
+        XCTAssertTrue(UITestWait.until(5) { !titleHasKeyboard() }, "the mail has the keyboard")
+        func dividers() -> Int {
+            app.windows.firstMatch.splitters.allElementsBoundByIndex
+                .filter { $0.exists && $0.frame.width < 20 }.count
+        }
+        let before = dividers()
+        // The reading pane hidden, then shown again.
+        for (step, hidden) in [("hidden", true), ("shown", false)] {
+            app.typeKey("0", modifierFlags: [.command, .option])
+            XCTAssertTrue(UITestWait.until(5) { (dividers() < before) == hidden }, "reading pane \(step)")
+            // The panel leaves its old column and comes back 0.15 s later.
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5), "\(step): still editing")
+            XCTAssertEqual(text(element(app, "calendarEditorTitle")), "Kept plan", "\(step): the title")
+            // Leaving the field may have made a chip of it.
+            let chip = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'kim@exam'"))
+            XCTAssertTrue(text(element(app, "calendarEditorGuests")) == "kim@exam" || chip.count > 0,
+                          "\(step): the guest being typed")
+            XCTAssertFalse(element(app, "calendarDiscardConfirm").exists, "\(step): nothing asked")
+            XCTAssertEqual(titleHasKeyboard(), !hidden, "\(step): the keyboard stays where it was")
+            if hidden { clickInto("calendarEditorTitle") }
+        }
+        // One click on the window's red button asks, on a rebuilt panel too.
+        let discard = element(app, "calendarDiscardConfirm")
+        app.windows.firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+        XCTAssertTrue(discard.appears(timeout: 5), "the red button asks")
+        element(app, "calendarDiscardKeep").click()
+        XCTAssertTrue(UITestWait.until(5) { !discard.exists })
+        XCTAssertEqual(text(element(app, "calendarEditorTitle")), "Kept plan", "kept: the window stays")
+        // Closing the panel asks too, and Discard leaves nothing behind.
+        app.buttons.matching(identifier: "calendarPanelButton").firstMatch.click()
+        XCTAssertTrue(discard.appears(timeout: 5), "closing asks")
+        discard.click()
+        XCTAssertTrue(UITestWait.until(5) { !self.element(app, "calendarPanel").exists }, "closed")
+        openPanel(app)
+        XCTAssertFalse(element(app, "calendarPanelEditor").exists, "opened again on the day")
+
+        // An existing event: its fields wait for the calendars' permissions,
+        // and still get the cursor back, whichever had it.
+        // A real double click at its place, as in `clickInto`: beside an open
+        // conversation the accessibility tree gave no hit point for the day.
+        let standUp = events(app, titled: "Daily stand-up").firstMatch
+        XCTAssertTrue(standUp.appears(timeout: 5))
+        let grid = app.scrollViews.containing(.any, identifier: "calendarPanelGrid").firstMatch.frame
+        if standUp.frame.minY < grid.minY || standUp.frame.maxY > grid.maxY {
+            element(app, "calendarPanel").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .scroll(byDeltaX: 0, deltaY: grid.midY - standUp.frame.midY)
+        }
+        let over = standUp.isHittable ? "nothing" : elementsOverThePanel(app, at: standUp.frame)
+        print("over the Calendar panel: \(over)")
+        standUp.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).doubleClick()
+        XCTAssertTrue(element(app, "calendarEventPopover").appears(timeout: 5),
+                      "the stand-up's details (event \(standUp.frame), day \(grid), over it: \(over))")
+        element(app, "calendarPopoverEdit").click()
+        XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5), "edited in the panel")
+        for (id, hidden) in [("calendarEditorTitle", true), ("calendarEditorLocation", false),
+                             ("calendarEditorGuests", true), ("calendarEditorDescription", false)] {
+            clickInto(id)
+            app.typeKey("0", modifierFlags: [.command, .option])
+            XCTAssertTrue(UITestWait.until(5) { (dividers() < before) == hidden }, "\(id): another layout")
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertTrue(field(id).appears(timeout: 5), id)
+            XCTAssertTrue(UITestWait.until(5) { hasKeyboard(id) }, "\(id): the cursor is back")
+        }
+    }
+
+    /// The last window with an event being written: the red button asks, and
+    /// Discard hides the window (DEC-344), which comes back on the same day
+    /// without the event.
+    func testDiscardingAtTheLastWindowsCloseHidesIt() {
+        let app = launch()
+        openPanel(app)
+        let today = element(app, "calendarPanelDate").label
+        element(app, "calendarPanelNext").click()
+        XCTAssertTrue(UITestWait.until(5) { self.element(app, "calendarPanelDate").label != today })
+        let day = element(app, "calendarPanelDate").label
+        create(app)
+        type(app, into: "calendarEditorTitle", "Dropped plan")
+        let windows = app.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main'"))
+        windows.firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+        XCTAssertTrue(element(app, "calendarDiscardConfirm").appears(timeout: 5), "the red button asks")
+        element(app, "calendarDiscardConfirm").click()
+        XCTAssertTrue(UITestWait.until(5) { windows.count == 0 }, "the window goes")
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(windows.firstMatch.appears(timeout: 5))
+        XCTAssertTrue(dayIsBack(app), "without the event")
+        XCTAssertEqual(element(app, "calendarPanelDate").label, day, "the same window, not a new one on today")
+    }
+
     /// The panel's narrowest width holds the editor: every field inside it.
     func testThePanelIsWideEnoughForTheEditor() {
         let app = launch()

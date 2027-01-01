@@ -728,6 +728,63 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertEqual(hide.count, 1, "one \"Hide Reading Pane\" control only: no >> button")
     }
 
+    /// ⌥⌘0 hides the pane and shows it again, each time: the toolbar that
+    /// holds its button is rebuilt by the change before.
+    func testPaneShortcutWorksAfterEachLayoutChange() {
+        let app = launch(paneHidden: nil, threePaneMinWidth: 600)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        let show = app.buttons.matching(NSPredicate(format: "label == 'Show Reading Pane'")).firstMatch
+        let hide = app.buttons.matching(NSPredicate(format: "label == 'Hide Reading Pane'")).firstMatch
+        XCTAssertTrue(waitUntil { hide.exists || show.exists }, "the toggle exists")
+        var hidden = show.exists
+        // An even number: the pane is left as it was found.
+        for press in 1...4 {
+            app.typeKey("0", modifierFlags: [.command, .option])
+            hidden.toggle()
+            XCTAssertTrue((hidden ? show : hide).appears(timeout: 5), "press \(press): pane \(hidden ? "hidden" : "shown")")
+        }
+    }
+
+    /// ⌥⌘0 does nothing while a dialog is open: the new layout would rebuild the sidebar
+    /// and drop the dialog with the name typed in it.
+    func testPaneShortcutKeepsAnOpenDialog() {
+        // No `-readingPaneHidden`: a launch argument would override the toggle.
+        let app = launch(paneHidden: nil, threePaneMinWidth: 600)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])  // shows the sidebar
+        let add = element(app, "sidebar.labels.add")
+        XCTAssertTrue(add.appears(timeout: 5))
+        // The identifier is the whole header row: the "+" is at its end.
+        add.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).click()
+        let name = element(app, "newLabel.name")
+        XCTAssertTrue(name.appears(timeout: 5), "the New label dialog is open")
+        name.click()
+        name.typeText("Kept")
+        app.typeKey("0", modifierFlags: [.command, .option])
+        XCTAssertFalse(waitUntil(timeout: 2) { !name.exists }, "the dialog stays")
+        XCTAssertEqual(name.value as? String, "Kept")
+    }
+
+    /// Showing the pane does not open a row that is only highlighted.
+    func testShowingPaneLeavesAHighlightedConversationClosed() {
+        let app = launch(paneHidden: nil, threePaneMinWidth: 600)
+        let t3 = element(app, "threadRow.you@example.com:t3")
+        XCTAssertTrue(t3.appears(timeout: 10))
+        let show = app.buttons.matching(NSPredicate(format: "label == 'Show Reading Pane'")).firstMatch
+        let hide = app.buttons.matching(NSPredicate(format: "label == 'Hide Reading Pane'")).firstMatch
+        XCTAssertTrue(waitUntil { hide.exists || show.exists }, "the toggle exists")
+        if hide.exists { hide.click() }
+        XCTAssertTrue(show.appears(timeout: 5), "pane hidden")
+        t3.click()
+        XCTAssertTrue(element(app, "threadSubject").appears(timeout: 5), "t3 opens full window")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(show.appears(timeout: 5), "back on the list")
+        app.typeKey(.downArrow, modifierFlags: [])
+        show.click()
+        XCTAssertTrue(hide.appears(timeout: 5), "pane shown")
+        XCTAssertFalse(element(app, "threadSubject").appears(timeout: 2), "the highlighted row stays closed")
+    }
+
     /// Gmail "No split": with the pane hidden a click opens the conversation
     /// full window, Esc goes back to the list, and the pane stays hidden.
     func testHiddenPaneOpensConversationFullWindowAndStaysHidden() {
@@ -754,8 +811,8 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertTrue(show.firstMatch.appears(timeout: 5), "pane still hidden after u")
     }
 
-    /// The full-window conversation has no toolbar (so no ⌥⌘0): back on the
-    /// list, ⌥⌘0 shows the pane with the conversation just read inside it.
+    /// The full-window conversation has no toolbar, so no pane button: back on
+    /// the list, the button shows the pane with the conversation just read.
     func testShowingPaneAfterFullWindowConversationOpensItInThePane() {
         // No `-readingPaneHidden`: a launch argument would override the toggle.
         let app = launch(paneHidden: nil, threePaneMinWidth: 600)
