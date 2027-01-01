@@ -7,6 +7,8 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.14.9] - 2027-01-02
+
 - **OpenPGP: a broken key no longer makes a genuine signature look invalid.**
   The message now says "Can’t verify the signature: broken key". The details
   show the key's fingerprint and no name, because DreaMail can't tell whose
