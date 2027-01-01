@@ -341,11 +341,15 @@ final class ContactsPanelUITests: XCTestCase {
                       "the focus left the form")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertFalse(UITestWait.until(2) { !family.exists }, "Esc elsewhere left the form open")
-        // Esc in a field of the form closes it without saving, as Gmail's
-        // side panel.
+        // Esc in a field of the form asks before the change goes, then
+        // closes it without saving.
         family.click()
         XCTAssertTrue(UITestWait.until { (family.value(forKey: "hasKeyboardFocus") as? Bool) == true })
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        let discard = app.buttons.matching(NSPredicate(format: "identifier == %@ OR title == %@",
+                                                       "contactsPanel.discardConfirm", "Discard")).firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), "Discard unsaved changes? asks first")
+        discard.click()
         XCTAssertTrue(UITestWait.until { !family.exists }, "Esc closed the form")
         XCTAssertTrue(element(app, "contactsPanel.row.robin.contact@example.com").exists, "nothing saved")
         // The panel has the focus again: a second Esc closes it.

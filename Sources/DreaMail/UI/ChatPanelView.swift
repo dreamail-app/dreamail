@@ -979,7 +979,7 @@ private struct ChatPanelMessageRow: View {
         .task {
             // Once the ⋮ menu has closed: a focus given while it closes is lost.
             try? await Task.sleep(nanoseconds: 150_000_000)
-            guard shell.editTakesFocus(card) else { return }
+            guard shell.editTakesFocus(card, key: NSApp.keyWindow) else { return }
             editFocused = true
             // Focusing selects all: typing would replace the text.
             try? await Task.sleep(nanoseconds: 50_000_000)
@@ -1372,7 +1372,7 @@ private struct ChatComposeBox: View {
         }
         .modifier(ChatCardFocus(card: card, field: \.composeFocused, focused: focused))
         .onChange(of: shell.composeFocusRequest) {
-            guard shell.takesFocus(card) else { return }
+            guard shell.takesFocus(card, key: NSApp.keyWindow) else { return }
             focused = true
             // Focusing selects all: typing would replace the quote.
             DispatchQueue.main.async {

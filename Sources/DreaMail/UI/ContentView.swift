@@ -594,9 +594,6 @@ struct ContentView: View {
             if ChatFeatures.isEnabled, ChatShell.shared.panelShown { chatPanel }
             if ContactsPanelShell.shared.panelShown { contactsPanel }
         }
-        .onChange(of: ChatShell.shared.panelShown) { _, shown in
-            if shown { ContactsPanelShell.shared.panelShown = false }
-        }
         // Single ComposeView host for both floating and inline so presentation
         // flips keep editor state. Floating = bottom-trailing card; inline =
         // bottom of the reading-pane column (leading inset skips sidebar/list).
@@ -1173,7 +1170,7 @@ struct ContentView: View {
         let frame = ChatPanelLayout.frame(host: host, fullScreen: false, composeSpan: composeSpan)
         return ContactsPanelView(shell: .shared, frame: frame, onExpand: {
             // No room to free (inline or full-screen compose): close, not a dead click.
-            makeRoomForPanel { ContactsPanelShell.shared.panelShown = false }
+            makeRoomForPanel { ContactsPanelShell.shared.close() }
         })
             .padding(.bottom, frame.bottom)
             .padding(.trailing, frame.trailing + askAIPanelWidth + calendarComposeInset)
@@ -1610,8 +1607,7 @@ private extension ContentView {
             // Esc in the Contacts panel clears its search, then closes it.
             if event.keyCode == 53, ContactsPanelShell.shared.escape(from: event.window) { return nil }
             // The Contacts list's arrows, Return and letters are the list's own.
-            if ContactsPanelShell.shared.listOwnsKeys(in: event.window),
-               event.modifierFlags.isDisjoint(with: [.command, .control, .option]) { return event }
+            if ContactsPanelShell.shared.ownsKeys(in: event.window, modifiers: event.modifierFlags) { return event }
             // The Chat panel's keys, while the focus is in it: no mail
             // shortcut fires there; Esc closes it unless typing (DEC-118).
             if ChatFeatures.isEnabled {

@@ -8,9 +8,9 @@ struct ContactEditView: View {
     @Bindable var editor: ContactEditor
     /// More than one account is in the panel's scope: the header names this contact's.
     let showsAccount: Bool
-    let onClose: () -> Void
-    /// Whether a field has the focus: Esc closes the form only then.
-    let onFocus: (Bool) -> Void
+    let shell: ContactsPanelShell
+    /// Its window's card: Esc closes the form only from one of its fields.
+    let card: ContactsCard
     @FocusState private var focus: String?
 
     var body: some View {
@@ -24,11 +24,8 @@ struct ContactEditView: View {
                     .padding(.horizontal, 12)
                     .accessibilityIdentifier("contactsPanel.edit.account")
             }
-            if editor.loading && editor.base == nil {
+            if editor.base == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if editor.base == nil {
-                messages.padding(12)
-                Spacer(minLength: 0)
             } else {
                 ScrollView { fields.padding(12) }
             }
@@ -37,12 +34,8 @@ struct ContactEditView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("contactsPanel.edit")
-        .task {
-            await editor.load(store.peopleContacts)
-            if focus == nil { focus = "givenName" }
-        }
-        .onChange(of: focus) { _, value in onFocus(value != nil) }
-        .onDisappear { onFocus(false) }
+        .modifier(ContactFormFocus(editor: editor, shell: shell, card: card,
+                                   people: store.peopleContacts, focus: $focus))
     }
 
     private var fields: some View {
@@ -50,7 +43,7 @@ struct ContactEditView: View {
             Text("First name").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             TextField("First name", text: $editor.draft.givenName)
                 .textFieldStyle(.roundedBorder)
-                .focused($focus, equals: "givenName")
+                .focused($focus, equals: ContactFormFocus.firstField)
                 .accessibilityIdentifier("contactsPanel.edit.givenName")
             Text("Last name").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
             TextField("Last name", text: $editor.draft.familyName)
@@ -119,12 +112,13 @@ struct ContactEditView: View {
     private var buttons: some View {
         HStack {
             Spacer()
-            Button("Cancel", action: onClose)
+            Button("Cancel") { shell.cancelEdit() }
                 .accessibilityIdentifier("contactsPanel.edit.cancel")
             Button(editor.saving ? "Saving…" : "Save") {
-                Task { if await editor.save(store.peopleContacts) { onClose() } }
+                Task { if await editor.save(store.peopleContacts) { shell.closeEditor(editor) } }
             }
-            .keyboardShortcut(.defaultAction)
+            // The window's default button: Return in a mail field is not for it.
+            .keyboardShortcut(focus == nil ? nil : .defaultAction)
             .disabled(!editor.canSave)
             .accessibilityIdentifier("contactsPanel.edit.save")
         }

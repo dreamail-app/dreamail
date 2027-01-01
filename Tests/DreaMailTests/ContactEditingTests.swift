@@ -328,7 +328,9 @@ final class ContactEditingTests: XCTestCase {
         let shell = ContactsPanelShell()
         let main = NSWindow()
         let compose = NSWindow()
-        shell.panelWindow = main
+        let card = ContactsCard()
+        card.view = main.contentView
+        shell.cards.add(card)
         shell.panelShown = true
         let a = ContactEditor(accountId: account, resourceName: "people/c1")
         let b = ContactEditor(accountId: account, resourceName: "people/c2")
@@ -349,7 +351,7 @@ final class ContactEditingTests: XCTestCase {
         // Focus elsewhere in the window (compose field, mail search, list).
         XCTAssertFalse(shell.escape(from: main))
         XCTAssertTrue(shell.editor === c, "the form and its typing stay")
-        shell.editorHasFocus = true
+        card.editorHasFocus = true
         // Esc in another window (a compose window, Settings) is not ours,
         // even with the form's focus state still set.
         XCTAssertFalse(shell.escape(from: compose))
@@ -357,20 +359,280 @@ final class ContactEditingTests: XCTestCase {
         XCTAssertTrue(shell.editor === c)
         XCTAssertTrue(shell.escape(from: main))
         XCTAssertNil(shell.editor)
-        XCTAssertFalse(shell.editorHasFocus)
-        XCTAssertTrue(shell.refocusSearch, "Esc from the form gives the search the focus")
+        XCTAssertFalse(card.editorHasFocus)
+        XCTAssertTrue(shell.takesSearchFocus(card, key: main), "Esc from the form gives the search the focus")
         // A save ending after the user went to type elsewhere does not.
-        shell.refocusSearch = false
         shell.editor = c
         shell.closeEditor(c)
-        XCTAssertFalse(shell.refocusSearch, "the form had no focus: the keys stay where they are")
+        XCTAssertFalse(shell.takesSearchFocus(card, key: main), "the form had no focus: the keys stay where they are")
         XCTAssertTrue(shell.panelShown, "Esc closed the form, not the panel")
         // The search path is held to the panel's window too.
-        shell.hasFocus = true
+        card.hasFocus = true
         XCTAssertFalse(shell.escape(from: compose))
         XCTAssertTrue(shell.panelShown)
         XCTAssertTrue(shell.escape(from: main))
         XCTAssertFalse(shell.panelShown)
+    }
+
+    /// Two main windows show the panel, each with its own focus.
+    func testEachWindowKeepsItsOwnKeys() async throws {
+        let shell = ContactsPanelShell()
+        let windows = [NSWindow(), NSWindow()], cards = [ContactsCard(), ContactsCard()]
+        for (window, card) in zip(windows, cards) {
+            card.view = window.contentView
+            shell.cards.add(card)
+        }
+        let (a, b) = (cards[0], cards[1])
+        shell.panelShown = true
+        // Opened from A: B's search leaves the keys to B's mail.
+        XCTAssertFalse(shell.takesSearchFocus(b, key: windows[0]))
+        XCTAssertTrue(shell.takesSearchFocus(a, key: windows[0]))
+        XCTAssertFalse(shell.takesSearchFocus(a, key: windows[0]), "once")
+
+        a.hasFocus = true
+        a.listFocused = true
+        XCTAssertTrue(shell.ownsKeys(in: windows[0]))
+        XCTAssertFalse(shell.ownsKeys(in: windows[1]), "B's keys are its mail's")
+        XCTAssertFalse(shell.escape(from: windows[1]))
+        XCTAssertTrue(shell.panelShown)
+
+        // The form is typed in A: Esc in B's mail does not throw it away.
+        let (contacts, _) = try await connected(google())
+        let form = ContactEditor(accountId: account, resourceName: "people/c1")
+        await form.load(contacts)
+        shell.editor = form
+        a.editorHasFocus = true
+        XCTAssertFalse(shell.escape(from: windows[1]))
+        XCTAssertTrue(shell.editor === form)
+        // Saved after the user went to B: A's search takes the focus, not B's.
+        shell.closeEditor(form)
+        XCTAssertFalse(shell.takesSearchFocus(b, key: windows[1]))
+        XCTAssertTrue(shell.takesSearchFocus(a, key: windows[1]))
+
+        // B closes, or its card collapses: A's list keeps its keys.
+        b.view = nil
+        XCTAssertTrue(shell.ownsKeys(in: windows[0]))
+        XCTAssertFalse(shell.ownsKeys(in: windows[1]))
+        XCTAssertFalse(shell.ownsKeys(in: nil))
+        XCTAssertTrue(shell.escape(from: windows[0]))
+        XCTAssertFalse(shell.panelShown)
+        XCTAssertFalse(shell.ownsKeys(in: windows[0]))
+    }
+
+    /// `#` is ⌥à on the Italian layout, `[` ⌥è: typed in the list they are
+    /// the list's; ⌥⌘P still closes the panel.
+    func testTheListKeepsTheKeysTypedWithOption() {
+        let shell = ContactsPanelShell(), window = NSWindow(), card = ContactsCard()
+        card.view = window.contentView
+        shell.cards.add(card)
+        shell.panelShown = true
+        for modifiers: NSEvent.ModifierFlags in [[], .option, .shift, [.option, .shift]] {
+            card.listFocused = true
+            XCTAssertTrue(shell.ownsKeys(in: window, modifiers: modifiers))
+            card.listFocused = false
+            XCTAssertFalse(shell.ownsKeys(in: window, modifiers: modifiers))
+        }
+        card.listFocused = true
+        for modifiers: NSEvent.ModifierFlags in [.command, .control, [.command, .option]] {
+            XCTAssertFalse(shell.ownsKeys(in: window, modifiers: modifiers))
+        }
+    }
+
+    /// Two windows ask Google for the same form: the later answer, or its
+    /// failure, leaves what was typed after the first.
+    func testASecondAnswerKeepsWhatWasTyped() async throws {
+        for fails in [false, true] {
+            let hold = Hold(), refused = T.Box(false)
+            let inner = google()
+            let stub = T.PeopleStub { request, n in
+                refused.value && request.url!.path == "/v1/people/c1" ? (500, Data()) : inner.answer(request, n)
+            }
+            let (contacts, _) = try await connected(stub, hold: hold)
+            let editor = ContactEditor(accountId: account, resourceName: "people/c1")
+            hold.path = "/v1/people/c1"
+            await hold.gate.close()
+            refused.value = fails
+            let late = Task { await editor.load(contacts) }
+            while !hold.arrived { await Task.yield() }
+            refused.value = false
+            await editor.load(contacts)
+            XCTAssertEqual(editor.draft.givenName, "Sam")
+            editor.draft.givenName = "Typed"
+            await hold.gate.open()
+            await late.value
+            XCTAssertEqual(editor.draft.givenName, "Typed", "fails: \(fails)")
+            XCTAssertNil(editor.error)
+            XCTAssertTrue(editor.canSave)
+        }
+    }
+
+    /// The bar in one window leaves the opening's focus to the search of the
+    /// window in front; alone, no later expand takes it.
+    func testTheBarLeavesTheFocusToTheOtherWindowsSearch() {
+        let shell = ContactsPanelShell(), window = NSWindow(), card = ContactsCard(), bar = ContactsCard()
+        card.view = window.contentView
+        shell.cards.add(card)
+        shell.cards.add(bar)
+        shell.panelShown = true
+        shell.barAppeared(key: window)
+        XCTAssertTrue(shell.takesSearchFocus(card, key: window))
+        shell.panelShown = false
+        shell.panelShown = true
+        shell.barAppeared(key: NSWindow())
+        XCTAssertFalse(shell.takesSearchFocus(card, key: window))
+    }
+
+    /// ⌥⌘P and Chat opening ask before they discard a changed form.
+    func testClosingAChangedFormAsksFirst() async throws {
+        let shell = ContactsPanelShell()
+        let (contacts, _) = try await connected(google())
+        shell.panelShown = true
+        let form = ContactEditor(accountId: account, resourceName: "people/c1")
+        shell.editor = form
+        await form.load(contacts)
+        form.draft.givenName = "Typed"
+        shell.toggle()
+        XCTAssertTrue(shell.panelShown)
+        XCTAssertNotNil(shell.closeGuard.pending, "the question is up")
+        shell.closeGuard.keep()
+        XCTAssertTrue(shell.panelShown && shell.editor === form)
+        XCTAssertEqual(form.draft.givenName, "Typed")
+        shell.close()
+        shell.closeGuard.discard()
+        XCTAssertFalse(shell.panelShown)
+        XCTAssertNil(shell.editor)
+        // While a save runs too: it may still fail.
+        let held = Hold()
+        let (slow, _) = try await connected(google(), hold: held)
+        let saving = ContactEditor(accountId: account, resourceName: "people/c1")
+        await saving.load(slow)
+        saving.draft.givenName = "Typed"
+        shell.panelShown = true
+        shell.editor = saving
+        held.path = "/v1/people/c1:updateContact"
+        await held.gate.close()
+        let save = Task { await saving.save(slow) }
+        while !held.arrived { await Task.yield() }
+        XCTAssertFalse(saving.canSave)
+        var closed = false
+        shell.close { closed = true }
+        XCTAssertNotNil(shell.closeGuard.pending)
+        await held.gate.open()
+        _ = await save.value
+        XCTAssertFalse(closed)
+        // Saved: nothing left to ask, the close goes on.
+        shell.closeEditor(saving)
+        XCTAssertTrue(closed)
+        XCTAssertNil(shell.closeGuard.pending)
+        XCTAssertFalse(shell.panelShown)
+        // Under Esc's question it closes the form alone.
+        shell.panelShown = true
+        shell.editor = saving
+        saving.draft.familyName = "More"
+        shell.cancelEdit()
+        XCTAssertNotNil(shell.closeGuard.pending)
+        shell.closeEditor(saving)
+        XCTAssertNil(shell.closeGuard.pending)
+        XCTAssertNil(shell.editor)
+        XCTAssertTrue(shell.panelShown)
+        shell.panelShown = false
+        // Nothing typed: no question.
+        shell.panelShown = true
+        shell.editor = ContactEditor(accountId: account, resourceName: "people/c1")
+        shell.toggle()
+        XCTAssertFalse(shell.panelShown)
+        XCTAssertNil(shell.closeGuard.pending)
+    }
+
+    /// Chat opens in the panel's place only once the changed form may go.
+    func testChatWaitsForTheAnswerToOpen() async throws {
+        let shell = ContactsPanelShell.shared, chat = ChatShell(demo: true)
+        defer { shell.panelShown = false }
+        let (contacts, _) = try await connected(google())
+        shell.panelShown = true
+        let form = ContactEditor(accountId: account, resourceName: "people/c1")
+        shell.editor = form
+        await form.load(contacts)
+        form.draft.givenName = "Typed"
+        chat.toggle()
+        XCTAssertFalse(chat.panelShown, "the question is up")
+        shell.closeGuard.keep()
+        XCTAssertFalse(chat.panelShown)
+        XCTAssertTrue(shell.panelShown && shell.editor === form)
+        chat.toggle()
+        shell.closeGuard.discard()
+        XCTAssertTrue(chat.panelShown)
+        XCTAssertFalse(shell.panelShown)
+        chat.toggle()
+        XCTAssertFalse(chat.panelShown)
+        // Nothing to ask: the list just goes.
+        shell.panelShown = true
+        chat.toggle()
+        XCTAssertTrue(chat.panelShown)
+        XCTAssertFalse(shell.panelShown)
+        // Nor with the panel closed.
+        chat.toggle()
+        chat.toggle()
+        XCTAssertTrue(chat.panelShown)
+    }
+
+    /// Esc and Cancel ask for a changed form only; the question goes with
+    /// its form (an account switch brings another), and "Discard" takes the
+    /// form it asked about, whose card's search takes the focus.
+    func testEscAndCancelAskForAChangedFormOnly() async throws {
+        let shell = ContactsPanelShell(), window = NSWindow(), card = ContactsCard()
+        card.view = window.contentView
+        shell.cards.add(card)
+        shell.panelShown = true
+        let (contacts, _) = try await connected(google())
+        func form(_ name: String?) async -> ContactEditor {
+            let form = ContactEditor(accountId: account, resourceName: "people/c1")
+            await form.load(contacts)
+            if let name { form.draft.givenName = name }
+            shell.editor = form
+            card.editorHasFocus = true
+            return form
+        }
+        _ = await form(nil)
+        XCTAssertTrue(shell.escape(from: window))
+        XCTAssertNil(shell.editor, "unchanged: at once")
+        shell.editor = ContactEditor(accountId: account, resourceName: "people/c1")
+        shell.cancelEdit()
+        XCTAssertNil(shell.editor, "loading: at once")
+
+        let asked = await form("Typed")
+        XCTAssertTrue(shell.escape(from: window))
+        XCTAssertNotNil(shell.closeGuard.pending)
+        XCTAssertTrue(shell.editor === asked)
+        shell.closeGuard.keep()
+        XCTAssertTrue(shell.editor === asked)
+        XCTAssertEqual(asked.draft.givenName, "Typed")
+
+        shell.cancelEdit()
+        let other = await form("Other")
+        XCTAssertNil(shell.closeGuard.pending, "the question was about the other form")
+        shell.closeGuard.discard()
+        XCTAssertTrue(shell.editor === other)
+
+        card.refocusSearch = false
+        shell.cancelEdit()
+        shell.closeGuard.discard()
+        XCTAssertNil(shell.editor)
+        XCTAssertTrue(shell.panelShown)
+        XCTAssertTrue(card.refocusSearch)
+    }
+
+    func testAnAccountGoneTakesItsFormAndDeleteQuestion() {
+        let shell = ContactsPanelShell()
+        let row = ContactsPanelRow(accountId: account, name: "Sam", email: "sam@example.com", starred: false)
+        shell.editor = ContactEditor(accountId: account, resourceName: "people/c1")
+        shell.pendingDelete = row
+        shell.forget(accountId: "other@example.com")
+        XCTAssertNotNil(shell.editor)
+        XCTAssertNotNil(shell.pendingDelete)
+        shell.forget(accountId: account)
+        XCTAssertNil(shell.editor)
+        XCTAssertNil(shell.pendingDelete)
     }
 
     func testNetworkErrorsKeepTheFormAndAMissingScopeOffersReconnect() async throws {

@@ -433,12 +433,12 @@ final class ChatShell {
     }
     /// Reply and an edit ask every window's field for the focus: only the one
     /// the user is in takes it, or what they type next in another lands there.
-    func takesFocus(_ card: ChatCard, key: NSWindow? = NSApp?.keyWindow) -> Bool {
+    func takesFocus(_ card: ChatCard, key: NSWindow?) -> Bool {
         self.card(in: key).map { $0 === card } ?? true
     }
     /// The end is in view where the user looks: in the key window, or in
     /// every card when that one has none (Settings, an image).
-    func endInView(key: NSWindow? = NSApp?.keyWindow) -> Bool {
+    func endInView(key: NSWindow?) -> Bool {
         if let card = card(in: key) { return card.atEnd }
         let shown = cards.allObjects.filter { $0.view?.window != nil }
         return shown.isEmpty ? atEnd : shown.allSatisfy(\.atEnd)
@@ -630,7 +630,17 @@ final class ChatShell {
     }
 
     /// The rail button and ⌥⌘J: a minimized card opens again, as its bar's click.
-    func toggle() { if minimized { minimized = false } else { panelShown.toggle() } }
+    /// Opening takes the Contacts panel's place, once a changed contact there
+    /// may go: behind the question, messages nobody saw would be marked read.
+    func toggle() {
+        if minimized {
+            minimized = false
+        } else if panelShown {
+            panelShown = false
+        } else {
+            ContactsPanelShell.shared.close { self.panelShown = true }
+        }
+    }
 
     /// Opens a conversation: its messages, read again from Google, and
     /// after a 1 s dwell with the app frontmost it is marked read (§12).
@@ -689,7 +699,7 @@ final class ChatShell {
         let newest = (loaded?.last { !$0.isOwn } ?? loaded?.last)?.id
         // Opened with nothing loaded: these are its first messages.
         if openingNewest == nil { openingNewest = newest }
-        return endInView() || newest == openingNewest
+        return endInView(key: NSApp?.keyWindow) || newest == openingNewest
     }
 
     /// "Mark as read" in the list's menu (Gmail's label).
@@ -1346,7 +1356,7 @@ extension ChatShell {
     /// Whether the edit field that appeared takes the focus: once, when the
     /// user chose Edit. Not when a failed save puts it back or its row is
     /// built again: the user may be typing the next message, or in mail.
-    func editTakesFocus(_ card: ChatCard, key: NSWindow? = NSApp?.keyWindow) -> Bool {
+    func editTakesFocus(_ card: ChatCard, key: NSWindow?) -> Bool {
         guard takesFocus(card, key: key), editWantsFocus else { return false }
         editWantsFocus = false
         return true
