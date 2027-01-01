@@ -1669,7 +1669,7 @@ private extension ContentView {
                         return nil
                     }
                     // Into the card, so the next Esc closes the panel.
-                    event.window?.makeFirstResponder(shell.focusAnchor)
+                    event.window?.makeFirstResponder(shell.card(in: event.window)?.view)
                     return nil
                 case .newLine:
                     (responder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)

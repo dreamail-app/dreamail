@@ -29,6 +29,7 @@ final class ChatTranscriptScrollTests: XCTestCase {
 
     private struct Conversation: View {
         let shell: ChatShell
+        let card: ChatCard
         let chat: Chat
         let id: String
 
@@ -54,7 +55,7 @@ final class ChatTranscriptScrollTests: XCTestCase {
                         }
                     }
                     .padding(12)
-                    .modifier(ChatTranscriptScroll(shell: shell, spaceId: id, messages: messages))
+                    .modifier(ChatTranscriptScroll(shell: shell, card: card, spaceId: id, messages: messages))
                     Color.clear.frame(height: chat.composeHeight)
                 }
             } else {
@@ -87,11 +88,11 @@ final class ChatTranscriptScrollTests: XCTestCase {
         settle()
     }
 
-    private func makeWindow() -> NSWindow {
+    private func makeWindow(_ card: ChatCard? = nil) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 500),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Conversation(shell: shell, chat: chat, id: bo))
+        window.contentView = NSHostingView(rootView: Conversation(shell: shell, card: card ?? ChatCard(), chat: chat, id: bo))
         return window
     }
 
@@ -421,6 +422,31 @@ final class ChatTranscriptScrollTests: XCTestCase {
             assertAtEnd("message \(n), the other window")
             window = reading
         }
+    }
+
+    /// Each window's card says whether its own end is in view, and reaching
+    /// it marks the conversation read, wherever the other one is.
+    func testEachWindowKnowsItsOwnEnd() {
+        open()
+        let cards = [ChatCard(), ChatCard()], windows = cards.map { makeWindow($0) }
+        settle()
+        shell.panelShown = true
+        window = windows[0]
+        scroll(500)
+        XCTAssertEqual(cards.map(\.atEnd), [false, true])
+        unread = true
+        chat.cached.append(message(42, unread: true))
+        settle()
+        XCTAssertEqual(cards.map(\.atEnd), [false, true])
+        // The other one speaks last, still at its end.
+        window = windows[1]
+        scroll(20)
+        XCTAssertTrue(shell.atEnd)
+        XCTAssertTrue(unread)
+        window = windows[0]
+        scroll(-3000)
+        XCTAssertEqual(cards.map(\.atEnd), [true, true])
+        XCTAssertFalse(unread)
     }
 
     /// The message being edited is deleted elsewhere: `editing` stays set.

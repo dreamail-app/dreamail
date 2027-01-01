@@ -544,28 +544,97 @@ final class ChatShellTests: XCTestCase {
         XCTAssertFalse(shell.minimized, "Close leaves nothing minimized for the next open")
     }
 
-    /// Two main windows with the card: closing one leaves the other's.
+    /// Two main windows 400 pt wide, never shown, each with the card in its
+    /// right half.
+    private func twoWindows(_ shell: ChatShell) -> [(window: NSWindow, card: ChatCard, view: NSView)] {
+        (0..<2).map { _ in
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 100), styleMask: .borderless,
+                                  backing: .buffered, defer: true)
+            let view = NSView(frame: .init(x: 200, y: 0, width: 200, height: 100)), card = ChatCard()
+            window.contentView?.addSubview(view)
+            card.view = view
+            shell.cards.add(card)
+            return (window, card, view)
+        }
+    }
+
+    /// Closing one window leaves the other's card.
     func testClosingAWindowLeavesTheCardOfTheOther() {
         let shell = ChatShell(demo: true)
         XCTAssertEqual(shell.cardWindows, [])
-        let windows = (0..<2).map { _ in
-            NSWindow(contentRect: .init(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless,
-                     backing: .buffered, defer: true)
-        }
-        let views = windows.map { window in
-            let view = NSView()
-            shell.cards.add(view)
-            window.contentView?.addSubview(view)
+        let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
+        XCTAssertEqual(Set(shell.cardWindows), [a.window, b.window])
+        b.view.removeFromSuperview()
+        XCTAssertEqual(shell.cardWindows, [a.window])
+        XCTAssertNil(shell.card(in: b.window))
+        XCTAssertFalse(shell.onScreen, "never shown")
+        a.view.removeFromSuperview()
+        XCTAssertEqual(shell.cardWindows, [], "only title bars")
+    }
+
+    /// The keys typed in a window's card are Chat's, whatever the other
+    /// window does; those typed beside it are mail's.
+    func testEachWindowsCardOwnsItsOwnFocus() {
+        let shell = ChatShell(demo: true)
+        shell.panelShown = true
+        let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
+        func field(in w: NSWindow, x: CGFloat) -> NSView {
+            let view = NSView(frame: .init(x: x, y: 10, width: 50, height: 20))
+            w.contentView?.addSubview(view)
             return view
         }
-        XCTAssertEqual(Set(shell.cardWindows), Set(windows))
-        // What the closed card leaves behind.
-        shell.panelWindow = nil
-        views[1].removeFromSuperview()
-        XCTAssertEqual(shell.cardWindows, [windows[0]])
-        XCTAssertFalse(shell.onScreen, "never shown")
-        views[0].removeFromSuperview()
-        XCTAssertEqual(shell.cardWindows, [], "only title bars")
+        let chatA = field(in: a.window, x: 250), mailA = field(in: a.window, x: 50)
+        let chatB = field(in: b.window, x: 250), mailB = field(in: b.window, x: 50)
+        // The card's own view too: where Esc leaves the focus.
+        for view in [chatA, chatB, a.view, b.view] { XCTAssertTrue(shell.ownsFocus(view)) }
+        for view in [mailA, mailB] { XCTAssertFalse(shell.ownsFocus(view)) }
+        // The list's focus, whose responder can be the window: only in its window.
+        XCTAssertFalse(shell.ownsFocus(a.window))
+        a.card.listFocused = true
+        XCTAssertTrue(shell.ownsFocus(a.window))
+        XCTAssertFalse(shell.ownsFocus(b.window))
+        XCTAssertFalse(shell.ownsFocus(mailB))
+        a.card.listFocused = false
+        b.view.removeFromSuperview()
+        XCTAssertTrue(shell.ownsFocus(chatA), "the other window closed")
+        XCTAssertFalse(shell.ownsFocus(mailA))
+        XCTAssertFalse(shell.ownsFocus(chatB), "only the title bar there")
+        XCTAssertFalse(shell.ownsFocus(nil))
+        shell.minimized = true
+        XCTAssertFalse(shell.ownsFocus(chatA))
+    }
+
+    /// Seen where the user looks: a window behind, at its end, says nothing.
+    func testTheEndIsInViewInTheKeyWindow() {
+        let shell = ChatShell(demo: true)
+        let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
+        let settings = NSWindow()
+        b.card.atEnd = true
+        XCTAssertFalse(shell.endInView(key: a.window))
+        XCTAssertTrue(shell.endInView(key: b.window))
+        XCTAssertFalse(shell.endInView(key: settings), "one may be scrolled up")
+        a.card.atEnd = true
+        XCTAssertTrue(shell.endInView(key: settings))
+        a.card.atEnd = false
+        a.view.removeFromSuperview()
+        XCTAssertTrue(shell.endInView(key: settings), "only the card on screen counts")
+    }
+
+    /// No sound for the open conversation in front; for any other, and for
+    /// this one behind another app, there is.
+    func testTheConversationInFrontIsTheOneViewed() throws {
+        let shell = ChatShell(demo: true)
+        let ada = try XCTUnwrap(shell.spaces.first { $0.name == "spaces/demoAda" })
+        let other = try XCTUnwrap(shell.spaces.first { $0.name == "spaces/demoBo" })
+        var inFront = true
+        shell.inFront = { inFront }
+        shell.openedId = ada.id
+        XCTAssertFalse(shell.isViewing(ada.key), "closed")
+        shell.panelShown = true
+        XCTAssertTrue(shell.isViewing(ada.key))
+        XCTAssertFalse(shell.isViewing(other.key))
+        inFront = false
+        XCTAssertFalse(shell.isViewing(ada.key))
     }
 
     /// Owner's report on 0.8.0: Chat opened from the rail onto the

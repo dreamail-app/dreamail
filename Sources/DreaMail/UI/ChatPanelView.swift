@@ -102,6 +102,7 @@ struct ChatPanelView: View {
     /// The collapsed bar's click: makes room, then the card shows again.
     let onExpand: () -> Void
     @State private var infoShown = false
+    @State private var chatCard = ChatCard()
 
     var body: some View {
         if frame.collapsed { collapsedBar } else { card }
@@ -144,11 +145,11 @@ struct ChatPanelView: View {
             }
             if frame.sideBySide {
                 HStack(spacing: 0) {
-                    ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.chatPanelAccounts)
+                    ChatListView(shell: shell, card: chatCard, scope: store.activeAccountId, accounts: store.chatPanelAccounts)
                         .frame(width: ChatPanelLayout.listWidth)
                     Divider()
                     if let opened {
-                        ChatConversationView(shell: shell, space: opened).id(opened.id)
+                        ChatConversationView(shell: shell, card: chatCard, space: opened).id(opened.id)
                     } else {
                         Text("Select a conversation")
                             .foregroundStyle(.secondary)
@@ -156,14 +157,14 @@ struct ChatPanelView: View {
                     }
                 }
             } else if let opened {
-                ChatConversationView(shell: shell, space: opened).id(opened.id)
+                ChatConversationView(shell: shell, card: chatCard, space: opened).id(opened.id)
             } else {
-                ChatListView(shell: shell, scope: store.activeAccountId, accounts: store.chatPanelAccounts)
+                ChatListView(shell: shell, card: chatCard, scope: store.activeAccountId, accounts: store.chatPanelAccounts)
             }
         }
         .frame(width: frame.width, height: frame.height)
         .background(Color.mailContent)
-        .background(ChatPanelFrameReader(shell: shell).accessibilityHidden(true))
+        .background(ChatCardReader(shell: shell, card: chatCard).accessibilityHidden(true))
         .clipShape(RoundedRectangle(cornerRadius: PMRadius.lg))
         .pmCardElevation(cornerRadius: PMRadius.lg, intense: true)
         .environment(\.openURL, OpenURLAction { url in
@@ -283,41 +284,24 @@ struct PanelCollapsedBar<Badge: View>: View {
     }
 }
 
-/// Records the panel card's frame in window coordinates: the key monitor
-/// sends keys to the panel only while the focus is inside it.
-private struct ChatPanelFrameReader: NSViewRepresentable {
+/// The card's view in its window (`ChatCard`): the key monitor sends keys to
+/// the panel only while the focus is inside it.
+private struct ChatCardReader: NSViewRepresentable {
     let shell: ChatShell
+    let card: ChatCard
 
-    func makeNSView(context: Context) -> FrameView {
-        let view = FrameView()
-        view.shell = shell
-        shell.cards.add(view)
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        card.view = view
+        shell.cards.add(card)
         return view
     }
 
-    func updateNSView(_ view: FrameView, context: Context) { view.report() }
+    func updateNSView(_ view: AnchorView, context: Context) {}
 
-    static func dismantleNSView(_ view: FrameView, coordinator: ()) {
-        view.shell?.panelWindowFrame = .zero
-        view.shell?.panelWindow = nil
-    }
-
-    final class FrameView: NSView {
-        weak var shell: ChatShell?
+    final class AnchorView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func layout() { super.layout(); report() }
-        override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); report() }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
-
-        override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); report() }
-        /// The focus anchor: Esc in the compose box leaves the focus here.
         override var acceptsFirstResponder: Bool { true }
-
-        func report() {
-            shell?.panelWindowFrame = window == nil ? .zero : convert(bounds, to: nil)
-            shell?.panelWindow = window
-            if window != nil { shell?.focusAnchor = self }
-        }
     }
 }
 
@@ -325,6 +309,7 @@ private struct ChatPanelFrameReader: NSViewRepresentable {
 
 struct ChatListView: View {
     @Bindable var shell: ChatShell
+    let card: ChatCard
     let scope: String?
     let accounts: [String]
     /// The highlighted row: arrows, j and k move it; a click or Return opens.
@@ -373,12 +358,12 @@ struct ChatListView: View {
                     if let id, type == .leftMouseDown || type == .leftMouseUp { shell.open(id) }
                 }
                 .focused($focused)
-                .onChange(of: focused) { _, now in shell.listFocused = now }
+                .onChange(of: focused) { _, now in card.listFocused = now }
                 .accessibilityIdentifier("chatPanel.list")
             }
         }
         .onAppear { highlighted = shell.openedId }
-        .onDisappear { shell.listFocused = false }
+        .onDisappear { card.listFocused = false }
     }
 
     private var emptyText: String {
@@ -472,6 +457,7 @@ private struct ChatRow: View {
 
 struct ChatConversationView: View {
     @Bindable var shell: ChatShell
+    let card: ChatCard
     let space: ChatSpaceItem
 
     var body: some View {
@@ -496,7 +482,7 @@ struct ChatConversationView: View {
                 }
             }
             .padding(12)
-            .modifier(ChatTranscriptScroll(shell: shell, spaceId: space.id, messages: messages))
+            .modifier(ChatTranscriptScroll(shell: shell, card: card, spaceId: space.id, messages: messages))
             .accessibilityIdentifier("chatPanel.conversation")
             // A message arriving while this is on screen is seen at once.
             .onChange(of: space.unread) { _, unread in if unread { shell.markSeen() } }

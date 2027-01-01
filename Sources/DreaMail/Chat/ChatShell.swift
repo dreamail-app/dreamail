@@ -279,6 +279,20 @@ enum ChatPanelKeys {
 
 // MARK: - Panel state
 
+/// What one main window's card knows of itself: each window shows its own.
+@MainActor
+final class ChatCard {
+    /// A focusable view covering the card, in no window while only the title
+    /// bar shows: where Esc in the compose box leaves the focus, so the next
+    /// Esc still belongs to the panel.
+    weak var view: NSView?
+    /// The end of the open conversation is in view here.
+    var atEnd = false
+    /// The list has SwiftUI focus (its first responder is not always a view
+    /// inside the card).
+    var listFocused = false
+}
+
 /// The Chat panel's state and data. Under `DREAMAIL_DEMO=1` it shows
 /// `ChatDemo`'s fictional conversations, in memory, and sends through
 /// `ChatDemo.transport`, a fake that echoes. Otherwise the conversations
@@ -316,9 +330,8 @@ final class ChatShell {
     /// The message at the top of each conversation's view, so a restored
     /// card shows what it showed (`ChatTranscriptScroll`).
     @ObservationIgnored var scrollAnchors: [String: String] = [:]
-    /// The end of the open conversation is in view: a restore goes there.
-    /// shortcut: one for all windows, the last that changed it wins (a message
-    /// seen in another may stay unread, or be read unseen); one per window if it matters.
+    /// The open conversation's view was at its end: a restore goes there. The
+    /// last window that changed it; what is read asks each card (`endInView`).
     @ObservationIgnored var atEnd = true
     /// The newest message there was at the opening, which marks everything
     /// read; a later one is read at the end only. Nil: none loaded yet; empty:
@@ -404,15 +417,20 @@ final class ChatShell {
     let integration: ChatIntegration?
     /// The fake transport in the demo; nil: Send is off.
     let transport: ChatTransport?
-    /// The panel card's frame in its window's coordinates, and that window,
-    /// for key routing.
-    @ObservationIgnored var panelWindowFrame: CGRect = .zero
-    @ObservationIgnored weak var panelWindow: NSWindow?
-    /// A view in each window's card: `panelWindow` is only the last one's, and
-    /// nil once any of them closes.
-    @ObservationIgnored let cards = NSHashTable<NSView>.weakObjects()
+    /// Each main window's card.
+    @ObservationIgnored let cards = NSHashTable<ChatCard>.weakObjects()
     /// The windows showing the card, not only its title bar.
-    var cardWindows: [NSWindow] { cards.allObjects.compactMap(\.window) }
+    var cardWindows: [NSWindow] { cards.allObjects.compactMap(\.view?.window) }
+    func card(in window: NSWindow?) -> ChatCard? {
+        window.flatMap { window in cards.allObjects.first { $0.view?.window === window } }
+    }
+    /// The end is in view where the user looks: in the key window, or in
+    /// every card when that one has none (Settings, an image).
+    func endInView(key: NSWindow? = NSApp?.keyWindow) -> Bool {
+        if let card = card(in: key) { return card.atEnd }
+        let shown = cards.allObjects.filter { $0.view?.window != nil }
+        return shown.isEmpty ? atEnd : shown.allSatisfy(\.atEnd)
+    }
     /// A window with the card can be seen (without cards, any of the app's):
     /// not covered, in the Dock, or behind a dark or locked screen.
     var onScreen: Bool {
@@ -426,12 +444,8 @@ final class ChatShell {
     @ObservationIgnored lazy var inFront: () -> Bool = { [unowned self] in
         (NSApp?.isActive ?? false) && !cardWindows.isEmpty && onScreen
     }
-    /// A focusable view covering the card: where Esc in the compose box
-    /// leaves the focus, so the next Esc still belongs to the panel.
-    @ObservationIgnored weak var focusAnchor: NSView?
-    /// The panel's list has SwiftUI focus (its first responder is not
-    /// always a view inside the card).
-    @ObservationIgnored var listFocused = false
+    /// `key` is the conversation in front: no sound for it.
+    func isViewing(_ key: ChatSpaceItem.Key) -> Bool { openSpace == key && inFront() }
     /// How long an opened conversation stays on screen before it is marked
     /// read (§12): 1 s, Chat's own rule; mail's "Mark a conversation as
     /// read" setting (DEC-123) is for the reading pane.
@@ -663,7 +677,7 @@ final class ChatShell {
         let newest = (loaded?.last { !$0.isOwn } ?? loaded?.last)?.id
         // Opened with nothing loaded: these are its first messages.
         if openingNewest == nil { openingNewest = newest }
-        return atEnd || newest == openingNewest
+        return endInView() || newest == openingNewest
     }
 
     /// "Mark as read" in the list's menu (Gmail's label).
@@ -687,17 +701,17 @@ final class ChatShell {
         return space(openedId)?.key
     }
 
-    /// Whether the first responder is inside the panel card: in the card's
-    /// window, its whole visible rect within the card. A mail column or the
+    /// Whether the first responder is inside its window's panel card, its
+    /// whole visible rect within the card. A mail column or the
     /// compose card never fits in it, even where the card covers part of it.
     func ownsFocus(_ responder: NSResponder?) -> Bool {
-        guard panelVisible else { return false }
-        let responderWindow = (responder as? NSWindow) ?? (responder as? NSView)?.window
-        if listFocused, responderWindow != nil, responderWindow === panelWindow { return true }
-        guard panelWindowFrame.width > 0, let view = responder as? NSView,
-              let window = view.window, window === panelWindow else { return false }
-        let rect = view.convert(view.visibleRect, to: nil)
-        return panelWindowFrame.insetBy(dx: -1, dy: -1).contains(rect)
+        guard panelVisible, let card = card(in: (responder as? NSWindow) ?? (responder as? NSView)?.window)
+        else { return false }
+        if card.listFocused { return true }
+        guard let view = responder as? NSView, let area = card.view, area.bounds.width > 0 else { return false }
+        // A view that does not clip has a visible rect larger than itself.
+        let rect = view.visibleRect.intersection(view.bounds)
+        return area.convert(area.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(view.convert(rect, to: nil))
     }
 
     /// Why the send arrow is off: a grant that cannot send, or not known
