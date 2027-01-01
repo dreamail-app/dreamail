@@ -11,14 +11,17 @@ struct ChatCardFocus: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // Scrolled away and back with the focus: nothing changes then.
+            .onAppear { if focused { card[keyPath: field] = true } }
             .onChange(of: focused) { card[keyPath: field] = focused }
             .onDisappear {
                 guard card[keyPath: field] else { return }
                 card[keyPath: field] = false
-                // Once the field is gone; not when another took the focus.
+                // Once the field is gone; not when another took the focus (the
+                // list's first responder can be the window too).
                 DispatchQueue.main.async {
-                    guard let view = card.view, let window = view.window, window.firstResponder === window
-                    else { return }
+                    guard !card.listFocused, let view = card.view, let window = view.window,
+                          window.firstResponder === window else { return }
                     window.makeFirstResponder(view)
                 }
             }

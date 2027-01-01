@@ -968,7 +968,7 @@ private struct ChatPanelMessageRow: View {
             if tooLong { Text("Message too long").font(.caption).foregroundStyle(.red) }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                Button("Cancel") { shell.cancelEdit() }
+                Button("Cancel") { shell.leaveEdit() }
                     .accessibilityIdentifier("chatPanel.editCancel")
                 Button("Save") { Task { await shell.saveEdit() } }
                     .disabled(blank || tooLong)
@@ -979,7 +979,7 @@ private struct ChatPanelMessageRow: View {
         .task {
             // Once the ⋮ menu has closed: a focus given while it closes is lost.
             try? await Task.sleep(nanoseconds: 150_000_000)
-            guard shell.takesFocus(card) else { return }
+            guard shell.editTakesFocus(card) else { return }
             editFocused = true
             // Focusing selects all: typing would replace the text.
             try? await Task.sleep(nanoseconds: 50_000_000)

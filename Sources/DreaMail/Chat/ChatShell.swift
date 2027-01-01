@@ -479,6 +479,8 @@ final class ChatShell {
     /// The message whose text is being edited in its row (DEC-154); its
     /// text and picks are the field `editKey(spaceId)`'s.
     var editing: Editing?
+    /// A failed save put the edit back.
+    @ObservationIgnored private var editReopened = false
     /// Text saved and not yet confirmed, by message id: shown at once,
     /// put back on failure.
     var editedText: [String: String] = [:]
@@ -706,18 +708,18 @@ final class ChatShell {
         return space(openedId)?.key
     }
 
-    /// Whether the first responder is inside its window's panel card, its
-    /// whole visible rect within the card. A mail column or the
-    /// compose card never fits in it, even where the card covers part of it.
+    /// Whether the first responder is inside its window's panel card. What it
+    /// scrolls in tells for it: a small mail view can lie behind the card, and
+    /// one scrolled out of sight has no visible rect, while a mail column or
+    /// the compose card never fits in the card, even where it covers them.
     func ownsFocus(_ responder: NSResponder?) -> Bool {
         guard panelVisible, let card = card(in: (responder as? NSWindow) ?? (responder as? NSView)?.window)
         else { return false }
         if card.listFocused { return true }
         guard var view = responder as? NSView, let area = card.view, area.bounds.width > 0 else { return false }
+        while let scroll = view.enclosingScrollView { view = scroll }
         // A view that does not clip has a visible rect larger than itself.
-        // Scrolled out of sight, nothing of it is left: what it scrolls in tells.
-        var rect: CGRect { view.visibleRect.intersection(view.bounds) }
-        while rect.isEmpty, let around = view.superview { view = around }
+        let rect = view.visibleRect.intersection(view.bounds)
         return !rect.isEmpty
             && area.convert(area.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(view.convert(rect, to: nil))
     }
@@ -1333,6 +1335,23 @@ extension ChatShell {
         drafts[key] = shown.draft
         mentionPicks[key] = shown.picks
         editing = Editing(spaceId: id, messageId: message.id)
+        editReopened = false
+    }
+
+    /// Whether the edit field that appeared takes the focus. Put back by a
+    /// failed save it does so only from Chat, and not from the next message
+    /// being typed: the user may have gone on.
+    func editTakesFocus(_ card: ChatCard, key: NSWindow? = NSApp?.keyWindow) -> Bool {
+        guard takesFocus(card, key: key) else { return false }
+        guard editReopened else { return true }
+        let typing = card.composeFocused && openedId.flatMap { drafts[$0] }?.isEmpty == false
+        return !typing && ownsFocus(card.view?.window?.firstResponder)
+    }
+
+    /// Esc, Cancel and Save: back to the compose box, as Chat web.
+    func leaveEdit() {
+        cancelEdit()
+        composeFocusRequest += 1
     }
 
     func cancelEdit() {
@@ -1366,7 +1385,7 @@ extension ChatShell {
         let typed = drafts[key] ?? "", picks = mentionPicks[key] ?? []
         let text = wireText(key).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= Self.maxBytes else { return }
-        cancelEdit()
+        leaveEdit()
         // As typed, "@Name" and all: what Google's text will read.
         let shown = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard shown != message.text else { return }
@@ -1391,6 +1410,7 @@ extension ChatShell {
                 drafts[key] = typed
                 mentionPicks[key] = picks
                 editing = open
+                editReopened = true
             }
             showNotice("Couldn't edit the message. Try again.", in: open.spaceId)
             return

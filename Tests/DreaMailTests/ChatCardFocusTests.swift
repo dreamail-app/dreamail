@@ -11,6 +11,8 @@ final class ChatCardFocusTests: XCTestCase {
         var composing = true
         var composeRequest = 0
         var text = ""
+        /// The edit's place in a transcript taller than its view.
+        var space: CGFloat = 0
     }
 
     /// The card's view behind its two fields, as in the panel.
@@ -23,9 +25,12 @@ final class ChatCardFocusTests: XCTestCase {
         var body: some View {
             @Bindable var model = model
             VStack {
-                if model.editing {
-                    TextField("Edit", text: $model.text).focused($edit)
-                        .modifier(ChatCardFocus(card: card, field: \.editFocused, focused: edit))
+                ScrollView {
+                    if model.editing {
+                        TextField("Edit", text: $model.text).focused($edit)
+                            .modifier(ChatCardFocus(card: card, field: \.editFocused, focused: edit))
+                            .padding(.bottom, model.space)
+                    }
                 }
                 if model.composing {
                     TextField("Compose", text: $model.text).focused($compose)
@@ -95,6 +100,49 @@ final class ChatCardFocusTests: XCTestCase {
             XCTAssertTrue(w.window.firstResponder === w.card.view, "field \(index)")
             XCTAssertFalse(w.card.editFocused || w.card.composeFocused)
         }
+    }
+
+    /// The list's first responder can be the window: its focus stays there.
+    func testAFieldThatGoesAwayLeavesTheListItsFocus() {
+        let w = makeWindow()
+        focus(0, in: w.window)
+        w.card.listFocused = true
+        w.model.editing = false
+        settle(w.window)
+        XCTAssertTrue(w.window.firstResponder === w.window)
+    }
+
+    /// An edit scrolled away and back with the focus: `focused` never changed.
+    func testAFieldThatComesBackFocusedIsKnown() {
+        let card = ChatCard()
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 100, height: 50), styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Color.clear
+            .modifier(ChatCardFocus(card: card, field: \.editFocused, focused: true)))
+        settle(window)
+        XCTAssertTrue(card.editFocused)
+    }
+
+    /// The real fields, in SwiftUI's scroll view and below it, are Chat's.
+    func testTheFieldsOfTheCardOwnTheirKeys() throws {
+        let w = makeWindow(), shell = ChatShell(demo: true)
+        shell.cards.add(w.card)
+        shell.panelShown = true
+        for index in [1, 0] {
+            focus(index, in: w.window)
+            XCTAssertTrue(index == 0 ? w.card.editFocused : w.card.composeFocused)
+            XCTAssertTrue(shell.ownsFocus(w.window.firstResponder), "field \(index)")
+        }
+        // The edit scrolled out of sight while typed in.
+        w.model.space = 1000
+        settle(w.window)
+        let editor = try XCTUnwrap(w.window.firstResponder as? NSTextView)
+        let scroll = try XCTUnwrap(editor.enclosingScrollView)
+        scroll.contentView.scroll(to: .init(x: 0, y: 500))
+        settle(w.window)
+        XCTAssertTrue(editor.visibleRect.intersection(editor.bounds).isEmpty)
+        XCTAssertTrue(shell.ownsFocus(editor))
     }
 
     /// Esc in an edit goes back to the compose field: it keeps the focus. A

@@ -604,9 +604,57 @@ final class ChatShellTests: XCTestCase {
         XCTAssertFalse(shell.ownsFocus(chatA))
     }
 
+    /// A failed save puts the edit back: it takes the focus from Chat, not
+    /// from mail or from the next message being typed.
+    func testAReopenedEditTakesTheFocusOnlyFromChat() async throws {
+        let net = FlakyTransport(), shell = ChatShell(demo: true, demoTransport: net.transport)
+        let id = ChatDemo.account + "|spaces/demoAda"
+        let own = try XCTUnwrap(shell.messages[id]?.first { $0.id == "a1" })
+        shell.panelShown = true
+        shell.openedId = id
+        let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
+        func field(x: CGFloat) -> NSView {
+            let view = FocusableView(frame: .init(x: x, y: 10, width: 50, height: 20))
+            a.window.contentView?.addSubview(view)
+            return view
+        }
+        let mail = field(x: 50), chat = field(x: 250)
+        // The ⋮ menu's Edit takes it wherever it is.
+        shell.startEdit(own, in: id)
+        XCTAssertTrue(a.window.makeFirstResponder(mail))
+        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window))
+        XCTAssertFalse(shell.editTakesFocus(b.card, key: a.window))
+
+        shell.drafts[ChatShell.editKey(id)] = "changed"
+        net.failing = true
+        let requests = shell.composeFocusRequest
+        await shell.saveEdit()
+        XCTAssertEqual(shell.composeFocusRequest, requests + 1, "the next message is typed in the compose box")
+        XCTAssertNotNil(shell.editing, "back with what was typed")
+        XCTAssertFalse(shell.editTakesFocus(a.card, key: a.window), "the user is in mail")
+        XCTAssertTrue(a.window.makeFirstResponder(chat))
+        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window))
+        XCTAssertFalse(shell.editTakesFocus(b.card, key: a.window))
+        a.card.composeFocused = true
+        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window), "nothing typed yet")
+        shell.drafts[id] = "next"
+        XCTAssertFalse(shell.editTakesFocus(a.card, key: a.window))
+        a.card.composeFocused = false
+        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window), "a draft left there is not being typed")
+
+        shell.leaveEdit()
+        XCTAssertNil(shell.editing)
+        XCTAssertEqual(shell.composeFocusRequest, requests + 2)
+        XCTAssertTrue(a.window.makeFirstResponder(mail))
+        shell.startEdit(own, in: id)
+        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window), "asked again")
+    }
+
+    private final class FocusableView: NSView { override var acceptsFirstResponder: Bool { true } }
+
     /// The focused view scrolled out of sight: still Chat's in the card,
     /// still mail's beside it, whether it clips what it draws or not.
-    func testAViewScrolledOutOfSightKeepsItsSide() {
+    func testAViewScrolledOutOfSightKeepsItsSide() throws {
         let shell = ChatShell(demo: true)
         shell.panelShown = true
         let windows = twoWindows(shell), window = windows[0].window
@@ -625,6 +673,21 @@ final class ChatShellTests: XCTestCase {
                     XCTAssertEqual(shell.ownsFocus(view), chat, "chat \(chat), clips \(clips), at \(y)")
                 }
             }
+        }
+        // A small mail view behind the card, in a row or in a scroll view of
+        // its own: the mail column it scrolls in is wider than the card.
+        let column = NSScrollView(frame: .init(x: 0, y: 0, width: 400, height: 100))
+        let rows = NSView(frame: .init(x: 0, y: 0, width: 400, height: 1000))
+        column.documentView = rows
+        window.contentView?.addSubview(column)
+        let inner = NSScrollView(frame: .init(x: 250, y: 10, width: 100, height: 40))
+        inner.documentView = NSView(frame: .init(x: 0, y: 0, width: 50, height: 20))
+        let button = NSView(frame: .init(x: 250, y: 60, width: 50, height: 20))
+        rows.subviews = [inner, button]
+        rows.scroll(.zero)
+        for view in [inner.documentView, button] {
+            XCTAssertFalse(try XCTUnwrap(view).visibleRect.isEmpty)
+            XCTAssertFalse(shell.ownsFocus(view))
         }
         withExtendedLifetime(windows) {}
     }

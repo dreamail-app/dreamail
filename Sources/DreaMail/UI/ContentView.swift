@@ -1666,8 +1666,7 @@ private extension ContentView {
                     // Esc in a message being edited cancels the edit and goes
                     // back to the compose box (Chat web).
                     if editFocused {
-                        shell.cancelEdit()
-                        shell.composeFocusRequest += 1
+                        shell.leaveEdit()
                         return nil
                     }
                     // Into the card, so the next Esc closes the panel.
