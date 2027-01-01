@@ -5709,7 +5709,7 @@ struct ComposeRequest: Identifiable {
     /// to this token and opens the selected conversation explicitly.
     private(set) var openSelectedToken = 0
     func requestOpenSelected() {
-        pressedThreadId = nil
+        confirmPressedThread()
         openSelectedToken &+= 1
     }
 
@@ -5989,9 +5989,10 @@ struct ComposeRequest: Identifiable {
         pressedThreadId = id
     }
 
-    /// `onRow`: the press was a click, so the wait to mark it read starts.
-    func releasePressedThread(onRow: Bool) {
-        if onRow, pressedThreadId != nil { pressedThreadId = nil }
+    /// The press was a click, or the user opens the conversation again: the
+    /// wait to mark it read starts.
+    func confirmPressedThread() {
+        if pressedThreadId != nil { pressedThreadId = nil }
     }
 
     /// The mouse went down on a row that a click would open: load its local

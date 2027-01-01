@@ -526,7 +526,7 @@ struct ThreadListView: View {
                 } else {
                     store.warmPressedThread(id)
                 }
-            }, onRelease: { store.releasePressedThread(onRow: $0) }, onRest: { row in
+            }, onRelease: { if $0 { store.confirmPressedThread() } }, onRest: { row in
                 if let id = threadId(atTableRow: row) { store.warmRestedThread(id) }
             }))
             // A thread restored after an account switch: bring its row into view.

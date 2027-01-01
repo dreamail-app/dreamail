@@ -66,7 +66,12 @@ final class RowPressTests: XCTestCase {
     func testAPressHeldOrDraggedMarksNothingRead() throws {
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
         XCTAssertTrue(store.contains("selectThread(id, intent: .click)\n        pressedThreadId = id"))
-        XCTAssertTrue(store.contains("if onRow, pressedThreadId != nil { pressedThreadId = nil }"))
+        XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ThreadListView.swift")
+            .contains("onRelease: { if $0 { store.confirmPressedThread() } }"))
+        // Opened again on purpose, by a click on the selected row or Return.
+        XCTAssertTrue(store.contains("func requestOpenSelected() {\n        confirmPressedThread()"))
+        XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ContentView.swift")
+            .contains("store.confirmPressedThread()\n        store.openDetail(thread.id)"))
         XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ThreadDetailView.swift")
             .contains("&& store.pressedThreadId != thread.id,"))
     }

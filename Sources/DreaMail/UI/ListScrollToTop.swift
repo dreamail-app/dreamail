@@ -16,7 +16,7 @@ struct ListScrollToTop: NSViewRepresentable {
     /// The table row under a press that can become a plain click.
     let onPress: (RowPress) -> Void
     /// The button is up again; true on the row it went down on.
-    var onRelease: (Bool) -> Void = { _ in }
+    let onRelease: (Bool) -> Void
     /// The table row the pointer has rested on, list and buttons still.
     let onRest: (Int) -> Void
 

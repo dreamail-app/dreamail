@@ -2211,6 +2211,7 @@ private extension ContentView {
             return
         }
         detailSelectionTask?.cancel()
+        store.confirmPressedThread()
         store.openDetail(thread.id)
         if opensFullWindow { store.threadFocusMode = true }
     }
