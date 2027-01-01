@@ -206,6 +206,24 @@ final class ChatShellTests: XCTestCase {
                                            panelHasFocus: true, editingText: true), .panel)
     }
 
+    /// Return held after saving an edit does not send the draft in the
+    /// compose box; pressed again it does.
+    func testAHeldReturnSendsNothing() {
+        func route(_ code: UInt16, shift: Bool = false, focus: Bool = true, mention: Bool = false,
+                   held: Bool = true) -> ChatPanelKeys.Route {
+            ChatPanelKeys.route(keyCode: code, shift: shift, panelShown: true, panelHasFocus: focus,
+                                editingText: true, mentionOpen: mention, repeatedInField: held)
+        }
+        for code: UInt16 in [36, 76] {
+            XCTAssertEqual(route(code), .heldReturn)
+            XCTAssertEqual(route(code, held: false), .panel)
+            XCTAssertEqual(route(code, focus: false), .mail)
+        }
+        XCTAssertEqual(route(36, shift: true), .newLine)
+        XCTAssertEqual(route(36, mention: true), .mentionPick)
+        XCTAssertEqual(route(0), .panel, "a held letter is typed")
+    }
+
     // MARK: - List, badge, rail
 
     func testListOrderLeavesOutAppDMsAndPutsNeverUsedLast() {
@@ -542,6 +560,180 @@ final class ChatShellTests: XCTestCase {
         shell.minimized = true
         shell.panelShown = false
         XCTAssertFalse(shell.minimized, "Close leaves nothing minimized for the next open")
+    }
+
+    /// Two main windows 400 pt wide, never shown, each with the card in its
+    /// right half.
+    private func twoWindows(_ shell: ChatShell) -> [(window: NSWindow, card: ChatCard, view: NSView)] {
+        (0..<2).map { _ in
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 400, height: 100), styleMask: .borderless,
+                                  backing: .buffered, defer: true)
+            let view = NSView(frame: .init(x: 200, y: 0, width: 200, height: 100)), card = ChatCard()
+            window.contentView?.addSubview(view)
+            card.view = view
+            shell.cards.add(card)
+            return (window, card, view)
+        }
+    }
+
+    /// Closing one window leaves the other's card.
+    func testClosingAWindowLeavesTheCardOfTheOther() {
+        let shell = ChatShell(demo: true)
+        XCTAssertEqual(shell.cardWindows, [])
+        let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
+        XCTAssertEqual(Set(shell.cardWindows), [a.window, b.window])
+        b.view.removeFromSuperview()
+        XCTAssertEqual(shell.cardWindows, [a.window])
+        XCTAssertNil(shell.card(in: b.window))
+        XCTAssertFalse(shell.onScreen, "never shown")
+        a.view.removeFromSuperview()
+        XCTAssertEqual(shell.cardWindows, [], "only title bars")
+    }
+
+    /// The keys typed in a window's card are Chat's, whatever the other
+    /// window does; those typed beside it are mail's.
+    func testEachWindowsCardOwnsItsOwnFocus() {
+        let shell = ChatShell(demo: true)
+        shell.panelShown = true
+        let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
+        func field(in w: NSWindow, x: CGFloat) -> NSView {
+            let view = NSView(frame: .init(x: x, y: 10, width: 50, height: 20))
+            w.contentView?.addSubview(view)
+            return view
+        }
+        let chatA = field(in: a.window, x: 250), mailA = field(in: a.window, x: 50)
+        let chatB = field(in: b.window, x: 250), mailB = field(in: b.window, x: 50)
+        // The card's own view too: where Esc leaves the focus.
+        for view in [chatA, chatB, a.view, b.view] { XCTAssertTrue(shell.ownsFocus(view)) }
+        for view in [mailA, mailB] { XCTAssertFalse(shell.ownsFocus(view)) }
+        // The list's focus, whose responder can be the window: only in its window.
+        XCTAssertFalse(shell.ownsFocus(a.window))
+        a.card.listFocused = true
+        XCTAssertTrue(shell.ownsFocus(a.window))
+        XCTAssertFalse(shell.ownsFocus(b.window))
+        XCTAssertFalse(shell.ownsFocus(mailB))
+        a.card.listFocused = false
+        b.view.removeFromSuperview()
+        XCTAssertTrue(shell.ownsFocus(chatA), "the other window closed")
+        XCTAssertFalse(shell.ownsFocus(mailA))
+        XCTAssertFalse(shell.ownsFocus(chatB), "only the title bar there")
+        XCTAssertFalse(shell.ownsFocus(nil))
+        shell.minimized = true
+        XCTAssertFalse(shell.ownsFocus(chatA))
+    }
+
+    /// The edit's field takes the focus once, when the user chose Edit: not
+    /// when a failed save puts it back, nor when its row is built again.
+    func testOnlyAChosenEditTakesTheFocusOnce() async throws {
+        let net = FlakyTransport(), shell = ChatShell(demo: true, demoTransport: net.transport)
+        let id = ChatDemo.account + "|spaces/demoAda"
+        let own = try XCTUnwrap(shell.messages[id]?.first { $0.id == "a1" })
+        shell.openedId = id
+        let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
+        shell.startEdit(own, in: id)
+        XCTAssertFalse(shell.editTakesFocus(b.card, key: a.window), "the other window leaves it to this one")
+        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window))
+        XCTAssertFalse(shell.editTakesFocus(a.card, key: a.window), "its row built again")
+
+        // Chosen in a window left before the field appeared, then refused.
+        shell.startEdit(own, in: id)
+        shell.drafts[ChatShell.editKey(id)] = "changed"
+        net.failing = true
+        let requests = shell.composeFocusRequest
+        await shell.saveEdit()
+        XCTAssertEqual(shell.composeFocusRequest, requests + 1, "the next message is typed in the compose box")
+        XCTAssertNotNil(shell.editing, "back with what was typed")
+        XCTAssertFalse(shell.editTakesFocus(a.card, key: a.window))
+
+        shell.leaveEdit()
+        XCTAssertNil(shell.editing)
+        XCTAssertEqual(shell.composeFocusRequest, requests + 2)
+        shell.startEdit(own, in: id)
+        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window), "chosen again")
+    }
+
+    /// The focused view scrolled out of sight: still Chat's in the card,
+    /// still mail's beside it, whether it clips what it draws or not.
+    func testAViewScrolledOutOfSightKeepsItsSide() throws {
+        let shell = ChatShell(demo: true)
+        shell.panelShown = true
+        let windows = twoWindows(shell), window = windows[0].window
+        for (x, chat) in [(0, false), (200, true)] as [(CGFloat, Bool)] {
+            let scroll = NSScrollView(frame: .init(x: x, y: 0, width: 200, height: 100))
+            let rows = NSView(frame: .init(x: 0, y: 0, width: 200, height: 1000))
+            scroll.documentView = rows
+            window.contentView?.addSubview(scroll)
+            for clips in [false, true] {
+                let view = NSView(frame: .init(x: 10, y: 900, width: 50, height: 20))
+                view.clipsToBounds = clips
+                rows.addSubview(view)
+                for y in [850, 0, 500] as [CGFloat] {
+                    rows.scroll(.init(x: 0, y: y))
+                    XCTAssertEqual(view.visibleRect.intersection(view.bounds).isEmpty, y != 850)
+                    XCTAssertEqual(shell.ownsFocus(view), chat, "chat \(chat), clips \(clips), at \(y)")
+                }
+            }
+        }
+        // A small mail view behind the card, in a row or in a scroll view of
+        // its own: the mail column it scrolls in is wider than the card.
+        let column = NSScrollView(frame: .init(x: 0, y: 0, width: 400, height: 100))
+        let rows = NSView(frame: .init(x: 0, y: 0, width: 400, height: 1000))
+        column.documentView = rows
+        window.contentView?.addSubview(column)
+        let inner = NSScrollView(frame: .init(x: 250, y: 10, width: 100, height: 40))
+        inner.documentView = NSView(frame: .init(x: 0, y: 0, width: 50, height: 20))
+        let button = NSView(frame: .init(x: 250, y: 60, width: 50, height: 20))
+        rows.subviews = [inner, button]
+        rows.scroll(.zero)
+        for view in [inner.documentView, button] {
+            XCTAssertFalse(try XCTUnwrap(view).visibleRect.isEmpty)
+            XCTAssertFalse(shell.ownsFocus(view))
+        }
+        withExtendedLifetime(windows) {}
+    }
+
+    /// Reply or an edit in one window does not take the other's focus.
+    func testOnlyTheWindowTheUserIsInTakesTheFocus() {
+        let shell = ChatShell(demo: true)
+        let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
+        XCTAssertTrue(shell.takesFocus(a.card, key: a.window))
+        XCTAssertFalse(shell.takesFocus(b.card, key: a.window))
+        // A menu or a popover is key: as with one window.
+        XCTAssertTrue(shell.takesFocus(a.card, key: NSWindow()))
+        XCTAssertTrue(shell.takesFocus(a.card, key: nil))
+    }
+
+    /// Seen where the user looks: a window behind, at its end, says nothing.
+    func testTheEndIsInViewInTheKeyWindow() {
+        let shell = ChatShell(demo: true)
+        let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
+        let settings = NSWindow()
+        b.card.atEnd = true
+        XCTAssertFalse(shell.endInView(key: a.window))
+        XCTAssertTrue(shell.endInView(key: b.window))
+        XCTAssertFalse(shell.endInView(key: settings), "one may be scrolled up")
+        a.card.atEnd = true
+        XCTAssertTrue(shell.endInView(key: settings))
+        a.card.atEnd = false
+        a.view.removeFromSuperview()
+        XCTAssertTrue(shell.endInView(key: settings), "only the card on screen counts")
+    }
+
+    /// No sound for the open conversation in front; for any other, and for
+    /// this one behind another app, there is.
+    func testTheConversationInFrontIsTheOneViewed() throws {
+        let shell = ChatShell(demo: true)
+        let ada = try XCTUnwrap(shell.spaces.first { $0.name == "spaces/demoAda" })
+        let other = try XCTUnwrap(shell.spaces.first { $0.name == "spaces/demoBo" })
+        var inFront = true
+        shell.inFront = { inFront }
+        shell.openedId = ada.id
+        XCTAssertFalse(shell.isViewing(ada.key), "closed")
+        shell.panelShown = true
+        XCTAssertTrue(shell.isViewing(ada.key))
+        XCTAssertFalse(shell.isViewing(other.key))
+        inFront = false
+        XCTAssertFalse(shell.isViewing(ada.key))
     }
 
     /// Owner's report on 0.8.0: Chat opened from the rail onto the

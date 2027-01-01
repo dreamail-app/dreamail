@@ -101,4 +101,14 @@ final class ThreadRowModelTests: XCTestCase {
             XCTAssertTrue(model(thread).display.accessibilityLabel.hasSuffix(shown), shown)
         }
     }
+
+    /// VoiceOver hears the form the sender column shows (DEC-323).
+    func testALookalikeSenderDomainIsShownAndReadInPunycode() {
+        var thread = base
+        thread.participants = "x@p\u{430}ypal.com"
+        let display = model(thread).display
+        XCTAssertEqual(display.participants, "x@xn--pypal-4ve.com")
+        XCTAssertTrue(display.accessibilityLabel.contains("x@xn--pypal-4ve.com"))
+        XCTAssertFalse(display.accessibilityLabel.contains("\u{430}"))
+    }
 }

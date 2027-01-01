@@ -175,6 +175,8 @@ final class MailStore {
             readStateKeepIds.removeAll()
             starStateKeepIds.removeAll()
             allConversations = nil
+            // Here, not in ContentView: the view also changes with no window.
+            if selectedView != oldValue { resetChips() }
             resetListWindow()
         }
     }
@@ -904,8 +906,6 @@ final class MailStore {
     /// or unreachable — and backs off ten minutes after a failure so a down
     /// server isn't retried on every 60-second sync tick.
     static let autoClassifyKey = AITriage.autoClassifyKey
-    /// Compose shows auto-generated reply chips for fresh replies (default on).
-    static let suggestRepliesKey = AITriage.suggestRepliesKey
     @ObservationIgnored
     var autoClassifyPausedUntil: Date?
 
@@ -1005,7 +1005,7 @@ final class MailStore {
         guard changed else { return }
         loadVIPs()
         reloadThreads()
-        showNotice(wasNew ? "\(e) added to VIPs" : "\(e) updated in VIPs")
+        showNotice(wasNew ? "\(LinkHoverLabel.displayAddress(e)) added to VIPs" : "\(LinkHoverLabel.displayAddress(e)) updated in VIPs")
     }
 
     /// Result of a bulk VIP write: brand-new rows vs existing rows whose tags
@@ -1092,10 +1092,10 @@ final class MailStore {
         reloadThreads()
         if newCount == 0 {
             showNotice(updatedCount == 1
-                       ? "\(normalized[0]) updated in VIPs"
+                       ? "\(LinkHoverLabel.displayAddress(normalized[0])) updated in VIPs"
                        : "\(updatedCount) VIP tags updated")
         } else if newCount == 1, let e = firstNew {
-            showNotice("\(e) added to VIPs")
+            showNotice("\(LinkHoverLabel.displayAddress(e)) added to VIPs")
         } else {
             showNotice("\(newCount) senders added to VIPs")
         }
@@ -1529,10 +1529,11 @@ final class MailStore {
         ownAddresses(accountId: accountId).contains(ThreadRowMenu.normalized(email))
     }
 
-    /// Blocks `email` as seen from `accountId`; never that account's own
-    /// address or alias.
-    func blockSender(_ email: String, accountId: String) {
-        guard !isOwnAddress(email, accountId: accountId) else { return }
+    /// Blocks `email` as seen from `accountId` (nil: from every account);
+    /// never an own address or alias there.
+    func blockSender(_ email: String, accountId: String?) {
+        guard !(accountId.map(ownAddresses(accountId:)) ?? ownEmailAddresses)
+            .contains(ThreadRowMenu.normalized(email)) else { return }
         guard !demoMode else {
             showNotice("Blocking is disabled in the demo inbox")
             return
@@ -1540,10 +1541,47 @@ final class MailStore {
         guard cacheAcceptsWrites() else { return }
         let e = email.trimmingCharacters(in: .whitespaces).lowercased()
         guard e.contains("@") else { return }
-        try? db.write { try BlockedSender(email: e).save($0) }
+        if !saveBlock(e) { showNotice(Self.blockNotSaved) }
+    }
+
+    /// Settings → Blocked senders: the address to ask about, or why the
+    /// typed one cannot be blocked. The own addresses of every account are
+    /// refused: no message says which one it is blocked from.
+    func checkTypedBlock(_ typed: String) -> (email: String?, refusal: String?) {
+        let own = ownEmailAddresses
+        guard let checked = try? db.read({ try TypedBlock.check($0, typed, own: own) }) else {
+            return (nil, Self.blockNotSaved)
+        }
+        switch checked {
+        case .failure(let refusal): return (nil, refusal.rawValue)
+        case .success(let email):
+            if let refusal = blockEditRefusal { return (nil, refusal) }
+            return (email, nil)
+        }
+    }
+
+    /// Blocks a typed address, checked again. Returns why not; nil once blocked.
+    func blockTypedSender(_ typed: String) -> String? {
+        let checked = checkTypedBlock(typed)
+        guard let email = checked.email else { return checked.refusal }
+        return saveBlock(email) ? nil : Self.blockNotSaved
+    }
+
+    /// Why the blocked list cannot change now.
+    private var blockEditRefusal: String? {
+        demoMode ? "Blocking is disabled in the demo inbox" : storageState.writeRefusal
+    }
+
+    private static let blockNotSaved = "The block could not be saved"
+
+    private func saveBlock(_ email: String) -> Bool {
+        do {
+            try db.write { try BlockedSender(email: email).save($0) }
+        } catch { return false }
         loadBlocked()
-        Task { await moveToSpam(from: e) }
-        showNotice("Blocked \(e) — their mail goes to Spam")
+        Task { await moveToSpam(from: email) }
+        showNotice("Blocked \(LinkHoverLabel.displayAddress(email)) — their mail goes to Spam")
+        return true
     }
 
     func unblockOffer(for threads: [MailThread]) -> UnblockOffer? {
@@ -1551,18 +1589,26 @@ final class MailStore {
         return UnblockOffer(threads, own: { ownAddresses(accountId: $0) }, isBlocked: { isBlocked($0) })
     }
 
-    func unblockSender(_ email: String) { unblockSenders([email]) }
+    @discardableResult
+    func unblockSender(_ email: String) -> String? { unblockSenders([email]) }
 
-    func unblockSenders(_ emails: [String]) {
-        guard !demoMode else {
-            showNotice("Blocking is disabled in the demo inbox")
-            return
-        }
-        guard cacheAcceptsWrites() else { return }
+    /// Returns why not, also shown as a notice; nil once unblocked.
+    @discardableResult
+    func unblockSenders(_ emails: [String]) -> String? {
         let normalized = emails.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-        try? db.write { _ = try BlockedSender.deleteAll($0, keys: normalized) }
+        var refusal = blockEditRefusal
+        if refusal == nil {
+            do {
+                try db.write { _ = try BlockedSender.deleteAll($0, keys: normalized) }
+            } catch { refusal = "The unblock could not be saved" }
+        }
+        if let refusal {
+            showNotice(refusal)
+            return refusal
+        }
         loadBlocked()
-        showNotice(normalized.count == 1 ? "Unblocked \(normalized[0])" : "Unblocked \(normalized.count) senders")
+        showNotice(normalized.count == 1 ? "Unblocked \(LinkHoverLabel.displayAddress(normalized[0]))" : "Unblocked \(normalized.count) senders")
+        return nil
     }
 
     /// The mail already here from a sender just blocked goes to Spam, once.
@@ -2315,7 +2361,7 @@ struct ComposeRequest: Identifiable {
     /// Serial tail for optimistic thread writes. UI updates happen first; the
     /// tail preserves mutation order and is awaited before database shutdown.
     @ObservationIgnored
-    var threadMutationPersistenceTask: Task<Result<Void, Error>, Never>?
+    var threadMutationPersistenceTask: Task<Result<[String: RemoteThreadChange], Error>, Never>?
     /// Serial tail for bulk Gmail pushes (`mutateThreads`), so one bulk
     /// action's bounded calls finish before the next bulk action's start.
     @ObservationIgnored
@@ -2793,6 +2839,8 @@ struct ComposeRequest: Identifiable {
         }
         demoMode = true
         lastError = nil
+        // Same list, other mail: the read made without accounts is void.
+        lastReadList = nil
         // The whole mailbox was just replaced under the cache.
         applyThreadContentChange(.everything)
         accountsNeedingReauth.removeAll()
@@ -3745,6 +3793,21 @@ struct ComposeRequest: Identifiable {
         threadReloadFinishedGeneration < threadReloadGeneration || loadMoreTask != nil
     }
 
+    /// The list on screen now.
+    var currentList: ThreadListIdentity {
+        ThreadListIdentity(view: selectedView,
+                           search: committedSearch.trimmingCharacters(in: .whitespaces),
+                           chips: chips, account: activeAccountId)
+    }
+    /// The list of the last local read that ended, even if it failed.
+    private var lastReadList: ThreadListIdentity?
+    /// That read failed: `threads` may still hold another list's rows.
+    private var lastReadFailed = false
+    /// The list the newest `reloadThreads` asked for.
+    @ObservationIgnored private(set) var requestedList: ThreadListIdentity?
+    /// The rows of the list on screen are still being read.
+    var listReadPending: Bool { lastReadList != currentList }
+
     func reloadThreadsDebounced() {
         guard !isShuttingDown else { return }
         chipReloadTask?.cancel()
@@ -3782,6 +3845,8 @@ struct ComposeRequest: Identifiable {
         let generation = threadReloadGeneration
         // Capture everything the query needs up front so the pool read never
         // touches MainActor state mid-flight.
+        let readList = currentList
+        requestedList = readList
         let view = selectedView
         let search = committedSearch.trimmingCharacters(in: .whitespaces)
         let serverIds = serverSearchMatches?.query == search ? serverSearchMatches?.ids ?? [] : []
@@ -3918,7 +3983,16 @@ struct ComposeRequest: Identifiable {
             } else {
                 totalInterval.end(extraMeta: "cancelled_or_error")
             }
-            guard let payload, !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return }
+            guard let payload else {
+                // A failed read ends the wait too, or the pane stays blank.
+                await MainActor.run {
+                    guard let self, generation == self.threadReloadGeneration else { return }
+                    if self.lastReadList != readList { self.lastReadList = readList }
+                    if !self.lastReadFailed { self.lastReadFailed = true }
+                }
+                return
+            }
 
             let applied = await MainActor.run { () -> Bool in
                 guard let self, generation == self.threadReloadGeneration else { return false }
@@ -3952,6 +4026,8 @@ struct ComposeRequest: Identifiable {
                 // poll that changed nothing would otherwise re-run the list's
                 // layout pass, the sidebar badges and the paging footer.
                 if list != self.threads { self.threads = list }
+                if self.lastReadList != readList { self.lastReadList = readList }
+                if self.lastReadFailed { self.lastReadFailed = false }
                 if mixesAccounts != self.threadsMixAccounts { self.threadsMixAccounts = mixesAccounts }
                 self.applyPendingThreadRestore(in: list)
                 if payload.trashProjected != self.trashViewProjectedIds {
@@ -4037,6 +4113,12 @@ struct ComposeRequest: Identifiable {
     var isLoadingMore: Bool { loadMoreTask != nil || olderMail.phase == .loading }
     /// The last try for older mail on Gmail had no network.
     var olderMailOffline: Bool { listCursor == nil && olderMail.phase == .offline }
+    /// The last try for older mail failed: the empty list offers a button.
+    var olderMailFailed: Bool { canLoadOlderFromGmail && olderMail.failed }
+    /// An empty list may ask for older mail without a click.
+    var asksForOlderMailItself: Bool {
+        listCursor != nil || (canLoadOlderFromGmail && olderMail.mayStart(automatic: true))
+    }
     /// Older mail on Gmail for the current list (DEC-124).
     private(set) var olderMail = OlderMail.Paging()
     private var olderMailTask: Task<Void, Never>?
@@ -4063,12 +4145,13 @@ struct ComposeRequest: Identifiable {
 
     /// Append the next page of threads older than the current window.
     /// No-op when `hasMoreThreads` is false, search is active, or a load is in flight.
-    func loadMoreThreads() {
+    /// `automatic`: the list asks by itself, so not again after a failure.
+    func loadMoreThreads(automatic: Bool = false) {
         guard !isShuttingDown else { return }
         let search = committedSearch.trimmingCharacters(in: .whitespaces)
         guard search.isEmpty, loadMoreTask == nil else { return }
         guard let cursor = listCursor else {
-            loadOlderFromGmail()
+            loadOlderFromGmail(automatic: automatic)
             return
         }
         let generation = threadReloadGeneration
@@ -4112,7 +4195,7 @@ struct ComposeRequest: Identifiable {
                 await MainActor.run {
                     guard let self, generation == self.threadReloadGeneration else { return }
                     self.listCursor = nil
-                    self.loadOlderFromGmail()
+                    self.loadOlderFromGmail(automatic: automatic)
                 }
                 return
             }
@@ -4153,7 +4236,7 @@ struct ComposeRequest: Identifiable {
                 self.listCursor = split.hasMore
                     ? ThreadListPaging.nextCursor(after: page) : nil
                 // The cache is used up at the list's end: Gmail next.
-                if !split.hasMore { self.loadOlderFromGmail() }
+                if !split.hasMore { self.loadOlderFromGmail(automatic: automatic) }
             }
         }
     }
@@ -4163,8 +4246,10 @@ struct ComposeRequest: Identifiable {
     /// The list has shown every cached row and Gmail may have older ones.
     /// Not under filter chips: the Gmail page is the view's, not the
     /// filtered list's, so most of it would be stored and never shown.
+    /// Not before the list's own read: paging starts from its last row.
     private var canLoadOlderFromGmail: Bool {
         committedSearch.trimmingCharacters(in: .whitespaces).isEmpty
+            && !listReadPending && !lastReadFailed
             && olderMail.phase != .exhausted
             && chips == FilterChips.initial(for: selectedView)
             && storageState.allowsWrites
@@ -4193,8 +4278,8 @@ struct ComposeRequest: Identifiable {
     /// each chunk lands. One fetch at a time. Offline stops until a sync
     /// succeeds (no retry loop). A page with nothing to download (all
     /// cached) moves on to the next, up to `OlderMail.maxSkippedPages`.
-    private func loadOlderFromGmail() {
-        guard !isShuttingDown, olderMailTask == nil, olderMail.phase == .idle,
+    private func loadOlderFromGmail(automatic: Bool) {
+        guard !isShuttingDown, olderMailTask == nil, olderMail.mayStart(automatic: automatic),
               canLoadOlderFromGmail, let spec = olderMailSpec else { return }
         let candidates = OlderMail.targets(
             spec: spec, activeAccount: activeAccountId, accounts: accounts.map(\.id),
@@ -4271,10 +4356,9 @@ struct ComposeRequest: Identifiable {
             }
             self.olderMailTask = nil
             let allDone = candidates.allSatisfy { self.olderMail.exhausted.contains($0) }
-            let phase = OlderMail.phase(after: failure, allDone: allDone)
-            if phase == .offline { self.isOffline = true }
-            if let failure, phase != .offline { self.lastError = failure.localizedDescription }
-            self.olderMail.phase = phase
+            self.olderMail.finish(failure: failure, allDone: allDone)
+            if self.olderMail.phase == .offline { self.isOffline = true }
+            if let failure, self.olderMail.failed { self.lastError = failure.localizedDescription }
             self.reloadThreads()
         }
     }
@@ -4863,10 +4947,11 @@ struct ComposeRequest: Identifiable {
 
     /// Payloads the repository already produced, held on the main actor.
     ///
-    /// Sized for the neighbourhood the user is navigating: current, prev,
-    /// next, plus the one they just left (a `k` straight back).
+    /// As many as the repository keeps. Each open can store three (itself,
+    /// prev and next), so ten hold about the last three opens, wherever they
+    /// are in the list; four held little more than the current one.
     /// Not observed, as `contentRevisions`: a cache, never a view's trigger.
-    @ObservationIgnored private var payloadMirror = ThreadDetailMirror(capacity: 4)
+    @ObservationIgnored private var payloadMirror = ThreadDetailMirror()
 
     /// System memory-pressure response (warning or critical), called from
     /// the app delegate's dispatch source alongside the WebView pool drain.
@@ -5036,29 +5121,6 @@ struct ComposeRequest: Identifiable {
                 return ids.compactMap { byId[$0] }
             }) ?? []
         }
-    }
-
-    /// The newest messages `accountId` sent to any of `recipients` (whole
-    /// To or Cc addresses), bodies hydrated, never an encrypted one: Help me
-    /// write reads their language and register (owner's decision 5).
-    func sentMessages(accountId: String, to recipients: [String], limit: Int = 3) async -> [Message] {
-        let addresses = HelpMeWrite.addresses(recipients)
-        guard !addresses.isEmpty, limit > 0 else { return [] }
-        let sorted = addresses.sorted()
-        // A cheap substring prefilter; isStyleSample then matches whole addresses.
-        let match = sorted.map { _ in "instr(lower(toHeader || ' ' || ccHeader), ?) > 0" }
-            .joined(separator: " OR ")
-        return (try? await db.read { db in
-            let candidates = try Message
-                .filter(Column("accountId") == accountId)
-                .filter(sql: "(' ' || labelIds || ' ') LIKE '% SENT %' AND IFNULL(isEncrypted, 0) = 0 AND (\(match))",
-                        arguments: StatementArguments(sorted))
-                .order(Column("date").desc)
-                .limit(limit * 10)
-                .fetchAll(db)
-            let kept = candidates.filter { HelpMeWrite.isStyleSample($0, to: addresses) }.prefix(limit)
-            return try Self.hydrateBodies(Array(kept), db: db)
-        }) ?? []
     }
 
     nonisolated private static func hydrateBodies(_ messages: [Message], db: Database) throws -> [Message] {
@@ -5902,6 +5964,18 @@ struct ComposeRequest: Identifiable {
         }
     }
 
+    /// The mouse went down on a row that a click would open: load its local
+    /// payload now, so the release finds it (`warmThreadDetail`) and the pane
+    /// does not hold the previous conversation meanwhile. The load an open
+    /// makes and nothing else: no selection, no network, no image marked used.
+    /// Does not cancel the neighbour prefetch; they take turns on the
+    /// repository.
+    func warmPressedThread(_ id: String) {
+        guard !isShuttingDown, openedThreadId != id,
+              !opensTrashReader(threadId: id), warmThreadDetail(threadId: id) == nil else { return }
+        Task { _ = await threadDetailPayload(threadId: id) }
+    }
+
     /// `AppStorage("fontScale")` default is `AppFontScale.defaultValue`; UserDefaults yields 0 when unset.
     nonisolated static func readingPaneFontScale() -> Double {
         let stored = UserDefaults.standard.double(forKey: "fontScale")
@@ -6010,7 +6084,7 @@ struct ComposeRequest: Identifiable {
                 attachments: [attachment]
             )
             await recordRSVP(status, invite: invite, message: message)
-            showNotice("\(status.subjectPrefix) — reply sent to \(organizer)")
+            showNotice("\(status.subjectPrefix) — reply sent to \(LinkHoverLabel.displayAddress(organizer))")
             return true
         } catch {
             lastError = error.localizedDescription

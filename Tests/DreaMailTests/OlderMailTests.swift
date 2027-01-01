@@ -217,6 +217,22 @@ final class OlderMailTests: XCTestCase {
         XCTAssertNil(items["includeSpamTrash"] ?? nil)
     }
 
+    /// An empty label asks by itself each time its text appears: a failure
+    /// such as a 403 must not start that again without a click.
+    func testAFailedTryIsNotRepeatedWithoutAClick() {
+        var paging = OlderMail.Paging()
+        XCTAssertTrue(paging.mayStart(automatic: true))
+        paging.finish(failure: GmailError.http(403, ""), allDone: false)
+        XCTAssertFalse(paging.mayStart(automatic: true))
+        XCTAssertTrue(paging.mayStart(automatic: false), "the button tries again")
+        paging.finish(failure: nil, allDone: false)
+        XCTAssertTrue(paging.mayStart(automatic: true), "a good page clears it")
+        paging.finish(failure: URLError(.notConnectedToInternet), allDone: false)
+        XCTAssertFalse(paging.mayStart(automatic: false), "offline waits for a sync")
+        paging.phase = .idle
+        XCTAssertTrue(paging.mayStart(automatic: true), "back online asks again")
+    }
+
     func testNoNetworkMeansOfflineFooterAndNoRetry() async throws {
         OlderMailStubProtocol.state.set(.fail(URLError(.notConnectedToInternet)))
         let (client, session) = stubClient()

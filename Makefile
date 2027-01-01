@@ -119,7 +119,7 @@ INSTALL_SIGN_FLAGS = CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEA
 	DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.entitlements
 endif
 
-.PHONY: bench-build bench-startup bench-memory bench-smooth bench-smooth-compare bench-switch test ui-test ui-test-ci build run demo install gen icon hooks prune release dmg clean signing-doctor require-stable-signing require-run-signing require-pushed checks script-tests shellcheck docs-collect docs-check emoji-catalog tap-bump
+.PHONY: bench-build bench-startup bench-memory bench-smooth bench-smooth-compare bench-switch test ui-test ui-test-ci build run demo install gen icon hooks prune release dmg clean signing-doctor require-stable-signing require-run-signing require-pushed ship-build packages checks script-tests shellcheck docs-collect docs-check emoji-catalog tap-bump
 
 # Refuse to ship an embedded relauncher that inherited the app's sandbox.
 # Stripping com.apple.quarantine from the installed update is its entire job,
@@ -330,6 +330,13 @@ gen: icon
 	@# into a full rebuild on every make invocation.
 	xcodegen generate --use-cache
 
+# Download the Swift packages before xcodebuild needs them: a download that
+# fails is tried again a few times here, where no test can be repeated with it.
+# The UI-test build shares $(DD)'s checkouts. Nothing to do while project.yml
+# and the packages of the last build are still there.
+packages: gen
+	@scripts/resolve-packages.sh $(DD)/SourcePackages -project $(PROJECT) -scheme DreaMail -derivedDataPath $(DD)
+
 # CI builds with WARNINGS_AS_ERRORS=1: a compiler warning in DreaMail's own
 # targets fails the build (project.yml routes it to
 # SWIFT/GCC_TREAT_WARNINGS_AS_ERRORS; Swift packages are not affected).
@@ -341,7 +348,7 @@ gen: icon
 # warning, e.g. a new deprecation after an Xcode update on the runner.
 WARNING_FLAGS = $(if $(filter 1,$(WARNINGS_AS_ERRORS)),DREAMAIL_WARNINGS_AS_ERRORS=YES)
 
-test: gen
+test: packages
 	# No -quiet: show "Executed N tests" (silent pass looked like a no-op).
 	xcodebuild test -project $(PROJECT) -scheme DreaMailTests \
 		-destination '$(DESTINATION)' -derivedDataPath $(DD) $(WARNING_FLAGS)
@@ -350,9 +357,10 @@ test: gen
 # pushed HEAD. A pull request, push or manual run that already passed there
 # with every UI shard counts (a push to main runs the whole CI, so
 # `make release` usually starts nothing), and so do several push and manual
-# runs whose jobs add up; otherwise a manual run starts and this waits for
-# it. It cancels a run in progress on the same branch (never
-# on main). The branch must be pushed. Requires the gh CLI.
+# runs whose jobs add up. On main's head a run still going is waited for and
+# a red one gets its failed jobs re-run, once per job (DEC-327); otherwise a
+# manual run starts and this waits for it. It cancels a run in progress on
+# the same branch (never on main). The branch must be pushed. Requires the gh CLI.
 ui-test-ci:
 	@ref=$$(git rev-parse --abbrev-ref HEAD); sha=$$(git rev-parse HEAD); \
 	echo "CI with the UI smoke tests on $$ref ($$sha)..."; \
@@ -407,7 +415,7 @@ ui-test-ci:
 # slowest test on CI (about 90 s, December 2026), in whole minutes.
 UI_TEST_ALLOWANCE ?= 180
 
-ui-test: gen
+ui-test: packages
 	@if [ "$$CI" != "true" ] && [ "$(UI_TEST_LOCAL)" != "1" ]; then \
 		echo "ui-test is CI-only: XCUITest takes over the desktop while it runs."; \
 		echo "Run it on GitHub with: make ui-test-ci. To run locally anyway: UI_TEST_LOCAL=1 make ui-test"; \
@@ -448,7 +456,7 @@ ui-test: gen
 		$(if $(UI_RESULT_BUNDLE),-resultBundlePath '$(UI_RESULT_BUNDLE)')
 
 # The throwaway test app (Debug identity, isolated data).
-build: gen
+build: packages
 	xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Debug \
 		-destination '$(DESTINATION)' -derivedDataPath $(DD) -quiet $(DEBUG_SIGN_FLAGS) \
 		$(WARNING_FLAGS) $(BUILD_ID_FLAGS)
@@ -491,7 +499,7 @@ demo: build
 # was one ~70s SwiftCompile after any edit). Optimization stays -O.
 INSTALL_SPEED_FLAGS = ONLY_ACTIVE_ARCH=YES SWIFT_COMPILATION_MODE=incremental
 
-install: gen require-stable-signing
+install: packages require-stable-signing
 	xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Release \
 		-destination '$(DESTINATION)' -derivedDataPath $(DD) -quiet \
 		$(INSTALL_SPEED_FLAGS) $(INSTALL_SIGN_FLAGS) $(BUILD_ID_FLAGS) $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS)
@@ -508,7 +516,7 @@ install: gen require-stable-signing
 # Benchmarks on the demo mailbox with a Release build (docs/performance.md).
 # Launches the app: run one at a time, with the display awake.
 BENCH_RUNS ?= 5
-bench-build: gen
+bench-build: packages
 	xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Release \
 		-destination '$(DESTINATION)' -derivedDataPath $(DD) -quiet \
 		$(INSTALL_SPEED_FLAGS) $(INSTALL_SIGN_FLAGS) $(BUILD_ID_FLAGS)
@@ -584,7 +592,7 @@ require-stable-signing:
 # catches every shape of it at once — unpushed, behind, diverged, or released
 # off a side branch — and the clean-tree check covers changes that would land
 # in the zip but not the tag. Runs before `test` so it fails in a second
-# rather than after the suite.
+# rather than after the suite, and again right before publishing.
 require-pushed:
 	@if [ -n "$$(git status --porcelain)" ]; then \
 		echo "Refusing release: the working tree isn't clean."; \
@@ -607,6 +615,24 @@ require-pushed:
 		exit 1; \
 	fi
 
+# The signed Release app `make release` ships, into $(SHIP_DD). Publishes nothing.
+ship-build: require-stable-signing gen
+	@# The shipped binary gets the CI guarantee: GRDB pinned by commit, and
+	@# downloaded afresh so SwiftPM verifies its checksum (docs/DEPENDENCIES.md).
+	python3 .github/scripts/check-package-pins.py
+	rm -rf $(SHIP_DD)/SourcePackages
+	scripts/resolve-packages.sh $(SHIP_DD)/SourcePackages -project $(PROJECT) -scheme DreaMail -derivedDataPath $(SHIP_DD)
+	@if [ "$(VALID_DEVELOPER_IDENTITY)" = "yes" ]; then \
+		xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Release \
+			-destination '$(DESTINATION)' -derivedDataPath $(SHIP_DD) -quiet \
+			CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" DEVELOPMENT_TEAM=$(TEAM) \
+			DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.Distribution.entitlements $(BUILD_ID_FLAGS) $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS); \
+	else \
+		xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Release \
+			-destination '$(DESTINATION)' -derivedDataPath $(SHIP_DD) -quiet \
+			DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.Distribution.entitlements $(BUILD_ID_FLAGS) $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS); \
+	fi
+
 # Build Release, zip the app bundle, pack the DMG, write SHA256SUMS (both),
 # and publish a GitHub release tagged v<MARKETING_VERSION>. People install
 # from the DMG; the in-app updater downloads only the zip and verifies it
@@ -619,7 +645,17 @@ require-pushed:
 #     how every release to date has shipped); other people's Macs get
 #     Gatekeeper warnings and should build from source.
 # Both tiers use Distribution entitlements (full library validation).
-release: require-pushed test ui-test-ci
+#
+# The CI gate, which mostly waits, runs next to the local tests and the
+# Release build (scripts/release-parts.sh, DEC-327). Those two stay one after
+# the other: they have separate derived data, but a universal build would slow
+# down the tests that measure time. Nothing below the parts runs, so nothing
+# is notarized or published, unless all of them passed; right before
+# publishing, HEAD, the clean tree and origin/main must still be the commit
+# this started from, a tag that already exists must be on it, and the built
+# app must carry it (DreaMailCommit, a short hash of any length from 7).
+release: RELEASE_SHA := $(shell git rev-parse HEAD)
+release: require-pushed gen
 	@if [ -z "$(TEAM)" ] || [ "$(VALID_SIGNING_IDENTITY)" != "yes" ]; then \
 		echo "Refusing release: no valid signing identity for DEVELOPMENT_TEAM in Config/Local.xcconfig."; \
 		echo "Run 'make signing-doctor' for the free Personal Team setup."; \
@@ -631,20 +667,7 @@ release: require-pushed test ui-test-ci
 		echo "Release signing team $(TEAM) with Apple Development (free Personal Team, no notarization)."; \
 		echo "Existing installs on team $(TEAM) update fine; strangers' Macs will see Gatekeeper warnings."; \
 	fi
-	@# The shipped binary gets the CI guarantee: GRDB pinned by commit, and
-	@# downloaded afresh so SwiftPM verifies its checksum (docs/DEPENDENCIES.md).
-	python3 .github/scripts/check-package-pins.py
-	rm -rf $(SHIP_DD)/SourcePackages
-	@if [ "$(VALID_DEVELOPER_IDENTITY)" = "yes" ]; then \
-		xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Release \
-			-destination '$(DESTINATION)' -derivedDataPath $(SHIP_DD) -quiet \
-			CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Developer ID Application" DEVELOPMENT_TEAM=$(TEAM) \
-			DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.Distribution.entitlements $(BUILD_ID_FLAGS) $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS); \
-	else \
-		xcodebuild build -project $(PROJECT) -scheme DreaMail -configuration Release \
-			-destination '$(DESTINATION)' -derivedDataPath $(SHIP_DD) -quiet \
-			DREAMAIL_APP_ENTITLEMENTS=Sources/DreaMail/DreaMail.Distribution.entitlements $(BUILD_ID_FLAGS) $(SHIP_AI_FLAGS) $(SHIP_PGP_FLAGS) $(SHIP_CALENDAR_FLAGS) $(SHIP_CHAT_FLAGS); \
-	fi
+	@MAKE="$(MAKE)" scripts/release-parts.sh
 	# Notarize and staple (Developer ID builds only): the in-app updater and
 	# Gatekeeper both reject un-notarized Developer ID builds. One-time setup:
 	#   xcrun notarytool store-credentials $(NOTARY_PROFILE) \
@@ -671,7 +694,22 @@ release: require-pushed test ui-test-ci
 	cd $(SHIP_DIR) && \
 		shasum -a 256 $(ZIP_NAME) $(DMG_NAME) > SHA256SUMS && \
 		echo "Checksum:" && cat SHA256SUMS
-	gh release create v$(VERSION) \
+	@$(MAKE) --no-print-directory require-pushed
+	@tag=$$(git ls-remote origin "refs/tags/v$(VERSION)" "refs/tags/v$(VERSION)^{}") || { \
+		echo "Refusing release: couldn't check whether tag v$(VERSION) exists."; exit 1; }; \
+	tag=$$(printf '%s\n' "$$tag" | awk 'END {print $$1}'); \
+	if [ -z "$(RELEASE_SHA)" ] || [ "$$(git rev-parse HEAD)" != "$(RELEASE_SHA)" ] \
+		|| [ "$${tag:-$(RELEASE_SHA)}" != "$(RELEASE_SHA)" ]; then \
+		echo "Refusing release: HEAD or an existing tag v$(VERSION) is not $(RELEASE_SHA),"; \
+		echo "the commit whose checks passed."; \
+		exit 1; \
+	fi
+	@built=$$(plutil -extract DreaMailCommit raw "$(SHIP_APP)/Contents/Info.plist" 2>/dev/null); \
+	case "$(RELEASE_SHA)" in "$$built"*) [ "$${#built}" -ge 7 ] ;; *) false ;; esac || { \
+		echo "Refusing release: the app was built from commit '$$built', not from $(RELEASE_SHA)."; \
+		exit 1; \
+	}
+	gh release create v$(VERSION) --target $(RELEASE_SHA) \
 		$(SHIP_DIR)/$(ZIP_NAME) \
 		$(SHIP_DIR)/$(DMG_NAME) \
 		$(SHIP_DIR)/SHA256SUMS \
@@ -753,7 +791,7 @@ FIDELITY_CORPUS = $(FIDELITY)/corpus
 FIDELITY_SHA = $(shell git rev-parse --short HEAD)
 FIDELITY_TEST = Tests/DreaMailTests/HTMLFidelityTests.swift
 .PHONY: fidelity fidelity-compare
-fidelity: gen
+fidelity: packages
 	python3 scripts/fidelity.py fetch scripts/fidelity-corpus.txt "$(FIDELITY_CORPUS)"
 	scripts/fidelity-render.sh "$(CURDIR)" "$(CURDIR)/$(DD)" "$(FIDELITY)/$(FIDELITY_SHA)" "$(FIDELITY_CORPUS)"
 

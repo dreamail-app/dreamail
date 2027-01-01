@@ -184,6 +184,20 @@ enum UpdateInstaller {
         app.appendingPathComponent("Contents/Library/DreaMailRelauncher.app")
     }
 
+    /// Whether macOS would refuse to run the relauncher: quarantined, and not
+    /// marked as approved by the user (0x40, which Homebrew carries over to an
+    /// upgrade signed by the same team).
+    nonisolated static func isRelauncherBlocked(inside app: URL) -> Bool {
+        let helper = relauncherURL(inside: app)
+        return [helper, helper.appendingPathComponent("Contents/MacOS/DreaMailRelauncher")].contains { url in
+            var value = [UInt8](repeating: 0, count: 256)
+            let size = getxattr(url.path, "com.apple.quarantine", &value, value.count, 0, XATTR_NOFOLLOW)
+            guard size >= 0 else { return errno != ENOATTR && errno != ENOENT }
+            let flags = String(decoding: value.prefix(size), as: UTF8.self).prefix { $0 != ";" }
+            return (UInt32(flags, radix: 16) ?? 0) & 0x40 == 0
+        }
+    }
+
     /// Start the embedded relauncher. It waits for this process to exit, then
     /// unquarantines the installed bundle and reopens it.
     ///

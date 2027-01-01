@@ -95,7 +95,7 @@ struct ChipDragSource: NSViewRepresentable {
             item.setString(token, forType: .string)
             item.setData(Data(label.utf8), forType: recipientChipPasteboardType)
             let dragItem = NSDraggingItem(pasteboardWriter: item)
-            let text = NSAttributedString(string: token, attributes: [
+            let text = NSAttributedString(string: LinkHoverLabel.displayAddress(token), attributes: [
                 .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor])
             let image = NSImage(size: text.size(), flipped: false) { _ in text.draw(at: .zero); return true }
             let origin = convert(down.locationInWindow, from: nil)

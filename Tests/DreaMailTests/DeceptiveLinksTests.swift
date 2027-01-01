@@ -143,4 +143,25 @@ final class DeceptiveLinksTests: XCTestCase {
         XCTAssertTrue(SenderImpersonation.isMarkedSafe("Other <x@evil.example>", stored: stored))
         XCTAssertFalse(SenderImpersonation.isMarkedSafe("y@evil.example", stored: stored))
     }
+
+    /// Quadratic before: 20,000 letters took five seconds, for one From.
+    func testALongWordInTheNameIsCheapAndHidesNothing() {
+        let start = Date()
+        XCTAssertNil(signal("\"\(String(repeating: "a", count: 20_000))\" <a@b.com>"))
+        let elapsed = Date().timeIntervalSince(start)
+        // Stop here when slow: the longer name would take half an hour.
+        guard elapsed < 1.5 else { return XCTFail("\(elapsed) s") }
+        XCTAssertEqual(signal("\"\(String(repeating: "a", count: 400_000)) boss@bank.com\" <a@b.com>"),
+                       .nameHasOtherAddress("boss@bank.com"))
+    }
+
+    func testAnAddressIsFoundWhereverItStandsInTheName() {
+        for name in ["Жboss@bank.com", "“boss@bank.com”", "'BOSS@Bank.com", "(x)boss@bank.com",
+                     "x@evil.example, boss@bank.com", "x@evil.example@boss@bank.com"] {
+            XCTAssertEqual(signal("\"\(name)\" <x@evil.example>"), .nameHasOtherAddress("boss@bank.com"), name)
+        }
+        // Glued to the address before it.
+        XCTAssertEqual(signal("\"x@evil.example_boss@bank.com\" <x@evil.example>"),
+                       .nameHasOtherAddress("_boss@bank.com"))
+    }
 }

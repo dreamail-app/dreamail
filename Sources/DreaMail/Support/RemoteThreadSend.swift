@@ -20,47 +20,52 @@ enum RemoteThreadSend {
     static func send(_ change: RemoteThreadChange, via client: any GmailThreadEditing,
                      gmailThreadId: String) async throws {
         switch change {
-        case .modify(let add, let remove):
+        case .modify(let add, let remove, nil):
             try await client.modifyThread(id: gmailThreadId, add: add, remove: remove)
+        case .modify(let add, let remove, let only?):
+            try await sendToMessages(only, add: add, remove: remove, via: client)
         case .trash:
             try await client.trashThread(id: gmailThreadId)
         case .modifyMessages(let all, let add, let remove):
             // A reply still in its undo window (`SentEcho`) is not on Gmail.
             let ids = all.filter { !$0.hasPrefix(SentEcho.idPrefix) }
             guard !ids.isEmpty, !(add.isEmpty && remove.isEmpty) else { return }
-            // One id: `messages.modify` costs a tenth of `batchModify`'s
-            // quota. Gone (404) is skipped, as in the batch's fallback.
-            if ids.count == 1 {
-                do {
-                    try await client.modifyMessage(id: ids[0], add: add, remove: remove)
-                } catch let error where isNotFound(error) {}
-                return
-            }
-            do {
-                try await client.modifyMessages(ids: ids, add: add, remove: remove)
-            } catch let error where isRejectedId(error) {
-                // One id Gmail no longer has can fail the whole batch: the
-                // others still need the change. One by one, skipping the
-                // ones that are gone (404). Any other refusal (a 400 for a
-                // label deleted elsewhere, say) does not stop the others;
-                // the last one reaches the caller, also for a batch of one.
-                var refusal: Error?
-                for id in ids {
-                    do {
-                        try await client.modifyMessage(id: id, add: add, remove: remove)
-                    } catch let error where isNotFound(error) {
-                        continue
-                    } catch {
-                        refusal = error
-                    }
-                }
-                if let refusal { throw refusal }
-            }
+            try await sendToMessages(ids, add: add, remove: remove, via: client)
         case .sequence(let steps):
             for step in steps {
                 try await send(step, via: client, gmailThreadId: gmailThreadId)
             }
         }
+    }
+
+    /// One request, so that no sync and no undo lands halfway through. One
+    /// id: `messages.modify` costs a tenth of `batchModify`'s quota.
+    private static func sendToMessages(_ ids: [String], add: [String], remove: [String],
+                                       via client: any GmailThreadEditing) async throws {
+        if ids.count > 1 {
+            do {
+                try await client.modifyMessages(ids: ids, add: add, remove: remove)
+                return
+            } catch let error where isRejectedId(error) {
+                // One id Gmail no longer has can fail the whole batch: the
+                // others still need the change, one by one.
+            }
+        }
+        // Gone (404) is skipped. Any other refusal (a 400 for a label deleted
+        // elsewhere, say) does not stop the others; the last one reaches the
+        // caller. No network or quota stops here: the whole edit is queued.
+        var refusal: Error?
+        for id in ids {
+            do {
+                try await client.modifyMessage(id: id, add: add, remove: remove)
+            } catch let error where isNotFound(error) {
+                continue
+            } catch {
+                guard disposition(for: error) == .revert else { throw error }
+                refusal = error
+            }
+        }
+        if let refusal { throw refusal }
     }
 
     /// A batch Gmail refused for its ids (400 or 404), not for the account.

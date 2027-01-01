@@ -92,6 +92,44 @@ final class SettingsAIUITests: XCTestCase {
         field.typeKey(.delete, modifierFlags: [])
     }
 
+    /// "Write like me" (#697) is off, and "See what is sent" shows the
+    /// description for a demo recipient the user has written to.
+    func testWriteLikeMeIsOffAndShowsWhatIsSent() {
+        let app = XCUIApplication()
+        app.launchEnvironment["DREAMAIL_DEMO"] = "1"
+        app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
+        app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES",
+                                "-NSQuitAlwaysKeepsWindows", "NO"]
+        app.terminate()
+        app.launch()
+        addTeardownBlock { app.terminate() }
+        XCTAssertTrue(app.windows.firstMatch.appears(timeout: 10))
+        app.activate()
+
+        app.descendants(matching: .any).matching(identifier: "accountRail.settings").firstMatch.click()
+        let settings = app.windows.matching(NSPredicate(format: "title CONTAINS 'Settings'")).firstMatch
+        XCTAssertTrue(settings.appears(timeout: 5))
+        settings.descendants(matching: .any).matching(identifier: "settings.pane.ai").firstMatch.click()
+
+        let toggle = settings.descendants(matching: .any).matching(identifier: "settings.aiWriteLikeMe").firstMatch
+        let show = settings.descendants(matching: .any).matching(identifier: "settings.aiSeeWhatIsSent").firstMatch
+        XCTAssertTrue(show.appears(timeout: 5))
+        for _ in 0..<12 where !show.isHittable {
+            settings.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -300)
+        }
+        XCTAssertEqual("\(toggle.value ?? "")", "0", "off by default")
+        show.click()
+        let to = app.descendants(matching: .any).matching(identifier: "settings.writingHabits.to").firstMatch
+        XCTAssertTrue(to.appears(timeout: 5))
+        to.click()
+        to.typeText("priya@example.edu")
+        let text = app.staticTexts.matching(NSPredicate(
+            format: "value CONTAINS 'How the user usually writes' OR label CONTAINS 'How the user usually writes'")).firstMatch
+        XCTAssertTrue(text.appears(timeout: 5), "the description for an address the user wrote to")
+        shot(app, settings, "AI, See what is sent")
+    }
+
     /// The Apple on-device row, with Apple Intelligence pinned off
     /// (`DREAMAIL_UI_TEST_APPLE_AI`): the reason and the System Settings button.
     func testAppleOnDeviceRowShowsWhyItCannotRun() {

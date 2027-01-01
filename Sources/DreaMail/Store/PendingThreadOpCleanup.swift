@@ -12,4 +12,15 @@ extension PendingThreadOp {
         guard try Account.fetchOne(db, key: row.accountId) == nil else { return false }
         return try PendingThreadOp.deleteOne(db, key: row.id)
     }
+
+    /// Still queued as read: not deleted, nor folded with a later edit.
+    func isUnchanged(_ db: Database) throws -> Bool {
+        try PendingThreadOp.fetchOne(db, key: id)?.updatedAt == updatedAt
+    }
+
+    /// Deletes a replayed row unless it changed meanwhile; returns true when
+    /// it was deleted.
+    func deleteIfUnchanged(_ db: Database) throws -> Bool {
+        try isUnchanged(db) && PendingThreadOp.deleteOne(db, key: id)
+    }
 }

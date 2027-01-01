@@ -239,8 +239,8 @@ final class ComposeFooterUITests: XCTestCase {
         add(shot)
 
         // Expanding the quote: the signature stays above it (as text in the
-        // editor), not drawn under the quote. Typing first: with AI on,
-        // suggested replies may arrive late and move the pill; typing hides them.
+        // editor), not drawn under the quote. Typing first: with automatic
+        // suggested replies on, they may arrive late and move the pill; typing hides them.
         editor.click()
         app.typeText("Thanks")
         pill.click()
@@ -336,17 +336,11 @@ final class ComposeFooterUITests: XCTestCase {
             .firstMatch.exists, "Tomorrow afternoon")
         let pick = app.menuItems["Pick date & time"]
         XCTAssertTrue(pick.exists)
-        // The dialog opens at the minute it is opened in; read the minute on both sides.
-        let minuteOpened = Int(Date().timeIntervalSince1970 / 60)
         pick.click()
 
         let confirm = element("scheduleSend.confirm", in: app)
         XCTAssertTrue(confirm.appears(timeout: 5), "Pick date & time opens its dialog")
-        // If the minute turned between opening the dialog and this check, the
-        // opening minute is past and refused: that is the rule, not a failure.
-        let enabled = confirm.isEnabled
-        let sameMinute = Int(Date().timeIntervalSince1970 / 60) == minuteOpened
-        XCTAssertTrue(enabled || !sameMinute, "now, to the minute, can be scheduled")
+        XCTAssertTrue(confirm.isEnabled, "an unchanged time can be scheduled")
         // Days before today cannot be picked (when the grid shows yesterday).
         let calendar = Calendar.current
         let yesterday = calendar.date(byAdding: .day, value: -1, to: Date())!

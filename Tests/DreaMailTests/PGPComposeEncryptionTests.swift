@@ -227,6 +227,25 @@ final class PGPComposeEncryptionTests: XCTestCase {
                        "Can’t encrypt: no usable key for dave@example.com")
     }
 
+    /// A key that cannot be read, or may be revoked, may be the one its
+    /// owner uses: no other key is chosen in its place.
+    func testAnUnreadableKeyIsNeverPassedOverForAnother() {
+        func key(_ fingerprint: String, _ validity: PGPKeyValidity) -> PGPKeySummary {
+            PGPKeySummary(key: PGPKeyReference(fingerprint: fingerprint), userIDs: ["<bob@example.net>"],
+                          hasSecretKey: false, created: nil, expires: nil, validity: validity)
+        }
+        for (states, expected) in [([.unsupported, .valid], .severalKeys), ([.broken, .valid], .severalKeys),
+                                   ([.maybeRevoked, .valid], .severalKeys),
+                                   ([.unsupported], .unsupported), ([.maybeRevoked], .maybeRevoked),
+                                   ([.revoked, .valid], .ready(PGPKeyReference(fingerprint: "B1")))]
+            as [([PGPKeyValidity], PGPRecipientState)] {
+            let keys = states.enumerated().map { key("B\($0.offset)", $0.element) }
+            XCTAssertEqual(PGPComposeEncryption.candidate(for: "bob@example.net", in: keys), expected, "\(states)")
+        }
+        XCTAssertEqual(PGPRecipientState.from(planError: PGPOutboundError.keyMayBeRevoked), .maybeRevoked)
+        XCTAssertEqual(PGPRecipientState.from(planError: PGPOutboundError.malformed), .unsupported)
+    }
+
     func testKeyStatesComeFromTheStoreAndTheLibrary() async throws {
         let expired = PGPKeySummary(key: PGPKeyReference(fingerprint: "E0E0"), userIDs: ["<erin@example.net>"],
                                     hasSecretKey: false, created: nil, expires: nil, validity: .expired)
@@ -498,15 +517,24 @@ final class PGPComposeEncryptionTests: XCTestCase {
                        "Help me write, Polish and the suggestions, gated; the footer goes through toolbarItems")
         let suggestions = try XCTUnwrap(compose.range(of: "private var suggestionsEligible: Bool {"))
         XCTAssertTrue(compose[suggestions.upperBound...].prefix(300).contains("&& !encryptsOutgoing"))
+        XCTAssertTrue(compose[suggestions.upperBound...].prefix(400)
+            .contains("&& !encryptedOriginal && !holdsDecryptedContent\n    }"), "Encrypt off by hand, automatic or not")
+        // Button, "Suggest again" and automatic start: one way in, which waits
+        // for the key lookup (SuggestedRepliesTests).
+        XCTAssertEqual(compose.components(separatedBy: " suggestReplies()").count - 1, 2,
+                       "its declaration and the call in startSuggestions")
+        XCTAssertTrue(compose.contains("case .send:\n            suggestReplies()"))
+        XCTAssertTrue(compose.contains(
+            "lookupPending: PGPFeatures.isEnabled && (!pgpLookupSettled || fromEmail.isEmpty)"))
         for entry in ["private func helpMeWrite(_ edit: LLMPrompts.InlineEdit?) {"] {
             let at = try XCTUnwrap(compose.range(of: entry), entry)
             XCTAssertTrue(compose[at.upperBound...].prefix(200).contains("guard !drafting, !didFinish, !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"), entry)
         }
         let start = try XCTUnwrap(compose.range(of: "private func startAIProposal("))
         let starts = compose[start.upperBound...].prefix(2_000)
-        XCTAssertTrue(starts.prefix(400).contains("guard !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"))
+        XCTAssertTrue(starts.prefix(500).contains("guard !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"))
         // Checked again after the earlier messages are read, before the request.
-        let resumed = try XCTUnwrap(starts.range(of: "await helpMeWritePastMessages(excluding: ids)"))
+        let resumed = try XCTUnwrap(starts.range(of: "await writingStyle(excluding: ids, resolved: resolved, hint: hint)"))
         let send = try XCTUnwrap(starts.range(of: "LLMTaskRunner.stream("))
         XCTAssertTrue(starts[resumed.upperBound..<send.lowerBound]
             .contains("!encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }"))
@@ -529,7 +557,7 @@ final class PGPComposeEncryptionTests: XCTestCase {
         XCTAssertTrue(gateText.contains("isAvailable: {"), "read when used, not a snapshot")
         // Checked again after the earlier messages are read, before the request.
         let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
-        let read = try XCTUnwrap(editor.range(of: "let context = await source.context()"))
+        let read = try XCTUnwrap(editor.range(of: "let context = await source.context(prefix)"))
         XCTAssertTrue(editor[read.upperBound...].prefix(200).contains(
             "guard self.suggestionSource?.isAvailable() == true else { return nil }"))
         XCTAssertTrue(gateText.contains(

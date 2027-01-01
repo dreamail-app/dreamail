@@ -28,6 +28,7 @@ struct CalendarAccountSettings: View {
                     Spacer()
                     Button("Choose Calendars…") { choosing = true }
                         .accessibilityIdentifier("settings.calendar.choose")
+                        .accentTextTint()
                 }
             }
         }
@@ -76,17 +77,21 @@ struct CalendarAccountSettings: View {
             }
             .disabled(busy)
             .accessibilityIdentifier("settings.calendar.connect")
+            .accentTextTint()
         case .connected:
             Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
                 .disabled(busy)
+                .accentTextTint()
         case .needsConsent:
             Button(busy ? "Connecting…" : "Reconnect…") {
                 Task { await store.connectCalendar(accountId: accountId) }
             }
             .disabled(busy)
             .accessibilityIdentifier("settings.calendar.reconnect")
+            .accentTextTint()
             Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
                 .disabled(busy)
+                .accentTextTint()
         }
     }
 
@@ -169,6 +174,7 @@ private struct CalendarChoiceSheet: View {
                 Text(message).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 Button("Try Again") { Task { await fetch() } }
+                    .accentTextTint()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let entries):

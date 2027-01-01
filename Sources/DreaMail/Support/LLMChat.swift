@@ -312,6 +312,10 @@ enum LLMBlockKind: String, Codable, Sendable {
 struct LLMMessage: Codable, Equatable, Sendable {
     var role: LLMRole
     var text: String
+    /// Sent in place of `text` only when the request stays on this Mac: it
+    /// holds text of earlier messages, which a hosted model never gets
+    /// (DEC-330). `LLMClient.stream` chooses.
+    var onThisMac: String? = nil
     var toolCalls: [LLMToolCall] = []
     var toolResults: [LLMToolResult] = []
     var thinkingBlocks: [LLMThinkingBlock] = []
@@ -320,11 +324,12 @@ struct LLMMessage: Codable, Equatable, Sendable {
     /// block between two tool calls, and it binds what comes before it.
     var blockOrder: [LLMBlockKind]? = nil
 
-    init(role: LLMRole, text: String,
+    init(role: LLMRole, text: String, onThisMac: String? = nil,
          toolCalls: [LLMToolCall] = [], toolResults: [LLMToolResult] = [],
          thinkingBlocks: [LLMThinkingBlock] = [], blockOrder: [LLMBlockKind]? = nil) {
         self.role = role
         self.text = text
+        self.onThisMac = onThisMac
         self.toolCalls = toolCalls
         self.toolResults = toolResults
         self.thinkingBlocks = thinkingBlocks

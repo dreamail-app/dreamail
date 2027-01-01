@@ -9,7 +9,7 @@ struct SettingsView: View {
     @Environment(MailStore.self) var store
 
     enum Pane: String, Identifiable {
-        case accounts, googleAPI, filters, snippets, signatures, openPGP, general, appearance, shortcuts, ai, updates, diagnostics, support
+        case accounts, googleAPI, filters, snippets, blockedSenders, signatures, openPGP, general, appearance, shortcuts, ai, updates, diagnostics, support
 
         var id: String { rawValue }
 
@@ -19,6 +19,7 @@ struct SettingsView: View {
             case .googleAPI: return "Google API"
             case .filters: return "Gmail filters"
             case .snippets: return "Snippets"
+            case .blockedSenders: return "Blocked senders"
             case .signatures: return "Signatures"
             case .openPGP: return "OpenPGP keys"
             case .general: return "General"
@@ -37,6 +38,7 @@ struct SettingsView: View {
             case .googleAPI: return "key"
             case .filters: return "line.3.horizontal.decrease"
             case .snippets: return "curlybraces"
+            case .blockedSenders: return MessageActions.symbol(.blockSender)
             case .signatures: return "signature"
             case .openPGP: return "key.horizontal"
             case .general: return "gearshape"
@@ -71,6 +73,7 @@ struct SettingsView: View {
                 Section("App") {
                     row(.googleAPI)
                     row(.snippets)
+                    row(.blockedSenders)
                     row(.general)
                     row(.appearance)
                     row(.shortcuts)
@@ -114,7 +117,7 @@ struct SettingsView: View {
             }
             .listItemTint(.monochrome)
             .environment(\.sidebarRowSelected, pane == p)
-            if p == .updates, updates.available != nil {
+            if p == .updates, updates.available != nil || updates.restartVersion != nil {
                 Spacer()
                 Circle().fill(.accentForeground).frame(width: 7, height: 7)
             }
@@ -132,6 +135,7 @@ struct SettingsView: View {
         case .googleAPI: GoogleAPISettings()
         case .filters: GmailFiltersSettings()
         case .snippets: SnippetsSettings()
+        case .blockedSenders: BlockedSendersSettings()
         case .signatures: SignatureSettings()
         case .openPGP:
             // A pane remembered from a build with OpenPGP shows Accounts.
@@ -211,6 +215,7 @@ struct GoogleAPISettings: View {
                                     clientSecret = OAuthConfig.clientSecret
                                     editing = false
                                 }
+                                    .accentTextTint()
                             }
                             Button("Save") {
                                 OAuthConfig.clientID = trimmedID
@@ -246,6 +251,7 @@ struct GoogleAPISettings: View {
                                 .foregroundStyle(.green)
                             Spacer()
                             Button("Edit") { editing = true }
+                                .accentTextTint()
                         }
                     } header: {
                         Text("Google OAuth (Desktop app client)")
@@ -315,7 +321,15 @@ struct UpdatesSettings: View {
             Form {
                 Section {
                     LabeledContent("Current version", value: updates.currentVersion)
-                    if let release = updates.available {
+                    if let version = updates.restartVersion {
+                        LabeledContent(UpdateChecker.restartNotice(version)) {
+                            Button(updates.installing ? "Restarting…" : "Restart") {
+                                Task { await updates.restartToInstalledVersion() }
+                            }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(updates.activity != .idle)
+                        }
+                    } else if let release = updates.available {
                         LabeledContent("Latest version", value: release.version)
                         if !release.notes.isEmpty {
                             Text(release.notes)
@@ -342,6 +356,7 @@ struct UpdatesSettings: View {
                             .buttonStyle(.borderedProminent)
                             .disabled(updates.activity != .idle)
                             Button("View on GitHub") { updates.openReleasePage() }
+                                .accentTextTint()
                         }
                     }
                     if let status = updates.status {
@@ -368,6 +383,7 @@ struct UpdatesSettings: View {
                         // A check during an install would overwrite its
                         // progress status; `check` refuses anyway.
                         .disabled(updates.checking || updates.installing)
+                        .accentTextTint()
                         Spacer()
                         if let last = updates.lastChecked {
                             Text("Checked \(last, format: .relative(presentation: .named))")
@@ -409,6 +425,7 @@ struct DiagnosticsSettings: View {
                 HStack {
                     Button("Refresh") { Task { await refresh() } }
                         .accessibilityIdentifier("diagnostics.refresh")
+                        .accentTextTint()
                     Spacer()
                     if let status {
                         Text(status).font(.caption).foregroundStyle(.secondary)
@@ -419,11 +436,14 @@ struct DiagnosticsSettings: View {
                         status = "Copied"
                     }
                     .accessibilityIdentifier("diagnostics.copy")
+                    .accentTextTint()
                     Button("Save…", action: save)
                         .accessibilityIdentifier("diagnostics.save")
+                        .accentTextTint()
                     Button("Send…", action: send)
                         .accessibilityIdentifier("diagnostics.send")
                         .disabled(store.accounts.isEmpty)
+                        .accentTextTint()
                 }
                 .disabled(report.isEmpty)
             }
@@ -433,7 +453,8 @@ struct DiagnosticsSettings: View {
     }
 
     private func refresh() async {
-        report = await store.diagnosticsReport(chat: ChatFeatures.isEnabled)
+        report = await store.diagnosticsReport(chat: ChatFeatures.isEnabled,
+                                               chatPace: ChatFeatures.isEnabled ? ChatIntegration.shared.pace.text : nil)
         status = nil
     }
 
@@ -526,14 +547,17 @@ struct AccountsSettings: View {
                             if store.accountsNeedingReauth.contains(account.id) {
                                 Button("Reauthorize…") { store.addAccount(reauthorizing: account.id) }
                                     .disabled(store.connectingAccount)
+                                    .accentTextTint()
                             }
                             if store.demoMode, account.id == DemoSeed.account {
                                 Button("Exit Demo") { store.exitDemoMode() }
+                                    .accentTextTint()
                             } else {
                                 Button("Remove Account", role: .destructive) {
                                     accountToRemove = account
                                 }
                                 .disabled(store.connectingAccount)
+                                .accentTextTint()
                             }
                         }
                         AccountIdentitySettings(account: account)
@@ -552,6 +576,7 @@ struct AccountsSettings: View {
                             }
                             .accessibilityIdentifier("settings.account.filters.\(account.id)")
                             .accessibilityLabel("Show Gmail filters of \(account.id)")
+                            .accentTextTint()
                         }
                         ShowSignaturesButton(accountId: account.id)
                         if !store.demoMode {
@@ -582,12 +607,14 @@ struct AccountsSettings: View {
                             Spacer()
                             Button("Cancel") { store.cancelAccountSignIn() }
                                 .accessibilityIdentifier("settings.accounts.cancelConnecting")
+                                .accentTextTint()
                         }
                     } else {
                         Button(store.demoMode ? "Connect Google and exit demo…"
                                               : "Add Google Account…") {
                             store.addAccount()
                         }
+                            .accentTextTint()
                     }
                 } footer: {
                     Text(store.demoMode
@@ -648,6 +675,7 @@ struct AccountsSettings: View {
             }
             .accessibilityIdentifier("settings.account.mailNotifications.\(account.id)")
             .accessibilityLabel("Mail notifications for \(account.id)")
+            .accentTextTint()
             Text("Off: no notifications for this account; unread counts and the Dock badge stay.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -708,6 +736,7 @@ struct GmailFiltersSettings: View {
                         .fixedSize()
                         .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 4)
                         .accessibilityIdentifier("settings.filters.account")
+                        .accentTextTint()
                     }
                     if let accountId = shownAccount {
                         accountSection(accountId)
@@ -719,6 +748,7 @@ struct GmailFiltersSettings: View {
                         .disabled(store.demoMode || store.filtersByAccount[accountId] == nil)
                         .padding(.horizontal, 20).padding(.vertical, 8)
                         .accessibilityIdentifier("newGmailFilter")
+                        .accentTextTint()
                     }
                     if let deleteError {
                         Label(deleteError, systemImage: "exclamationmark.triangle")
@@ -740,6 +770,7 @@ struct GmailFiltersSettings: View {
                         .disabled(store.demoMode)
                         .help(store.demoMode ? "Gmail is unavailable in the fictional inbox"
                                              : "Open Gmail filter settings")
+                        .accentTextTint()
                     }
                     .padding(20)
                 }
@@ -785,12 +816,14 @@ struct GmailFiltersSettings: View {
             .disabled(store.demoMode || filter.action?.forward != nil)
             .help(filter.action?.forward != nil ? "Filters that forward mail are edited in Gmail"
                                                 : "Edit filter")
+            .accentTextTint()
             Button {
                 deleting = GmailFilterEditTarget(accountId: accountId, original: filter)
             } label: { Image(systemName: "trash") }
             .buttonStyle(.borderless)
             .disabled(store.demoMode)
             .help("Delete filter")
+            .accentTextTint()
         }
     }
 
@@ -900,9 +933,11 @@ struct SnippetsSettings: View {
                     }
                     Button("Import…") { showImporter = true }
                         .help("Import a JSON array or CSV with name and body columns")
+                        .accentTextTint()
                     Button("Create new") {
                         editing = Snippet(id: nil, name: "", body: "")
                     }
+                        .accentTextTint()
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
 
@@ -1217,6 +1252,7 @@ private struct SnippetEditor: View {
                                         }
                                     }
                                     .font(.system(size: 11))
+                                    .accentTextTint()
                                 }
                                 .padding(.vertical, 4)
                             }
@@ -1352,6 +1388,7 @@ struct GeneralSettings: View {
                             Text(DefaultMailClient.howToMakeDefault)
                             Spacer()
                             Button("Open Mail") { DefaultMailClient.openMail() }
+                                .accentTextTint()
                         }
                     }
                 } header: {
@@ -1371,6 +1408,7 @@ struct GeneralSettings: View {
                             Spacer()
                             Button("Open Login Items") { loginItem.openLoginItemsSettings() }
                                 .accessibilityIdentifier("settings.openAtLogin.openSettings")
+                                .accentTextTint()
                         }
                     }
                     if let message = loginItem.errorMessage {
@@ -1393,6 +1431,7 @@ struct GeneralSettings: View {
                         }
                     }
                     .accessibilityIdentifier("settings.mailCheckFrequency")
+                    .accentTextTint()
                     if MailCheckFrequency.from(raw: mailCheckRaw) == .manual {
                         Text("New mail arrives only when you check, or through Instant new mail.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -1410,6 +1449,7 @@ struct GeneralSettings: View {
                         }
                     }
                     .accessibilityIdentifier("settings.notificationStyle")
+                    .accentTextTint()
                     if notificationStyleRaw == NotificationStyle.notch.rawValue {
                         Picker("Show on", selection: $notchDisplaysRaw) {
                             ForEach(NotchDisplays.allCases) { mode in
@@ -1418,6 +1458,7 @@ struct GeneralSettings: View {
                             }
                         }
                         .accessibilityIdentifier("settings.notchDisplays")
+                        .accentTextTint()
                         Picker("Keep on screen", selection: $notchPillDurationRaw) {
                             ForEach(NotchPillDuration.allCases) { duration in
                                 Text(duration == .normal ? "\(duration.title) (default)" : duration.title)
@@ -1425,6 +1466,7 @@ struct GeneralSettings: View {
                             }
                         }
                         .accessibilityIdentifier("settings.notchPillDuration")
+                        .accentTextTint()
                         if notchPillDurationRaw == NotchPillDuration.untilClosed.rawValue {
                             Text("The pill is not hidden while you share or record your screen.")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -1445,6 +1487,7 @@ struct GeneralSettings: View {
                         }
                     }
                     .accessibilityIdentifier("settings.testNotification")
+                    .accentTextTint()
                     if previewsNever, testAuthorization == .allowed(alerts: true),
                        notificationStyleRaw == NotificationStyle.notch.rawValue {
                         Text("macOS notification previews are set to Never, so new mail uses macOS notifications.")
@@ -1459,6 +1502,7 @@ struct GeneralSettings: View {
                             Spacer()
                             Button("Open System Settings") { Notifier.openNotificationSettings() }
                                 .controlSize(.small)
+                                .accentTextTint()
                         }
                     }
                     Toggle("Copy sign-in codes as they arrive", isOn: $autoCopyCodes)
@@ -1475,6 +1519,7 @@ struct GeneralSettings: View {
                         .disabled(!chatSoundOn)
                         .accessibilityIdentifier("settings.chat.soundName")
                         .onChange(of: chatSoundName) { ChatSound.preview(chatSoundName) }
+                        .accentTextTint()
                     }
                 } header: {
                     Text("Notifications")
@@ -1495,6 +1540,7 @@ struct GeneralSettings: View {
                         }
                     }
                     .onChange(of: badgeScopeRaw) { store.refreshBadge() }
+                    .accentTextTint()
                     DockBadgeStatusRow()
                 } header: {
                     Text("Dock badge")
@@ -1519,6 +1565,7 @@ struct GeneralSettings: View {
                             Text(policy.title).tag(policy.rawValue)
                         }
                     }
+                        .accentTextTint()
                 } header: {
                     Text("Remote images")
                 } footer: {
@@ -1586,6 +1633,7 @@ struct GeneralSettings: View {
                                 .accessibilityIdentifier("settings.downloadFolder")
                             Button("Change…") { chooseDownloadFolder() }
                                 .accessibilityIdentifier("settings.downloadFolder.change")
+                                .accentTextTint()
                         }
                     }
                     Toggle("Ask where to save each file", isOn: $askWhereToSave)
@@ -1627,8 +1675,10 @@ struct GeneralSettings: View {
                     HStack {
                         Button("Export settings…", action: exportSettings)
                             .accessibilityIdentifier("settings.exportSettings")
+                            .accentTextTint()
                         Button("Import settings…") { choosingImport = true }
                             .accessibilityIdentifier("settings.importSettings")
+                            .accentTextTint()
                         Spacer()
                         if let backupStatus {
                             Text(backupStatus).font(.caption).foregroundStyle(.secondary)
@@ -1789,6 +1839,7 @@ struct AppearanceSettings: View {
                         Text("Shows in a reading pane").tag(ThreadOpenStyle.readingPane.rawValue)
                         Text("Opens in a centered card").tag(ThreadOpenStyle.centerPeek.rawValue)
                     }
+                        .accentTextTint()
                 } footer: {
                     Text("The reading pane, as in Gmail, shows the conversation beside the list. Esc returns to the list from the other two.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -1801,6 +1852,7 @@ struct AppearanceSettings: View {
                         }
                     }
                     .accessibilityIdentifier("settings.markReadDelay")
+                    .accentTextTint()
                 } footer: {
                     Text("How long a conversation stays in the reading pane before it is marked read. A conversation that fills the window is marked read at once.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -1812,6 +1864,7 @@ struct AppearanceSettings: View {
                             Text(mode.title).tag(mode.rawValue)
                         }
                     }
+                        .accentTextTint()
                     if priorityMode == .starred || priorityMode == .starredImportant {
                         VStack(alignment: .leading, spacing: 2) {
                             Toggle("Also pin mail from VIP senders", isOn: $vipAlwaysPins)
@@ -1826,12 +1879,14 @@ struct AppearanceSettings: View {
                             Text("Last 30 days").tag(30)
                             Text("All starred").tag(0)
                         }
+                            .accentTextTint()
                         Picker("Pin at most", selection: $priorityMaxCount) {
                             Text("5 conversations").tag(5)
                             Text("10 conversations").tag(10)
                             Text("25 conversations").tag(25)
                             Text("No limit").tag(0)
                         }
+                            .accentTextTint()
                     }
                 } footer: {
                     Text("What pins to the top of the Inbox. Only the newest pin; the rest stay in the date list.")
@@ -1851,6 +1906,7 @@ struct AppearanceSettings: View {
                                                                      : AnyShapeStyle(.primary))
                         Spacer()
                         Button("Edit…") { showVIPManager = true }
+                            .accentTextTint()
                     }
                 } header: {
                     Text("VIP senders")
@@ -1946,12 +2002,14 @@ struct AppearanceSettings: View {
                     if !composeToolbarOrder.isEmpty {
                         Button("Reset toolbar order") { composeToolbarOrder = "" }
                             .font(.system(size: 12))
+                            .accentTextTint()
                     }
                     if !composeToolbarHidden.isEmpty {
                         Button("Show all compose buttons") {
                             composeToolbarHidden = ""
                         }
                         .font(.system(size: 12))
+                        .accentTextTint()
                     }
                 } header: {
                     Text("Compose toolbar")
@@ -2073,7 +2131,9 @@ private struct VIPManager: View {
             }
 
             HStack(spacing: 8) {
-                TextField("Add a sender: email@example.com", text: $newVIP)
+                // Verbatim: in a localized string the address becomes a blue link.
+                TextField("Add a sender", text: $newVIP,
+                          prompt: Text(verbatim: "Add a sender: email@example.com"))
                     .textFieldStyle(.roundedBorder)
                     .focused($addFieldFocused)
                     .onChange(of: newVIP) { highlighted = 0 }
@@ -2094,6 +2154,7 @@ private struct VIPManager: View {
                 GroupPickerCompact(selectedGroup: $addGroup, allGroups: store.allVIPGroupNames)
                 Button("Add", action: addOne)
                     .disabled(!newVIP.contains("@"))
+                    .accentTextTint()
             }
             .overlay(alignment: .topLeading) {
                 if addFieldFocused, !addSuggestions.isEmpty {
@@ -2103,10 +2164,10 @@ private struct VIPManager: View {
                                 accept(contact)
                             } label: {
                                 HStack {
-                                    Text(contact.name.isEmpty ? contact.email : contact.name)
+                                    Text(LinkHoverLabel.displayAddress(contact.name.isEmpty ? contact.email : contact.name))
                                         .font(.system(size: 12))
                                     if !contact.name.isEmpty {
-                                        Text(contact.email)
+                                        Text(LinkHoverLabel.displayAddress(contact.email))
                                             .font(.system(size: 11)).foregroundStyle(.secondary)
                                     }
                                     Spacer()
@@ -2231,6 +2292,7 @@ private struct VIPManager: View {
                         bulkGroup = ""
                     }
                     .disabled(pendingEmails.isEmpty)
+                    .accentTextTint()
                 }
             }
 
@@ -2321,6 +2383,7 @@ private struct GroupMenuButton: View {
             .foregroundStyle(.secondary)
         }
         .fixedSize()
+        .accentTextTint()
         .popover(isPresented: $showNewGroup, arrowEdge: .bottom) {
             HStack(spacing: 6) {
                 TextField("Group name", text: $newGroupText)
@@ -2329,6 +2392,7 @@ private struct GroupMenuButton: View {
                     .onSubmit(commitNewGroup)
                 Button("Create", action: commitNewGroup)
                     .disabled(newGroupText.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .accentTextTint()
             }
             .padding(10)
         }
@@ -2367,7 +2431,7 @@ private struct VIPRow: View {
 
     var body: some View {
         HStack {
-            Text(email)
+            Text(LinkHoverLabel.displayAddress(email))
                 .lineLimit(1)
             Spacer()
             GroupMenuButton(
@@ -2394,9 +2458,11 @@ struct AISettings: View {
     @State private var contextTokens: Int = Ollama.contextTokens
     @State private var ollamaOn = Ollama.isEnabled()
     @AppStorage(MailStore.autoClassifyKey) private var autoClassify = true
-    @AppStorage(MailStore.suggestRepliesKey) private var suggestReplies = true
+    @AppStorage(SuggestedReplies.automaticKey) private var suggestAutomatically = false
     @AppStorage(InlineSuggestions.settingKey) private var writingSuggestions = false
     @AppStorage(AIWritingPreferences.storageKey) private var writingInstructions = ""
+    @AppStorage(WritingStyle.settingKey) private var writeLikeMe = false
+    @State private var showsWritingHabits = false
     @AppStorage(ThreadSummaryPolicy.autoSummarizeKey) private var autoSummarizeLocal = false
     @State private var providers: [LLMProviderConfig] = LLMProviderStore.load()
     private enum ProviderEditor: Identifiable {
@@ -2486,6 +2552,7 @@ struct AISettings: View {
                             Text("Until I quit DreaMail").tag(-1)
                         }
                         .onChange(of: keepAlive) { Ollama.keepAliveSeconds = keepAlive }
+                        .accentTextTint()
                         Picker("Context length", selection: $contextTokens) {
                             Text("4K — smallest memory use").tag(4_096)
                             Text("8K").tag(8_192)
@@ -2494,6 +2561,7 @@ struct AISettings: View {
                             Text("Model default").tag(0)
                         }
                         .onChange(of: contextTokens) { Ollama.contextTokens = contextTokens }
+                        .accentTextTint()
                         Button("Unload local model now") {
                             Task { await Ollama.unloadAllLoadedByDreaMail() }
                         }
@@ -2609,6 +2677,7 @@ struct AISettings: View {
                         showingClearUsageAlert = true
                     }
                     .buttonStyle(.borderless)
+                    .accentTextTint()
                 } header: {
                     Text("Usage (30 days)")
                 } footer: {
@@ -2662,6 +2731,18 @@ struct AISettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
+                Section {
+                    Toggle("Write like me", isOn: $writeLikeMe)
+                        .accessibilityIdentifier("settings.aiWriteLikeMe")
+                    Button("See what is sent…") { showsWritingHabits = true }
+                        .buttonStyle(.borderless)
+                        .accentTextTint()
+                        .accessibilityIdentifier("settings.aiSeeWhatIsSent")
+                } footer: {
+                    Text("Help me write and writing suggestions follow your messages to the same people; this adds your other sent messages when those are few. A hosted model gets a description of your habits in place of those messages, with your “Send as” name if you sign with it.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
                 if ollamaOn {
                     Section {
                         Toggle("Summarize long threads on this Mac", isOn: $autoSummarizeLocal)
@@ -2672,9 +2753,9 @@ struct AISettings: View {
                 }
 
                 Section {
-                    Toggle("Suggest replies when you reply", isOn: $suggestReplies)
+                    Toggle("Suggest replies automatically when you reply", isOn: $suggestAutomatically)
                 } footer: {
-                    Text("Shows up to three suggested responses in the compose card, from the Triage model.")
+                    Text("Sends the conversation to the Triage model at each reply, never while Encrypt is on. When off, use Suggest replies in the reply.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -2689,6 +2770,7 @@ struct AISettings: View {
                 MCPSettingsSection()
             }
             .formStyle(.grouped)
+            .sheet(isPresented: $showsWritingHabits) { WritingHabitsSheet() }
             .sheet(item: $providerEditor) { editor in
                 ProviderEditSheet(provider: editor.provider, onSave: { _ in
                     providers = LLMProviderStore.load()
@@ -2818,6 +2900,7 @@ struct AISettings: View {
                 Text("Extra high").tag("xhigh")
                 Text("Model default").tag("default")
             }
+            .accentTextTint()
     }
 
     private func taskTitle(_ task: LLMTask) -> String {
@@ -2980,6 +3063,7 @@ private struct TaskModelPicker: View {
         // assignments), so re-read the stored choice instead of trusting
         // the value this row started with.
         .onChange(of: providers) { assignment = LLMProviderStore.assignment(for: task) }
+        .accentTextTint()
     }
 }
 
@@ -3034,10 +3118,12 @@ private struct HostedKeyRow: View {
                     .onSubmit { Task { await save(key) } }
                 Button("Save") { Task { await save(key) } }
                     .disabled(key.isEmpty || busy || !canStoreSecrets)
+                    .accentTextTint()
                 if vendor == .openRouter {
                     Button("Sign in") { Task { await signIn() } }
                         .disabled(busy || !canStoreSecrets)
                         .help("Sign in to OpenRouter, which creates a key for DreaMail")
+                        .accentTextTint()
                 }
             }
             HStack {
@@ -3291,6 +3377,7 @@ private struct ProviderEditSheet: View {
                     if modelID.isEmpty, let first = fallback.first { modelID = first }
                 }
             }
+                .accentTextTint()
             if offersSignIn, !keyManagedUnderAPIKeys {
                 Picker("Sign in with", selection: $useOAuth) {
                     Text("OpenRouter account").tag(true)
@@ -3325,11 +3412,13 @@ private struct ProviderEditSheet: View {
                 TextField("Model", text: $modelID)
                 Button("Fetch models") { Task { await fetchModels() } }
                     .disabled(fetchDisabled)
+                    .accentTextTint()
             }
             if !models.isEmpty {
                 Picker("Available", selection: $modelID) {
                     ForEach(models, id: \.self) { Text($0).tag($0) }
                 }
+                    .accentTextTint()
             }
             if !canStoreSecrets {
                 Text("This build cannot store keys. Quit and run make run DEMO=0 to add a provider.")
@@ -3484,6 +3573,85 @@ private struct ProviderEditSheet: View {
     }
 }
 
+/// "See what is sent": the style lines a hosted model would get for a new
+/// message with no draft and no conversation (DEC-330). Sends nothing.
+private struct WritingHabitsSheet: View {
+    @Environment(MailStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(WritingStyle.settingKey) private var writeLikeMe = false
+    @State private var accountId = ""
+    @State private var recipient = ""
+    @State private var language = Locale.preferredLanguages.first?.hasPrefix("it") == true ? "Italian" : "English"
+    @State private var shown = Shown.reading
+
+    private enum Shown { case reading, needsAddress, nothing, failed, text(String) }
+
+    private var message: String {
+        switch shown {
+        case .reading: return "Reading your sent messages…"
+        case .needsAddress: return "Enter an address, or turn on Write like me to use your other sent messages."
+        case .nothing where writeLikeMe: return "Nothing: no sent messages to describe."
+        case .nothing: return "Nothing: no sent messages to this address. Turn on Write like me to use your other messages."
+        case .failed: return "Your sent messages could not be read. Close this window and try again."
+        case .text(let text): return text
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("What a hosted model is told about how you write").font(.headline)
+            Text("Worked out on this Mac when you write and not saved. This is for a new message: the language and tone of your draft and of the conversation, which are sent too, can change which messages are used; its signature and From address can change the line with your name.")
+                .fixedSize(horizontal: false, vertical: true)
+                .font(.caption).foregroundStyle(.secondary)
+            Form {
+                if store.accounts.count > 1 {
+                    Picker("From", selection: $accountId) {
+                        ForEach(store.accounts) { Text($0.id).tag($0.id) }
+                    }
+                    .accentTextTint()
+                }
+                TextField("To", text: $recipient, prompt: Text(verbatim: "name@example.com"))
+                    .accessibilityIdentifier("settings.writingHabits.to")
+                Picker("Language, if not known", selection: $language) {
+                    Text("English").tag("English")
+                    Text("Italian").tag("Italian")
+                }
+                .accentTextTint()
+            }
+            ScrollView {
+                Text(message)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("settings.writingHabits.text")
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520, height: 420)
+        .onAppear { accountId = store.accounts.first?.id ?? "" }
+        .task(id: [accountId, recipient, language]) {
+            guard writeLikeMe || !HelpMeWrite.addresses([recipient]).isEmpty else {
+                shown = .needsAddress
+                return
+            }
+            shown = .reading
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            do {
+                let found = try await WritingStyle.preview(from: store.db, accountId: accountId, recipient: recipient,
+                                                           language: language, beyond: writeLikeMe)
+                if !Task.isCancelled { shown = found.map(Shown.text) ?? .nothing }
+            } catch {
+                if !Task.isCancelled { shown = .failed }
+            }
+        }
+    }
+}
+
 /// Settings block for the in-process MCP Streamable HTTP server.
 private struct MCPSettingsSection: View {
     @Environment(MailStore.self) private var store
@@ -3622,6 +3790,7 @@ private struct MCPAgentSheet: View {
                     Picker("App", selection: $client) {
                         ForEach(MCPConnectSnippets.Client.allCases) { Text($0.rawValue).tag($0) }
                     }
+                        .accentTextTint()
                     TextField("Name", text: $name)
                         .accessibilityIdentifier("settings.mcp.agentName")
                 }
@@ -3795,6 +3964,7 @@ struct AccentColorSetting: View {
                 .help("Use DreaMail's default light blue, as in Gmail")
                 .accessibilityLabel("Default accent color")
                 .accessibilityIdentifier("accentColorDefault")
+                .accentTextTint()
         }
     }
 

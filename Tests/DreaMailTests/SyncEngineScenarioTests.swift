@@ -138,6 +138,27 @@ final class SyncEngineScenarioTests: XCTestCase {
         XCTAssertEqual(stub.unmatched, [])
     }
 
+    /// While the window is listed again it does not count as listed: an
+    /// archive then changes the whole thread (`namingKnownMessages`). Cut
+    /// short, it stays so until a listing ends.
+    func testTheWindowIsNotListedDuringARebuild() async throws {
+        try seed(historyId: "100")
+        let key = WindowBackfill.listedKey(accountId: account)
+        let stub = SyncStubProtocol.state
+        stub.route("GET /history", .status(404, "{}"))
+        stub.route("GET /profile", .json(#"{"emailAddress":"x@example.com","historyId":"500"}"#))
+        stub.route("GET /messages", .status(400, "{}"), .json(#"{"messages":[{"id":"m1","threadId":"t-m1"}]}"#))
+        stub.route("GET /messages/m1", .json("""
+            {"id":"m1","threadId":"t-m1","labelIds":["INBOX"],"internalDate":"1700000000000",
+             "payload":{"mimeType":"text/plain","headers":[{"name":"Subject","value":"Example"}]}}
+            """))
+        let engine = engine()
+        _ = try? await engine.syncNow()
+        XCTAssertNil(UserDefaults.standard.object(forKey: key))
+        _ = try await engine.syncNow()
+        XCTAssertEqual(UserDefaults.standard.object(forKey: key) as? Int, 90)
+    }
+
     // MARK: - Error on a later page
 
     /// Pages are all read before any record is applied: a failure on page 2
@@ -291,6 +312,46 @@ final class SyncEngineScenarioTests: XCTestCase {
         _ = try await engine().syncNow()
         XCTAssertEqual(try storedHistoryId(), String(100 + count))
         XCTAssertTrue(try labelIds(ids.last!)?.contains("STARRED") == true)
+    }
+
+    // MARK: - Messages over `GmailLimits`
+
+    private func nested(_ id: String, thread: String, depth: Int) -> String {
+        #"{"id":"\#(id)","threadId":"\#(thread)","payload":"#
+            + String(repeating: #"{"parts":["#, count: depth) + "{}"
+            + String(repeating: "]}", count: depth) + "}"
+    }
+
+    /// One message this app cannot read does not hold the history id, also
+    /// when Gmail refuses all the others: every one is kept for a retry.
+    func testUnreadableMessageDoesNotHoldTheHistory() async throws {
+        try seed(historyId: "100")
+        let stub = SyncStubProtocol.state
+        let added = ["d1", "e1", "e2"].map { #"{"message":{"id":"\#($0)","threadId":"t-\#($0)"}}"# }
+        stub.route("GET /history", .json(
+            #"{"history":[{"id":"150","messagesAdded":[\#(added.joined(separator: ","))]}],"historyId":"200"}"#))
+        stub.route("GET /messages/d1", .json(nested("d1", thread: "t-d1", depth: 300)))
+        stub.route("GET /messages/e1", .status(400, "{}"))
+        stub.route("GET /messages/e2", .status(400, "{}"))
+        _ = try await engine().syncNow()
+        XCTAssertEqual(try storedHistoryId(), "200")
+        XCTAssertEqual(Set(MissingMessages.load(accountId: account).entries.keys), ["d1", "e1", "e2"])
+    }
+
+    /// Nor does it stop the older mail at its page, or take the rest of its
+    /// conversation with it.
+    func testUnreadableMessageLeavesOnlyItselfOutOfOlderMail() async throws {
+        try seed(historyId: "100")
+        let stub = SyncStubProtocol.state
+        stub.route("GET /threads", .json(#"{"threads":[{"id":"deep"}],"nextPageToken":"n2"}"#))
+        stub.route("GET /threads/deep", .json(
+            #"{"id":"deep","messages":[\#(nested("d1", thread: "deep", depth: 300))]}"#),
+            .json(#"{"id":"deep","messages":[{"id":"d1","threadId":"deep"},{"id":"ok","threadId":"deep"}]}"#))
+        stub.route("GET /messages/d1", .json(nested("d1", thread: "deep", depth: 300)))
+        routeInboxMail("ok", thread: "deep")
+        let page = try await engine().fetchOlderPage(query: nil, labelIds: ["INBOX"], pageToken: nil)
+        XCTAssertEqual(page.nextPageToken, "n2")
+        XCTAssertEqual(try storedGmailIds(), ["m1", "ok"])
     }
 
     // MARK: - Idle passes

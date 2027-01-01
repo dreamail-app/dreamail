@@ -150,10 +150,13 @@ enum LLMPrompts {
     /// Most characters of each earlier message the style context carries.
     static let pastMessageCharacterLimit = 1_500
 
-    /// The language and register hint plus the user's earlier messages to
-    /// the same recipients, appended to a draft or refine prompt. Those
+    /// The language and register hint plus how the user writes: for a hosted
+    /// model their `habits`, for one on this Mac their earlier messages
+    /// (`StyleContext`, DEC-330). Appended to a draft or refine prompt. Those
     /// messages may quote others, so they are untrusted data too.
-    static func styleContext(hint: HelpMeWrite.StyleHint, pastMessages: [String]) -> String {
+    static func styleContext(hint: HelpMeWrite.StyleHint, pastMessages: [String] = [],
+                             someToOthers: Bool = false, habits: WritingHabits? = nil,
+                             name: SenderName = .init()) -> String {
         var lines: [String] = []
         if let language = hint.language {
             lines.append(hint.keepsDraftLanguage ? "The draft is in \(language)." : "Write in: \(language)")
@@ -168,13 +171,16 @@ enum LLMPrompts {
                 ? String($0.prefix(pastMessageCharacterLimit)) + " […]" : $0 }
         if !past.isEmpty {
             let use = hint.keepsDraftLanguage ? "only for tone and wording, never for language" : "only for tone and wording"
-            lines.append("The user's earlier messages to these recipients. Use them \(use); never take other people's names, facts, dates, amounts or topics from them:\n"
+            let to = someToOthers ? "The user's earlier messages, to these recipients and to other people"
+                : "The user's earlier messages to these recipients"
+            lines.append("\(to). Use them \(use); never take other people's names, facts, dates, amounts or topics from them:\n"
                          + untrustedMail(past.joined(separator: "\n---\n")))
         }
+        if let habits { lines.append(habits.prompt(name)) }
         return lines.isEmpty ? "" : "\n" + lines.joined(separator: "\n")
     }
 
-    /// The authored part of a sent message, as the style context quotes it.
+    /// The authored part of a message of the conversation.
     static func authoredText(_ message: Message) -> String {
         let raw = ThreadExporter.bodyPlain(message)
         return QuotedReply.splitText(raw)?.head ?? raw

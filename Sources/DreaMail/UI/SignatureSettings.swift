@@ -58,6 +58,7 @@ struct SignatureSettings: View {
                             }
                             .frame(maxWidth: 360)
                             .accessibilityIdentifier("settings.signatures.account")
+                            .accentTextTint()
                         }
                         signatureList
                         if let writeError {
@@ -152,6 +153,7 @@ struct SignatureSettings: View {
                             .buttonStyle(.borderless)
                             .help("Delete")
                             .accessibilityLabel("Delete \(signature.name)")
+                            .accentTextTint()
                         }
                         .padding(.vertical, 6)
                         Divider()
@@ -222,6 +224,7 @@ struct SignatureSettings: View {
                 }
                 .controlSize(.mini)
                 .accessibilityLabel("Use Gmail's version of \(signature.name)")
+                .accentTextTint()
             }
         case .gone:
             Text("No longer on Gmail.")
@@ -492,6 +495,7 @@ private struct SignatureEditor: View {
                         Button("Remove formatting") { removeFormatting() }
                             .controlSize(.small)
                             .accessibilityIdentifier("settings.signatures.removeFormatting")
+                            .accentTextTint()
                     }
                 }
             }
@@ -504,6 +508,7 @@ private struct SignatureEditor: View {
             Text("Written like a message: **bold**, *italic*, [link](https://…), lists with “- ”. Images in pasted signatures are dropped.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                .accentTextTint()  // its sample link is drawn in the tint
             if let pasteNote {
                 Text(pasteNote).font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -556,6 +561,7 @@ struct ShowSignaturesButton: View {
             }
             .accessibilityIdentifier("settings.account.signatures.\(accountId)")
             .accessibilityLabel("Show signatures of \(accountId)")
+            .accentTextTint()
         }
     }
 }

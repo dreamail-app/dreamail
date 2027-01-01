@@ -502,25 +502,46 @@ Per account with Chat connected:
 
 | State | What is polled | Every |
 |---|---|---|
-| Chat panel open, app frontmost, window visible | The open conversation: `messages.list`, newest 50 (new messages, edits, reactions, deletions), no read state (DEC-152) | 3 s (10 s in Low Power) |
-| same | `spaces.list` (all pages), then read state and new messages for spaces whose `lastActiveTime` moved | 30 s |
-| App frontmost, Chat not on screen | `spaces.list` and changed spaces | 60 s (`PollCadence.active`) |
-| App in background | same | 180 s (`PollCadence.background`) |
+| Chat panel open in a window on screen, app frontmost | The open conversation: `messages.list`, newest 50 (new messages, edits, reactions, deletions), no read state (DEC-152) | 3 s (10 s in Low Power) |
+| same, another app frontmost | same (DEC-339) | 5 s (10 s in Low Power) |
+| Chat panel open in a window on screen, whatever app is frontmost | Quick check: `spaces.list` (all pages), then read state and new messages only for spaces whose `lastActiveTime` moved, 20 at most (DEC-339) | 8 s (30 s in Low Power) |
+| same | Whole round: the same, plus the read state of every unread space, the daily reconciliation and photos | 30 s (300 s in Low Power) |
+| App frontmost, Chat not on screen | Whole round | 60 s (`PollCadence.active`) |
+| App in background or window not on screen | same | 180 s (`PollCadence.background`) |
 | Low Power Mode | same | 300 s |
 | Offline, grant unusable, rate-limit pause | nothing | — |
 
-- Each interval varies by ±25 %, as Calendar does.
+- "On screen": not covered, minimized, or behind a locked or dark screen.
+- The list round runs beside the open conversation's reads, the accounts
+  side by side; one conversation is read by one of them at a time (DEC-339).
+- Each whole round's interval varies by ±25 %, as Calendar does, the quick
+  check's by ±10 %. The check counts from the start of the round or check
+  before it, and a whole round longer than that makes the check itself
+  between two conversations (DEC-339).
 - Opening Chat, waking the Mac and the app becoming active each poll at
   once.
-- **Cost, Chat on screen:** about 20 + 2 + 4k requests a minute per
-  account (DEC-152; 6 + 6 + 2 + 4k before), with k = spaces changed per poll (read state and messages, two
-  polls a minute). That is far below 3,000 per
-  project per minute for a few users, and below 15 reads per second per
-  space. With 100 test users (the Testing cap) all on screen at once it is
-  about 2,500 a minute [A: worst case].
+- **Cost, Chat on screen (DEC-339):** 20 `messages.list` a minute for the
+  open conversation (12 with another app frontmost), once per user; per
+  account, about 8.5p `spaces.list` (p = pages of 1,000 spaces, 1 for nearly everyone) and 2u
+  read states (u = unread spaces), plus one read state and one
+  `messages.list` per space that moved. Google's quotas are 3,000 a minute
+  per project for each of space, message and read-state reads
+  (https://developers.google.com/workspace/chat/limits), shared by everyone
+  who uses the same OAuth client: about 150 open conversations, 350
+  one-account lists, or 1,500 unread spaces in all, on screen at once. Past
+  any of them Google answers 429 and the accounts back off.
 - **429, `RESOURCE_EXHAUSTED`, or 403 with a rate-limit reason:** the
   account's pause, truncated exponential backoff from 2 s up to 64 s with
-  jitter, Retry-After if larger but capped at 15 minutes. The quota is per
+  jitter, Retry-After if larger, capped at 15 minutes, plus up to 25 %. A
+  token refresh that keeps failing pauses the account too.
+- **An error of one conversation** (an answer that cannot be read, a 4xx,
+  a server failure twice in a row) sets only that conversation aside, with
+  the same backoff; it stays to be read (DEC-339). When it is the open one,
+  the panel says so. A mark-as-read that fails is tried again by itself only
+  after the same backoff. One made during an account's pause, or
+  answered with a 429, shows here at once and is sent at the first poll after
+  the pause, 20 a poll at most (kept in memory only).
+- **Quota scope:** the quota is per
   project, so a 429 can hit every account at once: the first-launch
   read-state sweep runs at most 4 requests at a time.
 - **5xx and timeouts:** skip this round. Two in a row start the same
@@ -775,12 +796,20 @@ code (`ComposePlacement`: gutters, card height, full-screen height).
 - **Marking read:**
   - Opening a conversation, with the reading pane staying on it for 1 s
     (`MarkReadOnOpen`) and the app frontmost, calls
-    `updateSpaceReadState` with the newest message's `createTime` [V
-    coercion].
+    `updateSpaceReadState` with the `createTime` of the newest message
+    loaded in the panel [V coercion]; with none loaded nothing is marked,
+    unless the conversation was read in full and is empty.
+    The menu's "Mark as read" goes up to the newest activity.
   - New messages arriving while the conversation is open and the window
-    key are marked read at the next poll.
-  - Not marked read while the window is in the background or the
-    conversation scrolled away from the bottom [A Gmail].
+    key are marked read after the same 1 s, once the end of the
+    conversation is in view.
+  - Not marked read while the window is in the background. A new message
+    is not while the conversation is scrolled away from the bottom
+    [A Gmail]; it is when the user gets to the end. The rule is the end
+    of the conversation, not that each message was on screen. Opening
+    marks everything there was, also what is below the "Unread" line; an
+    account switch that puts the conversation back does not.
+  - Not marked read while the card is only its title bar.
 - **Thread replies:** `SpaceReadState` does not cover them [V]. In v1 a
   thread reply counts as unread like any message by `createTime`. Google
   may show such a space as read when DreaMail shows it unread, or the
@@ -1051,7 +1080,7 @@ Recorded in Italian in `docs/registro-decisioni.md` as DEC-116 to DEC-121.
    accounts; ⌥⌘J. DEC-118. **Changed by the owner on 3 December 2026:**
    a Chat panel docked like the compose card replaces the Chat mode;
    the mail columns stay (10.2).
-4. **Polling:** 3 s open conversation (DEC-152) and 30 s list with Chat on screen,
+4. **Polling:** 3 s open conversation (DEC-152), 8 s list check and 30 s list round with Chat on screen (DEC-339),
    60 s app active, 180 s background, 300 s Low Power; per-account
    backoff up to 64 s. DEC-119.
 5. **Cache:** newest 200 messages per conversation, at most 30 days;

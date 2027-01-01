@@ -57,7 +57,7 @@ enum AddressHeader {
     /// such an entry too). Commas are not separators here: a From line is
     /// one mailbox.
     static func mailbox(_ text: String) -> Mailbox? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = bounded(text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let chars = Array(trimmed)
         let syntax = syntax(chars)
@@ -165,6 +165,21 @@ enum AddressHeader {
         return (header.index(header.startIndex, offsetBy: lt), header.index(header.startIndex, offsetBy: gt))
     }
 
+    /// `header` with at most `maxMarks` combining marks in a row. Comparing
+    /// text normalizes it, in time quadratic in such a run: one crafted
+    /// From of 1 MB would hang the app. No writing system stacks that many,
+    /// and no valid address holds them, so an honest one never changes.
+    static func bounded(_ header: String) -> String {
+        guard header.utf8.count > 1000 else { return header }
+        var run = 0
+        return String(String.UnicodeScalarView(header.unicodeScalars.filter {
+            run = $0.properties.canonicalCombiningClass == .notReordered ? 0 : run + 1
+            return run <= maxMarks
+        }))
+    }
+
+    static let maxMarks = 64
+
     /// Bounds the rescans of a header crafted with many stray openers.
     static let maxStrayOpeners = 16
 
@@ -172,7 +187,7 @@ enum AddressHeader {
     /// in the first of `passes` that balances: an entry with a stray quote
     /// or comment stays one (invalid) entry and the others after it stay.
     static func split(_ list: String) -> [String] {
-        let chars = Array(list)
+        let chars = Array(bounded(list))
         for (quotes, comments) in passes {
             let syntax = syntax(chars, quotes: quotes, comments: comments)
             guard syntax.balanced else { continue }
@@ -375,7 +390,8 @@ enum AddressHeader {
         return "\(phrase(name)) <\(address)>"
     }
 
-    private static func renderAddress(_ address: String) -> String {
+    /// `address` with its domain in ASCII, as headers carry it.
+    static func renderAddress(_ address: String) -> String {
         guard let at = address.lastIndex(of: "@"),
               let domain = asciiDomain(String(address[address.index(after: at)...])) else {
             return address

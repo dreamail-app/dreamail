@@ -68,7 +68,7 @@ private struct OutboxRow: View {
 
     private var recipients: String {
         MessageParser.splitAddresses(draft.toHeader)
-            .map { MessageParser.displayName(fromHeader: $0) }
+            .map { LinkHoverLabel.displayAddress(MessageParser.displayName(fromHeader: $0)) }
             .joined(separator: ", ")
     }
 

@@ -1,6 +1,6 @@
 name: Delete closed train branch
 
-# A train (ci/train-N) is a draft pull request that is closed, never merged,
+# A train (ci/train-N or ci/train-N-release) is a draft pull request that is closed, never merged,
 # so "Automatically delete head branches" never removes its branch. This
 # deletes it when the pull request closes. Other branches are left to that
 # setting.
@@ -33,7 +33,7 @@ jobs:
           BRANCH: ${{ github.head_ref }}
           REPO: ${{ github.repository }}
         run: |
-          [[ "$BRANCH" =~ ^ci/train-[0-9]+$ ]] || { echo "Not a train: $BRANCH"; exit 0; }
+          [[ "$BRANCH" =~ ^ci/train-[0-9]+(-release)?$ ]] || { echo "Not a train: $BRANCH"; exit 0; }
           # Already gone (deleted by hand) is fine.
           gh api -X DELETE "repos/$REPO/git/refs/heads/$BRANCH" || echo "Branch $BRANCH already deleted"
 
@@ -55,7 +55,7 @@ jobs:
             --jq '.[] | "\(.ref) \(.object.sha)"' |
           while read -r ref sha; do
             branch=${ref#refs/heads/}
-            [[ "$branch" =~ ^ci/train-[0-9]+$ ]] || continue
+            [[ "$branch" =~ ^ci/train-[0-9]+(-release)?$ ]] || continue
             prs=$(gh api "repos/$REPO/pulls?state=all&head=${REPO%%/*}:$branch" \
               --jq '.[] | "\(.state) \(.head.sha)"')
             # Delete only a branch whose current commit a closed pull request

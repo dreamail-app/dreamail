@@ -65,34 +65,33 @@ enum CIDImageInliner {
 
     /// Content IDs named by an `<img src="cid:…">` outside HTML comments.
     private static func imageReferencedIDs(in html: String) -> Set<String> {
-        guard containsCIDReferences(html),
-              let comments = try? NSRegularExpression(
-                pattern: #"<!--.*?-->"#, options: [.dotMatchesLineSeparators]),
-              let img = try? NSRegularExpression(
-                pattern: #"<img\b[^>]*?\bsrc\s*=\s*(['"]?)cid:([^'"\s>]+)\1"#,
-                options: [.caseInsensitive]) else { return [] }
-        let clean = comments.stringByReplacingMatches(
-            in: html, range: NSRange(location: 0, length: (html as NSString).length),
-            withTemplate: "")
-        let ns = clean as NSString
-        var ids = Set<String>()
-        img.enumerateMatches(in: clean, range: NSRange(location: 0, length: ns.length)) { m, _, _ in
-            guard let m, m.range(at: 2).location != NSNotFound else { return }
-            let key = normalize(ns.substring(with: m.range(at: 2)))
-            if !key.isEmpty { ids.insert(key) }
-        }
-        return ids
+        guard containsCIDReferences(html) else { return [] }
+        return Set(imageOrder(in: LinearHTML.replacing(LinearHTML.comment, in: html, with: ""))
+            .filter { !$0.isEmpty })
+    }
+
+    /// The last alternative takes an `<img` without a `cid:` source, so that
+    /// one with many `<img` in it is read once.
+    private static let imageRef = try! NSRegularExpression(
+        pattern: #"<img\b[^>]*?\bsrc[\s]*=[\s]*(['"]?)cid:([^'"\s>]+)\1|<img\b[^>]*"#, options: [.caseInsensitive])
+
+    /// The Content-IDs of the `<img src="cid:…">` in `html`, in order.
+    static func imageOrder(in html: String) -> [String] {
+        let ns = html as NSString
+        return imageRef.matches(in: html, range: NSRange(location: 0, length: ns.length))
+            .map { $0.range(at: 2) }.filter { $0.location != NSNotFound }
+            .map { normalize(ns.substring(with: $0)) }
     }
 
     /// True when the HTML references at least one `cid:` image source.
     static func containsCIDReferences(_ html: String) -> Bool {
-        html.range(of: #"src\s*=\s*(['"]?)cid:"#,
+        html.range(of: #"src[\s]*=[\s]*(['"]?)cid:"#,
                    options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// Distinct normalized content IDs referenced by `img` `src="cid:…"`.
     static func referencedIDs(in html: String) -> Set<String> {
-        let pattern = #"src\s*=\s*(['"]?)cid:([^'"\s>]+)\1"#
+        let pattern = #"src[\s]*=[\s]*(['"]?)cid:([^'"\s>]+)\1"#
         guard let re = try? NSRegularExpression(
             pattern: pattern, options: [.caseInsensitive]) else { return [] }
         let ns = html as NSString
@@ -130,7 +129,7 @@ enum CIDImageInliner {
                         parts: [String: (mimeType: String, data: Data)],
                         maxOutputBytes: Int) -> String? {
         guard !parts.isEmpty, containsCIDReferences(html) else { return html }
-        let pattern = #"(src\s*=\s*)(['"]?)cid:([^'"\s>]+)\2"#
+        let pattern = #"(src[\s]*=[\s]*)(['"]?)cid:([^'"\s>]+)\2"#
         guard let re = try? NSRegularExpression(
             pattern: pattern, options: [.caseInsensitive]) else { return html }
         let ns = html as NSString
@@ -144,9 +143,11 @@ enum CIDImageInliner {
             total += (part.data.count + 2) / 3 * 4 + 64
             if total > maxOutputBytes { return nil }
         }
-        let result = NSMutableString(string: html)
-        // Walk matches reverse so range offsets stay valid.
-        for match in matches.reversed() {
+        // Built in one pass: replacing in place moves the rest of the body
+        // once per image.
+        let result = NSMutableString()
+        var copied = 0
+        for match in matches {
             guard match.numberOfRanges >= 4,
                   match.range(at: 3).location != NSNotFound else { continue }
             let rawCID = ns.substring(with: match.range(at: 3))
@@ -154,9 +155,11 @@ enum CIDImageInliner {
             guard let part = parts[key] else { continue }
             let uri = dataURI(mimeType: part.mimeType, data: part.data)
             let prefix = ns.substring(with: match.range(at: 1))
-            let replacement = "\(prefix)\"\(uri)\""
-            result.replaceCharacters(in: match.range, with: replacement)
+            result.append(ns.substring(with: NSRange(location: copied, length: match.range.location - copied)))
+            result.append("\(prefix)\"\(uri)\"")
+            copied = NSMaxRange(match.range)
         }
+        result.append(ns.substring(from: copied))
         return result as String
     }
 

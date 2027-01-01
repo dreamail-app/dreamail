@@ -194,8 +194,10 @@ struct ComposeView: View {
     @State private var helpMeWriteImages: [String: [MIMEBuilder.Attachment]] = [:]
     /// The stop notice (length cut, refusal) of the request in flight.
     @State private var aiStopNotice: String?
-    /// The account's earlier messages to the chips, keyed by From and chips.
-    @State private var pastMessagesCache: (key: String, texts: [String])?
+    /// The habits (no text) of the account's earlier messages, keyed by From,
+    /// chips, exclusions and "Write like me". Gone with this window.
+    @State private var writingStyleCache: [[String]: WritingStyle] = [:]
+    @AppStorage(WritingStyle.settingKey) private var writeLikeMe = false
     @State private var aiTask: Task<Void, Never>?
     @State private var aiGeneration = 0
     @State private var error: String?
@@ -255,7 +257,8 @@ struct ComposeView: View {
     @State private var decryptingQuote = false
     /// Suggested replies for an empty reply body (chips above the quote pill).
     private enum ReplySuggestions: Equatable {
-        case idle, loading([String]), ready([String]), failed(String), dismissed
+        /// `waiting`: asked for, held until the From key lookup ends (DEC-106).
+        case idle, waiting, loading([String]), ready([String]), failed(String), dismissed
 
         var replies: [String] {
             switch self {
@@ -263,7 +266,12 @@ struct ComposeView: View {
             default: return []
             }
         }
-        var loading: Bool { if case .loading = self { return true }; return false }
+        var loading: Bool {
+            switch self {
+            case .waiting, .loading: return true
+            default: return false
+            }
+        }
         var error: String? { if case .failed(let error) = self { return error }; return nil }
     }
     @State private var suggestions: ReplySuggestions = .idle
@@ -272,7 +280,7 @@ struct ComposeView: View {
     /// Captured when a generation starts — resolving per render would re-read
     /// and re-decode the provider list from UserDefaults on every keystroke.
     @State private var suggestionsModelName: String?
-    @AppStorage(MailStore.suggestRepliesKey) private var suggestRepliesEnabled = true
+    @AppStorage(SuggestedReplies.automaticKey) private var suggestAutomatically = false
     @AppStorage(InlineSuggestions.settingKey) private var writingSuggestions = false
     @State private var inlineRepliedCache: Message?
     /// Body focus is a plain Bool (not FocusState) because the body is an
@@ -1981,7 +1989,7 @@ struct ComposeView: View {
                     modelName: suggestionsModelName,
                     error: suggestions.error,
                     pick: { insertSuggestedReply($0) },
-                    regenerate: { suggestReplies() },
+                    regenerate: { startSuggestions(asked: true) },
                     dismiss: {
                         withAnimation(.spring(duration: 0.25, bounce: 0)) {
                             dismissSuggestions()
@@ -2001,8 +2009,9 @@ struct ComposeView: View {
 
             // The quoted original stays collapsed behind this pill (Gmail's
             // "…"). Clicking inlines it into the editor for viewing/editing.
-            // Polish shares the pill's row (more room for the text); alone when there is no pill.
-            if quotePillShown || polishChipShown {
+            // Polish and Suggest replies (never both) share the pill's row (more
+            // room for the text); alone when there is no pill.
+            if quotePillShown || polishChipShown || suggestButtonShown {
                 HStack(spacing: 8) {
                     if !quotedTail.isEmpty {
                         Button {
@@ -2039,6 +2048,9 @@ struct ComposeView: View {
                     }
                     if polishChipShown {
                         PolishChip { helpMeWrite(.polish) }
+                    }
+                    if suggestButtonShown {
+                        SuggestRepliesChip { startSuggestions(asked: true) }
                     }
                     Spacer(minLength: 0)
                 }
@@ -3352,13 +3364,14 @@ struct ComposeView: View {
 
     private func forwardContextLabel(from original: Message) -> String {
         if request.forward {
-            let who = MessageParser.displayName(fromHeader: original.fromHeader)
+            let who = LinkHoverLabel.displayAddress(MessageParser.displayName(fromHeader: original.fromHeader))
             let head = request.forwardAll
                 ? "Forwarding conversation"
                 : "Forwarding message from \(who)"
             return "\(head) · Starts a new conversation"
         }
-        return "Replying to \(MessageParser.displayName(fromHeader: original.fromHeader))"
+        let who = LinkHoverLabel.displayAddress(MessageParser.displayName(fromHeader: original.fromHeader))
+        return "Replying to \(who)"
     }
 
     /// The messages of `messages` that have files, as not loaded yet.
@@ -3463,9 +3476,10 @@ struct ComposeView: View {
     private var suggestionsEligible: Bool {
         replyTo != nil && !request.forward && editingDraft == nil
             && request.restore == nil
-            && suggestRepliesEnabled
             && composeToolVisible(.ai)
             && !encryptsOutgoing
+            // Not even with Encrypt turned off by hand.
+            && !encryptedOriginal && !holdsDecryptedContent
     }
 
     private var authoredHeadIsEmpty: Bool {
@@ -3480,15 +3494,41 @@ struct ComposeView: View {
                 || suggestions.error != nil)
     }
 
-    /// Auto-start on open for a fresh reply — the chips appear where the reply
-    /// is written, so there's no separate button to find (or wait on).
+    private var suggestButtonShown: Bool {
+        SuggestedReplies.offersButton(automatic: suggestAutomatically, eligible: suggestionsEligible,
+                                      textIsEmpty: authoredHeadIsEmpty, stripShown: suggestionsStripVisible,
+                                      drafting: drafting)
+    }
+
+    /// As the reply opens, and again when the key lookup ends: the automatic
+    /// start (only by choice, DEC-328), or a press that was waiting.
     private func suggestRepliesIfEligible() {
-        guard suggestionsEligible, suggestions == .idle,
-              request.prefillBody == nil, authoredHeadIsEmpty else { return }
-        // Wait for From and its key lookup (DEC-106): the OpenPGP default
-        // may turn Encrypt on. The lookup's end asks again.
-        guard !PGPFeatures.isEnabled || (pgpLookupSettled && !fromEmail.isEmpty) else { return }
-        suggestReplies()
+        if suggestions == .waiting {
+            startSuggestions(asked: true)
+        } else if suggestions == .idle, request.prefillBody == nil {
+            startSuggestions(asked: false)
+        }
+    }
+
+    /// The only way to a request. It waits for From and its key lookup
+    /// (DEC-106): the OpenPGP default may turn Encrypt on. The lookup's end
+    /// asks again.
+    private func startSuggestions(asked: Bool) {
+        switch SuggestedReplies.step(
+            asked: asked, automatic: suggestAutomatically, eligible: suggestionsEligible,
+            textIsEmpty: authoredHeadIsEmpty,
+            lookupPending: PGPFeatures.isEnabled && (!pgpLookupSettled || fromEmail.isEmpty)) {
+        case .send:
+            suggestReplies()
+        case .wait where asked:
+            dismissSuggestions()
+            suggestions = .waiting
+        case .nothing where suggestions == .waiting:
+            // Text typed or Encrypt on meanwhile: the press is dropped.
+            dismissSuggestions()
+        case .wait, .nothing:
+            break
+        }
     }
 
     /// The message the chips answer: the newest inbound in the thread. Reply
@@ -3647,11 +3687,7 @@ struct ComposeView: View {
         }
         let recipients = aiRecipients
         let (forwarding, from, subjectLine) = (request.forward, fromEmail, subject)
-        let makePrompt: @MainActor @Sendable ([String]) -> String = { past in
-            let hint = HelpMeWrite.hint(refining: refining, draft: head, instruction: instruction,
-                                        conversation: conversationText,
-                                        pastMessages: past.joined(separator: "\n"))
-            let style = LLMPrompts.styleContext(hint: hint, pastMessages: past)
+        let makePrompt: @MainActor @Sendable (String) -> String = { style in
             if refining {
                 return LLMPrompts.refine(edit, instruction: instruction, text: head, style: style)
             }
@@ -3666,26 +3702,38 @@ struct ComposeView: View {
         }
         startAIProposal(range: NSRange(location: 0, length: (head as NSString).length),
                         resolved: resolved, excluding: Set(conversation.map(\.id)),
-                        prompt: makePrompt)
+                        hint: {
+                            HelpMeWrite.hint(refining: refining, draft: head, instruction: instruction,
+                                             conversation: conversationText, past: $0)
+                        }, prompt: makePrompt)
     }
 
-    /// The account's earlier messages to the recipient chips, for the style
-    /// context: read off the main thread, once per compose while the From
-    /// account and the chips stay the same.
-    private func helpMeWritePastMessages(excluding ids: Set<String>) async -> [String] {
+    /// How the From account writes to the recipient chips: read off the main
+    /// thread, once per compose while the key stays the same. The messages'
+    /// text is read, each time, only for a model on this Mac (DEC-330).
+    private func writingStyle(excluding ids: Set<String>, resolved: LLMTaskRunner.Resolved?,
+                              hint: (HelpMeWrite.Past) -> HelpMeWrite.StyleHint) async -> StyleContext {
         let recipients = toTokens + ccTokens
-        let key = ([fromAccountId] + HelpMeWrite.addresses(recipients).sorted()).joined(separator: "\u{1e}")
-        if let cached = pastMessagesCache, cached.key == key { return cached.texts }
-        let texts = await store.sentMessages(accountId: fromAccountId, to: recipients)
-            .filter { !ids.contains($0.id) }
-            .map(LLMPrompts.authoredText)
-        pastMessagesCache = (key, texts)
-        return texts
+        let key = [fromAccountId, "\(writeLikeMe)"] + HelpMeWrite.addresses(recipients).sorted() + ids.sorted()
+        let read = try? await WritingStyle.read(
+            from: store.db, accountId: fromAccountId, recipients: recipients, excluding: ids,
+            beyond: writeLikeMe, named: fromEmail.caseInsensitiveCompare(fromAccountId) == .orderedSame,
+            cached: writingStyleCache[key], hint: hint)
+        // A failed or cancelled read (typing went on) is not kept.
+        if let read { writingStyleCache[key] = read }
+        // Nor is an older one used: its sender name may be another address's.
+        let style = read ?? WritingStyle()
+        let hint = hint(style.past)
+        let texts = await LLMTaskRunner.staysOnThisMac(resolved)
+            ? await WritingStyle.texts(from: store.db, ids: style.sampleIDs(for: hint)) : []
+        let signature = ComposeSignature.split(String(body_[..<(quoteStartInBody ?? body_.endIndex)]))?.signature
+        return StyleContext(hint: hint, style: style, texts: texts, signature: signature ?? "")
     }
 
     private func startAIProposal(range: NSRange, resolved: LLMTaskRunner.Resolved?,
                                  excluding ids: Set<String>,
-                                 prompt makePrompt: @escaping @MainActor @Sendable ([String]) -> String) {
+                                 hint: @escaping (HelpMeWrite.Past) -> HelpMeWrite.StyleHint,
+                                 prompt makePrompt: @escaping @MainActor @Sendable (String) -> String) {
         // Every AI request on the body starts here: none with Encrypt on.
         guard !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }
         guard let proposal = ComposeAIProposal(body: body_, range: range) else { return }
@@ -3698,14 +3746,14 @@ struct ComposeView: View {
         aiStopNotice = nil
         error = nil
         aiTask = Task { @MainActor in
-            let past = await helpMeWritePastMessages(excluding: ids)
+            let style = await writingStyle(excluding: ids, resolved: resolved, hint: hint)
             guard !Task.isCancelled, aiGeneration == generation, !didFinish,
                   !encryptsOutgoing, !holdsPlaintextForPGPDefault else { return }
-            let prompt = makePrompt(past)
+            let prompt = style.prompt(makePrompt)
             var result = proposal
             do {
                 for try await piece in LLMTaskRunner.stream(
-                    task: .drafts, prompt: prompt, using: resolved,
+                    task: .drafts, prompt: prompt.text, onThisMac: prompt.onThisMac, using: resolved,
                     onNotice: { notice in
                         guard aiGeneration == generation else { return }
                         aiStopNotice = notice
@@ -3923,13 +3971,15 @@ struct ComposeView: View {
                         || encryptedOriginal || holdsDecryptedContent)
                     && !slashActive && !didFinish
             },
-            context: {
-                // Help me write's per-compose cache (From + recipient chips),
-                // read off the main thread; the replied message is quoted.
-                let past = await helpMeWritePastMessages(excluding: Set(original.map { [$0.id] } ?? []))
-                return InlineSuggestions.context(
-                    subject: subject, recipients: aiRecipients, original: inlineRepliedMessage(),
-                    ownerSamples: past)
+            context: { prefix in
+                var context = InlineSuggestions.context(
+                    subject: subject, recipients: aiRecipients, original: inlineRepliedMessage())
+                let quoted = context.quotedBody
+                // The replied message is quoted, so it is not a sample.
+                context.style = await writingStyle(
+                    excluding: Set(original.map { [$0.id] } ?? []), resolved: LLMTaskRunner.resolve(.suggest),
+                    hint: { LLMPrompts.inlineHint(prefix: prefix, quotedBody: quoted, past: $0) })
+                return context
             })
     }
 
@@ -4576,7 +4626,8 @@ struct ComposeView: View {
         let held = holdsPlaintextForPGPDefault
         defer {
             pgpLookupSettled = true
-            // What waited for the lookup: suggested replies, and a save the
+            // What waited for the lookup: suggested replies (automatic or
+            // asked for with the button), and a save the
             // gate held (also when the default ended with Encrypt off).
             suggestRepliesIfEligible()
             if held && hasContent { scheduleAutosave() }

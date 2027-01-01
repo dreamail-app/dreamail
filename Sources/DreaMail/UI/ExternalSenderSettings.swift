@@ -23,6 +23,7 @@ struct ExternalSenderSettings: View {
                                          security: .startTLS, username: "")
             }
             .accessibilityIdentifier("settings.account.externalSender.add.\(accountId)")
+            .accentTextTint()
         }
         .sheet(item: $editing) { sender in
             ExternalSenderEditor(accountId: accountId, isNew: addingNew, sender: sender)
@@ -46,6 +47,7 @@ private struct ExternalSenderRow: View {
                 Text(sender.email).fontWeight(.medium)
                 Spacer()
                 Button("Edit Info…", action: edit)
+                    .accentTextTint()
             }
             Text("Send through \(sender.host) from DreaMail")
             Text("\(sender.connectionText). \(status)")
@@ -60,14 +62,17 @@ private struct ExternalSenderRow: View {
                     .onSubmit(save)
                     .accessibilityLabel("SMTP password for \(sender.email)")
                 Button("Save", action: save).disabled(password.isEmpty)
+                    .accentTextTint()
                 if sender.password != .notSaved {
                     Button("Remove Password") {
                         store.removeExternalSenderPassword(email: sender.email, accountId: accountId)
                         result = nil
                     }
+                        .accentTextTint()
                 }
                 Button(testing ? "Testing…" : "Test Connection", action: test)
                     .disabled(testing || (password.isEmpty && sender.password != .saved))
+                    .accentTextTint()
             }
             if let result {
                 Text(result.text)
@@ -157,9 +162,11 @@ private struct ExternalSenderEditor: View {
                         store.removeExternalSender(email: sender.email, accountId: accountId)
                         dismiss()
                     }
+                        .accentTextTint()
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .accentTextTint()
                 Button(isNew ? "Add Address" : "Save Changes") {
                     store.saveExternalSender(trimmed, accountId: accountId)
                     dismiss()

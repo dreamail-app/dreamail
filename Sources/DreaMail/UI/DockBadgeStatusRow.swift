@@ -19,6 +19,7 @@ struct DockBadgeStatusRow: View {
                     Button("Open Notification Settings…") {
                         Notifier.openNotificationSettings()
                     }
+                        .accentTextTint()
                 }
             }
         }

@@ -85,9 +85,9 @@ jobs:
       - name: Check the pending fragments
         run: python3 scripts/collect_docs.py --check
 
-      # Only a consolidation branch (`docs/collect-...`) edits the shared
-      # documents, and each branch edits only its own fragment. The branch
-      # name goes through the environment, never into the script text.
+      # Only a consolidation branch (`docs/collect-...`), or the release train
+      # that carries it, edits the shared documents, and each branch edits
+      # only its own fragment. The branch name goes through the environment, never into the script text.
       - name: Check that the shared documents are not edited directly
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'HEAD^1' || '' }}
@@ -108,7 +108,9 @@ jobs:
   # file is documentation that neither the build nor a test reads
   # (.github/scripts/needs-build.py has the list), and not on a push to main
   # whose tree a full pull request run already tested (DEC-258,
-  # .github/scripts/tree-proof.py; never when .github/ changed). A pull
+  # .github/scripts/tree-proof.py; never when .github/ changed), and not on a
+  # release of a commit of main that is already green by the rules of `make
+  # release` (DEC-327, run-ci.sh --check). A pull
   # request into main compares its merge commit with main; a push to main compares with the
   # last commit whose run on main passed (a push run or a manual one, which
   # is always full: DEC-298), so the commits of a push run
@@ -186,14 +188,34 @@ jobs:
           BASE: ${{ steps.green.outputs.sha }}
         run: python3 .github/scripts/tree-proof.py "$BASE" >> "$GITHUB_OUTPUT"
 
+      # `make release` publishes only a commit whose macOS jobs all passed, so
+      # its release run would repeat them. The same script gives the verdict,
+      # only reading past runs. Not proved, a failed lookup or a tag on a
+      # commit that main's first-parent line does not hold: everything runs.
+      - name: Check whether the released commit already passed
+        id: released
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if .github/scripts/run-ci.sh --check main "$GITHUB_SHA" > /dev/null; then
+            echo "proved=true" >> "$GITHUB_OUTPUT"
+            echo "macOS jobs skipped: $GITHUB_SHA already passed them on main (see the log of Changed files)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Decide whether to build and test
         id: decide
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'HEAD^1' || github.event_name == 'push' && steps.green.outputs.sha || '' }}
           PROVED: ${{ steps.proof.outputs.run }}
+          RELEASED: ${{ steps.released.outputs.proved }}
         run: |
           if [ -n "$PROVED" ]; then
             echo "Tree already proved by run $PROVED: no build" >&2
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          elif [ "$RELEASED" = true ]; then
+            echo "Released commit already passed on main: no build" >&2
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
             python3 .github/scripts/needs-build.py "$BASE" >> "$GITHUB_OUTPUT"
@@ -225,7 +247,7 @@ jobs:
     name: Unit tests & build
     needs: changes
     # A skipped job counts as passed for a required check. The job runs
-    # unless `changes` positively found a docs-only change: if `changes`
+    # unless `changes` positively found nothing to test: if `changes`
     # failed, its output is empty and the tests run.
     if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: xcode-27
@@ -348,8 +370,8 @@ jobs:
     name: UI smoke tests (${{ matrix.shard }} of ${{ strategy.job-total }})
     # On every event, so a pull request run is the whole CI and nobody has to
     # start a second, manual run for the same commit. Skipped like `test`
-    # (same condition) when `changes` found a docs-only change; a release and
-    # a manual run always build. A skipped shard reports the unexpanded name
+    # (same condition) when `changes` found nothing to test; a manual run
+    # always builds. A skipped shard reports the unexpanded name
     # `UI smoke tests (${{ matrix.shard }} of ...)`, and a required check
     # would wait forever on it: main requires `CI result` (the last job).
     needs: changes

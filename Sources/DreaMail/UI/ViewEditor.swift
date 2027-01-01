@@ -27,6 +27,7 @@ struct ViewEditor: View {
                     }
                     ForEach(store.accounts) { Text($0.id).tag(String?.some($0.id)) }
                 }
+                    .accentTextTint()
 
                 Picker("Label", selection: Binding(get: { pickedLabel?.name ?? labelName },
                                                    set: { labelName = $0 })) {
@@ -40,12 +41,14 @@ struct ViewEditor: View {
                         Text(label.name).tag(String?.some(label.name))
                     }
                 }
+                    .accentTextTint()
 
                 Picker("Category", selection: $view.category) {
                     ForEach(categories, id: \.0) { value, name in
                         Text(name).tag(value)
                     }
                 }
+                    .accentTextTint()
 
                 TextField("From contains", text: $view.senderContains, prompt: Text("e.g. angellist.com or Rohan"))
 
@@ -63,6 +66,7 @@ struct ViewEditor: View {
                         store.deleteView(view)
                         dismiss()
                     }
+                        .accentTextTint()
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }

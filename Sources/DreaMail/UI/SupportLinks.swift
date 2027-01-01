@@ -69,10 +69,13 @@ struct SupportSettings: View {
                 HStack {
                     Button("Report a problem") { NSWorkspace.shared.open(Self.reportProblem) }
                         .accessibilityIdentifier("support.report")
+                        .accentTextTint()
                     Button("Write to us") { NSWorkspace.shared.open(Self.email) }
                         .accessibilityIdentifier("support.email")
+                        .accentTextTint()
                     Button("dreamail.app") { NSWorkspace.shared.open(Self.website) }
                         .accessibilityIdentifier("support.website")
+                        .accentTextTint()
                 }
             }
             .padding(20)

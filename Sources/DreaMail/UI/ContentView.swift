@@ -369,7 +369,6 @@ struct ContentView: View {
         .onChange(of: store.selectedView) {
             store.clearSelection()
             store.clearCheckedThreads()
-            store.resetChips()
             // Sidebar click (or any selectedView write) should land on the
             // real mailbox, not keep a committed `/` search overlay. goTo
             // clears search first; this covers the List selection binding.
@@ -386,6 +385,9 @@ struct ContentView: View {
         .onAppear {
             // The Dock menu reopens the window through it (`MainWindow`).
             MainWindow.openAction = openWindow
+            // The view or filters changed with no window open, so no
+            // `onChange` above read the new list.
+            if store.requestedList != store.currentList { store.reloadThreads() }
             store.readingPaneHiddenForCompose = effectivePaneHidden
             // No `openDetail(selectedThreadId)` here: an open conversation is
             // already in the store (`openedThreadId`), and a selection that
@@ -591,9 +593,6 @@ struct ContentView: View {
         .overlay(alignment: .bottomTrailing) {
             if ChatFeatures.isEnabled, ChatShell.shared.panelShown { chatPanel }
             if ContactsPanelShell.shared.panelShown { contactsPanel }
-        }
-        .onChange(of: ChatShell.shared.panelShown) { _, shown in
-            if shown { ContactsPanelShell.shared.panelShown = false }
         }
         // Single ComposeView host for both floating and inline so presentation
         // flips keep editor state. Floating = bottom-trailing card; inline =
@@ -1171,7 +1170,7 @@ struct ContentView: View {
         let frame = ChatPanelLayout.frame(host: host, fullScreen: false, composeSpan: composeSpan)
         return ContactsPanelView(shell: .shared, frame: frame, onExpand: {
             // No room to free (inline or full-screen compose): close, not a dead click.
-            makeRoomForPanel { ContactsPanelShell.shared.panelShown = false }
+            makeRoomForPanel { ContactsPanelShell.shared.close() }
         })
             .padding(.bottom, frame.bottom)
             .padding(.trailing, frame.trailing + askAIPanelWidth + calendarComposeInset)
@@ -1608,17 +1607,18 @@ private extension ContentView {
             // Esc in the Contacts panel clears its search, then closes it.
             if event.keyCode == 53, ContactsPanelShell.shared.escape(from: event.window) { return nil }
             // The Contacts list's arrows, Return and letters are the list's own.
-            if ContactsPanelShell.shared.listOwnsKeys(in: event.window),
-               event.modifierFlags.isDisjoint(with: [.command, .control, .option]) { return event }
+            if ContactsPanelShell.shared.ownsKeys(in: event.window, modifiers: event.modifierFlags) { return event }
             // The Chat panel's keys, while the focus is in it: no mail
             // shortcut fires there; Esc closes it unless typing (DEC-118).
             if ChatFeatures.isEnabled {
                 let shell = ChatShell.shared
                 let responder = event.window?.firstResponder
+                let card = shell.card(in: event.window)
+                let composeFocused = card?.composeFocused == true, editFocused = card?.editFocused == true
                 // ⌘V of an image or files in the compose box: chips.
                 if event.charactersIgnoringModifiers == "v",
                    event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                   shell.composeFocused, shell.ownsFocus(responder), let id = shell.openedId,
+                   composeFocused, shell.ownsFocus(responder), let id = shell.openedId,
                    shell.canSend(id), shell.attach(pasteboard: .general, to: id) {
                     return nil
                 }
@@ -1632,13 +1632,14 @@ private extension ContentView {
                         || (shell.fullScreen && !shell.minimized && !TextFocus.isEditing(responder)),
                     editingText: TextFocus.isEditing(responder),
                     mentionOpen: shell.mentionListShown,
-                    composeEmpty: shell.composeFocused && shell.editing == nil
+                    composeEmpty: composeFocused && shell.editing == nil
                         && (shell.openedId.flatMap { shell.drafts[$0] } ?? "").isEmpty
-                        && (shell.openedId.flatMap { shell.uploads[$0] } ?? []).isEmpty) {
+                        && (shell.openedId.flatMap { shell.uploads[$0] } ?? []).isEmpty,
+                    repeatedInField: event.isARepeat && (composeFocused || editFocused)) {
                 case .mail: break
                 case .format(let style):
                     if let id = shell.openedId {
-                        shell.format(style, in: shell.editFocused ? ChatShell.editKey(id) : id,
+                        shell.format(style, in: editFocused ? ChatShell.editKey(id) : id,
                                      textView: responder as? NSTextView)
                     }
                     return nil
@@ -1661,17 +1662,17 @@ private extension ContentView {
                 case .leaveCompose:
                     // Esc in a message being edited cancels the edit and goes
                     // back to the compose box (Chat web).
-                    if shell.editFocused {
-                        shell.cancelEdit()
-                        shell.composeFocusRequest += 1
+                    if editFocused {
+                        shell.leaveEdit()
                         return nil
                     }
                     // Into the card, so the next Esc closes the panel.
-                    event.window?.makeFirstResponder(shell.focusAnchor)
+                    event.window?.makeFirstResponder(card?.view)
                     return nil
                 case .newLine:
                     (responder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)
                     return nil
+                case .heldReturn: return nil
                 }
             }
             // ⇧⌘↩ toggles side-by-side compose (conversation | draft). Runs
@@ -2519,7 +2520,24 @@ struct Sidebar: View {
                 .padding(.horizontal, 12).padding(.top, 8)
                 .help("Fictional mail only — Gmail sync and sending are disabled")
             }
-            if let release = updates.available {
+            if let version = updates.restartVersion {
+                HStack(spacing: 7) {
+                    Image(systemName: "arrow.clockwise.circle.fill")
+                        .font(.system(size: 12))
+                        .accessibilityHidden(true)
+                    Text(UpdateChecker.restartNotice(version))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button(updates.installing ? "Restarting…" : "Restart") {
+                        Task { await updates.restartToInstalledVersion() }
+                    }
+                        .buttonStyle(.borderless)
+                        .accentTextTint()
+                        .disabled(updates.activity != .idle)
+                }
+                .padding(.horizontal, 12).padding(.top, 8)
+            } else if let release = updates.available {
                 Button {
                     updates.openUpdate()
                 } label: {
@@ -2989,10 +3007,10 @@ struct SearchResultsPanel: View {
             HStack(spacing: 9) {
                 avatar(for: contact.name.isEmpty ? contact.email : contact.name)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(contact.name.isEmpty ? contact.email : contact.name)
+                    Text(LinkHoverLabel.displayAddress(contact.name.isEmpty ? contact.email : contact.name))
                         .font(.system(size: 13)).lineLimit(1)
                     if !contact.name.isEmpty {
-                        Text(contact.email)
+                        Text(LinkHoverLabel.displayAddress(contact.email))
                             .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -3015,7 +3033,7 @@ struct SearchResultsPanel: View {
                     Text(typedWordsBold(thread.subject.isEmpty ? "(no subject)" : thread.subject))
                         .font(.system(size: 13, weight: thread.isUnread ? .semibold : .regular))
                         .lineLimit(1)
-                    Text(thread.participants.isEmpty ? thread.snippet : thread.participants)
+                    Text(thread.participants.isEmpty ? thread.snippet : LinkHoverLabel.displayAddress(thread.participants))
                         .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)

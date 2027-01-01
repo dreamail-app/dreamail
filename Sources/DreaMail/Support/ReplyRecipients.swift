@@ -53,6 +53,14 @@ enum ReplyRecipients {
                 ownAddresses: ownAddresses, replyAll: replyAll)
     }
 
+    /// Whether the message details list `Reply-To`, as Gmail web: it names an
+    /// address that `From` does not. Addresses only, without regard to case;
+    /// a missing, not yet recorded (nil) or unreadable header shows nothing.
+    static func showsReplyTo(from: String, replyTo: String?) -> Bool {
+        let senders = Set((addresses(in: from) + [MessageParser.emailAddress(from)]).map { $0.lowercased() })
+        return addresses(in: replyTo ?? "").contains { !senders.contains($0.lowercased()) }
+    }
+
     private static func addresses(in header: String) -> [String] {
         MessageParser.splitAddresses(header)
             .map { MessageParser.emailAddress($0) }

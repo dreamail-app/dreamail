@@ -7,6 +7,102 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.14.7] - 2026-12-31
+
+- **Menu icons stay visible on the highlighted item.** The icon now has the
+  colour of the item's text, as in other Mac menus; it used to stay blue on the
+  blue highlight. The coloured dots of labels and accounts are unchanged, and
+  the Calendar panel's "Calendars" menu now shows each calendar's colour.
+- **A crafted message can no longer freeze the app.** Some malformed messages
+  could keep DreaMail busy for minutes. It now reads, quotes and exports them
+  at normal speed; ordinary mail looks the same.
+- **Example address no longer blue.** In Settings, the example in the "Add a
+  sender" field looked like a link; it is now plain placeholder text.
+- **AI writes more like you, and hosted models no longer get your earlier
+  mail.** Help me write and writing suggestions used to send up to three of
+  your earlier messages to the same people. A hosted model now gets only a
+  short description of your habits, worked out on your Mac: usual greeting and
+  closing, length, tu or Lei, tone, lists, exclamation marks and emoji. A model
+  on this Mac still gets the messages. The draft and the conversation you
+  answer are sent as before (#697).
+- **Write like me.** Settings → AI → "Write like me", off by default, also
+  looks at your other sent messages in the same language when you have written
+  little to the recipients. "See what is sent…" shows the lines a
+  hosted model gets for a new message; the tone of a draft or of a
+  conversation can change them (#697).
+- **A click opens a message sooner.** DreaMail reads the text from this Mac
+  when you press the mouse button, so it is ready when you release it. Going
+  back to a conversation you just left is faster too. A press alone still
+  selects nothing, marks nothing as read and contacts no server.
+- **See and edit who is blocked.** Settings → "Blocked senders" lists every
+  address blocked in DreaMail. Unblock one there, or type an address to block
+  it, after a confirmation; your own addresses and aliases are refused. The
+  list is DreaMail's own: blocks made in Gmail are not shown, and these are not
+  sent to Gmail (#695).
+- **Suggested replies when you ask for them.** An empty reply now has a
+  "Suggest replies" button, and nothing is sent to an AI model until you press
+  it. To get suggestions at every reply as before, turn on Settings → AI →
+  "Suggest replies automatically when you reply": it is off by default, also
+  if the older setting was on (#694).
+- **⌘Z after a pasted image undoes one step.** What you typed or deleted
+  right after pasting an image in a message could be undone together with
+  the image. It is now a step of its own, and so is typing after a
+  signature change, or after ":)" becomes 🙂 in a chat.
+- **No more "Nothing in Inbox" at launch.** The list no longer says it is
+  empty before it has read the mail on this Mac, at launch or when you leave
+  an empty view, search or filter. DreaMail also no longer asks Gmail for
+  older mail at that moment.
+- **An empty label no longer asks Gmail again and again after an error.** It
+  asks once, then shows "Load older conversations" to try again.
+- **A filter no longer follows you to another view** when a notification
+  reopens the window.
+- **See where a reply goes.** The details of a message ("to me ⌄") now have a
+  "Reply-to" line when replies go to an address other than the sender's.
+- **Look-alike sender domains are shown for what they are.** When a sender's
+  or Reply-To domain uses letters of another alphabet to look like a Latin
+  one (`pаypal.com` with a Cyrillic "а"), DreaMail shows its `xn--` form.
+  Domains such as `münchen.de` stay readable, and copying, replying and
+  blocking still use the real address. Links follow the same, wider rule, and
+  Chinese, Japanese and Korean domains in links now stay readable too.
+- **A crafted sender can no longer freeze DreaMail.** A very long word or run
+  of accents in the sender's name could hang the list or an opened message.
+- **Restart after an update made outside DreaMail.** When `brew upgrade`
+  replaces the app while it is open, DreaMail now says "DreaMail X is
+  installed. Restart to use it." with a Restart button, and no longer offers
+  to download the version already on the Mac. Only a complete copy signed by
+  the same developer is offered.
+- **Readable Settings in the dark theme.** The pickers and buttons of Settings,
+  of the "New view" sheet and "Use Gmail's Order" are now written in a lighter
+  accent colour, above 4.5:1 contrast, and so are the pencil and trash icons.
+  With a dark accent of your own, accent text is lighter than before (#709).
+
+## [0.14.6] - 2026-12-29
+
+- **Sync no longer repeats when every new message is too large to read.** Three
+  or more new messages over DreaMail's own reading limits, and nothing else,
+  looked like a failure of the whole account, so the same sync ran again until
+  other mail arrived. One message with parts nested very deeply did the same on
+  its own. They are now skipped, as other unreadable messages already were, and
+  older mail keeps loading, without that message only.
+- **Schedule send no longer ignores the click after the minute turns.** In
+  "Pick date & time", a time you have not changed now follows the clock, and a
+  time you chose that has since passed says so and turns the button off.
+- **A reply you have not seen yet stays in the Inbox.** Archiving, snoozing or
+  marking a conversation as read also changed a reply that had reached Gmail
+  but not yet this Mac, so it was never shown. It now stays in the Inbox,
+  unread, and brings the conversation back at the next sync, also when the
+  change was made offline. Conversations that began before the mail kept on
+  this Mac, and those with a draft, still change as a whole.
+- **The Calendar event editor no longer jumps.** Its title field could change
+  height by itself and move the whole form by a few points, sometimes right
+  under a click (#712).
+- **Esc no longer hides the reading pane.** With nothing else to close, it
+  used to turn the pane off until you showed it again. Only its toolbar button and
+  ⌥⌘0 do that now; Esc still closes everything else, one thing at a time.
+- **The × of an event's notification is easier to click.** In the Calendar
+  editor it was tiny and sometimes ignored the click. The × of Google Meet has
+  the larger area too (#712).
+
 ## [0.14.5] - 2026-12-27
 
 - **"All accounts" shows each conversation's account.** A dot in the

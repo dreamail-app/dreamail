@@ -121,6 +121,24 @@ struct SuggestedRepliesStrip: View {
     }
 }
 
+/// Asks for the suggestions; on the quote pill's row, like Polish.
+struct SuggestRepliesChip: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label("Suggest replies", systemImage: "sparkles")
+                .font(.system(size: 11.5, weight: .medium))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(.accentForeground.opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Suggest replies with AI")
+        .accessibilityIdentifier("compose.suggestReplies")
+    }
+}
+
 /// Gentle opacity pulse so loading placeholders read as "working", not stuck.
 private struct SuggestedReplyShimmer: ViewModifier {
     @State private var dim = false

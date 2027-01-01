@@ -74,23 +74,40 @@ enum HelpMeWrite {
         Set(recipients.map { MessageParser.emailAddress($0).lowercased() }.filter { $0.contains("@") })
     }
 
-    /// A sent, unencrypted message with one of `addresses` as a whole To or
-    /// Cc address ("ann@x" never matches "joann@x").
-    static func isStyleSample(_ message: Message, to addresses: Set<String>) -> Bool {
-        guard message.isEncrypted != true,
-              message.labelIds.split(separator: " ").contains("SENT") else { return false }
+    /// A sent, unencrypted message, not a draft, not in Spam or Trash and
+    /// not one whose send can still be undone (`SentEcho`),
+    /// with one of `addresses` as a whole To or Cc address ("ann@x" never
+    /// matches "joann@x"); nil: to anyone.
+    static func isStyleSample(_ message: Message, to addresses: Set<String>?) -> Bool {
+        let labels = Set(message.labelIds.split(separator: " "))
+        guard message.isEncrypted != true, !SentEcho.isEcho(message), labels.contains("SENT"),
+              labels.isDisjoint(with: ["DRAFT", "SPAM", "TRASH"]) else { return false }
+        guard let addresses else { return true }
         return MessageParser.splitAddresses(message.toHeader + "," + message.ccHeader).contains {
             addresses.contains(MessageParser.emailAddress($0).lowercased())
         }
     }
 
-    enum Register: String, Equatable {
+    enum Register: String, Equatable, Sendable {
         case formal, informal
+    }
+
+    /// What the hints need of the user's earlier messages to the recipients:
+    /// their language and how many markers of each register they hold.
+    struct Past: Equatable, Sendable {
+        var language: String?
+        var formal = 0
+        var informal = 0
+
+        init(_ text: String = "") {
+            language = languageName(text)
+            (formal, informal) = markers(in: text)
+        }
     }
 
     /// The language and register a draft should follow, read from text the
     /// app has: no model call. Nil parts are left to the model.
-    struct StyleHint: Equatable {
+    struct StyleHint: Equatable, Sendable {
         var language: String?
         var register: Register?
         /// A rewrite or a continuation of the draft: `language` is the
@@ -102,11 +119,10 @@ enum HelpMeWrite {
     /// earlier messages to the recipients, then the user's own notes.
     /// Register from the conversation and the earlier messages together,
     /// else the notes.
-    static func styleHint(conversation: String, pastMessages: String,
+    static func styleHint(conversation: String, past: Past,
                           notes: String) -> StyleHint {
-        let language = [conversation, pastMessages, notes].lazy
-            .compactMap(languageName).first
-        let register = register(of: conversation + "\n" + pastMessages) ?? register(of: notes)
+        let language = languageName(conversation) ?? past.language ?? languageName(notes)
+        let register = register(of: conversation, past: past) ?? register(of: notes)
         return StyleHint(language: language, register: register)
     }
 
@@ -114,10 +130,10 @@ enum HelpMeWrite {
     /// after a version) keeps the draft's language (DEC-273); Create, also
     /// from notes, follows the conversation (DEC-138).
     static func hint(refining: Bool, draft: String, instruction: String,
-                     conversation: String, pastMessages: String) -> StyleHint {
+                     conversation: String, past: Past) -> StyleHint {
         refining
-            ? draftHint(draft: draft, conversation: conversation, pastMessages: pastMessages)
-            : styleHint(conversation: conversation, pastMessages: pastMessages,
+            ? draftHint(draft: draft, conversation: conversation, past: past)
+            : styleHint(conversation: conversation, past: past,
                         notes: instruction + "\n" + draft)
     }
 
@@ -130,9 +146,9 @@ enum HelpMeWrite {
     /// conversation's or the earlier messages' (DEC-273). Nil language when
     /// the draft is too short to tell.
     static func draftHint(draft: String, conversation: String,
-                          pastMessages: String) -> StyleHint {
+                          past: Past) -> StyleHint {
         StyleHint(language: wordCount(draft) >= draftLanguageMinWords ? languageName(draft) : nil,
-                  register: register(of: conversation + "\n" + pastMessages) ?? register(of: draft),
+                  register: register(of: conversation, past: past) ?? register(of: draft),
                   keepsDraftLanguage: true)
     }
 
@@ -172,12 +188,19 @@ enum HelpMeWrite {
     /// Most characters the register check reads.
     static let registerSampleLimit = 4_000
 
-    static func register(of text: String) -> Register? {
-        let lower = String(text.prefix(registerSampleLimit)).lowercased()
-        let range = NSRange(lower.startIndex..., in: lower)
-        let formal = formalMarkers.numberOfMatches(in: lower, range: range)
-        let informal = informalMarkers.numberOfMatches(in: lower, range: range)
+    /// `past` counts together with `text`.
+    static func register(of text: String, past: Past = Past()) -> Register? {
+        var (formal, informal) = markers(in: text)
+        formal += past.formal
+        informal += past.informal
         if formal == informal { return nil }
         return formal > informal ? .formal : .informal
+    }
+
+    private static func markers(in text: String) -> (formal: Int, informal: Int) {
+        let lower = String(text.prefix(registerSampleLimit)).lowercased()
+        let range = NSRange(lower.startIndex..., in: lower)
+        return (formalMarkers.numberOfMatches(in: lower, range: range),
+                informalMarkers.numberOfMatches(in: lower, range: range))
     }
 }

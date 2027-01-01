@@ -232,6 +232,9 @@ enum ChatPanelKeys {
         case leaveCompose
         /// Shift+Return in the compose box: a new line (Return sends, §10.5).
         case newLine
+        /// Return held down: once a save has moved the focus to the compose
+        /// box, its repeats would send the draft there.
+        case heldReturn
         /// ⌘B, ⌘I, ⌘⇧X in the compose box, as Google Chat web.
         case format(ChatCompose.Style)
         /// The @mention list is open: ↑/↓ move, Return or Tab pick, Esc closes.
@@ -245,13 +248,14 @@ enum ChatPanelKeys {
 
     static let escape: UInt16 = 53
     static let returnKey: UInt16 = 36
+    static let enterKey: UInt16 = 76
     static let tab: UInt16 = 48
     static let up: UInt16 = 126
     static let down: UInt16 = 125
 
     static func route(keyCode: UInt16, shift: Bool, command: Bool = false, panelShown: Bool,
                       panelHasFocus: Bool, editingText: Bool, mentionOpen: Bool = false,
-                      composeEmpty: Bool = false) -> Route {
+                      composeEmpty: Bool = false, repeatedInField: Bool = false) -> Route {
         guard panelShown, panelHasFocus else { return .mail }
         if editingText, command {
             switch (keyCode, shift) {
@@ -272,12 +276,31 @@ enum ChatPanelKeys {
         }
         if keyCode == escape { return editingText ? .leaveCompose : .closePanel }
         if keyCode == returnKey, shift, editingText { return .newLine }
+        if [returnKey, enterKey].contains(keyCode), !shift, repeatedInField { return .heldReturn }
         if keyCode == up, editingText, composeEmpty, !shift, !command { return .editLast }
         return .panel
     }
 }
 
 // MARK: - Panel state
+
+/// What one main window's card knows of itself: each window shows its own.
+@MainActor
+final class ChatCard {
+    /// A focusable view covering the card, in no window while only the title
+    /// bar shows: where Esc in the compose box leaves the focus, so the next
+    /// Esc still belongs to the panel.
+    weak var view: NSView?
+    /// The end of the open conversation is in view here.
+    var atEnd = false
+    /// The list has SwiftUI focus (its first responder is not always a view
+    /// inside the card).
+    var listFocused = false
+    /// The compose field has the focus: where ⌘V attaches files.
+    var composeFocused = false
+    /// The edit field has the focus: where Esc cancels and ⌘B formats.
+    var editFocused = false
+}
 
 /// The Chat panel's state and data. Under `DREAMAIL_DEMO=1` it shows
 /// `ChatDemo`'s fictional conversations, in memory, and sends through
@@ -314,13 +337,28 @@ final class ChatShell {
     /// The open card: shown, not minimized. What marks messages read.
     var panelVisible: Bool { panelShown && !minimized }
     /// The message at the top of each conversation's view, so a restored
-    /// card shows what it showed (`ChatConversationView`).
+    /// card shows what it showed (`ChatTranscriptScroll`).
     @ObservationIgnored var scrollAnchors: [String: String] = [:]
+    /// The open conversation's view was at its end: a restore goes there. The
+    /// last window that changed it; what is read asks each card (`endInView`).
+    @ObservationIgnored var atEnd = true
+    /// The newest message there was at the opening, which marks everything
+    /// read; a later one is read at the end only. Nil: none loaded yet; empty:
+    /// put back on screen by an account switch, nothing was opened.
+    @ObservationIgnored private var openingNewest: String?
+    /// Bumped by each message the user sends from here, per conversation:
+    /// its view goes to the end.
+    var sends: [String: Int] = [:]
     /// The open conversation; nil shows the list.
     var openedId: String? {
         didSet {
             // Opening a conversation shows its end; only a restore keeps the place.
-            scrollAnchors = [:]
+            // Not the open one opened again: its view stays where it is.
+            if openedId != oldValue {
+                scrollAnchors = [:]
+                atEnd = true
+                openingNewest = nil
+            }
             if openedId == nil { markReadTask?.cancel(); integration?.close() }
         }
     }
@@ -341,8 +379,6 @@ final class ChatShell {
     var outbox: [String: [ChatMessageItem]] = [:]
     /// Files attached in the compose box, per conversation; in memory only.
     var uploads: [String: [ChatUpload]] = [:]
-    /// The compose field has the focus: where ⌘V attaches files.
-    @ObservationIgnored var composeFocused = false
     /// Conversations whose Send is uploading its files.
     var uploadingSend: Set<String> = []
     /// Each running upload, by chip: removing the chip cancels it.
@@ -381,23 +417,47 @@ final class ChatShell {
     /// started before one never overwrites it.
     @ObservationIgnored fileprivate var reactionChanges: [String: Int] = [:]
     @ObservationIgnored fileprivate var noticeSerial = 0
-    private var demoSpaces: [ChatSpaceItem]
+    var demoSpaces: [ChatSpaceItem]
     private var demoMessages: [String: [ChatMessageItem]]
     private let demoAvatars: [String: NSImage]
     /// The real conversations; nil in the demo and in tests.
     let integration: ChatIntegration?
     /// The fake transport in the demo; nil: Send is off.
     let transport: ChatTransport?
-    /// The panel card's frame in its window's coordinates, and that window,
-    /// for key routing.
-    @ObservationIgnored var panelWindowFrame: CGRect = .zero
-    @ObservationIgnored weak var panelWindow: NSWindow?
-    /// A focusable view covering the card: where Esc in the compose box
-    /// leaves the focus, so the next Esc still belongs to the panel.
-    @ObservationIgnored weak var focusAnchor: NSView?
-    /// The panel's list has SwiftUI focus (its first responder is not
-    /// always a view inside the card).
-    @ObservationIgnored var listFocused = false
+    /// Each main window's card.
+    @ObservationIgnored let cards = NSHashTable<ChatCard>.weakObjects()
+    /// The windows showing the card, not only its title bar.
+    var cardWindows: [NSWindow] { cards.allObjects.compactMap(\.view?.window) }
+    func card(in window: NSWindow?) -> ChatCard? {
+        window.flatMap { window in cards.allObjects.first { $0.view?.window === window } }
+    }
+    /// Reply and an edit ask every window's field for the focus: only the one
+    /// the user is in takes it, or what they type next in another lands there.
+    func takesFocus(_ card: ChatCard, key: NSWindow?) -> Bool {
+        self.card(in: key).map { $0 === card } ?? true
+    }
+    /// The end is in view where the user looks: in the key window, or in
+    /// every card when that one has none (Settings, an image).
+    func endInView(key: NSWindow?) -> Bool {
+        if let card = card(in: key) { return card.atEnd }
+        let shown = cards.allObjects.filter { $0.view?.window != nil }
+        return shown.isEmpty ? atEnd : shown.allSatisfy(\.atEnd)
+    }
+    /// A window with the card can be seen (without cards, any of the app's):
+    /// not covered, in the Dock, or behind a dark or locked screen.
+    var onScreen: Bool {
+        let windows = cardWindows
+        let visible = windows.isEmpty ? NSApp?.occlusionState.contains(.visible) ?? true
+            : windows.contains { $0.occlusionState.contains(.visible) }
+        return visible && !ChatSound.screenLocked()
+    }
+    /// The user has it in front: what marks messages read. A test sets it.
+    /// No card: it shrank to its title bar beside a compose card.
+    @ObservationIgnored lazy var inFront: () -> Bool = { [unowned self] in
+        (NSApp?.isActive ?? false) && !cardWindows.isEmpty && onScreen
+    }
+    /// `key` is the conversation in front: no sound for it.
+    func isViewing(_ key: ChatSpaceItem.Key) -> Bool { openSpace == key && inFront() }
     /// How long an opened conversation stays on screen before it is marked
     /// read (§12): 1 s, Chat's own rule; mail's "Mark a conversation as
     /// read" setting (DEC-123) is for the reading pane.
@@ -424,8 +484,8 @@ final class ChatShell {
     /// The message whose text is being edited in its row (DEC-154); its
     /// text and picks are the field `editKey(spaceId)`'s.
     var editing: Editing?
-    /// The edit field has the focus: where Esc cancels and ⌘B formats.
-    @ObservationIgnored var editFocused = false
+    /// The user chose Edit and its field has not had the focus yet.
+    @ObservationIgnored private var editWantsFocus = false
     /// Text saved and not yet confirmed, by message id: shown at once,
     /// put back on failure.
     var editedText: [String: String] = [:]
@@ -501,6 +561,8 @@ final class ChatShell {
         drafts = drafts.filter { !mine($0.key) }
         for (key, items) in outbox where mine(key) { items.forEach { outboxRefs[$0.id] = nil } }
         outbox = outbox.filter { !mine($0.key) }
+        sends = sends.filter { !mine($0.key) }
+        scrollAnchors = scrollAnchors.filter { !mine($0.key) }
         for (key, files) in uploads where mine(key) {
             for file in files {
                 uploadTasks.removeValue(forKey: file.id)?.cancel()
@@ -568,50 +630,76 @@ final class ChatShell {
     }
 
     /// The rail button and ⌥⌘J: a minimized card opens again, as its bar's click.
-    func toggle() { if minimized { minimized = false } else { panelShown.toggle() } }
+    /// Opening takes the Contacts panel's place, once a changed contact there
+    /// may go: behind the question, messages nobody saw would be marked read.
+    func toggle() {
+        if minimized {
+            minimized = false
+        } else if panelShown {
+            panelShown = false
+        } else {
+            ContactsPanelShell.shared.close { self.panelShown = true }
+        }
+    }
 
     /// Opens a conversation: its messages, read again from Google, and
     /// after a 1 s dwell with the app frontmost it is marked read (§12).
-    /// The demo marks it read in memory at once.
-    func open(_ id: String) {
+    /// The demo marks it read in memory at once. `restored` (an account
+    /// switch) or open already: what came since is read at the end only.
+    func open(_ id: String, restored: Bool = false) {
         guard let space = self.space(id) else { return }
+        let again = openedId == id
         openedId = id
+        if restored { openingNewest = "" }
         mention = nil
         reactionNotice[id] = nil
         guard let integration else {
-            if let index = demoSpaces.firstIndex(where: { $0.id == id }) {
-                demoSpaces[index].unread = false
-                demoSpaces[index].mentioned = false
-            }
+            if !restored { markRead(id) }
             return
         }
         markReadTask?.cancel()
         markReadTask = Task { [weak self] in
             await integration.open(space.key)
             try? await Task.sleep(nanoseconds: Self.markReadDwell)
-            guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
-                  NSApp?.isActive ?? false else { return }
+            guard let self, !Task.isCancelled, self.openedId == id else { return }
+            if !again, !restored { self.openingNewest = nil }
+            let seen = self.allSeen(id)
+            guard self.panelVisible, self.inFront(), seen else { return }
             // Only the dwell is cancelled by leaving: a request already sent
             // runs to its end in a task of its own.
-            Task { await integration.markRead(space.key) }
+            // Opened again: tried at once, whatever failed before.
+            integration.markStumbles[space.key] = nil
+            Task { await integration.markRead(space.key, automatic: true) }
         }
     }
 
     /// Gmail marks a conversation read once it is seen, not only when it
     /// is picked from the list: the card shown or restored on it, a message
-    /// arriving while it is on screen, the app coming to the front. Not
-    /// while closed, minimized or in the background; the same 1 s dwell
-    /// as `open` (the demo at once).
+    /// arriving while it is on screen, the app coming to the front, the
+    /// screen unlocked. Not while closed, minimized, covered or in the
+    /// background; the same 1 s dwell as `open` (the demo at once), or the
+    /// backoff when Google just refused the mark. A message that came after
+    /// the opening is seen when the end is in view.
     func markSeen() {
-        guard panelVisible, let id = openedId, space(id)?.unread == true else { return }
-        guard integration != nil else { return markRead(id) }
+        guard panelVisible, let id = openedId, let space = space(id), space.unread else { return }
+        guard let integration else { return markRead(id) }
+        let wait = max(Self.markReadDwell, UInt64(integration.markWait(space.key) * 1_000_000_000))
         seenTask?.cancel()
         seenTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: Self.markReadDwell)
+            try? await Task.sleep(nanoseconds: wait)
             guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
-                  NSApp?.isActive ?? false else { return }
-            self.markRead(id)
+                  self.inFront(), self.allSeen(id) else { return }
+            Task { await integration.markRead(space.key, automatic: true) }
         }
+    }
+
+    /// The end is in view, or nothing came since the opening.
+    private func allSeen(_ id: String) -> Bool {
+        let loaded = integration?.messages[id]
+        let newest = (loaded?.last { !$0.isOwn } ?? loaded?.last)?.id
+        // Opened with nothing loaded: these are its first messages.
+        if openingNewest == nil { openingNewest = newest }
+        return endInView(key: NSApp?.keyWindow) || newest == openingNewest
     }
 
     /// "Mark as read" in the list's menu (Gmail's label).
@@ -635,17 +723,20 @@ final class ChatShell {
         return space(openedId)?.key
     }
 
-    /// Whether the first responder is inside the panel card: in the card's
-    /// window, its whole visible rect within the card. A mail column or the
-    /// compose card never fits in it, even where the card covers part of it.
+    /// Whether the first responder is inside its window's panel card. What it
+    /// scrolls in tells for it: a small mail view can lie behind the card, and
+    /// one scrolled out of sight has no visible rect, while a mail column or
+    /// the compose card never fits in the card, even where it covers them.
     func ownsFocus(_ responder: NSResponder?) -> Bool {
-        guard panelVisible else { return false }
-        let responderWindow = (responder as? NSWindow) ?? (responder as? NSView)?.window
-        if listFocused, responderWindow != nil, responderWindow === panelWindow { return true }
-        guard panelWindowFrame.width > 0, let view = responder as? NSView,
-              let window = view.window, window === panelWindow else { return false }
-        let rect = view.convert(view.visibleRect, to: nil)
-        return panelWindowFrame.insetBy(dx: -1, dy: -1).contains(rect)
+        guard panelVisible, let card = card(in: (responder as? NSWindow) ?? (responder as? NSView)?.window)
+        else { return false }
+        if card.listFocused { return true }
+        guard var view = responder as? NSView, let area = card.view, area.bounds.width > 0 else { return false }
+        while let scroll = view.enclosingScrollView { view = scroll }
+        // A view that does not clip has a visible rect larger than itself.
+        let rect = view.visibleRect.intersection(view.bounds)
+        return !rect.isEmpty
+            && area.convert(area.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(view.convert(rect, to: nil))
     }
 
     /// Why the send arrow is off: a grant that cannot send, or not known
@@ -721,6 +812,7 @@ final class ChatShell {
         }
         outboxRefs[messageId] = files.compactMap(\.ref)
         outbox[id, default: []].append(item)
+        sends[id, default: 0] += 1
         await deliver(id, messageId: messageId)
     }
 
@@ -896,8 +988,11 @@ extension ChatShell {
     func convertEmoticon(_ edit: ChatCompose.Edit, in id: String, typed: String, textView: NSTextView) {
         guard drafts[id] == typed, textView.string == typed else { return }
         textView.breakUndoCoalescing()
-        Self.swap(textView, at: edit.range.location, old: (typed as NSString).substring(with: edit.range),
-                  new: edit.replacement, caret: edit.selection.location, back: textView.selectedRange().location)
+        _ = UndoableTextEdit.asOneStep(in: textView) {
+            Self.swap(textView, at: edit.range.location, old: (typed as NSString).substring(with: edit.range),
+                      new: edit.replacement, caret: edit.selection.location, back: textView.selectedRange().location)
+            return true
+        }
         textView.breakUndoCoalescing()
     }
 
@@ -1255,6 +1350,22 @@ extension ChatShell {
         drafts[key] = shown.draft
         mentionPicks[key] = shown.picks
         editing = Editing(spaceId: id, messageId: message.id)
+        editWantsFocus = true
+    }
+
+    /// Whether the edit field that appeared takes the focus: once, when the
+    /// user chose Edit. Not when a failed save puts it back or its row is
+    /// built again: the user may be typing the next message, or in mail.
+    func editTakesFocus(_ card: ChatCard, key: NSWindow?) -> Bool {
+        guard takesFocus(card, key: key), editWantsFocus else { return false }
+        editWantsFocus = false
+        return true
+    }
+
+    /// Esc, Cancel and Save: back to the compose box, as Chat web.
+    func leaveEdit() {
+        cancelEdit()
+        composeFocusRequest += 1
     }
 
     func cancelEdit() {
@@ -1264,7 +1375,6 @@ extension ChatShell {
         mentionPicks[key] = nil
         if mention?.spaceId == key { mention = nil }
         editing = nil
-        editFocused = false
     }
 
     /// ↑ in an empty compose box: the user's last message that can be
@@ -1289,7 +1399,7 @@ extension ChatShell {
         let typed = drafts[key] ?? "", picks = mentionPicks[key] ?? []
         let text = wireText(key).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= Self.maxBytes else { return }
-        cancelEdit()
+        leaveEdit()
         // As typed, "@Name" and all: what Google's text will read.
         let shown = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard shown != message.text else { return }
@@ -1314,6 +1424,7 @@ extension ChatShell {
                 drafts[key] = typed
                 mentionPicks[key] = picks
                 editing = open
+                editWantsFocus = false
             }
             showNotice("Couldn't edit the message. Try again.", in: open.spaceId)
             return

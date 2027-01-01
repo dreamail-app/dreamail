@@ -63,11 +63,15 @@ final class HelpMeWriteTests: XCTestCase {
         XCTAssertTrue(compose[apply.upperBound...].prefix(120).contains("if let stopNotice {"))
         XCTAssertFalse(compose.contains("if let notice = error {"))
         XCTAssertTrue(compose.contains("aiStopNotice = notice"))
-        let fetch = try XCTUnwrap(compose.range(of: "private func helpMeWritePastMessages(excluding ids: Set<String>) async -> [String] {"))
-        let body = compose[fetch.upperBound...].prefix(700)
+        let fetch = try XCTUnwrap(compose.range(of: "private func writingStyle(excluding ids: Set<String>"))
+        let body = compose[fetch.upperBound...].prefix(1_500)
         XCTAssertTrue(body.contains("let recipients = toTokens + ccTokens"), "chips only, never half-typed text")
-        XCTAssertTrue(body.contains("if let cached = pastMessagesCache, cached.key == key { return cached.texts }"))
-        XCTAssertTrue(body.contains("await store.sentMessages("))
+        XCTAssertTrue(body.contains("cached: writingStyleCache[key]"))
+        XCTAssertTrue(body.contains("try? await WritingStyle.read("))
+        // The text of earlier messages is read only for a model on this Mac, never kept.
+        XCTAssertTrue(body.contains("await LLMTaskRunner.staysOnThisMac(resolved)\n            ? await WritingStyle.texts("))
+        XCTAssertEqual(compose.components(separatedBy: "WritingStyle.texts(").count - 1, 1)
+        XCTAssertTrue(compose.contains("private var writingStyleCache: [[String]: WritingStyle] = [:]"))
     }
 
     // MARK: Earlier messages to the recipients
@@ -90,6 +94,13 @@ final class HelpMeWriteTests: XCTestCase {
         XCTAssertFalse(HelpMeWrite.isStyleSample(sent(to: "ann@example.com", encrypted: true), to: ann))
         XCTAssertFalse(HelpMeWrite.isStyleSample(sent(to: "ann@example.com", labels: "INBOX"), to: ann))
         XCTAssertTrue(HelpMeWrite.isStyleSample(sent(to: "ann@example.com", labels: "IMPORTANT SENT"), to: ann))
+        for label in ["TRASH", "SPAM", "DRAFT"] {
+            XCTAssertFalse(HelpMeWrite.isStyleSample(sent(to: "ann@example.com", labels: "SENT \(label)"), to: ann), label)
+        }
+        XCTAssertTrue(HelpMeWrite.isStyleSample(sent(to: "bob@example.com"), to: nil), "to anyone")
+        var echo = sent(to: "ann@example.com")
+        echo.gmailId = SentEcho.idPrefix + "1"
+        XCTAssertFalse(HelpMeWrite.isStyleSample(echo, to: ann), "its send can still be undone")
     }
 
     // MARK: Polish
@@ -152,7 +163,7 @@ final class HelpMeWriteTests: XCTestCase {
         let conversation = [message(thread)]
         let hint = HelpMeWrite.styleHint(
             conversation: conversation.map(LLMPrompts.authoredText).joined(separator: "\n"),
-            pastMessages: past.joined(separator: "\n"), notes: "")
+            past: .init(past.joined(separator: "\n")), notes: "")
         return LLMPrompts.draftThread(
             context: LLMPrompts.threadContext(subject: "Subject", messages: conversation,
                                               characterBudget: LLMPrompts.hostedThreadContextBudget),
@@ -179,7 +190,7 @@ final class HelpMeWriteTests: XCTestCase {
     }
 
     func testTheUsersEarlierMessagesSetTheRegisterOfANewMessage() {
-        let hint = HelpMeWrite.styleHint(conversation: "", pastMessages: Self.italianInformal,
+        let hint = HelpMeWrite.styleHint(conversation: "", past: .init(Self.italianInformal),
                                          notes: "Ask about the Tuesday meeting")
         XCTAssertEqual(hint, HelpMeWrite.StyleHint(language: "Italian", register: .informal))
         let long = String(repeating: "parola ", count: 400)
@@ -198,7 +209,7 @@ final class HelpMeWriteTests: XCTestCase {
                               thread: String, past: [String]) -> String {
         let hint = HelpMeWrite.hint(refining: true, draft: draft, instruction: "",
                                     conversation: LLMPrompts.authoredText(message(thread)),
-                                    pastMessages: past.joined(separator: "\n"))
+                                    past: .init(past.joined(separator: "\n")))
         return LLMPrompts.refine(edit, text: draft, style: LLMPrompts.styleContext(hint: hint, pastMessages: past))
     }
 
@@ -230,7 +241,7 @@ final class HelpMeWriteTests: XCTestCase {
         XCTAssertTrue(short.contains("Keep the language of the draft below"), short)
         XCTAssertFalse(short.contains("Write in:"), short)
         XCTAssertFalse(short.contains("The draft is in"), short)
-        XCTAssertNil(HelpMeWrite.draftHint(draft: "", conversation: Self.italianInformal, pastMessages: "").language)
+        XCTAssertNil(HelpMeWrite.draftHint(draft: "", conversation: Self.italianInformal, past: .init()).language)
         let system = LLMPrompts.systemPrompt(for: .drafts)
         XCTAssertTrue(system.contains("keep the draft's own language and never translate it"))
         XCTAssertTrue(system.contains("A \"Write in:\" line in the request sets the language of new text."))
@@ -238,14 +249,14 @@ final class HelpMeWriteTests: XCTestCase {
         let create = HelpMeWrite.hint(refining: false, draft: "thanks, I can drive on Saturday and pick you up at nine",
                                       instruction: "reply politely",
                                       conversation: LLMPrompts.authoredText(message(Self.italianInformal)),
-                                      pastMessages: "")
+                                      past: .init())
         XCTAssertEqual(create.language, "Italian")
         XCTAssertFalse(create.keepsDraftLanguage)
         XCTAssertTrue(LLMPrompts.styleContext(hint: create, pastMessages: []).contains("Write in: Italian"))
     }
 
     func testWithoutSignalsTheHintIsLeftToTheModel() {
-        XCTAssertEqual(HelpMeWrite.styleHint(conversation: "", pastMessages: "", notes: "ok"),
+        XCTAssertEqual(HelpMeWrite.styleHint(conversation: "", past: .init(), notes: "ok"),
                        HelpMeWrite.StyleHint())
         XCTAssertEqual(LLMPrompts.styleContext(hint: HelpMeWrite.StyleHint(), pastMessages: []), "")
         // A marker inside another word does not count ("chiaro", "hiking").

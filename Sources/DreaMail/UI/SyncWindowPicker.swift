@@ -33,5 +33,6 @@ struct SyncWindowPicker: View {
             store.quietNewMailBacklog(accountId: accountId, restart: true)
             Task { await store.sync(accountId: accountId) }
         }
+            .accentTextTint()
     }
 }

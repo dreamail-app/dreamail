@@ -168,7 +168,7 @@ struct NotchPill: Equatable, Identifiable {
         let subject = item.subject.isEmpty ? "(no subject)" : item.subject
         let lines = preview.trimmingCharacters(in: .whitespacesAndNewlines)
         return NotchPill(id: id, accountId: item.accountId, accountTitle: accountTitle,
-                         threadId: item.threadId, title: item.sender,
+                         threadId: item.threadId, title: LinkHoverLabel.displayAddress(item.sender),
                          detail: lines.isEmpty ? subject : subject + "\n" + lines,
                          code: item.code, messageId: item.messageId, codeCopied: item.codeCopied,
                          canReply: true)

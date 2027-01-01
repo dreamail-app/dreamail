@@ -57,22 +57,17 @@ extension MailStore {
         _ = ChatShell.shared
         let chat = ChatIntegration.shared
         chat.sound = ChatSound(
-            viewing: { key in
-                let shell = ChatShell.shared
-                return shell.openSpace == key && (NSApp?.isActive ?? false)
-                    && (shell.panelWindow?.occlusionState.contains(.visible) ?? false)
-            },
+            viewing: { ChatShell.shared.isViewing($0) },
             quiet: { ChatSound.screenLocked() || NotchCenter.presenting() })
         chat.startSync { [weak self] in
             let shell = ChatShell.shared
+            // Not on screen: no read of the open conversation. Another app
+            // being frontmost does not stop them (DEC-339).
+            let visible = shell.onScreen
             return ChatPollContext(
                 accountIds: self?.accounts.map(\.id).filter(ChatFeatures.isOffered(accountId:)) ?? [],
-                panelShown: shell.panelVisible, openSpace: shell.openSpace,
-                // Frontmost and on screen: a minimized or covered window, or
-                // the display asleep, stops the open conversation's 3 s reads.
-                appActive: (NSApp?.isActive ?? true)
-                    && (shell.panelWindow?.occlusionState.contains(.visible)
-                        ?? NSApp?.occlusionState.contains(.visible) ?? true),
+                panelShown: shell.panelVisible && visible, openSpace: shell.openSpace,
+                appActive: (NSApp?.isActive ?? true) && visible,
                 lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
                 offline: self?.isOffline ?? true)
         }
@@ -86,12 +81,28 @@ extension MailStore {
         activityObservers.append(NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
         ) { _ in
-            Task { @MainActor in ChatIntegration.shared.wakeSync() }
+            Task { @MainActor in ChatIntegration.shared.wakeSync(); ChatShell.shared.markSeen() }
+        })
+        // The user looks at another window: its card may show the end.
+        activityObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in ChatShell.shared.markSeen() }
+        })
+        // The screen unlocked: the reads stopped by the lock start again now.
+        activityObservers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in ChatIntegration.shared.wakeSync(); ChatShell.shared.markSeen() }
         })
         activityObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { _ in
-            Task { @MainActor in ChatIntegration.shared.pollNow() }
+            Task { @MainActor in
+                // The time asleep is no gap between two reads.
+                ChatIntegration.shared.pace.openStopped()
+                ChatIntegration.shared.pollNow()
+            }
         })
     }
 

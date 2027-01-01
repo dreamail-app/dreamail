@@ -172,8 +172,8 @@ extension MailStore {
         let reachable = !isOffline
         accounts.removeAll { $0.id == id }
         // DEC-019: its edits recorded for a running backfill leave memory
-        // (after the account left `accounts`: no new edit is recorded for
-        // it; again after the purge, below), and its backlog date.
+        // (again after the purge, below: from then on no edit is recorded
+        // for it), and its backlog date.
         LocalThreadEdits.shared.forget(accountId: id)
         calendarInviteCache.forget(accountId: id)
         newMailNotifications.forgetBacklog(accountId: id)
@@ -317,6 +317,7 @@ extension MailStore {
             }) else { return }
             for id in result.removals.stale { AccountLifecycle.clearRemovalPending(id) }
             for id in result.removals.finish { await Self.removeOutsideDatabase(accountId: id) }
+            await PGPCenter.rememberRevokedKeys(database: pool)
             // OpenPGP secret keys whose row is gone (a delete cut short).
             await PGPCenter.sweepSecretKeys(database: pool)
             let (live, cached) = (result.live, result.cached)

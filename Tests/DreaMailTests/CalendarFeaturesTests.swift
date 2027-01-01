@@ -51,7 +51,8 @@ final class CalendarFeaturesTests: XCTestCase {
             return String(rest[..<end])
         }
         for (target, app) in [("install", "RELEASE_APP"), ("release", "SHIP_APP")] {
-            let body = try recipe(target)
+            // `make release` builds in `ship-build`, then checks and publishes.
+            let body = try (target == "release" ? recipe("ship-build") : "") + recipe(target)
             let builds = body.components(separatedBy: "xcodebuild build").dropFirst()
             XCTAssertFalse(builds.isEmpty, target)
             for build in builds {

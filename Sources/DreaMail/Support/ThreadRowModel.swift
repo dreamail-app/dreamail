@@ -44,6 +44,8 @@ struct ThreadRowDisplay: Equatable {
     let signedText: String?
     var isSigned: Bool { signedText != nil }
     let accessibilityLabel: String
+    /// The sender column, addresses as shown (`LinkHoverLabel.displayAddress`).
+    let participants: String
     let labels: [ThreadRowLabelChip]
     /// Only in a list that mixes accounts; nil elsewhere.
     let account: ThreadRowAccountMark?
@@ -59,7 +61,8 @@ struct ThreadRowDisplay: Equatable {
         signedText = PGPDisplay.listSealText(for: thread, seals: seals)
         self.labels = labels
         self.account = account
-        let participants = thread.participants.isEmpty ? thread.fromDisplay : thread.participants
+        participants = LinkHoverLabel.displayAddress(
+            thread.participants.isEmpty ? thread.fromDisplay : thread.participants)
         var parts = [thread.isUnread ? "Unread" : "Read", participants,
                      thread.subject.isEmpty ? "No subject" : thread.subject]
         parts.append(thread.messageCount == 1

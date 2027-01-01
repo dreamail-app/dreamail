@@ -58,6 +58,18 @@ enum LLMTaskRunner {
         return error.localizedDescription
     }
 
+    /// Whether this request may carry text that must stay on this Mac: the
+    /// check that chooses what `LLMClient.stream` hides (DEC-300), after
+    /// asking Ollama where the model runs. False when that is unknown.
+    static func staysOnThisMac(_ resolved: Resolved?) async -> Bool {
+        guard AIFeatures.isEnabled, !DemoLLM.isActive(), let resolved else { return false }
+        _ = await Ollama.knowsOrigin(resolved.config, model: resolved.model)
+        return !LLMRemotePolicy.hidesSensitiveValues(resolved.config, model: resolved.model)
+    }
+
+    /// `onThisMac` replaces `prompt` only if the request stays on this Mac
+    /// (`LLMMessage.onThisMac`).
+    ///
     /// `maxOutputTokens` overrides the task's default Ollama output cap for
     /// this one request: nil keeps the per-task default, 0 lifts the cap.
     /// Quick-reply suggestions share the triage task assignment but must not
@@ -67,7 +79,7 @@ enum LLMTaskRunner {
     /// and reply chips. A stop notice (length cut, refusal) goes to
     /// `onNotice` instead, or to the log when the caller has no place to
     /// show it.
-    static func stream(task: LLMTask, prompt: String,
+    static func stream(task: LLMTask, prompt: String, onThisMac: String? = nil,
                        using resolved: Resolved? = nil,
                        maxOutputTokens: Int? = nil,
                        onNotice: (@MainActor @Sendable (String) -> Void)? = nil,
@@ -91,7 +103,7 @@ enum LLMTaskRunner {
                         messages: [
                             LLMMessage(role: .system, text: LLMPrompts.systemPrompt(
                                 for: task, writingInstructions: AIWritingPreferences.instructions())),
-                            LLMMessage(role: .user, text: prompt),
+                            LLMMessage(role: .user, text: prompt, onThisMac: onThisMac),
                         ],
                         tools: [], config: resolved.config, model: resolved.model,
                         task: task, maxOutputTokens: maxOutputTokens) {

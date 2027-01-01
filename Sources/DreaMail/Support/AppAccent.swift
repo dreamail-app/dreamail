@@ -44,7 +44,8 @@ enum AccentPreference {
 ///   lightness moved just far enough (darker in light mode, lighter in dark
 ///   mode) to reach it.
 /// - `text`: the accent as text (links, chip and button captions): the same
-///   move, to 4.5:1, also against the accent's own chip wash.
+///   move, to 4.5:1, also against the accent's own chip wash and, in dark, a
+///   form's buttons.
 /// - `control`: what system controls are tinted with (`.tint`): they draw
 ///   their own white label on it (bordered-prominent buttons), so it is the
 ///   accent darkened, same hue, until white reaches 4.5:1 on it.
@@ -96,10 +97,13 @@ struct AccentPalette: Equatable, Sendable {
                 sidebar]
     }
 
-    /// Surfaces for accent text: the above plus the accent's chip wash.
+    /// Surfaces for accent text: the above plus the accent's chip wash and,
+    /// in dark, the lightest a bordered button on a grouped form gets (its
+    /// wash of the tint over the form's row, measured).
     static func textSurfaces(_ accent: LabelRGB, _ appearance: Appearance) -> [LabelRGB] {
         let content = LabelPillStyle.surfaceColor(.content, appearance)
-        return surfaces(appearance) + [content.composited(under: accent, alpha: chipWashOpacity)]
+        let formButton = appearance == .dark ? [LabelRGB(hex: 0x2E2E30)] : []
+        return surfaces(appearance) + [content.composited(under: accent, alpha: chipWashOpacity)] + formButton
     }
 
     /// The palette for a custom accent (nil: the default accent).

@@ -11,8 +11,8 @@ import Foundation
 /// the same as misses: the lookup was never the cost, the hop was.
 ///
 /// Holding the payload on the main actor removes the hop for the case that
-/// matters — the neighbor the user is about to land on, already warmed by
-/// `scheduleNeighborPrefetch`. The repository stays the source of truth; this
+/// matters — the conversation the user is about to land on, already warmed by
+/// `scheduleNeighborPrefetch` or by the press on its row (`warmPressedThread`). The repository stays the source of truth; this
 /// is a read-through shortcut that is allowed to miss.
 ///
 /// Payloads are value types whose strings are copy-on-write, so mirroring one
@@ -28,8 +28,9 @@ struct ThreadDetailMirror {
 
     private var lru: ThreadDetailLRU<Entry>
 
-    init(capacity: Int) {
-        // Same budget as the repository: an entry it evicted must not stay here.
+    /// The repository's size and byte budget: this copy shares its strings, so
+    /// it costs little beyond them, and neither outgrows the other.
+    init(capacity: Int = ThreadDetailRepository.cacheCapacity) {
         lru = ThreadDetailLRU<Entry>(capacity: capacity,
                                      byteBudget: ThreadDetailRepository.cacheByteBudget,
                                      cost: { $0.payload.estimatedBytes })
@@ -39,8 +40,8 @@ struct ThreadDetailMirror {
     ///
     /// Deliberately non-mutating (no LRU touch): SwiftUI `body` reads this to
     /// seed a freshly identified pane, and `body` must be side-effect free.
-    /// Eviction is therefore insertion-ordered, which is what a four-entry
-    /// navigation window wants anyway.
+    /// Eviction is therefore insertion-ordered: the last few conversations
+    /// loaded, which is what a small navigation window wants anyway.
     func payload(for threadId: String,
                  revision: ThreadContentRevision,
                  suppressing suppressedIds: Set<String>) -> ThreadDetailPayload? {

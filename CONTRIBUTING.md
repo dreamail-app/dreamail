@@ -40,7 +40,8 @@ So judge a commit on `main` by its own run (`gh run list --commit <sha>`):
 a docs-only commit after a red one has a green run.
 `make ui-test` is a separate CI job for launch, demo navigation, compose, and
 Settings. It runs as two parallel jobs of about eleven minutes each, in every
-CI run that builds: pull requests, pushes to `main`, releases and manual runs.
+CI run that builds: pull requests, pushes to `main` and manual runs, and a
+release whose commit is not already green on `main` (DEC-327).
 A pull request's merge gate is one green full run on its exact head commit:
 its `pull_request` run, or, when none starts within about five minutes (a
 merge conflict, a pull request opened with `GITHUB_TOKEN`), one manual run
@@ -50,7 +51,9 @@ the two share a concurrency group, so the later one cancels the earlier, and
 a cancelled run never counts. `make ui-test-ci` reuses a run that already
 passed in full on the commit, or several push and manual runs whose jobs
 add up (DEC-319: there the jobs a cancelled run did pass count), instead of
-starting another; `make release` calls it on `main`, where the push run
+starting another. On `main`'s head it waits for a run still going and re-runs
+only the failed jobs of a red one, once per job (DEC-327), and a pull request
+run does not count there; `make release` calls it on `main`, where the push run
 usually is one. A newer push to the
 same branch cancels the run it replaces; runs on `main` and for a release are
 never cancelled. The app it
@@ -85,7 +88,8 @@ Two behaviours of macOS 27 (Xcode 27.2) the suite allows for:
   `XCUICoordinate.drag(to:)` (`UITestWait.swift`), which clicks and holds
   the mouse down 1 s (`dragHold`) before it moves: a split view handles the
   mouse down only when the app gets to it, and a drag that is over by then
-  moves nothing.
+  moves nothing. A short drag also moves slowly (at least 0.5 s, `dragMove`):
+  moves sent all at once reach the app as one, which moves nothing either.
 - AppKit keeps split-view widths and window frames (the `NSSplitView` autosave
   and the `NSWindow Frame` entries) from one UI-test launch to the next.
   `UITestLaunchDefaults` clears those two kinds of key too (the rest of

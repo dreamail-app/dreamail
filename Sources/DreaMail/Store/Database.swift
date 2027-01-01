@@ -470,7 +470,10 @@ struct ScheduledSend: Codable, Identifiable, Hashable, FetchableRecord, Persista
 /// The Gmail side of an optimistic thread mutation. A value (not a closure)
 /// so a change that fails offline can be persisted and replayed later.
 enum RemoteThreadChange: Codable, Equatable, Sendable {
-    case modify(add: [String] = [], remove: [String] = [])
+    /// `only`: the Gmail messages it is sent for, nil for the whole thread
+    /// (`OptimisticThreadWrite.namingKnownMessages`). Either way it is an
+    /// edit of the thread row, never of message rows, unlike `modifyMessages`.
+    case modify(add: [String] = [], remove: [String] = [], only: [String]? = nil)
     case trash
     /// Labels added or removed on these messages of the thread only
     /// (Gmail message ids, `messages.batchModify`): restoring the trashed
@@ -481,12 +484,12 @@ enum RemoteThreadChange: Codable, Equatable, Sendable {
     indirect case sequence([RemoteThreadChange])
 
     var addLabels: [String] {
-        if case .modify(let add, _) = self { return add }
+        if case .modify(let add, _, _) = self { return add }
         return []
     }
 
     var removeLabels: [String] {
-        if case .modify(_, let remove) = self { return remove }
+        if case .modify(_, let remove, _) = self { return remove }
         return []
     }
 
@@ -505,7 +508,7 @@ enum RemoteThreadChange: Codable, Equatable, Sendable {
             // reaches every message of the thread and the earlier deletions
             // must go back (right whether or not the trash reached Gmail:
             // a lost response is queued too).
-            guard let first = steps.first, case .modify(_, let remove) = first,
+            guard let first = steps.first, case .modify(_, let remove, _) = first,
                   remove.contains("TRASH") else { return Self.ordered([self, next]) }
             return next
         case (.sequence(let steps), _):
@@ -518,37 +521,42 @@ enum RemoteThreadChange: Codable, Equatable, Sendable {
         case (.modifyMessages(let ids, let add, let remove),
               .modifyMessages(let nextIds, let nextAdd, let nextRemove))
             where ids == nextIds:
-            if case .modify(let a, let r) = RemoteThreadChange.modify(add: add, remove: remove)
+            if case .modify(let a, let r, _) = RemoteThreadChange.modify(add: add, remove: remove)
                 .merged(with: .modify(add: nextAdd, remove: nextRemove)) {
                 return .modifyMessages(ids: ids, add: a, remove: r)
             }
             return Self.ordered([self, next])
         case (.modifyMessages, _), (_, .modifyMessages), (_, .sequence):
             return Self.ordered([self, next])
-        case (.trash, .modify(let add, let remove)):
+        case (.trash, .modify(let add, let remove, _)):
             if remove.contains("TRASH") {
                 return .modify(add: add, remove: remove)
             }
             return .trash
-        case (.modify(let add, let remove), .modify(let nextAdd, let nextRemove)):
+        case (.modify(let add, let remove, let only), .modify(let nextAdd, let nextRemove, let nextOnly)):
             // A label toggled back cancels out (archive then undo → nothing
             // to send); everything else accumulates, without repeats.
             var mergedAdd = add.filter { !nextRemove.contains($0) }
             var mergedRemove = remove.filter { !nextAdd.contains($0) }
+            guard only == nextOnly else {
+                // Not the same messages: the later edit goes out whole, since
+                // Gmail may have taken the earlier one (a lost response).
+                return Self.ordered([.modify(add: mergedAdd, remove: mergedRemove, only: only), next])
+            }
             for label in nextAdd where !remove.contains(label) && !mergedAdd.contains(label) {
                 mergedAdd.append(label)
             }
             for label in nextRemove where !add.contains(label) && !mergedRemove.contains(label) {
                 mergedRemove.append(label)
             }
-            return .modify(add: mergedAdd, remove: mergedRemove)
+            return .modify(add: mergedAdd, remove: mergedRemove, only: only)
         }
     }
 
     /// True when replaying this would be a no-op (a folded pair cancelled out).
     var isEmpty: Bool {
         switch self {
-        case .modify(let add, let remove): return add.isEmpty && remove.isEmpty
+        case .modify(let add, let remove, _): return add.isEmpty && remove.isEmpty
         case .trash: return false
         case .modifyMessages(let ids, let add, let remove):
             return ids.isEmpty || (add.isEmpty && remove.isEmpty)
@@ -3505,6 +3513,23 @@ final class AppDatabase: @unchecked Sendable {
                 t.column("undo", .text)
                 t.column("undoneAt", .datetime)
             }
+        }
+        // v113: Reddit posts now have a card (DEC-336). Stored rows of Reddit
+        // links go ("Reddit" alone, or none), so each is asked again once;
+        // by title too, for links that redirect there.
+        m.registerMigration("v113") { db in
+            try db.execute(sql: """
+                DELETE FROM googleChatLinkPreview
+                WHERE url LIKE 'https://reddit.com%' OR url LIKE 'https://www.reddit.com%'
+                    OR url LIKE 'https://old.reddit.com%' OR url LIKE 'https://new.reddit.com%'
+                    OR url LIKE 'https://m.reddit.com%' OR url LIKE 'https://redd.it%'
+                    OR title = 'Reddit'
+                """)
+        }
+        // v114: a key once read as revoked stays revoked (DEC-338). Filled at
+        // launch (`PGPCenter.rememberRevokedKeys`) and by imports.
+        m.registerMigration("v114") { db in
+            try PGPKeyTable.addRevokedColumn(db)
         }
         return m
     }

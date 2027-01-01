@@ -402,12 +402,15 @@ struct ComposeBodyEditor: NSViewRepresentable {
             guard inserted.length > 0 else { return }
             textView.window?.makeFirstResponder(textView)
             let range = textView.rangeForUserTextChange
-            guard range.location != NSNotFound,
-                  textView.shouldChangeText(in: range, replacementString: inserted.string) else { return }
-            storage.replaceCharacters(in: range, with: inserted)
-            textView.didChangeText()
-            textView.setSelectedRange(NSRange(location: range.location + inserted.length, length: 0))
-            textView.undoManager?.setActionName("Paste")
+            guard range.location != NSNotFound else { return }
+            _ = UndoableTextEdit.asOneStep(in: textView) {
+                guard textView.shouldChangeText(in: range, replacementString: inserted.string) else { return false }
+                storage.replaceCharacters(in: range, with: inserted)
+                textView.didChangeText()
+                textView.setSelectedRange(NSRange(location: range.location + inserted.length, length: 0))
+                textView.undoManager?.setActionName("Paste")
+                return true
+            }
         }
 
         /// After an edit: U+FFFC left without its image gets it back, and
@@ -507,7 +510,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
                 guard let self, let textView, let source = self.suggestionSource,
                       source.isAvailable(), textView.ghostText.isEmpty, !textView.hasMarkedText(),
                       textView.window?.firstResponder === textView else { return nil }
-                let context = await source.context()
+                let context = await source.context(prefix)
                 // Encrypt may have come on while the earlier messages were read.
                 guard self.suggestionSource?.isAvailable() == true else { return nil }
                 return LLMPrompts.inlineSuggestion(prefix: prefix, context: context)

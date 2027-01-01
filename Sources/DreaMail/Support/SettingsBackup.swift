@@ -95,8 +95,9 @@ enum SettingsBackup {
         p[KeyBindings.defaultsKey] = .stringMap
         // AI preferences (not providers, models or keys)
         p[AITriage.autoClassifyKey] = .bool
-        p[AITriage.suggestRepliesKey] = .bool
+        p[SuggestedReplies.automaticKey] = .bool
         p[InlineSuggestions.settingKey] = .bool
+        p[WritingStyle.settingKey] = .bool
         p[AIWritingPreferences.storageKey] = .string(maxLength: AIWritingPreferences.characterLimit)
         p[ThreadSummaryPolicy.autoSummarizeKey] = .bool
         p[AskAIModelMenu.floorKey] = short
@@ -119,6 +120,9 @@ enum SettingsBackup {
         NotificationActions.deleteAfterCopyKey: "deleting code mails after copying",
         KeyBindings.defaultsKey: "keyboard shortcuts",
         AIWritingPreferences.storageKey: "AI writing instructions",
+        SuggestedReplies.automaticKey: "automatic AI reply suggestions",
+        InlineSuggestions.settingKey: "AI writing suggestions",
+        WritingStyle.settingKey: "AI reading of your other sent messages",
         "rememberPassphraseDuration": "how long passphrases are remembered",
         "forgetPassphraseOnLockOrSleep": "forgetting passphrases when the Mac locks or sleeps",
     ]

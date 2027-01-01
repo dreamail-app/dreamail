@@ -556,6 +556,25 @@ class CheckSharedDocsTests(TempFiles):
             with self.subTest(branch=branch):
                 self.assertEqual(len(check_shared_docs.violations(fragments, branch)), 2)
 
+    def test_release_train_carries_the_consolidation_branch(self):
+        paths = self.SHARED + ["docs/pending/fix-a.md", "project.yml", "Sources/a.swift"]
+        self.assertEqual(check_shared_docs.violations(paths, "ci/train-12-release"), [])
+        # The exact name, not a look-alike.
+        for branch in ("ci/train-12-released", "ci/train-0-release", "ci/train-release",
+                       "ci/train-12-release\n", "x/ci/train-12-release", "ci/train-12-hotfix"):
+            with self.subTest(branch=branch):
+                self.assertEqual(len(check_shared_docs.violations(paths, branch)), 4)
+
+    def test_both_kinds_of_train_are_deleted_when_closed(self):
+        text = (REPO / ".github" / "workflows" / "delete-closed-train.yml").read_text()
+        patterns = re.findall(r'"\$(?:BRANCH|branch)" =~ (\S+) \]\]', text)
+        self.assertEqual(len(patterns), 2)
+        for pattern in patterns:
+            for branch in ("ci/train-12", "ci/train-12-release"):
+                self.assertRegex(branch, pattern)
+            for branch in ("ci/train-12-hotfix", "ci/train-", "ci/release-on-last-train"):
+                self.assertNotRegex(branch, pattern)
+
     def test_grandfathered_and_automated_branches(self):
         branch = sorted(check_shared_docs.GRANDFATHERED)[0]
         self.assertEqual(check_shared_docs.violations(self.SHARED, branch), [])
@@ -840,7 +859,7 @@ class RunCIReuseTests(TempFiles):
     SCRIPT = HERE / "run-ci.sh"
 
     def run_ci(self, runs: list[dict], jobs: dict[int, list[tuple[str, str]]],
-               events: dict[int, str] | None = None):
+               events: dict[int, str] | None = None, ref: str = "topic"):
         root = Path(self._dir.name)
         gh = root / "gh"
         gh.write_text(FAKE_GH)
@@ -852,7 +871,7 @@ class RunCIReuseTests(TempFiles):
                  "event": (events or {}).get(run_id, "push"), "status": "completed",
                  "conclusion": "success"}))
         env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(root)}
-        result = subprocess.run(["bash", str(self.SCRIPT), "--reuse", "main", "a" * 40],
+        result = subprocess.run(["bash", str(self.SCRIPT), "--reuse", ref, "a" * 40],
                                 capture_output=True, text=True, env=env, timeout=60)
         calls = (root / "calls.log").read_text()
         return result, "workflow run" in calls
@@ -1002,12 +1021,315 @@ class RunCIReuseTests(TempFiles):
                 self.assertTrue(dispatched, f"{label}: counted as green")
                 self.assertEqual(result.returncode, 2)
 
-    def test_pull_request_run_is_reused(self):
-        result, dispatched = self.run_ci(
-            [{**self.green(11, "pull_request"), "conclusion": "failure"}, self.green(12, "pull_request")],
-            {11: self.FULL, 12: self.FULL})
-        self.assertEqual(result.stdout.strip(), "12")
-        self.assertFalse(dispatched)
+    def test_pull_request_run_is_reused_but_not_for_main(self):
+        # It tests a merge with its base, not the commit itself.
+        for ref, reused in (("topic", "12"), ("main", ""), ("HEAD", "")):
+            with self.subTest(ref=ref):
+                result, _ = self.run_ci(
+                    [{**self.green(11, "pull_request"), "conclusion": "failure"}, self.green(12, "pull_request")],
+                    {11: self.FULL, 12: self.FULL}, ref=ref)
+                self.assertEqual(result.stdout.strip(), reused)
+
+
+# A gh with a memory, for the runs of one commit: each run has its attempts
+# (lists of jobs) and `next`, the results its next re-runs give to the jobs
+# that did not pass. A re-run or a dispatched run goes until `run watch`.
+STATEFUL_GH = """\
+#!/usr/bin/env python3
+import json, os, re, subprocess, sys
+from pathlib import Path
+here = Path(os.environ["FAKE_GH_DIR"])
+args = sys.argv[1:]
+line = " ".join(args)
+with open(here / "calls.log", "a") as log:
+    log.write(line + "\\n")
+state = json.loads((here / "state.json").read_text())
+if any(re.search(broken, line) for broken in state["broken"]):
+    sys.exit(1)
+
+def finish(data=None):
+    (here / "state.json").write_text(json.dumps(state))
+    if data is None:
+        sys.exit(0)
+    sys.exit(subprocess.run(["jq", "-r", args[args.index("--jq") + 1]], input=json.dumps(data), text=True).returncode)
+
+def clock():
+    state["clock"] += 1
+    return f"2026-12-29T00:00:{state['clock']:02d}Z"
+
+def job(run, name, conclusion):
+    ran = conclusion is not None
+    return {"name": name, "run_id": run["id"], "run_attempt": len(run["attempts"]) + 1, "conclusion": conclusion or "cancelled",
+            "steps": [{"name": "Test"}] if ran else [], "runner_id": 7 if ran else 0,
+            "started_at": clock(), "completed_at": clock()}
+
+def rerun(run):
+    results = run["next"].pop(0)
+    # As GitHub does, the jobs that passed are listed again as they were.
+    attempt = len(run["attempts"]) + 1
+    run["attempts"].append([{**old, "run_attempt": attempt} if old["conclusion"] == "success" else job(run, old["name"], results.get(old["name"], "success"))
+                            for old in run["attempts"][-1]])
+    run["status"] = "in_progress"
+
+def view(run):
+    jobs = run["attempts"][-1]
+    done = run["status"] == "completed"
+    green = all(j["conclusion"] in ("success", "skipped") for j in jobs)
+    return {"databaseId": run["id"], "event": run["event"], "headBranch": run["branch"], "attempt": len(run["attempts"]),
+            "status": run["status"], "conclusion": ("success" if green else "failure") if done else None, "jobs": jobs}
+
+def option(name):
+    return args[args.index(name) + 1] if name in args else None
+
+if args[:2] == ["workflow", "run"]:
+    if not state["dispatch"]:
+        sys.exit(1)
+    run = {"id": 900 + len(state["runs"]), "event": "workflow_dispatch", "branch": "main", "status": "in_progress",
+           "sha": state["heads"][0], "next": state["dispatch"], "attempts": []}
+    results = state["dispatch"].pop(0)
+    run["attempts"].append([job(run, name, results.get(name, "success")) for name in state["names"]])
+    state["runs"].insert(0, run)
+    finish()
+if args[:2] == ["run", "list"]:
+    finish([view(r) for r in state["runs"] if option("--commit") in (None, r["sha"])
+            and option("--event") in (None, r["event"]) and option("--branch") in (None, r["branch"])])
+if "/git/ref/heads/main" in line:
+    finish({"object": {"sha": state["heads"].pop(0) if len(state["heads"]) > 1 else state["heads"][0]}})
+run = next(r for r in state["runs"] if str(r["id"]) in re.split("[ /]", line))
+if "rerun-failed-jobs" in line:
+    if run["status"] != "completed":
+        sys.exit(1)
+    rerun(run)
+    finish()
+if args[:2] == ["run", "watch"]:
+    run["status"] = "completed"
+    finish()
+if args[0] == "api":
+    finish({"jobs": [j for attempt in run["attempts"] for j in attempt]})
+if option("--json") == "attempt" and state["auto"]:
+    state["auto"] -= 1
+    if state["auto"] == 0:  # rerun-unacquired.yml, at this poll
+        rerun(run)
+finish(view(run))
+"""
+
+
+@unittest.skipUnless(shutil.which("jq"), "jq not installed")
+class RunCIResumeTests(TempFiles):
+    """run-ci.sh --reuse resumes a red run of main's head (DEC-327); --check starts nothing."""
+
+    NAMES = [name for name, _ in RunCIReuseTests.FULL]
+    CHAT, SHARD = "UI tests with Google Chat on", "UI smoke tests (2 of 4)"
+    HEAD = "a" * 40
+
+    def job(self, run_id: int, name: str, conclusion: str | None, second: int) -> dict:
+        """CONCLUSION None: the job never got a runner."""
+        return {"name": name, "run_id": run_id, "run_attempt": 1, "conclusion": conclusion or "cancelled",
+                "steps": [{"name": "Test"}] if conclusion else [], "runner_id": 5 if conclusion else 0,
+                "started_at": f"2026-12-28T00:00:{second:02d}Z", "completed_at": f"2026-12-28T01:00:{second:02d}Z"}
+
+    def red(self, results: dict[str, str | None], next_: list[dict] = (), run_id: int = 50, event: str = "push",
+            branch: str = "main", status: str = "completed", second: int = 1) -> dict:
+        """A run whose jobs passed but for RESULTS."""
+        return {"id": run_id, "event": event, "branch": branch, "status": status, "next": list(next_),
+                "attempts": [[self.job(run_id, name, results.get(name, "success"), second) for name in self.NAMES]]}
+
+    def run_ci(self, *runs: dict, mode: str = "--reuse", sha: str = HEAD, heads: list[str] | None = None,
+               auto: int = 0, dispatch: list[dict] = (), broken: list[str] = (), cwd: str | None = None,
+               ref: str = "main"):
+        root = Path(self._dir.name)
+        (root / "calls.log").write_text("")
+        for name, text in (("gh", STATEFUL_GH), ("sleep", "#!/bin/sh\n")):
+            (root / name).write_text(text)
+            (root / name).chmod(0o755)
+        (root / "state.json").write_text(json.dumps({
+            "runs": [{"sha": sha, **run} for run in runs], "heads": heads or [self.HEAD], "auto": auto, "dispatch": list(dispatch),
+            "broken": list(broken), "names": self.NAMES, "clock": 0}))
+        env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(root)}
+        result = subprocess.run(["bash", str(HERE / "run-ci.sh"), mode, ref, sha],
+                                capture_output=True, text=True, env=env, timeout=120, cwd=cwd)
+        calls = (root / "calls.log").read_text()
+        return result, calls.count("rerun-failed-jobs"), calls.count("workflow run")
+
+    def test_jobs_without_a_runner_are_rerun_not_the_whole_ci(self):
+        result, reruns, started = self.run_ci(self.red({self.CHAT: None}, [{}]))
+        self.assertEqual((result.returncode, reruns, started), (0, 1, 0), result.stderr)
+        self.assertEqual(result.stdout.strip(), "50")
+
+    def test_a_rerun_refused_because_another_one_started_is_followed(self):
+        # The automatic re-run came first and shows up at the third look.
+        result, reruns, started = self.run_ci(self.red({self.CHAT: None}, [{}]), auto=3,
+                                              broken=["rerun-failed-jobs"])
+        self.assertEqual((result.returncode, reruns, started), (0, 1, 0), result.stderr)
+
+    def test_one_real_failure_is_rerun_once(self):
+        result, reruns, started = self.run_ci(self.red({self.SHARD: "failure"}, [{}]))
+        self.assertEqual((result.returncode, reruns, started), (0, 1, 0), result.stderr)
+
+    UNIT = "Unit tests & build"
+
+    def test_a_job_stopped_by_a_unit_failure_did_not_fail(self):
+        # stop-on-unit-failure cancels the UI jobs: the shard's own first failure comes later.
+        stopped = {self.UNIT: "failure", self.SHARD: "cancelled", self.CHAT: "cancelled"}
+        result, reruns, started = self.run_ci(self.red(stopped, [{self.SHARD: "failure"}, {}]))
+        self.assertEqual((result.returncode, reruns, started), (0, 2, 0), result.stderr)
+        # Its second one is final, and so is the unit tests' second one.
+        for second, third, named in (({self.SHARD: "failure"}, {self.SHARD: "failure"}, self.SHARD),
+                                     ({**stopped}, {}, self.UNIT)):
+            with self.subTest(named=named):
+                result, _, _ = self.run_ci(self.red(stopped, [second, third, {}]))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f"failed again after its re-run: {named}.", result.stderr)
+        # An attempt that lists it again, next to unit tests that passed, does not make it a failure.
+        run = self.red(stopped, [{self.SHARD: "failure"}, {}])
+        run["attempts"].append([{**(self.job(50, self.UNIT, "success", 9) if j["name"] == self.UNIT else j),
+                                 "run_attempt": 2} for j in run["attempts"][0]])
+        result, _, _ = self.run_ci(run)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_second_real_failure_ends_as_a_failure_and_names_the_job(self):
+        for first, second in (("failure", "failure"), ("cancelled", "failure"), ("failure", "timed_out")):
+            with self.subTest(first=first, second=second):
+                result, reruns, started = self.run_ci(
+                    self.red({self.SHARD: first}, [{self.SHARD: second}, {}]))
+                self.assertEqual((result.returncode, reruns, started), (1, 1, 0), result.stderr)
+                self.assertIn(f"failed again after its re-run: {self.SHARD}.", result.stderr)
+                self.assertIn("gh run rerun 50 --failed", result.stderr)
+                self.assertEqual(result.stdout.strip(), "50")
+
+    def test_a_failure_in_two_runs_of_the_commit_is_a_second_failure(self):
+        result, reruns, started = self.run_ci(
+            self.red({self.SHARD: "failure"}, run_id=51, event="workflow_dispatch", second=2),
+            self.red({self.SHARD: "failure"}))
+        self.assertEqual((result.returncode, reruns, started), (1, 0, 0), result.stderr)
+
+    def test_a_failure_an_attempt_only_lists_again_counts_once(self):
+        # Another job was re-run alone: attempt 2 lists this failure as it was.
+        run = self.red({self.SHARD: "failure", self.CHAT: None}, [{}])
+        run["attempts"].append([self.job(50, self.CHAT, "success", 9) if j["name"] == self.CHAT else j
+                                for j in run["attempts"][0]])
+        result, reruns, started = self.run_ci(run)
+        self.assertEqual((result.returncode, reruns, started), (0, 1, 0), result.stderr)
+
+    def test_a_missing_runner_after_a_real_failure_is_not_the_second_failure(self):
+        result, reruns, started = self.run_ci(self.red({self.SHARD: "failure"}, [{self.SHARD: None}, {}]))
+        self.assertEqual((result.returncode, reruns, started), (0, 2, 0), result.stderr)
+
+    def test_jobs_that_never_get_a_runner_end_red(self):
+        result, reruns, started = self.run_ci(self.red({self.SHARD: None}, [{self.SHARD: None}] * 9))
+        self.assertEqual((result.returncode, reruns, started), (1, 4, 0), result.stderr)
+
+    def test_a_run_still_going_is_waited_for(self):
+        result, reruns, started = self.run_ci(self.red({}, status="in_progress"))
+        self.assertEqual((result.returncode, reruns, started), (0, 0, 0), result.stderr)
+
+    def test_an_older_commit_is_never_rerun_and_starts_nothing(self):
+        # A run started on main would test its new head. Also when main moves meanwhile.
+        for label, heads, results in (("before", ["b" * 40], {self.SHARD: "failure"}),
+                                      ("meanwhile", [self.HEAD, "b" * 40], {self.SHARD: None}),
+                                      ("unknown", None, {self.SHARD: "failure"})):
+            with self.subTest(label):
+                result, reruns, started = self.run_ci(self.red(results, [{}]), heads=heads, dispatch=[{}],
+                                                      broken=[] if heads else ["git/ref/heads/main"])
+                self.assertEqual((result.returncode, reruns, started), (2, 0, 0), result.stderr)
+                self.assertIn("None started", result.stderr)
+
+    def test_a_failed_lookup_starts_the_whole_ci(self):
+        for broken in ("--branch main", "runs/50/jobs", "rerun-failed-jobs"):
+            with self.subTest(broken=broken):
+                result, _, started = self.run_ci(self.red({self.SHARD: "failure"}, [{}]), broken=[broken],
+                                                 dispatch=[{}])
+                self.assertEqual((result.returncode, started), (0, 1), result.stderr)
+
+    def test_a_run_of_another_branch_or_event_is_not_resumed(self):
+        for options in ({"branch": "other", "event": "workflow_dispatch"}, {"event": "pull_request"},
+                        {"event": "release"}):
+            with self.subTest(**options):
+                result, reruns, started = self.run_ci(self.red({self.SHARD: "failure"}, [{}], **options),
+                                                      dispatch=[{}])
+                self.assertEqual((result.returncode, reruns, started), (0, 0, 1), result.stderr)
+
+    def test_a_green_run_without_a_shard_starts_the_whole_ci(self):
+        run = self.red({})
+        run["attempts"][0] = [j for j in run["attempts"][0] if j["name"] != self.SHARD]
+        result, reruns, started = self.run_ci(run, dispatch=[{}])
+        self.assertEqual((result.returncode, reruns, started), (0, 0, 1), result.stderr)
+
+    def test_a_run_started_here_is_resumed_too(self):
+        result, reruns, started = self.run_ci(dispatch=[{self.SHARD: "failure"}, {}])
+        self.assertEqual((result.returncode, reruns, started), (0, 1, 1), result.stderr)
+        self.assertEqual(result.stdout.strip(), "900")
+        result, reruns, started = self.run_ci(dispatch=[{self.SHARD: "failure"}, {self.SHARD: "failure"}])
+        self.assertEqual((result.returncode, reruns, started), (1, 1, 1), result.stderr)
+        self.assertEqual(result.stdout.strip(), "900")
+
+    def test_a_detached_checkout_stands_for_main(self):
+        # `make ui-test-ci` passes HEAD there, a name no run can be started on.
+        failed = self.red({self.SHARD: "failure"}, [{}])
+        for label, runs, heads, expected in (("main moved", [failed], ["b" * 40], (2, 0, 0)),
+                                             ("nothing to resume", [], None, (0, 0, 1)),
+                                             ("a red run", [failed], None, (0, 1, 0))):
+            with self.subTest(label):
+                result, reruns, started = self.run_ci(*runs, heads=heads, dispatch=[{}], ref="HEAD")
+                self.assertEqual((result.returncode, reruns, started), expected, result.stderr)
+                if started:
+                    self.assertIn("workflow run ci.yml --ref main\n", (Path(self._dir.name) / "calls.log").read_text())
+
+    # --check: the verdict for a release run.
+    def repository(self) -> tuple[str, dict[str, str]]:
+        """A checkout whose origin/main has a merge commit; its commits by name."""
+        root = Path(self._dir.name) / "repo"
+        root.mkdir()
+
+        def git(*args: str) -> str:
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=root,
+                                  capture_output=True, text=True, check=True).stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        commits = {}
+        for name, start in (("older", None), ("merged", "older"), ("unmerged", "older")):
+            if start:
+                git("switch", "-q", "--detach", commits[start])
+            git("commit", "-q", "--allow-empty", "-m", name)
+            commits[name] = git("rev-parse", "HEAD")
+        git("switch", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", "merge", commits["merged"])
+        commits["head"] = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        return str(root), commits
+
+    def test_check_gives_the_gates_verdict_and_starts_nothing(self):
+        repo, commits = self.repository()
+        partial = self.red({})
+        partial["attempts"][0] = [j for j in partial["attempts"][0] if j["name"] != self.SHARD]
+        proving = self.red({}, run_id=21, event="pull_request")
+        proved = {**self.red({}), "attempts": [[self.job(50, "Tree proved by run 21", "success", 1)]]}
+        summed = [self.red({self.CHAT: None}, run_id=51, event="workflow_dispatch", second=2),
+                  self.red({self.SHARD: "failure"})]
+        cases = [("a full green run", commits["head"], [self.red({})], [], 0),
+                 ("an older commit of main", commits["older"], [self.red({})], [], 0),
+                 ("tree proof", commits["head"], [proved, proving], [], 0),
+                 ("tree proof by a partial run", commits["head"],
+                  [proved, {**partial, "id": 21, "event": "pull_request"}], [], 1),
+                 ("jobs of two runs", commits["head"], summed, [], 0),
+                 ("a failed job", commits["head"], [self.red({self.SHARD: "failure"}, [{}])], [], 1),
+                 ("a job without a runner", commits["head"], [self.red({self.SHARD: None}, [{}])], [], 1),
+                 ("a run still going", commits["head"], [self.red({self.SHARD: None}, status="in_progress")], [], 1),
+                 ("a missing shard", commits["head"], [partial], [], 1),
+                 ("only a pull request run", commits["head"], [self.red({}, event="pull_request")], [], 1),
+                 ("only a release run", commits["head"], [self.red({}, event="release")], [], 1),
+                 ("no run", commits["head"], [], [], 1),
+                 ("an API error", commits["head"], [self.red({})], ["run list"], 1),
+                 ("an API error on the jobs", commits["head"], [self.red({})], ["run view", "/jobs"], 1),
+                 ("a tag on a branch", commits["unmerged"], [self.red({})], [], 1),
+                 ("a tag on a merged branch's commit", commits["merged"], [self.red({})], [], 1),
+                 ("not a commit id", "main", [self.red({})], [], 1)]
+        for label, sha, runs, broken, expected in cases:
+            for ref in ("main", "HEAD"):
+                with self.subTest(label, ref=ref):
+                    result, reruns, started = self.run_ci(*runs, mode="--check", sha=sha, broken=broken,
+                                                          dispatch=[{}], cwd=repo, ref=ref)
+                    self.assertEqual((result.returncode, reruns, started), (expected, 0, 0), result.stderr)
 
 
 class CIWorkflowShapeTests(unittest.TestCase):
@@ -1074,6 +1396,38 @@ class CIWorkflowShapeTests(unittest.TestCase):
         self.assertIn("    name: Tree proved by run ${{ needs.changes.outputs.proved }}\n", proof)
         self.assertIn("GITHUB_STEP_SUMMARY", proof)
         self.assertRegex(self.job("ci-result"), r"needs: \[[^]]*\btree-proof\b")
+
+    def test_a_release_skips_the_macos_jobs_only_when_proved(self):
+        # DEC-327: run the workflow's own steps with a stand-in run-ci.sh.
+        changes = self.job("changes")
+        self.assertIn("      - name: Check whether the released commit already passed\n        id: released\n"
+                      "        if: github.event_name == 'release'\n", changes)
+        self.assertIn("          RELEASED: ${{ steps.released.outputs.proved }}\n", changes)
+        self.assertEqual(re.findall(r"^ +(?:actions|contents): .+$", changes, re.M),
+                         ["      contents: read", "      actions: read"])
+
+        def script(step: str) -> str:
+            body = re.search(rf"        id: {step}\n(?:        .*\n)*?        run: \|\n((?: {{10}}.*\n)+)", changes)
+            self.assertIsNotNone(body, step)
+            return re.sub(r"^ {10}", "", body[1], flags=re.M)
+
+        for status, build in ((0, "build=false"), (1, "build=true"), (2, "build=true")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                scripts = Path(tmp) / ".github" / "scripts"
+                scripts.mkdir(parents=True)
+                (scripts / "run-ci.sh").write_text(f'#!/bin/sh\necho "$@" > {tmp}/asked\necho 7\nexit {status}\n')
+                (scripts / "run-ci.sh").chmod(0o755)
+                shutil.copy(HERE / "needs-build.py", scripts)
+                output = Path(tmp) / "output"
+                output.write_text("")
+                env = {**os.environ, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": f"{tmp}/summary",
+                       "GITHUB_SHA": SHA, "PROVED": "", "BASE": ""}
+                subprocess.run(["bash", "-e", "-c", script("released")], cwd=tmp, env=env, check=True)
+                self.assertEqual((Path(tmp) / "asked").read_text(), f"--check main {SHA}\n")
+                released = "true" if "proved=true\n" in output.read_text() else ""
+                subprocess.run(["bash", "-e", "-c", script("decide")], cwd=tmp, env={**env, "RELEASED": released},
+                               check=True, capture_output=True)
+                self.assertEqual(output.read_text().splitlines()[-1], build)
 
     def test_a_pull_request_run_is_the_whole_ci(self):
         # The UI shards run on every event, skipped only with the unit tests

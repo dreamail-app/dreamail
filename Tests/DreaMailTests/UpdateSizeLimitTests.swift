@@ -165,7 +165,7 @@ final class UpdateSizeLimitTests: XCTestCase {
         do {
             _ = try await UpdateChecker.stageAndVerify(
                 downloadedZip: zip, assetName: "DreaMail-1.0.0.zip", checksumURL: nil,
-                expectedVersion: "1.0.0", runningAppURL: Bundle.main.bundleURL, workRoot: work)
+                expectedVersion: "1.0.0", running: .init(bundleID: nil, team: nil), workRoot: work)
             XCTFail("a release with no SHA256SUMS must not verify")
         } catch {
             XCTAssertEqual(error as? UpdateChecker.UpdateError, .checksumMissing)

@@ -26,6 +26,7 @@ struct LabelOrganizer: View {
                     }
                     .labelsHidden()
                     .fixedSize()
+                    .accentTextTint()
                 }
             }
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 10)
@@ -71,6 +72,7 @@ struct LabelOrganizer: View {
                 .disabled(!labels.contains { $0.sortOrder != LabelRow.unsorted })
                 .help("Forget the order set here for this account's labels and list them as Gmail does.")
                 .accessibilityIdentifier("labelOrganizer.useGmailOrder")
+                .accentTextTint()
                 Spacer()
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)

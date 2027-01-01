@@ -88,26 +88,32 @@ struct ChatAccountSettings: View {
             }
             .disabled(busy)
             .accessibilityIdentifier("settings.chat.connect")
+            .accentTextTint()
         case .connected where chat.needsWriteScopes(accountId):
             Button(busy ? "Connecting…" : "Reconnect…") {
                 Task { await store.connectChat(accountId: accountId) }
             }
             .disabled(busy)
             .accessibilityIdentifier("settings.chat.reconnect")
+            .accentTextTint()
             Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
                 .disabled(busy)
+                .accentTextTint()
         case .connected, .unavailable:
             Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
                 .disabled(busy)
                 .accessibilityIdentifier("settings.chat.disconnect")
+                .accentTextTint()
         case .needsConsent, .needsUpgrade:
             Button(busy ? "Connecting…" : "Reconnect…") {
                 Task { await store.connectChat(accountId: accountId) }
             }
             .disabled(busy)
             .accessibilityIdentifier("settings.chat.reconnect")
+            .accentTextTint()
             Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
                 .disabled(busy)
+                .accentTextTint()
         }
     }
 }

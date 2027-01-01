@@ -28,6 +28,7 @@ struct ComposeSpellLanguageSettings: View {
         }
         .disabled(!enabled)
         .onAppear(perform: loadInstalled)
+        .accentTextTint()
 
         if let chosen {
             ScrollView {

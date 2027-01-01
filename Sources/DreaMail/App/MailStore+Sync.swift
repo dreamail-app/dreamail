@@ -227,6 +227,8 @@ extension MailStore {
             NotificationCenter.default.removeObserver(observer)
             // Chat's wake observer is on the workspace's center.
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            // And its unlock observer on the distributed one.
+            DistributedNotificationCenter.default().removeObserver(observer)
         }
         activityObservers.removeAll()
     }

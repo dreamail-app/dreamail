@@ -14,13 +14,13 @@ final class UpdateBundleIdentifierTests: XCTestCase {
 
     func testUpdateForADifferentBundleIdentifierIsRejected() async throws {
         let (zip, builtID) = try zippedBuiltApp()
-        let running = try makeBundle(id: "io.github.bateman.SomeOtherApp")
+        let running = UpdateChecker.Identity(bundleID: "io.github.bateman.SomeOtherApp", team: nil)
 
         do {
             _ = try await UpdateChecker.stageAndVerify(
                 downloadedZip: zip, assetName: "DreaMail-99.99.99.zip",
                 checksumURL: try UpdateVerifySmokeTests.checksumFile(for: zip, assetName: "DreaMail-99.99.99.zip"),
-                expectedVersion: "99.99.99", runningAppURL: running, workRoot: scratch)
+                expectedVersion: "99.99.99", running: running, workRoot: scratch)
             XCTFail("an update for another bundle id must not verify")
         } catch {
             XCTAssertEqual(error as? UpdateChecker.UpdateError,
@@ -31,13 +31,13 @@ final class UpdateBundleIdentifierTests: XCTestCase {
 
     func testRunningAppWithoutABundleIdentifierAcceptsNothing() async throws {
         let (zip, builtID) = try zippedBuiltApp()
-        let running = try makeBundle(id: nil)
+        let running = UpdateChecker.Identity(bundleID: nil, team: nil)
 
         do {
             _ = try await UpdateChecker.stageAndVerify(
                 downloadedZip: zip, assetName: "DreaMail-99.99.99.zip",
                 checksumURL: try UpdateVerifySmokeTests.checksumFile(for: zip, assetName: "DreaMail-99.99.99.zip"),
-                expectedVersion: "99.99.99", runningAppURL: running, workRoot: scratch)
+                expectedVersion: "99.99.99", running: running, workRoot: scratch)
             XCTFail("with no running bundle id there is nothing to match")
         } catch {
             XCTAssertEqual(error as? UpdateChecker.UpdateError,
@@ -49,13 +49,13 @@ final class UpdateBundleIdentifierTests: XCTestCase {
     /// the next one (the version pin), not here.
     func testMatchingBundleIdentifierPassesOnToTheVersionPin() async throws {
         let (zip, builtID) = try zippedBuiltApp()
-        let running = try makeBundle(id: builtID)
+        let running = UpdateChecker.Identity(bundleID: builtID, team: nil)
 
         do {
             _ = try await UpdateChecker.stageAndVerify(
                 downloadedZip: zip, assetName: "DreaMail-99.99.99.zip",
                 checksumURL: try UpdateVerifySmokeTests.checksumFile(for: zip, assetName: "DreaMail-99.99.99.zip"),
-                expectedVersion: "99.99.99", runningAppURL: running, workRoot: scratch)
+                expectedVersion: "99.99.99", running: running, workRoot: scratch)
             XCTFail("the built app is not version 99.99.99")
         } catch UpdateChecker.UpdateError.versionMismatch(let expected, _) {
             XCTAssertEqual(expected, "99.99.99")
@@ -73,15 +73,14 @@ final class UpdateBundleIdentifierTests: XCTestCase {
         return url
     }()
 
-    /// A bundle that only has an Info.plist: enough to stand in for the
-    /// running app, whose identifier is all this check reads.
-    private func makeBundle(id: String?) throws -> URL {
+    /// A bundle that only has an Info.plist: all that
+    /// reading an identifier needs.
+    private func makeBundle(id: String) throws -> URL {
         let app = scratch.appendingPathComponent("Running-\(UUID().uuidString).app",
                                                  isDirectory: true)
         let contents = app.appendingPathComponent("Contents", isDirectory: true)
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-        var info: [String: Any] = ["CFBundleShortVersionString": "0.7.0"]
-        if let id { info["CFBundleIdentifier"] = id }
+        let info = ["CFBundleShortVersionString": "0.7.0", "CFBundleIdentifier": id]
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             .write(to: contents.appendingPathComponent("Info.plist"))
         return app

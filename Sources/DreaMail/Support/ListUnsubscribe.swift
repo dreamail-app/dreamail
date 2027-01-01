@@ -139,7 +139,7 @@ enum ListUnsubscribe {
     }
 
     static func confirmationTitle(fromHeader: String) -> String {
-        let name = MessageParser.displayName(fromHeader: fromHeader)
+        let name = LinkHoverLabel.displayAddress(MessageParser.displayName(fromHeader: fromHeader))
         return "Unsubscribe from emails from \(name)?"
     }
 
@@ -148,7 +148,7 @@ enum ListUnsubscribe {
     static func confirmationTitle(for message: Message) -> String {
         if case .bodyLink? = offer(from: message)?.preferredAction {
             let domain = senderDomain(fromHeader: message.fromHeader)
-            return "Unsubscribe from emails from \(domain.isEmpty ? "this sender" : domain)?"
+            return "Unsubscribe from emails from \(domain.isEmpty ? "this sender" : LinkHoverLabel.displayDomain(domain))?"
         }
         return confirmationTitle(fromHeader: message.fromHeader)
     }
@@ -189,9 +189,9 @@ enum ListUnsubscribe {
             guard let fallbackMailto else {
                 return base + " If the list doesn't accept the request, DreaMail will \(browser)"
             }
-            return base + " If the list doesn't accept the request, DreaMail will send an unsubscribe email to \(fallbackMailto.address), otherwise \(browser)"
+            return base + " If the list doesn't accept the request, DreaMail will send an unsubscribe email to \(LinkHoverLabel.displayAddress(fallbackMailto.address)), otherwise \(browser)"
         case .mailto(let mailto):
-            return "DreaMail will send an unsubscribe email to \(mailto.address)."
+            return "DreaMail will send an unsubscribe email to \(LinkHoverLabel.displayAddress(mailto.address))."
         case .open:
             return "DreaMail will open the sender's unsubscribe page in your browser."
         case .bodyLink(let url):
@@ -202,7 +202,7 @@ enum ListUnsubscribe {
             text += " in your browser. The link comes from the message itself, not from an unsubscribe header, and DreaMail hasn't checked it."
             let sender = senderDomain(fromHeader: fromHeader)
             if !sender.isEmpty, registrableDomain(sender) != domain {
-                text += " It isn't on the sender's domain (\(sender))."
+                text += " It isn't on the sender's domain (\(LinkHoverLabel.displayDomain(sender)))."
             }
             return text
         }
@@ -317,7 +317,7 @@ enum ListUnsubscribe {
             : "The list didn't accept the one-click request;"
         switch route {
         case .mailto(let mailto):
-            return "\(lead) sent an unsubscribe email to \(mailto.address) instead."
+            return "\(lead) sent an unsubscribe email to \(LinkHoverLabel.displayAddress(mailto.address)) instead."
         case .browser:
             let mail = mailFailed ? " the unsubscribe email couldn't be sent;" : ""
             return "\(lead)\(mail) opened its unsubscribe page in your browser."
@@ -397,7 +397,7 @@ enum ListUnsubscribe {
 
     static func normalizedLinkText(_ inner: String) -> String {
         let text = MessageParser.decodeEntities(
-            replacing(tagRegex, in: inner, with: " "))
+            LinearHTML.replacing(tagRegex, in: inner, with: " "))
         let visible = String(String.UnicodeScalarView(text.unicodeScalars.filter {
             !zeroWidth.contains($0.value)
         }))
@@ -533,13 +533,6 @@ enum ListUnsubscribe {
             if name.isEmpty && value == nil { i += 1 }
         }
         return nil
-    }
-
-    private static func replacing(_ regex: NSRegularExpression, in s: String,
-                                  with template: String) -> String {
-        regex.stringByReplacingMatches(
-            in: s, range: NSRange(location: 0, length: (s as NSString).length),
-            withTemplate: template)
     }
 
     private static let tagRegex = try! NSRegularExpression(pattern: "<[^>]*>")

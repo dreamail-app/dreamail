@@ -164,7 +164,7 @@ final class UpdateCheckerTests: XCTestCase {
             throw XCTSkip("Built app has a Team ID; ad-hoc behavior not applicable")
         }
         XCTAssertThrowsError(
-            try UpdateChecker.evaluateTrust(updateApp: app, runningApp: app)
+            try UpdateChecker.evaluateTrust(updateApp: app, runningTeam: nil)
         ) { error in
             XCTAssertEqual(error as? UpdateChecker.UpdateError, .notDeveloperID)
         }

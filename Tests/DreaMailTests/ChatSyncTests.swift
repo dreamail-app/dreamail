@@ -386,21 +386,27 @@ final class ChatSyncTests: XCTestCase {
     func testCadence() {
         XCTAssertEqual(ChatPolling.listInterval(panelShown: true, appActive: true, lowPower: false), 30)
         XCTAssertEqual(ChatPolling.listInterval(panelShown: false, appActive: true, lowPower: false), 60)
-        XCTAssertEqual(ChatPolling.listInterval(panelShown: true, appActive: false, lowPower: false), 180)
+        XCTAssertEqual(ChatPolling.listInterval(panelShown: true, appActive: false, lowPower: false), 30)
+        XCTAssertEqual(ChatPolling.listInterval(panelShown: false, appActive: false, lowPower: false), 180)
         XCTAssertEqual(ChatPolling.listInterval(panelShown: true, appActive: true, lowPower: true), 300)
+        XCTAssertEqual(ChatPolling.listCheckInterval(panelShown: true, lowPower: false), 8)
+        XCTAssertEqual(ChatPolling.listCheckInterval(panelShown: true, lowPower: true), 30)
+        XCTAssertNil(ChatPolling.listCheckInterval(panelShown: false, lowPower: false))
         XCTAssertEqual(ChatPolling.openConversation, 3)
         XCTAssertEqual(ChatPolling.jittered(60, fraction: -1), 45)
         XCTAssertEqual(ChatPolling.jittered(60, fraction: 1), 75)
         XCTAssertEqual(ChatPolling.jittered(60, fraction: 7), 75)
     }
 
-    /// DEC-152: 3 s with the panel on screen and the app frontmost, 10 s in
-    /// Low Power, never hidden or in the background (the list alone polls).
+    /// DEC-152, DEC-339: with the panel on screen, 3 s with the app frontmost
+    /// and 5 s without, 10 s in Low Power; never while it cannot be seen (the
+    /// list alone polls).
     func testOpenConversationCadence() {
         XCTAssertEqual(ChatPolling.openInterval(panelShown: true, appActive: true, lowPower: false), 3)
         XCTAssertEqual(ChatPolling.openInterval(panelShown: true, appActive: true, lowPower: true), 10)
         XCTAssertNil(ChatPolling.openInterval(panelShown: false, appActive: true, lowPower: false))
-        XCTAssertNil(ChatPolling.openInterval(panelShown: true, appActive: false, lowPower: false))
+        XCTAssertEqual(ChatPolling.openInterval(panelShown: true, appActive: false, lowPower: false), 5)
+        XCTAssertEqual(ChatPolling.openInterval(panelShown: true, appActive: false, lowPower: true), 10)
         XCTAssertNil(ChatPolling.openInterval(panelShown: false, appActive: false, lowPower: true))
     }
 
@@ -504,8 +510,8 @@ final class ChatSyncTests: XCTestCase {
         XCTAssertEqual(h.net.requests.count, before, "paused: no request")
     }
 
-    /// A request Google keeps refusing with a 4xx is named and backed off
-    /// (two in a row), not sent again every 3 s.
+    /// A request Google keeps refusing with a 4xx is named and backed off,
+    /// not sent again every 3 s; the account's other conversations go on.
     func testOpenPollBacksOffOnAPersistent4xx() async throws {
         let fake = FakeChat()
         fake.spaces = [Self.space("A")]
@@ -514,13 +520,11 @@ final class ChatSyncTests: XCTestCase {
         await h.chat.refresh(accountId: Self.account)
         fake.status = ["/v1/spaces/A/messages": 400]
         await h.chat.refreshOpen(key)
-        XCTAssertFalse(h.chat.isPaused(Self.account), "one skips a round")
         XCTAssertNotNil(h.chat.failures[Self.account])
-        await h.chat.refreshOpen(key)
-        XCTAssertTrue(h.chat.isPaused(Self.account))
         let before = h.net.requests.count
         await h.chat.refreshOpen(key)
-        XCTAssertEqual(h.net.requests.count, before, "paused: no request")
+        XCTAssertEqual(h.net.requests.count, before, "set aside: no request")
+        XCTAssertFalse(h.chat.isPaused(Self.account))
     }
 
     /// A read that brings back what is cached writes nothing (no row,
@@ -596,7 +600,8 @@ final class ChatSyncTests: XCTestCase {
         XCTAssertEqual(ChatPolling.backoff(attempt: 9, retryAfter: nil, jitter: 0), 64)
         XCTAssertEqual(ChatPolling.backoff(attempt: 1, retryAfter: 30, jitter: 0), 30)
         XCTAssertEqual(ChatPolling.backoff(attempt: 6, retryAfter: 1, jitter: 0), 64, "a shorter Retry-After waits the backoff")
-        XCTAssertEqual(ChatPolling.backoff(attempt: 1, retryAfter: 100_000, jitter: 0), 900)
+        XCTAssertEqual(ChatPolling.backoff(attempt: 1, retryAfter: 30, jitter: 1), 37.5, "not every Mac at once")
+        XCTAssertEqual(ChatPolling.backoff(attempt: 1, retryAfter: 100_000, jitter: 1), 1125, "not even at the cap")
     }
 
     /// Two server failures in a row start the backoff; one only skips a

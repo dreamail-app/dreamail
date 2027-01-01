@@ -637,8 +637,9 @@ actor ThreadDetailRepository {
     /// Persistent remote images, read by `warmCachedRemoteBodies` only.
     let remoteImages: RemoteImageStore?
     private var cache = ThreadDetailLRU<ThreadDetailCacheEntry>(
-        capacity: 10, byteBudget: ThreadDetailRepository.cacheByteBudget,
+        capacity: ThreadDetailRepository.cacheCapacity, byteBudget: ThreadDetailRepository.cacheByteBudget,
         cost: { $0.payload.estimatedBytes })
+    static let cacheCapacity = 10
     /// Bytes the cached payloads may hold, prepared documents included: ten
     /// long newsletter threads would otherwise pin hundreds of megabytes.
     static let cacheByteBudget = 32 * 1_024 * 1_024

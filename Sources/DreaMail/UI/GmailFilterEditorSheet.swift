@@ -69,6 +69,7 @@ struct GmailFilterEditorSheet: View {
                             Text("less than").tag(GmailFilterDraft.SizeComparison.smaller)
                         }
                         .labelsHidden().fixedSize()
+                        .accentTextTint()
                         TextField("Size", text: $draft.sizeValue, prompt: Text("Any"))
                             .labelsHidden().frame(width: 70)
                         Picker("Size unit", selection: $draft.sizeUnit) {
@@ -77,6 +78,7 @@ struct GmailFilterEditorSheet: View {
                             }
                         }
                         .labelsHidden().fixedSize()
+                        .accentTextTint()
                     }
                     Toggle("Has attachment", isOn: $draft.hasAttachment)
                 }
@@ -98,6 +100,7 @@ struct GmailFilterEditorSheet: View {
                                 .tag(Optional(id))
                         }
                     }
+                        .accentTextTint()
                     Toggle("Delete it", isOn: $draft.delete)
                     Toggle("Never send it to Spam", isOn: $draft.neverSpam)
                     Picker("Importance", selection: $draft.importance) {
@@ -105,12 +108,14 @@ struct GmailFilterEditorSheet: View {
                         Text("Always mark it as important").tag(GmailFilterDraft.Importance.always)
                         Text("Never mark it as important").tag(GmailFilterDraft.Importance.never)
                     }
+                        .accentTextTint()
                     Picker("Categorize as", selection: $draft.category) {
                         Text("None").tag(String?.none)
                         ForEach(GmailFilterDraft.categories, id: \.id) { category in
                             Text(category.title).tag(Optional(category.id))
                         }
                     }
+                        .accentTextTint()
                     if draft.hasHiddenActions {
                         HStack(alignment: .firstTextBaseline) {
                             Text("Also: " + phraseList(hiddenActionPhrases))
@@ -121,6 +126,7 @@ struct GmailFilterEditorSheet: View {
                             Button("Remove") { draft.dropHiddenActions() }
                                 .font(.caption)
                                 .help("Stop applying these actions when the filter is saved")
+                                .accentTextTint()
                         }
                     }
                     if draft.excludeChats == true {
