@@ -782,6 +782,8 @@ extension MailStore {
             // From a notification with the window hidden: nothing opens (and
             // loads its images) unseen, here or by the selection below.
             openDetail(MainWindow.isHidden ? nil : destinations.openedId)
+            // Full-window mode with nothing open would keep search disabled.
+            if MainWindow.isHidden { threadFocusMode = false }
         }
         if destinations.selectedWasRemoved {
             setSelectionFocus(destinations.selectedId, intent: MainWindow.isHidden ? .quiet : .autoAdvance)

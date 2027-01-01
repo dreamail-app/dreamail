@@ -2575,7 +2575,8 @@ struct ComposeView: View {
         return HStack(spacing: 8) {
             if outlined {
                 Button {
-                    archivesOnSend = true
+                    // Not from a hidden window: a held send keeps its choice.
+                    if !MainWindow.isHidden { archivesOnSend = true }
                     send()
                 } label: {
                     HStack(spacing: 4) {
@@ -2598,7 +2599,7 @@ struct ComposeView: View {
             // Split send button: Send now | Schedule send menu.
             HStack(spacing: 1) {
                 Button {
-                    archivesOnSend = false
+                    if !MainWindow.isHidden { archivesOnSend = false }
                     send()
                 } label: {
                     Text("Send")
