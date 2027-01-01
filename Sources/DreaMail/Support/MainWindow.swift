@@ -15,6 +15,10 @@ final class MainWindow {
 
     static var isHidden: Bool { shared.hidden != nil }
 
+    /// Closed by the user in full screen: hidden when the animation ends,
+    /// unless `show` is called before.
+    @ObservationIgnored weak var leavingFullScreen: NSWindow?
+
     /// Set by the main window when it appears; the Dock menu has no SwiftUI
     /// environment of its own to open a window with.
     static var openAction: OpenWindowAction?
@@ -35,6 +39,7 @@ final class MainWindow {
         // A hidden app's (⌘H) windows are not visible: unhide first, or the
         // search below misses the window and opens a second one.
         NSApp.unhide(nil)
+        shared.leavingFullScreen = nil
         NSApp.activate(ignoringOtherApps: true)
         if let window = NSApp.windows.first(where: isOpen) ?? shared.hidden {
             shared.hidden = nil
@@ -62,12 +67,12 @@ final class MainWindowCloser: NSObject, NSWindowDelegate {
     private weak var original: NSWindowDelegate?
     /// The window shows a Calendar event being written.
     private let hasEventEditor: (NSWindow) -> Bool
-    private var hidesAfterFullScreen = false
 
     init(hasEventEditor: @escaping (NSWindow) -> Bool) { self.hasEventEditor = hasEventEditor }
 
     func join(_ window: NSWindow) {
-        guard original == nil else { return }
+        // Already in front: as its own `original` it would forward for ever.
+        guard original == nil, window.delegate !== self else { return }
         original = window.delegate
         window.delegate = self
     }
@@ -96,7 +101,7 @@ final class MainWindowCloser: NSObject, NSWindowDelegate {
         }
         // A full-screen window ordered out would leave its empty space behind.
         if window.styleMask.contains(.fullScreen) {
-            hidesAfterFullScreen = true
+            MainWindow.shared.leavingFullScreen = window
             window.toggleFullScreen(nil)
         } else {
             hide(window)
@@ -106,14 +111,23 @@ final class MainWindowCloser: NSObject, NSWindowDelegate {
 
     func windowDidExitFullScreen(_ notification: Notification) {
         original?.windowDidExitFullScreen?(notification)
-        guard hidesAfterFullScreen, let window = notification.object as? NSWindow else { return }
-        hidesAfterFullScreen = false
-        hide(window)
+        guard let window = notification.object as? NSWindow,
+              MainWindow.shared.leavingFullScreen === window else { return }
+        MainWindow.shared.leavingFullScreen = nil
+        // Another one opened during the animation: this is not the last now.
+        if MainWindow.isLast(window) { hide(window) } else { window.close() }
     }
 
     func windowDidFailToExitFullScreen(_ window: NSWindow) {
-        hidesAfterFullScreen = false
+        MainWindow.shared.leavingFullScreen = nil
         original?.windowDidFailToExitFullScreen?(window)
+    }
+
+    /// SwiftUI takes its window apart now: its delegate is back in place.
+    func windowWillClose(_ notification: Notification) {
+        let original = original
+        if let window = notification.object as? NSWindow { leave(window) }
+        original?.windowWillClose?(notification)
     }
 
     private func hide(_ window: NSWindow) {

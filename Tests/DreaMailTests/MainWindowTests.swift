@@ -24,9 +24,10 @@ final class MainWindowTests: XCTestCase {
 
     /// Stands for SwiftUI's own delegate.
     private final class Original: NSObject, NSWindowDelegate {
-        var asked = 0, resized = 0
+        var asked = 0, resized = 0, closing = 0
         func windowShouldClose(_ sender: NSWindow) -> Bool { asked += 1; return true }
         func windowDidResize(_ notification: Notification) { resized += 1 }
+        func windowWillClose(_ notification: Notification) { closing += 1 }
     }
 
     private var windows: [FakeWindow] = []
@@ -42,6 +43,7 @@ final class MainWindowTests: XCTestCase {
         windows = []
         closers = []
         MainWindow.shared.hidden = nil
+        MainWindow.shared.leavingFullScreen = nil
         CalendarPanelCloseGuard.shared.keep()
         CalendarPanelCloseGuard.shared.editorHasChanges = false
     }
@@ -116,6 +118,30 @@ final class MainWindowTests: XCTestCase {
         XCTAssertTrue(window.isVisible)
     }
 
+    /// A notification clicked during the animation: the window stays.
+    func testShowingTheWindowDuringTheAnimationKeepsIt() {
+        let window = mainWindow()
+        window.fullScreen = true
+        window.performClose(nil)
+        MainWindow.show()
+        window.fullScreen = false
+        NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertFalse(MainWindow.isHidden)
+    }
+
+    func testAnotherWindowOpenedDuringTheAnimationClosesThisOne() {
+        let window = mainWindow()
+        window.fullScreen = true
+        window.performClose(nil)
+        let other = mainWindow(id: "main-AppWindow-2")
+        window.fullScreen = false
+        NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
+        XCTAssertEqual(window.closed, 1)
+        XCTAssertTrue(other.isVisible)
+        XCTAssertFalse(MainWindow.isHidden)
+    }
+
     /// File > Close: the X and ⌘W ask before they come to the delegate.
     func testAnEventWithChangesIsAskedAboutFirst() {
         let window = mainWindow()
@@ -138,6 +164,32 @@ final class MainWindowTests: XCTestCase {
         XCTAssertEqual(original.resized, 1)
         closers[0].leave(window)
         XCTAssertTrue(window.delegate === original)
+    }
+
+    func testAWindowThatClosesGivesTheDelegateBackAndTellsItOnce() {
+        let original = Original(), window = mainWindow(original)
+        closers[0].join(window)   // once more: never its own original
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
+        XCTAssertEqual(original.closing, 1)
+        XCTAssertTrue(window.delegate === original)
+        // No delegate of its own, and joined twice.
+        let bare = mainWindow(id: "main-AppWindow-2"), closer = closers[1]
+        closer.leave(bare)
+        bare.delegate = nil
+        closer.join(bare)
+        closer.join(bare)
+        XCTAssertFalse(closer.responds(to: #selector(NSWindowDelegate.windowDidMove(_:))))
+    }
+
+    /// A draft held until the OpenPGP default is known (DEC-106): hiding
+    /// saves it encrypted on this Mac, and the card keeps its own switches.
+    func testHidingSavesAHeldDraftWithoutTurningEncryptOn() throws {
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        let held = try XCTUnwrap(compose.range(of: "        if holdsPlaintextForPGPDefault {\n"))
+        let on = try XCTUnwrap(compose.range(of: "encryptOn = true", range: held.upperBound..<compose.endIndex))
+        XCTAssertTrue(compose[held.upperBound..<on.lowerBound].contains(
+            "if silent, MainWindow.isHidden { return await performEncryptedPersist(silent: true) }"))
+        XCTAssertTrue(compose.contains("row.signed = signsOutgoing || holdsPlaintextForPGPDefault"))
     }
 
     /// A mailto: link orders the hidden window in by itself; one opened past

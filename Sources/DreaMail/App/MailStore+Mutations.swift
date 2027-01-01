@@ -779,7 +779,9 @@ extension MailStore {
         // Mount the replacement first so optimistic removal cannot expose the
         // empty-state view, but leave unrelated mounted content untouched.
         if destinations.openedWasRemoved {
-            openDetail(destinations.openedId)
+            // From a notification with the window hidden: nothing opens (and
+            // loads its images) unseen.
+            openDetail(MainWindow.isHidden ? nil : destinations.openedId)
         }
         if destinations.selectedWasRemoved {
             setSelectionFocus(destinations.selectedId, intent: .autoAdvance)

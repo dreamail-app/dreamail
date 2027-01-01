@@ -1081,8 +1081,9 @@ struct ThreadDetailView: View {
                 }
                 // Side-by-side: open only messages that arrived this refresh.
                 // Diff against prior message ids so a manual collapse survives
-                // background sync / draft-suppression refreshes.
-                if messageExpandPolicy == .multiple {
+                // background sync / draft-suppression refreshes. Not while the
+                // window is hidden: nothing loads unseen.
+                if messageExpandPolicy == .multiple, !MainWindow.isHidden {
                     let arrived = live.subtracting(priorIds)
                     if !arrived.isEmpty {
                         expandedMessageIds.formUnion(arrived)
@@ -1793,14 +1794,17 @@ struct ThreadDetailView: View {
             }
         }
         .padding(.horizontal)
-        .task(id: summaryFingerprint) {
+        // Hidden with its window: a running summary stops, none starts by
+        // itself; it runs again on return.
+        .task(id: "\(summaryFingerprint)|\(MainWindow.isHidden)") {
+            if MainWindow.isHidden { cancelSummary() }
             if summarySourceFingerprint != summaryFingerprint {
                 cancelSummary()
                 aiSummary = nil
                 summaryError = nil
             }
             await loadPersistedSummary()
-            guard autoSummarizeLocal, let resolved = LLMTaskRunner.resolve(.summaries),
+            guard autoSummarizeLocal, !MainWindow.isHidden, let resolved = LLMTaskRunner.resolve(.summaries),
                   await Ollama.knowsOrigin(resolved.config, model: resolved.model),
                   !Task.isCancelled, !summarizing,
                   ThreadSummaryPolicy.shouldAutoSummarize(

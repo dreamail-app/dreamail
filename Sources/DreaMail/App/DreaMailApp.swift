@@ -50,9 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The Dock icon, or DreaMail opened again: the hidden main window comes
-    /// back (DEC-344), where SwiftUI would make a new one.
+    /// back (DEC-344), also with Settings or About open.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        guard !hasVisibleWindows, MainWindow.isHidden else { return true }
+        guard MainWindow.isHidden else { return true }
         MainWindow.show()
         return false
     }

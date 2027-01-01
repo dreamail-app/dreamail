@@ -482,6 +482,7 @@ struct DiagnosticsSettings: View {
                                 prefillBody: report))
         // The mail window holds the compose card; Settings would cover it.
         NSApp.keyWindow?.performClose(nil)
+        MainWindow.show()
     }
 }
 

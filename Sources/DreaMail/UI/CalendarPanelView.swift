@@ -238,9 +238,9 @@ struct CalendarPanelView: View {
             await reload()
         }
         // Polling while the panel is open (§7.1): never closed, never
-        // offline, never while another app is active.
-        .task(id: PollKey(accounts: scopeAccounts, offline: offline)) {
-            guard !offline else { return }
+        // offline, never while another app is active or the window is hidden.
+        .task(id: PollKey(accounts: scopeAccounts, offline: offline || MainWindow.isHidden)) {
+            guard !offline, !MainWindow.isHidden else { return }
             while !Task.isCancelled {
                 if NSApp.isActive { await refresh(scopeAccounts) }
                 let delay = CalendarPanelPolling.nextDelay(fraction: Double.random(in: -1...1))
