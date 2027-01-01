@@ -4,9 +4,8 @@
 # entry. Update the numbers when the shards drift apart, from a manual run's
 # logs ("Test Case ... passed (N seconds)", summed per class).
 #
-# Mean of four green runs, 31 December 2026 to 1 January 2027 (53104669024,
-# 53121434982, 53148396758, 53158209517: 214 to 224 tests, about 4,480 s in
-# all); a class whose tests take well under a second counts as 1 s.
+# Mean of four green runs of 1 January 2027 (53104669024, 53121434982,
+# 53148396758, 53158209517: 214 to 224 tests, about 4,480 s in all); a class whose tests take well under a second counts as 1 s.
 AccentColorUITests 86
 AccountContextPanelsUITests 45
 AccountLabelColorUITests 43
