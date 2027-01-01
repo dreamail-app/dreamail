@@ -514,8 +514,8 @@ struct ThreadListView: View {
             // release (`RowPress`).
             // The pointer resting on a row: the same, for a quicker click.
             .background(ListScrollToTop(token: store.listScrollToTopToken, onPress: { press in
-                guard let id = threadId(atTableRow: press.row) else { return }
-                if press.opens(
+                guard let id = threadId(atTableRow: press.row) else { return false }
+                let opens = press.opens(
                     besidePane: opensOnPress,
                     isSelected: store.selectedThreadId == id,
                     isChecked: store.checkedThreadIds.contains(id),
@@ -523,13 +523,11 @@ struct ThreadListView: View {
                     isDraft: store.thread(withId: id)?.inDrafts ?? true,
                     // An unstarred row of a hidden category leaves with the selection.
                     movesRows: !store.starStateKeepIds.isEmpty,
-                    metrics: ThreadListMetrics(density: .from(raw: densityRaw), fontScale: fontScale)) {
-                    store.openPressedThread(id)
-                } else {
-                    store.warmPressedThread(id)
-                }
+                    metrics: ThreadListMetrics(density: .from(raw: densityRaw), fontScale: fontScale))
+                if opens { store.openPressedThread(id) } else { store.warmPressedThread(id) }
+                return opens
             }, onRelease: { row in
-                // Not for another row's button, nor when the list has moved.
+                // Not when the list has moved and another row is there.
                 if let id = threadId(atTableRow: row), id == store.pressedThreadId { store.confirmPressedThread() }
             }, onRest: { row in
                 if let id = threadId(atTableRow: row) { store.warmRestedThread(id) }

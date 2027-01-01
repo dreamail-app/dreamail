@@ -13,9 +13,10 @@ import SwiftUI
 /// one tracking area for the whole list, not one per row.
 struct ListScrollToTop: NSViewRepresentable {
     let token: Int
-    /// The table row under a press that can become a plain click.
-    let onPress: (RowPress) -> Void
-    /// The table row where the button went up, after a press on one.
+    /// The table row under a press that can become a plain click. Returns
+    /// whether the press opened it.
+    let onPress: (RowPress) -> Bool
+    /// The table row where the button went up, after a press that opened one.
     let onRelease: (Int) -> Void
     /// The table row the pointer has rested on, list and buttons still.
     let onRest: (Int) -> Void
@@ -41,7 +42,7 @@ struct ListScrollToTop: NSViewRepresentable {
 
     final class ScrollerView: NSView {
         var token = 0
-        var onPress: (RowPress) -> Void = { _ in }
+        var onPress: (RowPress) -> Bool = { _ in false }
         var onRelease: (Int) -> Void = { _ in }
         var onRest: (Int) -> Void = { _ in }
         private var pressMonitor: Any?
@@ -109,8 +110,7 @@ struct ListScrollToTop: NSViewRepresentable {
                   let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { return }
             let point = table.convert(event.locationInWindow, from: nil)
             let content = cell.convert(cell.bounds, to: table)
-            isPressed = true
-            onPress(RowPress(
+            isPressed = onPress(RowPress(
                 row: row,
                 isPlain: !event.modifierFlags.contains(.option) && window.isKeyWindow && !table.rowActionsVisible,
                 point: CGPoint(x: point.x - content.minX, y: point.y - content.minY), size: content.size))

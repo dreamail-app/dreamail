@@ -72,7 +72,7 @@ final class RowPressTests: XCTestCase {
         XCTAssertTrue(list.contains("movesRows: !store.starStateKeepIds.isEmpty,"))
         // Opened again on purpose: from elsewhere, by a click on the selected
         // row or by Return.
-        XCTAssertTrue(store.contains("intent: ThreadSelectionIntent) {\n        // Selected again, from a search, a link or Ask AI.\n        if id == pressedThreadId { confirmPressedThread() }"))
+        XCTAssertTrue(store.contains("intent: ThreadSelectionIntent) {\n        // Selected again, from a search, a link or Ask AI. Not by an Undo.\n        if id == pressedThreadId, intent != .restoreFocus { confirmPressedThread() }"))
         XCTAssertTrue(store.contains("func requestOpenSelected() {\n        confirmPressedThread()"))
         XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ContentView.swift")
             .contains("store.confirmPressedThread()\n        store.openDetail(thread.id)"))

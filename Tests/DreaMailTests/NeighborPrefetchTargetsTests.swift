@@ -59,7 +59,7 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
 
     /// A real List of `sections` in a window never shown, and the app's hook on it.
     @MainActor
-    private func realList(height: CGFloat = 400, onPress: @escaping (RowPress) -> Void = { _ in },
+    private func realList(height: CGFloat = 400, onPress: @escaping (RowPress) -> Bool = { _ in false },
                           onRelease: @escaping (Int) -> Void = { _ in }, onRest: @escaping (Int) -> Void = { _ in })
         throws -> (window: TestWindow, list: NSTableView, hook: ListScrollToTop.ScrollerView) {
         let sections = self.sections
@@ -95,7 +95,7 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
     @MainActor
     func testAPressOnARealListReportsItsConversation() throws {
         var pressed: [Int] = []
-        let (window, list, hook) = try realList(onPress: { pressed.append($0.row) })
+        let (window, list, hook) = try realList(onPress: { pressed.append($0.row); return false })
         XCTAssertEqual(list.numberOfRows, 6)
         for row in 0..<list.numberOfRows {
             XCTAssertEqual(list.rect(ofRow: row).height >= 60,
@@ -130,7 +130,8 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
     func testAPressSaysWhereItIsAndOnWhichRowItEnds() throws {
         var pressed: RowPress?
         var released: [Int] = []
-        let (window, list, hook) = try realList(onPress: { pressed = $0 }, onRelease: { released.append($0) })
+        var opens = true
+        let (window, list, hook) = try realList(onPress: { pressed = $0; return opens }, onRelease: { released.append($0) })
         func event(_ type: NSEvent.EventType, _ point: NSPoint, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: modifiers, timestamp: 0,
@@ -157,6 +158,12 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
         hook.release(try event(.leftMouseUp, NSPoint(x: -20, y: 200)))
         hook.release(try event(.leftMouseUp, point))
         XCTAssertEqual(released, [1, 2], "outside the list, which ends the press")
+
+        // Then the star or check box of that same row.
+        opens = false
+        hook.press(try event(.leftMouseDown, point))
+        hook.release(try event(.leftMouseUp, point))
+        XCTAssertEqual(released, [1, 2], "a press that opened nothing")
 
         hook.press(try event(.leftMouseDown, point, .option))
         XCTAssertEqual(pressed?.isPlain, false)
