@@ -3,13 +3,14 @@ import SwiftUI
 
 /// Puts `MainWindowCloser` on the window it is placed in: the main one only.
 struct MainWindowCloseHook: NSViewRepresentable {
-    /// The window has a Calendar event with changes: closing asks first.
-    let hasEventChanges: () -> Bool
+    /// The window's Calendar session, while its event has changes: closing
+    /// asks first.
+    let changedSession: () -> AnyObject?
     /// Runs each time this window becomes key.
     let onKey: () -> Void
 
     func makeNSView(context: Context) -> HookView {
-        let view = HookView(hasEventChanges: hasEventChanges)
+        let view = HookView(changedSession: changedSession)
         view.onKey = onKey
         return view
     }
@@ -20,8 +21,8 @@ struct MainWindowCloseHook: NSViewRepresentable {
         private let closer: MainWindowCloser
         private var observer: NSObjectProtocol?
 
-        init(hasEventChanges: @escaping () -> Bool) {
-            closer = MainWindowCloser(hasEventChanges: hasEventChanges)
+        init(changedSession: @escaping () -> AnyObject?) {
+            closer = MainWindowCloser(changedSession: changedSession)
             super.init(frame: .zero)
         }
 

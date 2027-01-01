@@ -320,7 +320,7 @@ struct ContentView: View {
             ListFocusObserver(facts: $focusFacts, onFocusChange: handleListFocusChange)
             MenuFactsObserver()
             SearchClearObserver()
-            MainWindowCloseHook(hasEventChanges: { calendarSession.editorHasChanges },
+            MainWindowCloseHook(changedSession: { calendarSession.editorHasChanges ? calendarSession : nil },
                                 onKey: { installViewCommands() })
         }
         // A click on the row that is already selected (e.g. the pre-highlighted
@@ -3404,8 +3404,12 @@ private extension ContentView {
             // Here, not in the panel: Ask AI opening can change the layout,
             // and the question would go with the old panel.
             .alert("Discard unsaved changes?", isPresented: Binding(
-                get: { CalendarPanelCloseGuard.shared.pending != nil },
-                set: { if !$0 { CalendarPanelCloseGuard.shared.keep() } })) {
+                get: { CalendarPanelCloseGuard.shared.asks(calendarSession) },
+                set: { shown in
+                    // Not when another window's question took its place.
+                    guard !shown, CalendarPanelCloseGuard.shared.asks(calendarSession) else { return }
+                    CalendarPanelCloseGuard.shared.keep()
+                })) {
                 Button("Cancel", role: .cancel) { CalendarPanelCloseGuard.shared.keep() }
                     .accessibilityIdentifier("calendarDiscardKeep")
                 Button("Discard", role: .destructive) {

@@ -19,6 +19,7 @@ final class CalendarPanelCloseGuardTests: XCTestCase {
         guardian.close { closed = true }
         XCTAssertFalse(closed, "not before the answer")
         XCTAssertNotNil(guardian.pending, "the question is up")
+        XCTAssertTrue(guardian.asks(CalendarPanelSession()), "the panel's own close: in any window")
         guardian.discard()
         XCTAssertTrue(closed)
         XCTAssertNil(guardian.pending)
