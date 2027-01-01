@@ -79,6 +79,8 @@ struct ContentView: View {
     @AppStorage(CalendarPanelLayout.widthKey) private var calendarStoredWidth =
         Double(CalendarPanelLayout.defaultWidth)
     @State private var calendarPlacement: CalendarPanelLayout.Placement?
+    /// The event being written, kept while the layout rebuilds the panel.
+    @State private var calendarSession = CalendarPanelSession()
     /// The column the panel sits in, and the mailbox host, as last measured.
     @State private var calendarColumnWidth: CGFloat = 0
     @State private var calendarHostWidth: CGFloat = 0
@@ -318,7 +320,8 @@ struct ContentView: View {
             ListFocusObserver(facts: $focusFacts, onFocusChange: handleListFocusChange)
             MenuFactsObserver()
             SearchClearObserver()
-            MainWindowCloseHook { installViewCommands() }
+            MainWindowCloseHook(changedSession: { calendarSession.editorHasChanges ? calendarSession : nil },
+                                onKey: { installViewCommands() })
         }
         // A click on the row that is already selected (e.g. the pre-highlighted
         // top row) produces no selection change — open it via this token.
@@ -344,13 +347,15 @@ struct ContentView: View {
                 readingPaneHidden: readingPaneHidden)
             if readingPaneHidden { store.threadFocusMode = false }
             else {
-                // Showing the pane from the full-window view puts the open
-                // conversation into it.
+                // The pane shows the conversation opened last, if it is still
+                // the selected one. A row only highlighted stays closed: the
+                // user never opened it, and its remote images would load.
+                // One being read full window stays, wherever the highlight is
+                // (with Ask AI open, j moves only that).
+                let reading = store.threadFocusMode
                 store.threadFocusMode = false
-                if let selected = store.selectedThreadId {
-                    detailSelectionTask?.cancel()
-                    store.openDetail(selected)
-                }
+                detailSelectionTask?.cancel()
+                if !reading, store.selectedThreadId != store.openedThreadId { store.openDetail(nil) }
             }
         }
         // The style changed in Settings, with no other change to follow.
@@ -518,7 +523,7 @@ struct ContentView: View {
                 Label(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane",
                       systemImage: "sidebar.trailing")
             }
-            .appShortcut(.readingPane)
+            // Its key, ⌥⌘0, is the View menu's (DreaMailApp).
             // Explicit labels: in one toolbar item both buttons were read
             // now and then as "Hide Reading Pane" (macOS 27, UI test).
             .accessibilityLabel(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane")
@@ -3316,7 +3321,7 @@ private extension ContentView {
             Divider()
             // The demo's calendars come from its own integration, over a
             // fake transport and an in-memory database: never the network.
-            CalendarPanelView(integration: store.calendarPanelIntegration,
+            CalendarPanelView(session: calendarSession, integration: store.calendarPanelIntegration,
                               accountIds: store.accounts.map(\.id), scope: store.activeAccountId,
                               offline: store.isOffline, pushed: pushed,
                               onClose: { calendarShown = false },
@@ -3375,6 +3380,12 @@ private extension ContentView {
     /// stored flag, Ask AI and Calendar close each other.
     var calendarLayer: some View {
         interactionLayer
+            .background {
+                if CalendarFeatures.isEnabled {
+                    CalendarSessionWatch(session: calendarSession, integration: store.calendarPanelIntegration,
+                                         accountIds: store.accounts.map(\.id))
+                }
+            }
             .onChange(of: calendarShown) { calendarShownChanged() }
             .onChange(of: store.showAskAI) {
                 guard store.showAskAI else { return }
@@ -3385,6 +3396,24 @@ private extension ContentView {
                 // does not open.
                 CalendarPanelCloseGuard.shared.close({ calendarShown = false },
                                                      onKeep: { store.showAskAI = false })
+            }
+            // Here, not in the panel: Ask AI opening can change the layout,
+            // and the question would go with the old panel.
+            .alert("Discard unsaved changes?", isPresented: Binding(
+                get: { CalendarPanelCloseGuard.shared.asks(calendarSession) },
+                set: { shown in
+                    // Not when another window's question took its place.
+                    guard !shown, CalendarPanelCloseGuard.shared.asks(calendarSession) else { return }
+                    CalendarPanelCloseGuard.shared.keep()
+                })) {
+                Button("Cancel", role: .cancel) { CalendarPanelCloseGuard.shared.keep() }
+                    .accessibilityIdentifier("calendarDiscardKeep")
+                Button("Discard", role: .destructive) {
+                    calendarSession.inline = nil
+                    calendarSession.sheet = nil
+                    CalendarPanelCloseGuard.shared.discard()
+                }
+                .accessibilityIdentifier("calendarDiscardConfirm")
             }
             // A new layout (mode, peek, split compose) is a new column: the
             // panel is placed again in it.
@@ -3420,6 +3449,8 @@ private extension ContentView {
         } else {
             // A delete waiting out its Undo notice goes now, as Gmail's.
             store.sendCalendarUndo()
+            // Opened again, the panel starts on today with no editor.
+            calendarSession = CalendarPanelSession()
             DispatchQueue.main.async { closeCalendarPanel() }
         }
     }

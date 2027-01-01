@@ -65,10 +65,12 @@ final class MainWindow {
 @MainActor
 final class MainWindowCloser: NSObject, NSWindowDelegate {
     private weak var original: NSWindowDelegate?
-    /// The window shows a Calendar event being written.
-    private let hasEventEditor: (NSWindow) -> Bool
+    /// This window's Calendar session, while its event has changes.
+    private let changedSession: () -> AnyObject?
+    /// "Discard" was pressed: the close goes on when the question has gone.
+    private var closesAfterSheet = false
 
-    init(hasEventEditor: @escaping (NSWindow) -> Bool) { self.hasEventEditor = hasEventEditor }
+    init(changedSession: @escaping () -> AnyObject?) { self.changedSession = changedSession }
 
     func join(_ window: NSWindow) {
         // Already in front: as its own `original` it would forward for ever.
@@ -89,11 +91,16 @@ final class MainWindowCloser: NSObject, NSWindowDelegate {
     override func forwardingTarget(for selector: Selector!) -> Any? { original }
 
     func windowShouldClose(_ window: NSWindow) -> Bool {
-        // File > Close over an event with changes: Gmail's question first,
-        // as the X and ⌘W ask it before they come here.
-        let calendar = CalendarPanelCloseGuard.shared
-        if calendar.editorHasChanges, hasEventEditor(window) {
-            calendar.close { window.performClose(nil) }
+        // An event with changes: Gmail's question first.
+        if let session = changedSession() {
+            let calendar = CalendarPanelCloseGuard.shared
+            // Another main window may have cleared the shared flag.
+            calendar.editorHasChanges = true
+            calendar.close(for: session) { [weak self] in
+                // The alert's button runs with its sheet still attached, and
+                // `performClose` does nothing in a window with a sheet.
+                if window.attachedSheet == nil { window.performClose(nil) } else { self?.closesAfterSheet = true }
+            }
             return false
         }
         guard MainWindow.isLast(window), window.attachedSheet == nil else {
@@ -107,6 +114,13 @@ final class MainWindowCloser: NSObject, NSWindowDelegate {
             hide(window)
         }
         return false
+    }
+
+    func windowDidEndSheet(_ notification: Notification) {
+        original?.windowDidEndSheet?(notification)
+        guard closesAfterSheet, let window = notification.object as? NSWindow else { return }
+        closesAfterSheet = false
+        window.performClose(nil)
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {

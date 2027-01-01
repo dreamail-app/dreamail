@@ -10,6 +10,8 @@ final class MainWindowTests: XCTestCase {
     private final class FakeWindow: NSWindow {
         var shown = true, fullScreen = false, inDock = false
         var closed = 0, leftFullScreen = 0
+        var question: NSWindow?
+        override var attachedSheet: NSWindow? { question }
         override var isVisible: Bool { shown }
         override var isMiniaturized: Bool { inDock }
         override var styleMask: NSWindow.StyleMask {
@@ -32,7 +34,8 @@ final class MainWindowTests: XCTestCase {
 
     private var windows: [FakeWindow] = []
     private var closers: [MainWindowCloser] = []
-    private var eventEditor = false
+    /// The window's Calendar session, while its event has changes.
+    private var changedSession: CalendarPanelSession?
 
     override func setUp() {
         _ = NSApplication.shared
@@ -54,7 +57,7 @@ final class MainWindowTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.identifier = .init(id)
         window.delegate = original
-        let closer = MainWindowCloser(hasEventEditor: { [unowned self] _ in eventEditor })
+        let closer = MainWindowCloser(changedSession: { [unowned self] in changedSession })
         closer.join(window)
         windows.append(window)
         closers.append(closer)
@@ -142,20 +145,54 @@ final class MainWindowTests: XCTestCase {
         XCTAssertFalse(MainWindow.isHidden)
     }
 
-    /// File > Close: the X and ⌘W ask before they come to the delegate.
-    func testAnEventWithChangesIsAskedAboutFirst() {
+    /// The red X, ⌘W and File > Close: one question, in the delegate.
+    func testAnEventWithChangesIsAskedAboutFirst() throws {
         let window = mainWindow()
         let calendar = CalendarPanelCloseGuard.shared
-        calendar.editorHasChanges = true
-        eventEditor = true
+        // Its own changes count, also when another window cleared the flag.
+        calendar.editorHasChanges = false
+        let session = CalendarPanelSession()
+        changedSession = session
         window.performClose(nil)
-        XCTAssertNotNil(calendar.pending)
+        XCTAssertTrue(calendar.asks(session))
+        XCTAssertFalse(calendar.asks(CalendarPanelSession()), "the other windows do not ask")
         XCTAssertTrue(window.isVisible)
         calendar.keep()
         XCTAssertTrue(window.isVisible)
-        window.performClose(nil)
+        try clickX(window)
+        XCTAssertNotNil(calendar.pending)
+        XCTAssertTrue(window.isVisible)
+        // Another window's event is not this one's.
+        let other = mainWindow(id: "main-AppWindow-2")
+        changedSession = nil
+        other.performClose(nil)
+        XCTAssertEqual(other.closed, 1)
         calendar.discard()
         XCTAssertTrue(MainWindow.shared.hidden === window)
+    }
+
+    /// "Discard" runs while the alert's sheet is still attached, and AppKit
+    /// closes no window with a sheet: the close waits for the sheet's end.
+    func testDiscardClosesOnceTheQuestionHasGone() {
+        for fullScreen in [false, true] {
+            let original = Original(), window = mainWindow(original)
+            window.fullScreen = fullScreen
+            changedSession = CalendarPanelSession()
+            window.performClose(nil)
+            window.question = NSWindow()
+            changedSession = nil
+            CalendarPanelCloseGuard.shared.discard()
+            XCTAssertTrue(window.isVisible)
+            XCTAssertEqual(window.leftFullScreen, 0)
+            window.question = nil
+            for _ in 0..<2 { NotificationCenter.default.post(name: NSWindow.didEndSheetNotification, object: window) }
+            XCTAssertEqual(window.leftFullScreen, fullScreen ? 1 : 0, "once")
+            XCTAssertEqual(MainWindow.shared.hidden === window, !fullScreen)
+            XCTAssertEqual(window.closed, 0)
+            XCTAssertEqual(original.asked, 0)
+            window.shown = false
+            MainWindow.shared.hidden = nil
+        }
     }
 
     func testSwiftUIsDelegateStillGetsItsMessagesAndComesBack() {
