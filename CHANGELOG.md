@@ -7,6 +7,102 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+## [0.14.8] - 2027-01-01
+
+- **A message opens when you press the mouse button.** With the reading pane
+  beside the list, DreaMail no longer waits for the release. A press you drag
+  away does not mark the message as read. Check boxes, stars, drafts and
+  clicks with a modifier key work as before.
+- **An event being written stays when the window's layout changes.** Resizing
+  the window, hiding the reading pane or opening side-by-side compose rebuilt
+  the Calendar panel and dropped the event in its editor without asking. What
+  you typed now stays in the panel, and so does the day it shows. An event of
+  an account you remove or disconnect goes with it.
+- **⌥⌘0 shows the reading pane again.** After it hid the pane, the same keys
+  could do nothing. They now belong to View ▸ Reading Pane, a new menu item,
+  and do nothing while a dialog is open. With the pane hidden, a conversation you
+  only moved to with j/k or the arrows no longer opens when the pane is shown.
+- **Shorter first page in the conversation list.** The list loads 50
+  conversations at a time, as Gmail does, instead of 100; older ones load as
+  you scroll. Moving to the last one with the keyboard or the Next button
+  loads more too. "Select all" checks the loaded conversations, then offers
+  all of them, as before.
+- **DreaMail comes back as you left it.** When you close the last window,
+  DreaMail keeps it ready. Click the Dock icon and it returns with the same
+  conversation, scroll position and reply in progress. Messages stay unread
+  while the window is closed.
+- **A quick click finds the text ready.** When the pointer rests on a
+  conversation, DreaMail reads its text from this Mac. Nothing is selected or
+  marked as read, and no server is contacted.
+- **Resizing the window: the layout changes when you let go.** Dragging the
+  window's edge past the width where the reading pane goes away, or comes
+  back, could end DreaMail. The panes now stay while you drag.
+- **Contacts: `#` no longer moves your mail to Trash.** On keyboards where `#`
+  or `[` needs Option, such as the Italian one, typing it in the contact list
+  acted on the selected conversation.
+- **Edit contact keeps to itself.** A contact that Google is slow to send no
+  longer takes the cursor from where you went on, and keys typed meanwhile do
+  not act on your mail. If Google cannot be reached, the error shows above the
+  list. Return in a mail field no longer saves the open contact. Esc, Cancel,
+  closing the panel and opening Chat ask before they discard your changes. The
+  form closes when its account is disconnected or removed.
+- **Contacts in two windows.** After you close one of two windows showing the
+  Contacts panel, keys pressed in the other one's contact list no longer act
+  on your mail, and Esc works there again. Esc pressed in one window no longer
+  closes a contact you are editing in the other.
+- **Google Chat in two windows.** After you close one of two windows showing
+  Chat, keys pressed in the other one's Chat no longer act on your mail, and
+  the conversation in front of you no longer makes a sound. A new message is
+  marked as read when the window in front shows the end of the conversation.
+- **Google Chat: after an edit, type the next message.** Saving or cancelling
+  an edit puts the cursor back in the message box. If Google refuses the edit,
+  it opens again with your text and leaves the cursor where you are: click it
+  to go on. Holding Return to save an edit no longer sends the draft in the
+  message box.
+- **New Chat messages are read at the end of the conversation.** In an open
+  Google Chat conversation scrolled up, a new message is no longer marked as
+  read after a second: it is when you get to the end. Opening a conversation
+  still marks everything that was there as read.
+- **Read in DreaMail, read on your phone.** A Google Chat conversation you
+  read while Google asks DreaMail to slow down is now marked as read on your
+  other devices too, as soon as the wait ends. A conversation whose messages
+  could not be loaded is no longer marked as read just because you opened it.
+- **Importing an OpenPGP key again updates it.** DreaMail now merges the file
+  into the stored key: a renewal, a new address or a revocation is added, and
+  an older copy undoes none of them. An expired key can be renewed without
+  deleting it first. An older backup of your secret key no longer replaces one
+  that holds a newer subkey, and DreaMail says so.
+- **Google Chat keeps up with your phone.** New messages in the open
+  conversation show within a few seconds, also with several accounts or many
+  unread conversations, and also when DreaMail is in view behind another app
+  you are using. With the Chat panel in view, the list checks for new
+  messages about every 8 seconds instead of every 30. Conversations are still
+  marked as read only when DreaMail is the app in front.
+- **One unreadable OpenPGP key no longer affects the others.** If the OpenPGP
+  library can't read one of the stored keys, the other keys still check
+  signatures, decrypt and take encrypted mail. Settings → OpenPGP keys lists
+  that key as "Unsupported", and a message to its owner is not sent. To
+  replace it, delete it and import it again.
+- **A revoked OpenPGP key stays revoked.** DreaMail now remembers it, whatever
+  a later version of the OpenPGP library says, until you delete the key. A key
+  whose stored copy holds a revocation that can't be confirmed reads "May be
+  revoked": DreaMail doesn't encrypt or sign with it, and its signatures are
+  not shown as valid.
+- **Chat stays at the latest message.** In a conversation the view follows
+  the messages you send and receive, also when a link's preview card loads
+  a moment later or the compose box grows. If you scrolled up to read,
+  nothing moves until you send a message, also when older messages load
+  above.
+- **Reddit links in Google Chat show the post.** A message with a link to a
+  Reddit post, also a share link from the Reddit app, now has a card with the
+  post's title, author and community; it used to say only "Reddit". Links to a
+  community or a profile, and posts Reddit does not describe, have no card.
+- **AI signs as you do.** The description of your habits for a hosted model now
+  also says which name you put under the closing: first name, full name or
+  none. It goes with Help me write and with writing suggestions. The name is
+  the account's "Send as" name, never text from your mail; a nickname, a title
+  or a company is not sent. "See what is sent…" shows the line (#697).
+
 ## [0.14.7] - 2026-12-31
 
 - **Menu icons stay visible on the highlighted item.** The icon now has the
