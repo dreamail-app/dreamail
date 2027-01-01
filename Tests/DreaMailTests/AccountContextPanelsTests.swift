@@ -79,6 +79,16 @@ final class AccountContextPanelsTests: XCTestCase {
         XCTAssertEqual(panels.composes, ["v2"])
     }
 
+    func testUpdatingTheParkedContactsPanels() {
+        var panels = Panels()
+        panels.park(open("draft", contacts: "form"), in: "a")
+        panels.park(open("other"), in: "b")
+        panels.updateContacts { $0 += " closed" }
+        XCTAssertEqual(panels.parked[.account("a")]?.contacts, "form closed")
+        XCTAssertEqual(panels.composes.sorted(), ["draft", "other"])
+        XCTAssertNil(panels.parked[.account("b")]?.contacts)
+    }
+
     func testARemovedContextHandsBackWhatItHad() {
         var panels = Panels()
         _ = switchContext(&panels, from: "a", leaving: open("draft"), to: "b")

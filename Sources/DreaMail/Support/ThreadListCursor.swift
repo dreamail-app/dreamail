@@ -21,9 +21,23 @@ struct ThreadListCursor: Equatable, Hashable {
 
 /// Pure helpers for paginated list windows (Phase 4).
 enum ThreadListPaging {
-    /// Page size for first paint and load-older. Smaller than the old hard
-    /// 300 so top-of-inbox reloads stay cheap; Load older expands the window.
-    static let pageSize = 100
+    /// Page size for first paint and load-older, Gmail web's default
+    /// (DEC-343): the first frame costs by the row. Load older expands it.
+    static let pageSize = 50
+
+    /// Rows read whatever the page shows, where something is looked for
+    /// among the newest ones: a VIP to pin in Priority, the conversation an
+    /// account switch brings back, the sections of a list not grouped by
+    /// date. The page's size before DEC-343, so none of them finds less.
+    static let lookupDepth = 100
+
+    /// `pageSize`, or the full depth when `id` is past it: a page that just
+    /// held the row would lose it to the next new mail.
+    static func pageSize(_ pageSize: Int, showing id: String?, in rows: [MailThread]) -> Int {
+        guard let id, let at = rows.prefix(lookupDepth).firstIndex(where: { $0.id == id })
+        else { return pageSize }
+        return at < pageSize ? pageSize : max(pageSize, lookupDepth)
+    }
 
     /// Search is single-window (no Load older), so it keeps the historical
     /// 300-row depth rather than shrinking with `pageSize`.

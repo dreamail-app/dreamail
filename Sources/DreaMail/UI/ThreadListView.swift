@@ -196,6 +196,12 @@ struct ThreadListView: View {
         store.selectedView == .labels && collapsedLabels.contains(title)
     }
 
+    private func threadId(atTableRow row: Int) -> String? {
+        NeighborPrefetch.threadId(atTableRow: row, sections: grouped.map {
+            isCollapsed($0.0) ? [] : $0.1.map(\.id)
+        })
+    }
+
     /// Everything `recomputeLayout` (and `groups()`) reads, as one value.
     /// One `onChange` over this replaces a dozen separate ones: a reload that
     /// swaps `threads` and `vipThreadIds` in the same transaction used to
@@ -500,14 +506,16 @@ struct ThreadListView: View {
             .onAppear { recomputeLayout(scrollProxy: proxy) }
             // Every layout input in one comparison — see `LayoutInputs`.
             .onChange(of: layoutInputs) { recomputeLayout(scrollProxy: proxy) }
+            // A list not grouped by date loads more rows (`lookupDepth`).
+            .onChange(of: groupByRaw) { store.reloadThreads() }
             // A click on the current folder: back to the first row, as Gmail.
             // A press on a row: its text is ready when the release opens it.
-            .background(ListScrollToTop(token: store.listScrollToTopToken) { row in
-                guard let id = NeighborPrefetch.threadId(atTableRow: row, sections: grouped.map {
-                    isCollapsed($0.0) ? [] : $0.1.map(\.id)
-                }) else { return }
-                store.warmPressedThread(id)
-            })
+            // The pointer resting on a row: the same, for a quicker click.
+            .background(ListScrollToTop(token: store.listScrollToTopToken, onPress: { row in
+                if let id = threadId(atTableRow: row) { store.warmPressedThread(id) }
+            }, onRest: { row in
+                if let id = threadId(atTableRow: row) { store.warmRestedThread(id) }
+            }))
             // A thread restored after an account switch: bring its row into view.
             .onChange(of: store.scrollToThreadId) {
                 guard let id = store.scrollToThreadId else { return }

@@ -61,6 +61,15 @@ struct AccountContextPanels<Compose, Contacts> {
         return true
     }
 
+    /// Changes every parked Contacts panel (an account's contacts are gone).
+    mutating func updateContacts(_ update: (inout Contacts) -> Void) {
+        for (scope, open) in parked {
+            guard var contacts = open.contacts else { continue }
+            update(&contacts)
+            parked[scope]?.contacts = contacts
+        }
+    }
+
     /// The context holding the parked compose that `matches`.
     func context(ofCompose matches: (Compose) -> Bool) -> Scope? {
         parked.first { $0.value.compose.map(matches) ?? false }?.key

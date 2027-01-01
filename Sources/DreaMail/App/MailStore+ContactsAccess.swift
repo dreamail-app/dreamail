@@ -44,6 +44,7 @@ extension MailStore {
         guard !demoMode else { return }
         do {
             try await ContactsIntegration.shared.disconnect(accountId: accountId)
+            closeContactForms(accountId: accountId)
             showNotice("Google Contacts disconnected for \(accountId)")
         } catch {
             lastError = ContactsIntegration.message(for: error)
@@ -74,6 +75,14 @@ extension MailStore {
     /// Account removal: the integration's memory of the account goes with
     /// it (DEC-019). The rows and the Keychain token go with the purge.
     func forgetContacts(accountId: String) {
+        closeContactForms(accountId: accountId)
         Task { await ContactsIntegration.shared.forget(accountId: accountId) }
+    }
+
+    /// The account's open form and delete question go, the form parked in
+    /// another context too: under "All accounts" the panel stays open.
+    private func closeContactForms(accountId: String) {
+        ContactsPanelShell.shared.forget(accountId: accountId)
+        parkedPanels.updateContacts { if $0.editor?.accountId == accountId { $0.editor = nil } }
     }
 }

@@ -5,7 +5,8 @@ import Observation
 /// the panel with it (the panel's button, ⌥⌘K, Ask AI opening, ⌘W or the
 /// window's close button) asks Gmail's "Discard unsaved changes?" first,
 /// as Cancel, Esc and the editor's x do. The main window shows the question
-/// while `pending` is set and answers with `discard()` or `keep()`.
+/// while `pending` is set and answers with `discard()` or `keep()`. The
+/// Contacts panel has one of its own for "Edit contact".
 @MainActor
 @Observable
 final class CalendarPanelCloseGuard {

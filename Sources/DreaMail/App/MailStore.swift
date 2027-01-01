@@ -272,6 +272,8 @@ final class MailStore {
     /// Cancels in-flight neighbor header/body warm when selection moves.
     @ObservationIgnored
     private var neighborPrefetchTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var restLoadTask: Task<Void, Never>?
     /// In-flight contacts rebuild (full-table `message` scan); must be
     /// cancelled and awaited before the DatabasePool is closed on quit.
     @ObservationIgnored
@@ -3372,6 +3374,7 @@ struct ComposeRequest: Identifiable {
             loadMoreTask,
             chipReloadTask,
             neighborPrefetchTask,
+            restLoadTask,
             threadMutationReconcileTask,
             startupTask,
             syncTickTask,
@@ -3393,6 +3396,7 @@ struct ComposeRequest: Identifiable {
         loadMoreTask = nil
         chipReloadTask = nil
         neighborPrefetchTask = nil
+        restLoadTask = nil
         threadMutationReconcileTask = nil
         startupTask = nil
         syncTickTask = nil
@@ -3841,6 +3845,7 @@ struct ComposeRequest: Identifiable {
         // evicted all ten cached reading-pane payloads, neighbours included.
         // Message-row writes report themselves via `applyThreadContentChange`.
         chipReloadTask?.cancel()   // a direct reload supersedes a pending debounced one
+        if loadMoreTask != nil { loadMoreInterrupted = true }
         loadMoreTask?.cancel()
         loadMoreTask = nil
         threadReloadGeneration += 1
@@ -3866,10 +3871,13 @@ struct ComposeRequest: Identifiable {
         let activeVIP = activeVIPEmails
         // Search is single-window; mailbox views keep expanded load-more depth.
         // Probe limit = window + 1 so hasMore is exact (no phantom Load older).
+        let groupedByDate = view != .labels
+            && GroupBy.resolved(UserDefaults.standard.string(forKey: "groupBy") ?? "") == .date
         let windowLimit = search.isEmpty
-            ? max(ThreadListPaging.pageSize, listWindowLimit)
+            ? max(groupedByDate ? ThreadListPaging.pageSize : ThreadListPaging.lookupDepth, listWindowLimit)
             : ThreadListPaging.searchWindowLimit
-        let fetchLimit = ThreadListPaging.probeLimit(pageSize: windowLimit)
+        let fetchLimit = ThreadListPaging.probeLimit(
+            pageSize: max(windowLimit, ThreadListPaging.lookupDepth))
         // Priority candidate fetch (inbox only): snapshot settings on MainActor.
         // Defaults match ThreadListView @AppStorage (starred / 7 days / 10).
         let priorityMode: PrioritySplit.Mode = {
@@ -3902,8 +3910,14 @@ struct ComposeRequest: Identifiable {
                         self.threadReloadFinishedGeneration, generation)
                 }
             }
+            // Read here, not above: `openFromOutside` sets it after its reload.
+            // Else the open conversation: past the page, it would close.
+            let restoredId = self?.pendingThreadRestore?.threadId ?? self?.openedThreadId
             struct ReloadPayload {
                 var threads: [MailThread]
+                /// The page's own rows, without those merged in for Priority:
+                /// counted, they would widen the window at every reload.
+                var pageCount: Int
                 var vipHits: Set<String>
                 var hasMore: Bool
                 /// Cursor from the unmerged page bottom — not the Priority-
@@ -3942,7 +3956,8 @@ struct ComposeRequest: Identifiable {
                             .limit(fetchLimit).fetchAll(db)
                     }
                 }
-                let (page, hasMore) = ThreadListPaging.splitPage(result, pageSize: windowLimit)
+                let (page, hasMore) = ThreadListPaging.splitPage(
+                    result, pageSize: ThreadListPaging.pageSize(windowLimit, showing: restoredId, in: result))
                 // Paging cursor from the unmerged page only — Priority merge
                 // can append older starred candidates that must not advance
                 // the Load-older watermark.
@@ -3964,6 +3979,11 @@ struct ComposeRequest: Identifiable {
                     listPage = PriorityCandidates.merge(
                         page: page, candidates: candidates)
                 }
+                if search.isEmpty, view == .inbox {
+                    listPage = PriorityCandidates.merge(page: listPage, candidates: PriorityCandidates.vips(
+                        in: Array(result.prefix(ThreadListPaging.lookupDepth)), mode: priorityMode,
+                        alwaysPin: vipAlwaysPins, maxCount: priorityMaxCount, activeVIP: activeVIP))
+                }
                 var projected = Set<String>()
                 if search.isEmpty ? view == .trash
                     : SearchQuery.parse(search).location == .trash {
@@ -3977,7 +3997,7 @@ struct ComposeRequest: Identifiable {
                     try MailStore.computeVIPThreadIds(
                         threads: listPage, activeVIP: activeVIP, db: db)
                 }
-                return ReloadPayload(threads: listPage, vipHits: vipHits, hasMore: hasMore,
+                return ReloadPayload(threads: listPage, pageCount: page.count, vipHits: vipHits, hasMore: hasMore,
                                      nextCursor: nextCursor, trashProjected: projected)
             }
             if let payload {
@@ -4051,11 +4071,16 @@ struct ComposeRequest: Identifiable {
                 let hasMore = search.isEmpty ? payload.hasMore : false
                 let cursor = hasMore ? payload.nextCursor : nil
                 if search.isEmpty {
-                    let limit = max(self.listWindowLimit, list.count)
+                    let limit = max(self.listWindowLimit, payload.pageCount)
                     if limit != self.listWindowLimit { self.listWindowLimit = limit }
                 }
                 if cursor != self.listCursor { self.listCursor = cursor }
                 if payload.vipHits != self.vipThreadIds { self.vipThreadIds = payload.vipHits }
+                // The next page this reload cancelled: once, from the new cursor.
+                if self.loadMoreInterrupted {
+                    self.loadMoreInterrupted = false
+                    if cursor != nil { self.loadMoreThreads(automatic: true) }
+                }
                 if self.scrollToTopAfterReload {
                     self.scrollToTopAfterReload = false
                     self.listScrollToTopToken &+= 1
@@ -4129,6 +4154,8 @@ struct ComposeRequest: Identifiable {
     private var loadMoreTask: Task<Void, Never>?
     /// Identifies the in-flight load-more so a cancelled task cannot nil a newer one.
     private var loadMoreToken = UUID()
+    /// A reload of the same list cancelled the next page while it loaded.
+    @ObservationIgnored private var loadMoreInterrupted = false
     /// How many rows to re-fetch on reload so load-older survives star/sync.
     var listWindowLimit = ThreadListPaging.pageSize
 
@@ -4139,6 +4166,7 @@ struct ComposeRequest: Identifiable {
         listCursor = nil
         loadMoreTask?.cancel()
         loadMoreTask = nil
+        loadMoreInterrupted = false
         loadMoreToken = UUID()
         olderMailTask?.cancel()
         olderMailTask = nil
@@ -4223,15 +4251,18 @@ struct ComposeRequest: Identifiable {
                 guard let self,
                       generation == self.threadReloadGeneration,
                       !Task.isCancelled else { return }
+                // Landed: a reload from here on has no load to resume.
+                self.loadMoreTask = nil
                 // Dedupe if a concurrent reload already included some rows.
                 let existing = Set(self.threads.map(\.id))
                 let fresh = shownRows.filter { !existing.contains($0.id) }
                 self.threads.append(contentsOf: fresh)
+                self.continueDisplayOrder()
                 if !shownProjected.isSubset(of: self.trashViewProjectedIds) {
                     self.trashViewProjectedIds.formUnion(shownProjected)
                 }
                 self.vipThreadIds.formUnion(vipHits)
-                self.listWindowLimit = max(self.listWindowLimit, self.threads.count)
+                self.listWindowLimit += page.count
                 // Cursor from this fetched page only — not self.threads, which
                 // may still hold older Priority-merged candidates past the
                 // true page bottom.
@@ -4241,6 +4272,23 @@ struct ComposeRequest: Identifiable {
                 if !split.hasMore { self.loadOlderFromGmail(automatic: automatic) }
             }
         }
+    }
+
+    /// Keys, the Next button or auto-advance reached the last row listed:
+    /// load the next cached page, as scrolling there does, so they go on.
+    private func loadPastLastRow(_ id: String?) {
+        guard let id, id == displayOrder.last else { return }
+        continueDisplayOrder()
+        if id == displayOrder.last, listCursor != nil { loadMoreThreads(automatic: true) }
+    }
+
+    /// While a conversation fills the window the list is off screen, and no
+    /// layout pass adds the rows loaded since to `displayOrder`. Not in
+    /// Labels and Drafts, where the list leaves out some loaded rows.
+    private func continueDisplayOrder() {
+        guard selectedView != .labels, selectedView != .drafts else { return }
+        updateDisplayOrder(ThreadListNavigation.continued(displayOrder, with: threads.map(\.id)),
+                           prioritySectionIds: prioritySectionIds)
     }
 
     // MARK: - Older mail from Gmail (DEC-124)
@@ -4906,7 +4954,8 @@ struct ComposeRequest: Identifiable {
     /// reading pane; hydrate bodies with `messageBody(id:)` on expand.
     /// Quote-trail scans and HTML document assembly run inside the repository
     /// actor so main-thread render only hands ready strings to WebKit.
-    func threadDetailPayload(threadId: String) async -> ThreadDetailLoad {
+    /// `passing`: for a resting pointer, so it pushes nothing out of memory.
+    func threadDetailPayload(threadId: String, passing: Bool = false) async -> ThreadDetailLoad {
         let suppressed = suppressedDraftMessageIds
         let revision = contentRevisions.revision(of: threadId)
         let fontScale = Self.readingPaneFontScale()
@@ -4918,12 +4967,14 @@ struct ComposeRequest: Identifiable {
             suppressingDrafts: suppressed,
             revision: revision,
             fontScale: fontScale,
-            trashView: trashView)
-        if trashView { return load }
+            trashView: trashView,
+            passing: passing)
+        // Body not on this Mac yet: nothing worth keeping for the pointer.
+        if trashView || (passing && !load.payload.hasBody) { return load }
         payloadMirror.store(
             load.payload, for: threadId,
             revision: revision, current: contentRevisions.revision(of: threadId),
-            suppressing: suppressed)
+            suppressing: suppressed, passing: passing && openedThreadId != threadId)
         return load
     }
 
@@ -5758,7 +5809,8 @@ struct ComposeRequest: Identifiable {
     }
 
     /// Home/End and ⌘↑/⌘↓: jump list focus to the first or last loaded
-    /// conversation. Only ids already in the list — never pages more in.
+    /// conversation. Only ids already in the list: the page that loads at
+    /// its end (`loadPastLastRow`) does not move the focus further.
     func jumpSelection(toEnd: Bool) {
         let order = selectionOrder
         guard let target = toEnd ? order.last : order.first else { return }
@@ -5789,6 +5841,9 @@ struct ComposeRequest: Identifiable {
             pendingSelectionIntent = intent
             selectedThreadId = id
         }
+        // Also when nothing moved: a reload can cancel the page's load, and
+        // the next key at the end asks for it again.
+        loadPastLastRow(id)
     }
 
     /// Every selection write records its intent in `setSelectionFocus` just
@@ -5813,6 +5868,10 @@ struct ComposeRequest: Identifiable {
         PerfMetrics.measure(.navDetailOpen, meta: id == nil ? "close" : "open") {
             let previous = openedThreadId
             openedThreadId = id
+            if let id {
+                payloadMirror.keep(id)
+                Task { [threadDetailRepository] in await threadDetailRepository.keep(threadId: id) }
+            }
             readingPaneHold.opened(
                 // On the list, with no pane, the last conversation is not on
                 // screen: nothing to keep there.
@@ -5974,9 +6033,26 @@ struct ComposeRequest: Identifiable {
     /// Does not cancel the neighbour prefetch; they take turns on the
     /// repository.
     func warmPressedThread(_ id: String) {
-        guard !isShuttingDown, openedThreadId != id,
-              !opensTrashReader(threadId: id), warmThreadDetail(threadId: id) == nil else { return }
+        guard needsWarming(id) else { return }
         Task { _ = await threadDetailPayload(threadId: id) }
+    }
+
+    /// The pointer rests on a row: the same local load as a press, so a quick
+    /// click finds it done. One at a time, the last row wins, and it is kept
+    /// apart from the conversations in memory (`ThreadDetailLRU.passing`).
+    func warmRestedThread(_ id: String) {
+        let previous = restLoadTask
+        previous?.cancel()
+        restLoadTask = Task {
+            await previous?.value
+            guard !Task.isCancelled, needsWarming(id) else { return }
+            _ = await threadDetailPayload(threadId: id, passing: true)
+        }
+    }
+
+    private func needsWarming(_ id: String) -> Bool {
+        !isShuttingDown && openedThreadId != id
+            && !opensTrashReader(threadId: id) && warmThreadDetail(threadId: id) == nil
     }
 
     /// `AppStorage("fontScale")` default is `AppFontScale.defaultValue`; UserDefaults yields 0 when unset.

@@ -99,8 +99,39 @@ enum ContactsPanelModel {
     static let needsConsentNotice = "Google no longer gives DreaMail access to your contacts. Reconnect and allow Contacts."
 }
 
-/// The Contacts panel's state: shown or not, the search text and whether the
-/// search field has the focus (Esc acts only from inside the panel).
+/// What one main window's card knows of itself: each window shows its own.
+@MainActor
+final class ContactsCard {
+    /// A view of the card, in no window while only the title bar shows.
+    weak var view: NSView?
+    /// The search field or the list has the focus (Esc acts only from
+    /// inside the panel).
+    var hasFocus = false
+    /// The list has the keyboard.
+    var listFocused = false
+    /// A field of the form has the focus (mirrored by the form's onChange).
+    var editorHasFocus = false
+    /// The form closed while typed in: this card's search takes the focus.
+    var refocusSearch = false
+    /// "Edit contact" was chosen here and the form is still being read: its
+    /// first field takes the focus when it shows.
+    var awaitsForm = false
+
+    /// Until then the keys are the card's, unless the user put the focus
+    /// elsewhere meanwhile.
+    var holdsKeys: Bool {
+        guard awaitsForm, let window = view?.window else { return false }
+        return window.firstResponder === window
+    }
+
+    /// Asked when the read ends: once.
+    func takesFormFocus() -> Bool {
+        defer { awaitsForm = false }
+        return holdsKeys
+    }
+}
+
+/// The Contacts panel's state, shared by the windows that show it.
 @MainActor
 @Observable
 final class ContactsPanelShell {
@@ -108,67 +139,136 @@ final class ContactsPanelShell {
 
     var panelShown = false {
         didSet {
-            if panelShown { refocusSearch = true } else { query = ""; hasFocus = false; listFocused = false; editor = nil; notice = nil; pendingDelete = nil }
+            if panelShown { refocusSearch = true } else { query = ""; editor = nil; notice = nil; pendingDelete = nil }
         }
     }
     var query = ""
-    var hasFocus = false
-    /// The list has the keyboard (mirrored by the view).
-    @ObservationIgnored var listFocused = false
     /// "Edit contact" in place of the list (DEC-281).
     var editor: ContactEditor? {
         didSet {
-            guard editor == nil, oldValue != nil else { return }
-            // The search takes the focus back only from the form: a save
-            // ending late must not pull the keys out of a reply being typed.
-            refocusSearch = editorHasFocus
-            editorHasFocus = false
+            // The question was about the form that left.
+            if editor !== oldValue { closeGuard.keep() }
+            let closed = editor == nil && oldValue != nil
+            if closed { refocusSearch = false }
+            for card in cards.allObjects {
+                // The search takes the focus back only from the form: a save
+                // ending late must not pull the keys out of a reply being typed.
+                if closed {
+                    card.refocusSearch = card.editorHasFocus || card.holdsKeys
+                    card.editorHasFocus = false
+                }
+                card.awaitsForm = false
+            }
         }
     }
-    /// The search field takes the focus when it next appears: on opening
-    /// the panel, and after a form that had the focus closes.
+    /// The panel opened: the search field takes the focus when it appears.
     var refocusSearch = true
-    /// A field of the form has the focus (mirrored by the form's onChange).
-    var editorHasFocus = false
-    /// The window that shows the panel: Esc pressed in another one (a
-    /// compose window, Settings) is never the panel's, even though SwiftUI
-    /// keeps the panel's focus state while its window is not key.
-    @ObservationIgnored weak var panelWindow: NSWindow?
+    /// Esc pressed in a window without a card (a compose window, Settings)
+    /// is never the panel's, even though SwiftUI keeps the panel's focus
+    /// state while its window is not key.
+    @ObservationIgnored let cards = NSHashTable<ContactsCard>.weakObjects()
     /// The saved contact whose deletion waits for its confirmation.
     var pendingDelete: ContactsPanelRow?
     /// The last failed delete or "Add to contacts", above the list.
     var notice: ContactsPanelNotice?
 
-    /// True when `window` shows the panel and its list has the keys: the
-    /// mailbox shortcuts must not act on them.
-    func listOwnsKeys(in window: NSWindow?) -> Bool {
-        panelShown && listFocused && window != nil && window === panelWindow
+    private func card(in window: NSWindow?) -> ContactsCard? {
+        window.flatMap { window in cards.allObjects.first { $0.view?.window === window } }
+    }
+
+    /// True when `window` shows the panel and a key typed there is its
+    /// list's, or the form's being read: the mailbox shortcuts must not act
+    /// on it. With ⌥ too, which types `#` and `[` on some layouts
+    /// (`MailboxKeyGate.optionTypedKey`).
+    func ownsKeys(in window: NSWindow?, modifiers: NSEvent.ModifierFlags = []) -> Bool {
+        guard panelShown, modifiers.isDisjoint(with: [.command, .control]), let card = card(in: window)
+        else { return false }
+        // The user moved on: coming back to no focus is not waiting again.
+        if window?.firstResponder !== window { card.awaitsForm = false }
+        return card.listFocused || card.holdsKeys
+    }
+
+    /// "Edit contact" chosen in `card`'s window: only its form takes the
+    /// focus, and only if the user does not move it while the contact is read.
+    func edit(_ row: ContactsPanelRow, in card: ContactsCard) {
+        notice = nil
+        editor = ContactEditor(accountId: row.accountId, resourceName: row.resourceName)
+        card.awaitsForm = true
+        card.view?.window?.makeFirstResponder(nil)
+    }
+
+    /// The account was disconnected or removed: what was open on its contacts goes.
+    func forget(accountId: String) {
+        if editor?.accountId == accountId { editor = nil }
+        if pendingDelete?.accountId == accountId { pendingDelete = nil }
+    }
+
+    /// Asked once by each search field that appears. The panel opens in every
+    /// window: only the one the user is in takes the focus, or what they type
+    /// next in another lands in its search.
+    func takesSearchFocus(_ card: ContactsCard, key: NSWindow?) -> Bool {
+        if card.refocusSearch { card.refocusSearch = false; return true }
+        guard refocusSearch, self.card(in: key).map({ $0 === card }) ?? true else { return false }
+        refocusSearch = false
+        return true
+    }
+
+    /// The panel opened as its bar: no search waits for the focus, and a
+    /// later expand leaves it where it is, as Chat does. Not when the window
+    /// the user is in shows the card, whose search asks for it.
+    func barAppeared(key: NSWindow?) {
+        if card(in: key) == nil { refocusSearch = false }
+    }
+
+    /// "Discard unsaved changes?" over a changed form, as Calendar asks.
+    let closeGuard = CalendarPanelCloseGuard()
+
+    /// Closes the panel, or asks first when the form holds changes. `then`
+    /// (Chat opening in its place) waits for the answer.
+    func close(then: (() -> Void)? = nil) {
+        guard panelShown else { then?(); return }
+        closeGuard.editorHasChanges = editor?.hasChanges == true
+        closeGuard.close { [weak self] in
+            self?.panelShown = false
+            then?()
+        }
+    }
+
+    /// Esc and Cancel in the form: closes it, or asks first when it holds changes.
+    func cancelEdit() {
+        guard let asked = editor else { return }
+        closeGuard.editorHasChanges = asked.hasChanges
+        closeGuard.close { [weak self] in self?.closeEditor(asked) }
     }
 
     /// The rail button and ⌥⌘P: one card at a time in the Chat card's place.
     func toggle() {
-        panelShown.toggle()
-        if panelShown { ChatShell.shared.panelShown = false }
+        if panelShown { return close() }
+        panelShown = true
+        ChatShell.shared.panelShown = false
     }
 
     /// Closes `editor`'s form, and only it: a save that ends after the
     /// user moved on to another contact must not close that one.
     func closeEditor(_ editor: ContactEditor) {
-        if self.editor === editor { self.editor = nil }
+        guard self.editor === editor else { return }
+        // Nothing left to lose: the close that asked goes on.
+        if editor.saved { closeGuard.discard() }
+        self.editor = nil
     }
 
     /// Esc pressed in `window`: closes the form, else clears the search
     /// first, then closes. Only from inside the panel. True when handled.
     func escape(from window: NSWindow?) -> Bool {
-        guard panelShown, let window, window === panelWindow else { return false }
+        guard panelShown, let card = card(in: window) else { return false }
         if let editor {
             // The form has no search field: its own fields' focus counts,
-            // or nothing to lose (loading, or a failed read).
-            guard editorHasFocus || editor.base == nil else { return false }
-            self.editor = nil
+            // or nothing to lose (loading).
+            guard card.editorHasFocus || editor.base == nil else { return false }
+            cancelEdit()
             return true
         }
-        guard hasFocus else { return false }
+        guard card.hasFocus else { return false }
         if query.isEmpty { panelShown = false } else { query = "" }
         return true
     }
@@ -198,7 +298,6 @@ final class ContactEditor {
     let resourceName: String
     private(set) var base: ContactEditBase?
     var draft = ContactDraft()
-    private(set) var loading = true
     private(set) var saving = false
     private(set) var error: String?
     /// Google lacks the permission: the form offers a reconnect.
@@ -219,21 +318,22 @@ final class ContactEditor {
         self.resourceName = resourceName
     }
 
-    var canSave: Bool { base != nil && !saving && draft != base?.draft }
+    var hasChanges: Bool { base != nil && draft != base?.draft }
+    var canSave: Bool { hasChanges && !saving }
 
     /// Once: the view's task runs again when the card comes back from its
     /// collapsed bar, and must not replace what the user typed.
     func load(_ people: ContactsIntegration) async {
         guard base == nil else { return }
-        loading = true
-        defer { loading = false }
         do {
             let read = try await people.contactForEditing(accountId: accountId, resourceName: resourceName)
+            // Another window's read came first: the user may be typing in it.
+            guard base == nil else { return }
             base = read
             draft = read.draft
             error = nil
         } catch {
-            fail(error)
+            if base == nil { fail(error) }
         }
     }
 
