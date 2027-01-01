@@ -7,6 +7,8 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
+- The OpenPGP library moves to v0.4.3 (rPGP `pgp` 0.23.1);
+  docs/DEPENDENCIES.md has the pin and its checks.
 ## [0.14.8] - 2027-01-01
 
 - **A message opens when you press the mouse button.** With the reading pane
