@@ -19,6 +19,15 @@ struct PGPKeyRecord: Codable, Hashable, FetchableRecord, PersistableRecord {
     /// "Verified by you" (v106, DEC-268): when the user confirmed they
     /// compared this full fingerprint with the key's owner. Nil: not marked.
     var verifiedAt: Date?
+    /// The key was once read as revoked (v114, DEC-338). Never cleared: it
+    /// goes with the row.
+    var revoked = false
+}
+
+private extension PGPKeyRecord {
+    var armoredCertificate: PGPArmoredKey {
+        PGPArmoredKey(key: PGPKeyReference(fingerprint: fingerprint), armored: certificate, revoked: revoked)
+    }
 }
 
 enum PGPKeyTable {
@@ -36,6 +45,12 @@ enum PGPKeyTable {
 
     static func addVerifiedColumn(_ db: Database) throws {
         try db.alter(table: PGPKeyRecord.databaseTableName) { t in t.add(column: "verifiedAt", .datetime) }
+    }
+
+    static func addRevokedColumn(_ db: Database) throws {
+        try db.alter(table: PGPKeyRecord.databaseTableName) { t in
+            t.add(column: "revoked", .boolean).notNull().defaults(to: false)
+        }
     }
 
     /// Marks or unmarks one stored key as "Verified by you", by its full
@@ -395,22 +410,23 @@ struct DatabasePGPKeyStore: PGPKeyStore {
         PGPSecretKeyOwner(accountId: accountId, key: key)
     }
 
-    func certificates() async throws -> Data {
+    func certificates() async throws -> [PGPArmoredKey] {
         let account = accountId
         let rows = try await database.read { try PGPKeyTable.rows($0, accountId: account) }
-        return rows.reduce(into: Data()) { $0.append($1.certificate) }
+        return rows.map(\.armoredCertificate)
     }
 
     /// The secret keys the database lists, read from the Keychain. A row
     /// whose Keychain item is missing is skipped (the key cannot decrypt);
     /// an unreadable Keychain fails the call.
-    func secretKeys() async throws -> Data {
+    func secretKeys() async throws -> [PGPArmoredKey] {
         let account = accountId
         let rows = try await database.read { try PGPKeyTable.rows($0, accountId: account) }
-        var out = Data()
+        var out: [PGPArmoredKey] = []
         for row in rows where row.hasSecretKey {
-            if let key = try secrets.secretKey(of: owner(PGPKeyReference(fingerprint: row.fingerprint))) {
-                out.append(key)
+            let key = PGPKeyReference(fingerprint: row.fingerprint)
+            if let secret = try secrets.secretKey(of: owner(key)) {
+                out.append(PGPArmoredKey(key: key, armored: secret, revoked: row.revoked))
             }
         }
         return out
@@ -432,27 +448,41 @@ struct DatabasePGPKeyStore: PGPKeyStore {
         passphrases.passphrase(accountId: accountId) ?? Data()
     }
 
-    func certificate(_ key: PGPKeyReference) async throws -> Data? {
+    func certificate(_ key: PGPKeyReference) async throws -> PGPArmoredKey? {
         let account = accountId
         return try await database.read { db in
             try PGPKeyRecord.filter(Column("accountId") == account
                                         && Column("fingerprint") == key.fingerprint)
-                .fetchOne(db)?.certificate
+                .fetchOne(db)?.armoredCertificate
         }
     }
 
     /// Adds or replaces each certificate; a stored secret half stays, and
-    /// so does "Verified by you" unless the copy brings new user IDs.
+    /// so does "Verified by you" unless the copy brings new user IDs. A
+    /// revoked key stays revoked.
     func addCertificates(_ keys: [PGPArmoredKey]) async throws {
         let account = accountId
         try await database.write { db in
             for key in keys {
                 try db.execute(sql: """
-                    INSERT INTO pgpKey (accountId, fingerprint, certificate, hasSecretKey, addedAt)
-                    VALUES (?, ?, ?, 0, ?)
+                    INSERT INTO pgpKey (accountId, fingerprint, certificate, hasSecretKey, addedAt, revoked)
+                    VALUES (?, ?, ?, 0, ?, ?)
                     ON CONFLICT(accountId, fingerprint) DO UPDATE SET certificate = excluded.certificate,
-                        verifiedAt = CASE WHEN ? THEN NULL ELSE verifiedAt END
-                    """, arguments: [account, key.key.fingerprint, key.armored, Date(), key.addsUserIDs])
+                        verifiedAt = CASE WHEN ? THEN NULL ELSE verifiedAt END,
+                        revoked = revoked OR excluded.revoked
+                    """, arguments: [account, key.key.fingerprint, key.armored, Date(), key.revoked, key.addsUserIDs])
+            }
+        }
+    }
+
+    /// Only while the stored certificate is still the one that was read.
+    func markRevoked(_ keys: [PGPArmoredKey]) async throws {
+        let account = accountId
+        try await database.write { db in
+            for key in keys {
+                try db.execute(sql: """
+                    UPDATE pgpKey SET revoked = 1 WHERE accountId = ? AND fingerprint = ? AND certificate = ?
+                    """, arguments: [account, key.key.fingerprint, key.armored])
             }
         }
     }

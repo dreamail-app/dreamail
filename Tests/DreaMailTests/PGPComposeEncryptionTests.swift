@@ -227,6 +227,25 @@ final class PGPComposeEncryptionTests: XCTestCase {
                        "Can’t encrypt: no usable key for dave@example.com")
     }
 
+    /// A key that cannot be read, or may be revoked, may be the one its
+    /// owner uses: no other key is chosen in its place.
+    func testAnUnreadableKeyIsNeverPassedOverForAnother() {
+        func key(_ fingerprint: String, _ validity: PGPKeyValidity) -> PGPKeySummary {
+            PGPKeySummary(key: PGPKeyReference(fingerprint: fingerprint), userIDs: ["<bob@example.net>"],
+                          hasSecretKey: false, created: nil, expires: nil, validity: validity)
+        }
+        for (states, expected) in [([.unsupported, .valid], .severalKeys), ([.broken, .valid], .severalKeys),
+                                   ([.maybeRevoked, .valid], .severalKeys),
+                                   ([.unsupported], .unsupported), ([.maybeRevoked], .maybeRevoked),
+                                   ([.revoked, .valid], .ready(PGPKeyReference(fingerprint: "B1")))]
+            as [([PGPKeyValidity], PGPRecipientState)] {
+            let keys = states.enumerated().map { key("B\($0.offset)", $0.element) }
+            XCTAssertEqual(PGPComposeEncryption.candidate(for: "bob@example.net", in: keys), expected, "\(states)")
+        }
+        XCTAssertEqual(PGPRecipientState.from(planError: PGPOutboundError.keyMayBeRevoked), .maybeRevoked)
+        XCTAssertEqual(PGPRecipientState.from(planError: PGPOutboundError.malformed), .unsupported)
+    }
+
     func testKeyStatesComeFromTheStoreAndTheLibrary() async throws {
         let expired = PGPKeySummary(key: PGPKeyReference(fingerprint: "E0E0"), userIDs: ["<erin@example.net>"],
                                     hasSecretKey: false, created: nil, expires: nil, validity: .expired)

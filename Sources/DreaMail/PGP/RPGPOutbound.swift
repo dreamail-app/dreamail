@@ -44,7 +44,7 @@ extension RPGPEngine {
     func signDetached(_ data: Data, signer: PGPKeyReference) async throws -> PGPDetachedSignature {
         guard data.count <= Self.maxInputBytes else { throw PGPOutboundError.tooLarge }
         let (secret, passphrase) = try await unlockable(signer)
-        let certificate = try await stored { try await store.certificate(signer) } ?? Data()
+        let certificate = try await usable(signer)?.armored ?? Data()
         let now = unixNow
         let reply = try await call(on: Self.outboundQueue) {
             $0.signDetached(data, certificate, secret, passphrase, RPGPOutboundOptions.signing, now)
@@ -118,12 +118,24 @@ extension RPGPEngine {
         var certs = Data()
         for key in [request.sender] + request.recipients {
             guard seen.insert(key).inserted else { continue }
-            if let cert = try await stored({ try await store.certificate(key) }) {
-                certs.append(cert)
+            if let cert = try await usable(key) {
+                certs.append(cert.armored)
             }
         }
         let options = try RPGPOutboundOptions.encode(RPGPOutboundOptions.Encryption(request))
         return (certs, options)
+    }
+
+    /// A stored certificate, unless the key is or may be revoked: the library
+    /// may no longer say so (DEC-338).
+    private func usable(_ key: PGPKeyReference) async throws -> PGPArmoredKey? {
+        let certificate = try await stored { try await store.certificate(key) }
+        guard let certificate else { return nil }
+        if certificate.revoked { throw PGPOutboundError.keyRevoked }
+        if certificate.mayBeRevoked { throw PGPOutboundError.keyMayBeRevoked }
+        // The library would skip it and say there is no key.
+        guard certificate.isWhole else { throw PGPOutboundError.malformed }
+        return certificate
     }
 
     /// A store read: its failure reads as `.keysUnavailable`, so the caller
@@ -411,6 +423,10 @@ extension LinkedRPGPBindings {
         Self.take(Self.inputs([secretKey, oldPassphrase, newPassphrase]) {
             dm_pgp_reprotect_secret($0[0], $0[1], $0[2], now)
         })
+    }
+
+    func mergeCertificates(_ stored: Data, _ update: Data, _ now: Int64) -> RPGPRawReply {
+        Self.take(Self.inputs([stored, update]) { dm_pgp_merge_certificates($0[0], $0[1], now) })
     }
 
     /// Calls `body` with every input borrowed as a `DMInput`, each valid

@@ -702,6 +702,8 @@ final class ChatConnectTests: XCTestCase {
         shell.outbox[id] = [ChatMessageItem(id: "client-1", senderName: "You", isOwn: true, created: Self.clock,
                                             text: "x", state: .failed)]
         shell.replyThread[id] = "spaces/OLD/threads/t"
+        shell.scrollAnchors = [id: "m1", other: "m2"]
+        shell.sends = [id: 1, other: 2]
         shell.reactionNotice[id] = "Couldn't add the reaction. Try again."
         shell.reactionDetails["spaces/OLD/messages/1"] = .init(base: [], reactions: [], names: ["👍": ["Bo"]],
                                                               at: Self.clock)
@@ -709,6 +711,8 @@ final class ChatConnectTests: XCTestCase {
         XCTAssertEqual(shell.drafts, [other: "b"], "another account's stays")
         XCTAssertTrue(shell.outbox.isEmpty)
         XCTAssertTrue(shell.replyThread.isEmpty)
+        XCTAssertEqual(shell.scrollAnchors, [other: "m2"])
+        XCTAssertEqual(shell.sends, [other: 2])
         XCTAssertTrue(shell.reactionNotice.isEmpty)
         XCTAssertTrue(shell.reactionDetails.isEmpty, "no reactor names left in memory")
     }
@@ -812,7 +816,9 @@ final class ChatConnectTests: XCTestCase {
         h.net.respond = { _, _ in (429, "{}", ["Retry-After": "100000"]) }
         try h.connectedAccount()
         await h.chat.refresh(accountId: Self.account)
-        XCTAssertEqual(h.chat.pausedUntil[Self.account], clock.addingTimeInterval(ChatPolling.maxRetryAfter))
+        // 15 minutes, plus up to 25 %.
+        let pause = try XCTUnwrap(h.chat.pausedUntil[Self.account]).timeIntervalSince(clock)
+        XCTAssertTrue((900...1125).contains(pause), "\(pause)")
     }
 
     @MainActor
@@ -925,11 +931,12 @@ final class ChatConnectTests: XCTestCase {
         h.net.respond = { _, _ in (429, "{}", ["Retry-After": "30"]) }
         try h.connectedAccount()
         await h.chat.refresh(accountId: Self.account)
-        XCTAssertEqual(h.chat.pausedUntil[Self.account], clock.addingTimeInterval(30))
+        let pause = try XCTUnwrap(h.chat.pausedUntil[Self.account]).timeIntervalSince(clock)
+        XCTAssertTrue((30...37.5).contains(pause), "\(pause)")
         XCTAssertEqual(h.chat.failures[Self.account], ChatIntegration.busyMessage)
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.net.requests.count, 1, "paused")
-        clock = clock.addingTimeInterval(31)
+        clock = clock.addingTimeInterval(38)
         await h.chat.refresh(accountId: Self.account)
         XCTAssertEqual(h.net.requests.count, 2)
     }
@@ -1043,7 +1050,8 @@ final class ChatConnectTests: XCTestCase {
         nonisolated(unsafe) var grantedScope = ChatScope.read.joined(separator: " ")
         var chat: ChatIntegration!
 
-        init(enabled: Bool = true, now: @escaping @MainActor () -> Date = { ChatConnectTests.clock }) throws {
+        init(enabled: Bool = true, now: @escaping @MainActor () -> Date = { ChatConnectTests.clock },
+             sleep: (@MainActor (TimeInterval) async -> Void)? = nil) throws {
             let queue = try DatabaseQueue()
             try AppDatabase.migrator.migrate(queue)
             try queue.write { db in
@@ -1062,7 +1070,8 @@ final class ChatConnectTests: XCTestCase {
                     return ChatConnectTests.tokenResponse(scope: self.grantedScope)
                 },
                 deleteRefreshToken: { [deleted] in deleted.add($0) })
-            chat = ChatIntegration(dependencies: deps, now: now)
+            chat = sleep.map { ChatIntegration(dependencies: deps, now: now, sleep: $0) }
+                ?? ChatIntegration(dependencies: deps, now: now)
         }
 
         /// Connected as after a PR 3 consent: the cache's row and the token.

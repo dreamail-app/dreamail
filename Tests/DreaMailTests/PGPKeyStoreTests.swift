@@ -67,12 +67,35 @@ final class PGPKeyStoreTests: XCTestCase {
         DatabasePGPKeyStore(accountId: account, database: q, secrets: secrets, passphrases: passphrases)
     }
 
+    /// DEC-338: a revoked key stays revoked through a new copy, and only for
+    /// its account; deleting it drops the mark.
+    func testARevokedKeyStaysRevokedUntilItIsDeleted() async throws {
+        let q = try makeDB()
+        let secrets = MemorySecretKeys()
+        let storeA = store(a, q, secrets), storeB = store(b, q, secrets)
+        try await storeB.addCertificates([PGPArmoredKey(key: k1, armored: cert("one"))])
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("one"), revoked: true)])
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("two"))])
+        try await storeA.markRevoked([PGPArmoredKey(key: k2, armored: cert("gone"))])
+        let kept = try await storeA.certificates(), other = try await storeB.certificates()
+        XCTAssertEqual(kept, [PGPArmoredKey(key: k1, armored: cert("two"), revoked: true)])
+        XCTAssertEqual(other.map(\.revoked), [false])
+        try await storeA.remove(k1)
+        try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("two"))])
+        let again = try await storeA.certificates()
+        XCTAssertEqual(again.map(\.revoked), [false])
+        // Replaced since it was read: not marked.
+        try await storeA.markRevoked([PGPArmoredKey(key: k1, armored: cert("one"))])
+        let replaced = try await storeA.certificates()
+        XCTAssertEqual(replaced.map(\.revoked), [false])
+    }
+
     func testMigrationCreatesATableWithNoPlaceForSecretKeys() throws {
         let q = try makeDB()
         try q.read { db in
             XCTAssertTrue(try AppDatabase.migrator.appliedIdentifiers(db).contains("v62"))
             XCTAssertEqual(try db.columns(in: "pgpKey").map(\.name),
-                           ["accountId", "fingerprint", "certificate", "hasSecretKey", "addedAt", "verifiedAt"])
+                           ["accountId", "fingerprint", "certificate", "hasSecretKey", "addedAt", "verifiedAt", "revoked"])
         }
     }
 
@@ -89,10 +112,10 @@ final class PGPKeyStoreTests: XCTestCase {
         let certsB = try await storeB.certificates()
         let secretsA = try await storeA.secretKeys()
         let secretsB = try await storeB.secretKeys()
-        XCTAssertEqual(certsA, cert("1") + cert("2"))
-        XCTAssertEqual(certsB, cert("b2"))
-        XCTAssertEqual(secretsA, secret("1"))
-        XCTAssertEqual(secretsB, Data())
+        XCTAssertEqual(certsA, [PGPArmoredKey(key: k1, armored: cert("1")), PGPArmoredKey(key: k2, armored: cert("2"))])
+        XCTAssertEqual(certsB.map(\.armored), [cert("b2")])
+        XCTAssertEqual(secretsA, [PGPArmoredKey(key: k1, armored: secret("1"))])
+        XCTAssertEqual(secretsB, [])
         XCTAssertEqual(secrets.stored, [PGPSecretKeyOwner(accountId: a, key: k1): secret("1")])
 
         try await q.read { db in
@@ -124,8 +147,8 @@ final class PGPKeyStoreTests: XCTestCase {
         try await storeA.addCertificates([PGPArmoredKey(key: k1, armored: cert("1 updated"))])
         let certs = try await storeA.certificates()
         let keys = try await storeA.secretKeys()
-        XCTAssertEqual(certs, cert("1 updated"))
-        XCTAssertEqual(keys, secret("1"))
+        XCTAssertEqual(certs.map(\.armored), [cert("1 updated")])
+        XCTAssertEqual(keys.map(\.armored), [secret("1")])
     }
 
     /// One key's secret half (for signing) only where its row says it is
@@ -196,7 +219,7 @@ final class PGPKeyStoreTests: XCTestCase {
         let otherAccount = try await q.read { try PGPKeyTable.secretKeyReferences($0, accountId: self.b) }
         XCTAssertEqual(otherAccount, [])
         let none = try await storeA.secretKeys()
-        XCTAssertEqual(none, Data(), "a missing item is skipped, not an error")
+        XCTAssertEqual(none, [], "a missing item is skipped, not an error")
 
         try await storeA.addSecretKeys([PGPArmoredKey(key: k1, armored: secret("1"))])
         let key = try await storeA.secretKey(k1)

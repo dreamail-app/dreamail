@@ -98,8 +98,8 @@ final class ChatIntegration {
     /// Bumped by connect, disconnect and removal: work started before must
     /// not write its results back.
     @ObservationIgnored var generation: [String: Int] = [:]
-    /// Bumped when an edit or a delete starts and ends: a message list read
-    /// meanwhile may predate it and is not stored (DEC-154).
+    /// Bumped when an edit or a delete starts and ends, and when a message is
+    /// sent: a list read meanwhile may predate it and is not stored (DEC-154).
     @ObservationIgnored var changes: [String: Int] = [:]
     /// Messages deleted (or being deleted) here: no file copy is kept for them.
     @ObservationIgnored var deletedMessages: Set<String> = []
@@ -112,6 +112,33 @@ final class ChatIntegration {
     /// The conversation open in the panel: its messages are kept loaded.
     @ObservationIgnored var openKey: (accountId: String, space: String)?
     @ObservationIgnored var syncTask: Task<Void, Never>?
+    /// The list round running, beside the open conversation's reads (DEC-339).
+    @ObservationIgnored var listRound: Task<Void, Never>?
+    /// The end of the last whole list round, and the start of the last round or check.
+    @ObservationIgnored var listedAll = Date.distantPast
+    @ObservationIgnored var listedAt = Date.distantPast
+    /// Where in their random share the next ones fall (`ChatPolling.jittered`).
+    @ObservationIgnored var listJitter = 0.0
+    /// Conversations whose messages are being read.
+    @ObservationIgnored var reading: Set<ChatSpaceItem.Key> = []
+    /// Conversations whose activity moved and whose messages are still to
+    /// read, per account: a round cut short does not lose them.
+    @ObservationIgnored var behind: [String: Set<String>] = [:]
+    /// Conversations whose own reads failed: how many in a row, and not
+    /// read again before then (`setAside`).
+    @ObservationIgnored var stumbles: [ChatSpaceItem.Key: (count: Int, until: Date)] = [:]
+    /// The same for marks-as-read Google refused.
+    @ObservationIgnored var markStumbles: [ChatSpaceItem.Key: (count: Int, until: Date)] = [:]
+    /// Marks-as-read begun and ended: a read state asked before or during
+    /// one may be older and is not stored.
+    @ObservationIgnored var readMarks: [ChatSpaceItem.Key: (begun: Int, ended: Int)] = [:]
+    /// Marked read here while the account was paused, or answered with a rate
+    /// limit: Google is told at the next poll. `previous` is the read time before.
+    /// shortcut: in memory, so quitting in the pause loses them; store them if that is reported.
+    @ObservationIgnored var unsentMarks: [ChatSpaceItem.Key: (previous: Date?, upTo: Date)] = [:]
+    /// `reload`s started, and the last one shown: they can end out of order.
+    @ObservationIgnored private var reloads = (started: 0, shown: 0)
+    @ObservationIgnored var pace = ChatPace()
     /// The panel's memory of an account (drafts, unsent messages, who
     /// reacted) goes with it: set by `ChatShell`.
     @ObservationIgnored var onForget: (@MainActor (String) -> Void)?
@@ -129,10 +156,16 @@ final class ChatIntegration {
     @ObservationIgnored var linkPreviewsLoading: Set<String> = []
     @ObservationIgnored var lastMediaStart = Date.distantPast
     let now: @MainActor () -> Date
+    /// The polling loop's sleep, in seconds.
+    let sleep: @MainActor (TimeInterval) async -> Void
 
-    init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() }) {
+    init(dependencies: Dependencies, now: @escaping @MainActor () -> Date = { Date() },
+         sleep: @escaping @MainActor (TimeInterval) async -> Void = {
+             try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000))
+         }) {
         deps = dependencies
         self.now = now
+        self.sleep = sleep
     }
 
     func status(for accountId: String) -> ChatAccountStatus {
@@ -187,6 +220,8 @@ final class ChatIntegration {
         failuresInARow[accountId] = nil
         failures[accountId] = nil
         swept.remove(accountId)
+        // A round of the connection before no longer clears it.
+        refreshing.remove(accountId)
         // The cache's row: a removal meanwhile deletes it (or the account
         // row is already gone and the insert fails), a disconnect too.
         do {
@@ -232,6 +267,13 @@ final class ChatIntegration {
         polledAt[accountId] = nil
         grants[accountId] = nil
         refreshing.remove(accountId)
+        behind[accountId] = nil
+        stumbles = stumbles.filter { $0.key.accountId != accountId }
+        markStumbles = markStumbles.filter { $0.key.accountId != accountId }
+        unsentMarks = unsentMarks.filter { $0.key.accountId != accountId }
+        // A mark still running keeps its pair: cleared, `ended` would never meet `begun` again.
+        readMarks = readMarks.filter { $0.key.accountId != accountId || $0.value.begun != $0.value.ended }
+        pace.openStopped()
         swept.remove(accountId)
         spaces.removeAll { $0.accountId == accountId }
         messages = messages.filter { !$0.key.hasPrefix(accountId + "|") }
@@ -280,7 +322,10 @@ final class ChatIntegration {
     }
 
     /// The grant a token refresh named (polls, `ChatSync`).
-    func noteGrant(_ grant: ChatGrant, accountId: String) { grants[accountId] = grant }
+    func noteGrant(_ grant: ChatGrant, accountId: String) {
+        // Only when changed: a check that finds nothing must not redraw the panel.
+        if grants[accountId] != grant { grants[accountId] = grant }
+    }
 
     // MARK: What the views read
 
@@ -288,6 +333,8 @@ final class ChatIntegration {
     /// `messages` and `polledAt`. Only connected accounts are shown.
     func reload() async {
         guard deps.enabled else { return }
+        reloads.started += 1
+        let turn = reloads.started
         let open = openKey
         let read = try? await deps.database().read { db in
             try (ChatStore.spaces(db),
@@ -295,7 +342,8 @@ final class ChatIntegration {
                  open.map { try ChatStore.messages(db, accountId: $0.accountId, space: $0.space) },
                  open.map { try ChatStore.mentionMembers(db, accountId: $0.accountId, space: $0.space) })
         }
-        guard let read else { return }
+        guard let read, turn > reloads.shown else { return }
+        reloads.shown = turn
         // Set only when changed: the open conversation is read every 3 s,
         // and a read that changed nothing must not redraw the panel.
         let listed = read.0.filter { connected.contains($0.accountId) }
@@ -376,12 +424,11 @@ final class ChatIntegration {
             failures[accountId] = Self.message(for: error)
             skipRound(accountId)
         default:
-            if error is CancellationError { break }
-            if TransientNetworkError.isTransient(error) {
-                skipRound(accountId)
-            } else {
-                failures[accountId] = Self.message(for: error)
-            }
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { break }
+            // A token refresh Google refuses, an odd listing, the Keychain:
+            // named, and backed off as well.
+            if !TransientNetworkError.isTransient(error) { failures[accountId] = Self.message(for: error) }
+            skipRound(accountId)
         }
     }
 
@@ -398,8 +445,10 @@ final class ChatIntegration {
     private func pause(_ accountId: String, retryAfter: TimeInterval?) {
         let attempt = failuresInARow[accountId, default: 0] + 1
         failuresInARow[accountId] = attempt
-        pausedUntil[accountId] = now().addingTimeInterval(ChatPolling.backoff(
-            attempt: attempt, retryAfter: retryAfter, jitter: Double.random(in: 0...1)))
+        pace.openStopped()
+        // Two reads can fail at once: the second never shortens the first's Retry-After.
+        pausedUntil[accountId] = max(pausedUntil[accountId] ?? .distantPast, now().addingTimeInterval(
+            ChatPolling.backoff(attempt: attempt, retryAfter: retryAfter, jitter: Double.random(in: 0...1))))
     }
 
     func isPaused(_ accountId: String) -> Bool {
@@ -410,9 +459,14 @@ final class ChatIntegration {
     func noteSuccess(_ accountId: String) {
         failuresInARow[accountId] = nil
         pausedUntil[accountId] = nil
+        // The open conversation still fails: its notice stays.
+        if let open = openKey, open.accountId == accountId,
+           stumbles[ChatSpaceItem.Key(accountId: accountId, space: open.space)] != nil { return }
         failures[accountId] = nil
     }
 
+    static let conversationMessage =
+        "New messages in the open conversation can't be loaded from Google Chat. DreaMail will try again shortly."
     static let busyMessage = "Google Chat is busy. DreaMail will try again shortly."
 
     /// One sentence for the UI, never a response body: an OAuth failure

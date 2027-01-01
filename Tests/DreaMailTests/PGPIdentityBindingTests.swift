@@ -74,12 +74,41 @@ final class PGPIdentityBindingTests: XCTestCase {
 
     func testAnUnusableBindingIsTakenOverAndAUsableOneKept() async throws {
         for (oldState, expected) in [((PGPKeyValidity.expired, true), new), ((.valid, false), new),
-                                     ((.revoked, true), new), ((.valid, true), old)] {
+                                     ((.revoked, true), new),
+                                     // Not known to be unusable: the user decides.
+                                     ((.unsupported, false), old), ((.broken, false), old),
+                                     ((.maybeRevoked, true), old),
+                                     ((.valid, true), old)] {
             let engine = FakeOpenPGPEngine()
             engine.importable = [summary(old, oldState.0, signs: oldState.1), summary(new)]
             let (center, q) = try makeCenter(engine, boundOld: true)
             await center.bindImportedKeys(accountId: account, sendingAddresses: [account], environment: [:])
             XCTAssertEqual(try bound(q), expected, "old key \(oldState)")
+        }
+    }
+
+    /// The file says valid, the stored copy, which stays, does not.
+    func testAKeyStoredAsNotValidIsNotBoundByAnImport() async throws {
+        for (validity, binds) in [(PGPKeyValidity.expired, false), (.revoked, false), (.maybeRevoked, false), (.valid, true)] {
+            let engine = FakeOpenPGPEngine()
+            engine.importable = [summary(new, validity)]
+            let (center, _) = try makeCenter(engine, boundOld: false)
+            let plan = await center.plannedBindings(for: [summary(new)], accountId: account, sendingAddresses: [account])
+            XCTAssertEqual(plan?.bindings.map(\.key), binds ? [new] : [], "\(validity)")
+        }
+    }
+
+    /// A name the stored certificate does not have, e.g. revoked since the
+    /// file was made, binds no address.
+    func testANameTheStoredCertificateLacksIsNotBound() async throws {
+        let engine = FakeOpenPGPEngine()
+        var stored = summary(new)
+        stored.userIDs = ["Ann <other@x.com>"]
+        engine.importable = [stored]
+        let (center, _) = try makeCenter(engine, boundOld: false)
+        for (key, binds) in [(new, false), (PGPKeyReference(fingerprint: "CCCC3333"), true)] {
+            let plan = await center.plannedBindings(for: [summary(key)], accountId: account, sendingAddresses: [account])
+            XCTAssertEqual(plan?.bindings.map(\.key), binds ? [key] : [])
         }
     }
 

@@ -376,6 +376,198 @@ final class ChatLinkPreviewTests: XCTestCase {
                        ChatLinkPreviews.acceptHeader)
     }
 
+    // MARK: - Reddit (DEC-336)
+
+    nonisolated static let redditPost = "https://www.reddit.com/r/samplegardens/comments/1abc2d/"
+    nonisolated static let redditOEmbed =
+        "https://www.reddit.com/oembed?url=https%3A%2F%2Fwww.reddit.com%2Fr%2Fsamplegardens%2Fcomments%2F1abc2d%2F"
+    /// For a link that names no community.
+    nonisolated static let redditOEmbedNoSub =
+        "https://www.reddit.com/oembed?url=https%3A%2F%2Fwww.reddit.com%2Fr%2Freddit%2Fcomments%2F1abc2d%2F"
+    /// Reddit's answer in its recorded shape, with an invented post.
+    nonisolated private static let goodRedditOEmbed = oEmbed("""
+        "author_name":"sample_gardener","html":"\\u003cblockquote\\u003eNever shown\\u003c/blockquote\\u003e",
+        "provider_name":"reddit","provider_url":"https://www.reddit.com","title":"My first \u{2019}tomatoes\u{2019}",
+        "type":"rich","height":316,"thumbnail_url":"https://i.example.com/a.png"
+        """)
+
+    func testRedditLinksAreKnownByTheirHostAndCheckedParts() {
+        let post = ChatLinkPreviews.RedditLink.post(sub: "samplegardens", id: "1abc2d")
+        for link in [Self.redditPost, "https://reddit.com/r/samplegardens/comments/1abc2d",
+                     "https://old.reddit.com/r/samplegardens/comments/1abc2d/my_first/?utm_source=share",
+                     "https://new.reddit.com/r/samplegardens/comments/1abc2d/my_first/",
+                     "https://m.reddit.com/r/samplegardens/comments/1abc2d/my_first/k9xyz/?context=3"] {
+            XCTAssertEqual(ChatLinkPreviews.redditLink(link), post, link)
+        }
+        XCTAssertEqual(ChatLinkPreviews.redditLink("https://www.reddit.com/r/samplegardens/s/AbCdEf1234?share_id=x"),
+                       .share(sub: "samplegardens", token: "AbCdEf1234"))
+        for link in ["https://redd.it/1abc2d", "https://www.reddit.com/comments/1abc2d",
+                     "https://www.reddit.com/comments/1abc2d/my_first/?utm_source=share",
+                     "https://www.reddit.com/gallery/1abc2d"] {
+            XCTAssertEqual(ChatLinkPreviews.redditLink(link), .post(sub: nil, id: "1abc2d"), link)
+        }
+        for other in ["https://www.reddit.com/", "https://www.reddit.com/r/samplegardens/",
+                      "https://www.reddit.com/user/sample_gardener/", "https://redd.it/", "https://redd.it/1abc2d/more",
+                      "https://redd.it/1ABC2D", "https://www.reddit.com/gallery/", "https://www.reddit.com/comments/1abc%26x",
+                      "https://www.reddit.com/r/samplegardens/about/1abc2d/",
+                      "https://www.reddit.com/r/sample%E2%84%AA/comments/1abc2d/",
+                      "https://www.reddit.com/r/samplegardens/comments/", "https://www.reddit.com/r/a/comments/1abc2d/",
+                      "https://www.reddit.com/r/sample%26x/comments/1abc2d/",
+                      "https://www.reddit.com/r/samplegardens/comments/1abc%0A/",
+                      "https://www.reddit.com/r/samplegardens/comments/1abc%26url/",
+                      "https://www.reddit.com/r/samplegardens/comments/12345678901/",
+                      "https://www.reddit.com/r/samplegardens/s/Ab%3FcD", "https://www.reddit.com/r/samplegardens/s/Ab/x"] {
+            XCTAssertEqual(ChatLinkPreviews.redditLink(other), .other, other)
+        }
+        for page in ["https://reddit.com.evil.example/r/samplegardens/comments/1abc2d/",
+                     "https://notreddit.com/r/samplegardens/comments/1abc2d/",
+                     "https://evil.example/www.reddit.com/r/samplegardens/comments/1abc2d/",
+                     "http://www.reddit.com/r/samplegardens/comments/1abc2d/"] {
+            XCTAssertNil(ChatLinkPreviews.redditLink(page), page)
+        }
+        XCTAssertEqual(ChatLinkPreviews.redditOEmbedURL(sub: "samplegardens", id: "1abc2d"), Self.redditOEmbed)
+        XCTAssertEqual(ChatLinkPreviews.redditOEmbedURL(sub: nil, id: "1abc2d"), Self.redditOEmbedNoSub)
+    }
+
+    func testARedditPostAsksOnlyOEmbedAndShowsTitleAuthorAndCommunity() async throws {
+        let (transport, session) = streaming()
+        defer { session.finishTasksAndInvalidate() }
+        func fetch(_ body: Data) async throws -> ChatLinkPreview? {
+            RemoteStubProtocol.state.reset([
+                Self.redditOEmbed: .init(status: 200, headers: ["Content-Type": "application/json"], body: body),
+            ])
+            return try await ChatLinkPreviews.fetch(
+                "https://old.reddit.com/r/samplegardens/comments/1abc2d/my_first/?utm_source=share", transport: transport)
+        }
+        let preview = try await fetch(Self.goodRedditOEmbed)
+        XCTAssertEqual(preview, ChatLinkPreview(siteName: "Reddit", title: "My first \u{2019}tomatoes\u{2019}",
+                                                summary: "u/sample_gardener in r/samplegardens", image: nil))
+        let seen = RemoteStubProtocol.state.requests
+        XCTAssertEqual(seen.map { $0.url?.absoluteString }, [Self.redditOEmbed], "no page, no image, no tracking")
+        XCTAssertEqual(seen.first?.value(forHTTPHeaderField: "Accept"), ChatLinkPreviews.oEmbedAccept)
+        XCTAssertEqual(seen.first?.value(forHTTPHeaderField: "User-Agent"), RemoteImageFetchPolicy.userAgent)
+        XCTAssertNil(seen.first?.value(forHTTPHeaderField: "Cookie"))
+        // Wrong types and hidden characters.
+        let odd = try await fetch(Self.oEmbed("\"title\":\"Safe\u{202E}txt\\n title\",\"author_name\":7"))
+        XCTAssertEqual(odd?.title, "Safetxt title")
+        XCTAssertEqual(odd?.summary, "r/samplegardens")
+        let untitled = try await fetch(Self.oEmbed(#""title":42,"author_name":"sample_gardener""#))
+        XCTAssertNil(untitled)
+        let huge = try await fetch(Self.oEmbed(#""title":"Long","pad":""# + String(repeating: "x", count: 40_000) + "\""))
+        XCTAssertNil(huge, "too long an answer is refused")
+    }
+
+    func testARedditShareLinkIsResolvedAndItsTrackingDropped() async throws {
+        let share = "https://www.reddit.com/r/samplegardens/s/AbCdEf1234"
+        let (transport, session) = streaming()
+        defer { session.finishTasksAndInvalidate() }
+        func fetch(landingAt target: String) async throws -> ChatLinkPreview? {
+            RemoteStubProtocol.state.reset([
+                share: .init(status: 301, headers: ["Location": target], body: Data(), redirectTo: URL(string: target)),
+                target: .init(status: 200, headers: ["Content-Type": "text/html"], body: Self.html("<title>Reddit</title>")),
+                Self.redditOEmbed: .init(status: 200, headers: ["Content-Type": "application/json"],
+                                         body: Self.goodRedditOEmbed),
+            ])
+            return try await ChatLinkPreviews.fetch(share + "?utm_name=x", transport: transport)
+        }
+        let full = Self.redditPost + "my_first/?share_id=TRACK&utm_source=share"
+        let preview = try await fetch(landingAt: full)
+        XCTAssertEqual(preview?.summary, "u/sample_gardener in r/samplegardens")
+        XCTAssertEqual(RemoteStubProtocol.state.requests.map { $0.url?.absoluteString }, [share, full, Self.redditOEmbed])
+        // An expired token lands on the community; any other site is not asked about.
+        for target in ["https://www.reddit.com/r/samplegardens/", "https://news.example.com/r/samplegardens/comments/1abc2d/"] {
+            let none = try await fetch(landingAt: target)
+            XCTAssertNil(none, target)
+            XCTAssertEqual(RemoteStubProtocol.state.requests.map { $0.url?.absoluteString }, [share, target])
+        }
+    }
+
+    func testARedditPostLinkWithoutACommunityShowsOnlyTheAuthor() async throws {
+        let (transport, session) = streaming()
+        defer { session.finishTasksAndInvalidate() }
+        for (body, summary) in [(Self.goodRedditOEmbed, "u/sample_gardener"), (Self.oEmbed(#""title":"Untold""#), nil)] {
+            RemoteStubProtocol.state.reset([
+                Self.redditOEmbedNoSub: .init(status: 200, headers: ["Content-Type": "application/json"], body: body),
+            ])
+            let preview = try await ChatLinkPreviews.fetch("https://redd.it/1abc2d", transport: transport)
+            XCTAssertNotNil(preview)
+            XCTAssertEqual(preview?.summary, summary)
+            XCTAssertEqual(RemoteStubProtocol.state.requests.map { $0.url?.absoluteString }, [Self.redditOEmbedNoSub])
+        }
+    }
+
+    /// A shortener, or a Reddit host that is not listed: the page's final
+    /// address decides.
+    func testALinkThatEndsOnRedditFollowsTheRedditRules() async throws {
+        let (transport, session) = streaming()
+        defer { session.finishTasksAndInvalidate() }
+        func fetch(_ link: String, landingAt target: String) async throws -> ChatLinkPreview? {
+            RemoteStubProtocol.state.reset([
+                link: .init(status: 301, headers: ["Location": target], body: Data(), redirectTo: URL(string: target)),
+                target: .init(status: 200, headers: ["Content-Type": "text/html"], body: Self.html("<title>Reddit</title>")),
+                Self.redditOEmbed: .init(status: 200, headers: ["Content-Type": "application/json"],
+                                         body: Self.goodRedditOEmbed),
+            ])
+            return try await ChatLinkPreviews.fetch(link, transport: transport)
+        }
+        let np = "https://np.reddit.com/r/samplegardens/comments/1abc2d/"
+        let post = try await fetch(np, landingAt: Self.redditPost)
+        XCTAssertEqual(post?.summary, "u/sample_gardener in r/samplegardens")
+        XCTAssertEqual(RemoteStubProtocol.state.requests.map { $0.url?.absoluteString },
+                       [np, Self.redditPost, Self.redditOEmbed])
+        let community = "https://www.reddit.com/r/samplegardens/"
+        let none = try await fetch(Self.page, landingAt: community)
+        XCTAssertNil(none, "no card that says only Reddit")
+        XCTAssertEqual(RemoteStubProtocol.state.requests.map { $0.url?.absoluteString }, [Self.page, community])
+    }
+
+    func testARedditLinkWithNothingToSayHasNoCard() async throws {
+        let (transport, session) = streaming()
+        defer { session.finishTasksAndInvalidate() }
+        // A community or a profile: no card, and no request.
+        for link in ["https://www.reddit.com/r/samplegardens/", "https://www.reddit.com/user/sample_gardener/"] {
+            RemoteStubProtocol.state.reset([
+                link: .init(status: 200, headers: ["Content-Type": "text/html"], body: Self.html("<title>Reddit</title>")),
+            ])
+            let none = try await ChatLinkPreviews.fetch(link, transport: transport)
+            XCTAssertNil(none, link)
+            XCTAssertTrue(RemoteStubProtocol.state.requests.isEmpty, link)
+        }
+        // Refused (private, deleted): none, remembered. A 429 may pass: it throws.
+        for status in [403, 404] {
+            RemoteStubProtocol.state.reset([Self.redditOEmbed: .init(status: status, headers: [:], body: Data())])
+            let none = try await ChatLinkPreviews.fetch(Self.redditPost, transport: transport)
+            XCTAssertNil(none, "\(status)")
+        }
+        RemoteStubProtocol.state.reset([Self.redditOEmbed: .init(status: 429, headers: [:], body: Data())])
+        do {
+            _ = try await ChatLinkPreviews.fetch(Self.redditPost, transport: transport)
+            XCTFail("a 429 may pass: it throws, nothing is stored")
+        } catch {}
+    }
+
+    func testStoredRedditCardsAreDroppedOnceByTheMigration() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v112")
+        let kept = ["https://news.example.com/?u=https://www.reddit.com/r/samplegardens/", "https://news.example.com/story",
+                    "https://notreddit.com/r/samplegardens/"]
+        try q.write { db in
+            try db.execute(sql: "INSERT INTO account (id, displayName) VALUES ('a@example.com', 'A')")
+            try db.execute(sql: "INSERT INTO googleChatAccount (accountId) VALUES ('a@example.com')")
+            for url in kept + [Self.redditPost, "https://www.reddit.com", "https://reddit.com?x=1",
+                               "https://old.reddit.com/r/samplegardens/", "https://new.reddit.com/", "https://m.reddit.com/",
+                               "https://redd.it/1abc2d", "https://np.reddit.com/r/samplegardens/"] {
+                // Only the `np.` row goes for its title.
+                let title = url.contains("//np.") ? "Reddit" : "Reddit gardens"
+                try ChatLinkPreviewRecord(accountId: "a@example.com", url: url, fetchedAt: Self.clock, title: title,
+                                          siteName: nil, summary: nil, imageData: nil, byteCount: 10).insert(db)
+            }
+        }
+        try AppDatabase.migrator.migrate(q)
+        let left = try q.read { try String.fetchAll($0, sql: "SELECT url FROM googleChatLinkPreview ORDER BY url") }
+        XCTAssertEqual(left, kept)
+    }
+
     // MARK: - Cache
 
     /// A transport that serves one page (with a title unless `titled` is

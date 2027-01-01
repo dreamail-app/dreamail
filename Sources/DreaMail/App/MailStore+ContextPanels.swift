@@ -163,7 +163,7 @@ extension MailStore {
         if let card = open.chat {
             chat.panelShown = true
             if let id = card.openedId {
-                if chat.openedId != id { chat.open(id) }
+                if chat.openedId != id { chat.open(id, restored: true) }
             } else if chat.openedId != nil {
                 chat.back()
             }

@@ -453,7 +453,8 @@ struct DiagnosticsSettings: View {
     }
 
     private func refresh() async {
-        report = await store.diagnosticsReport(chat: ChatFeatures.isEnabled)
+        report = await store.diagnosticsReport(chat: ChatFeatures.isEnabled,
+                                               chatPace: ChatFeatures.isEnabled ? ChatIntegration.shared.pace.text : nil)
         status = nil
     }
 
@@ -481,6 +482,7 @@ struct DiagnosticsSettings: View {
                                 prefillBody: report))
         // The mail window holds the compose card; Settings would cover it.
         NSApp.keyWindow?.performClose(nil)
+        MainWindow.show()
     }
 }
 

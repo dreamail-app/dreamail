@@ -49,6 +49,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MemoryRelief.shared.notePeak()
     }
 
+    /// The Dock icon, or DreaMail opened again: the hidden main window comes
+    /// back (DEC-344), also with Settings or About open.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard MainWindow.isHidden else { return true }
+        MainWindow.show()
+        return false
+    }
+
     /// The Dock icon's menu (DEC-227): each account with its colour and the
     /// Dock badge's count for it, then New Message and Check for Mail.
     /// macOS adds the window list and its own items around it.
@@ -166,6 +174,17 @@ private struct CheckForUpdatesButton: View {
     }
 }
 
+/// SwiftUI's own ⌘N item would add a second window next to the hidden one.
+private struct NewWindowButton: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("New Window", systemImage: "macwindow.badge.plus") {
+            if MainWindow.isHidden { MainWindow.show() } else { openWindow(id: "main") }
+        }
+        .keyboardShortcut("n", modifiers: .command)
+    }
+}
+
 @main
 struct DreaMailApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -273,6 +292,7 @@ struct DreaMailApp: App {
                 Button("About DreaMail") { AboutPanel.show() }
                 CheckForUpdatesButton()
             }
+            CommandGroup(replacing: .newItem) { NewWindowButton() }
             CommandGroup(after: .newItem) {
                 Button("Sync All") { Task { await store.syncAll() } }
                     .appShortcut(.syncAll)
@@ -427,7 +447,10 @@ struct DreaMailApp: App {
                 Divider()
             }
             CommandGroup(after: .help) {
-                Button("Keyboard Shortcuts") { store.showShortcutsHelp = true }
+                Button("Keyboard Shortcuts") {
+                    if MainWindow.isHidden { MainWindow.show() }
+                    store.showShortcutsHelp = true
+                }
             }
         }
         Settings {

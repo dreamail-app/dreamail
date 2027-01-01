@@ -3514,6 +3514,23 @@ final class AppDatabase: @unchecked Sendable {
                 t.column("undoneAt", .datetime)
             }
         }
+        // v113: Reddit posts now have a card (DEC-336). Stored rows of Reddit
+        // links go ("Reddit" alone, or none), so each is asked again once;
+        // by title too, for links that redirect there.
+        m.registerMigration("v113") { db in
+            try db.execute(sql: """
+                DELETE FROM googleChatLinkPreview
+                WHERE url LIKE 'https://reddit.com%' OR url LIKE 'https://www.reddit.com%'
+                    OR url LIKE 'https://old.reddit.com%' OR url LIKE 'https://new.reddit.com%'
+                    OR url LIKE 'https://m.reddit.com%' OR url LIKE 'https://redd.it%'
+                    OR title = 'Reddit'
+                """)
+        }
+        // v114: a key once read as revoked stays revoked (DEC-338). Filled at
+        // launch (`PGPCenter.rememberRevokedKeys`) and by imports.
+        m.registerMigration("v114") { db in
+            try PGPKeyTable.addRevokedColumn(db)
+        }
         return m
     }
 }
