@@ -341,6 +341,28 @@ final class PriorityCandidatesTests: XCTestCase {
             page.map(\.id))
     }
 
+    /// A VIP's conversation past the page of 50 still pins (DEC-343): the
+    /// reload looks for VIPs in more rows than it shows.
+    func testVIPPastThePageStaysInPriority() {
+        var rows = (0..<100).map { makeThread(id: "r\($0)", lastDate: Date(timeIntervalSince1970: Double(1_000 - $0))) }
+        for n in [3, 70, 99] { rows[n].fromEmail = "vip@example.com" }
+        func pins(_ mode: PrioritySplit.Mode, alwaysPin: Bool = true, maxCount: Int = 10) -> [String] {
+            PriorityCandidates.vips(in: rows, mode: mode, alwaysPin: alwaysPin, maxCount: maxCount,
+                                    activeVIP: ["vip@example.com"]).map(\.gmailThreadId)
+        }
+        XCTAssertEqual(pins(.starred), ["r3", "r70", "r99"])
+        XCTAssertEqual(pins(.starredImportant, maxCount: 1), ["r3", "r70", "r99"], "VIPs are outside the cap")
+        XCTAssertEqual(pins(.vips), ["r3", "r70", "r99"])
+        XCTAssertEqual(pins(.vips, alwaysPin: false, maxCount: 2), ["r3", "r70"], "the cap counts them")
+        XCTAssertEqual(pins(.starred, alwaysPin: false), [])
+        XCTAssertEqual(pins(.off), [])
+
+        let page = Array(rows.prefix(ThreadListPaging.pageSize))
+        let merged = PriorityCandidates.merge(page: page, candidates: PriorityCandidates.vips(
+            in: rows, mode: .starred, alwaysPin: true, maxCount: 10, activeVIP: ["vip@example.com"]))
+        XCTAssertEqual(merged.map(\.gmailThreadId), page.map(\.gmailThreadId) + ["r70", "r99"])
+    }
+
     /// Load-older cursor must come from the unmerged page bottom. An older
     /// starred candidate in the merged list would otherwise become the
     /// watermark and skip every row between page-end and that candidate.

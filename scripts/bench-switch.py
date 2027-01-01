@@ -81,7 +81,7 @@ def launch(app, args, log):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--threads", type=int, default=0, help="extra threads per account, two accounts (0: the demo inbox)")
-    ap.add_argument("--rows", type=int, default=100, help="rows each list loads")
+    ap.add_argument("--rows", type=int, default=50, help="rows each list loads")
     ap.add_argument("--rounds", type=int, default=12)
     ap.add_argument("--no-build", action="store_true")
     ap.add_argument("--raw", help="keep the run's log here")
