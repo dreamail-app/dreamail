@@ -291,6 +291,10 @@ final class ChatCard {
     /// The list has SwiftUI focus (its first responder is not always a view
     /// inside the card).
     var listFocused = false
+    /// The compose field has the focus: where ⌘V attaches files.
+    var composeFocused = false
+    /// The edit field has the focus: where Esc cancels and ⌘B formats.
+    var editFocused = false
 }
 
 /// The Chat panel's state and data. Under `DREAMAIL_DEMO=1` it shows
@@ -370,8 +374,6 @@ final class ChatShell {
     var outbox: [String: [ChatMessageItem]] = [:]
     /// Files attached in the compose box, per conversation; in memory only.
     var uploads: [String: [ChatUpload]] = [:]
-    /// The compose field has the focus: where ⌘V attaches files.
-    @ObservationIgnored var composeFocused = false
     /// Conversations whose Send is uploading its files.
     var uploadingSend: Set<String> = []
     /// Each running upload, by chip: removing the chip cancels it.
@@ -424,6 +426,11 @@ final class ChatShell {
     func card(in window: NSWindow?) -> ChatCard? {
         window.flatMap { window in cards.allObjects.first { $0.view?.window === window } }
     }
+    /// Reply and an edit ask every window's field for the focus: only the one
+    /// the user is in takes it, or what they type next in another lands there.
+    func takesFocus(_ card: ChatCard, key: NSWindow? = NSApp?.keyWindow) -> Bool {
+        self.card(in: key).map { $0 === card } ?? true
+    }
     /// The end is in view where the user looks: in the key window, or in
     /// every card when that one has none (Settings, an image).
     func endInView(key: NSWindow? = NSApp?.keyWindow) -> Bool {
@@ -472,8 +479,6 @@ final class ChatShell {
     /// The message whose text is being edited in its row (DEC-154); its
     /// text and picks are the field `editKey(spaceId)`'s.
     var editing: Editing?
-    /// The edit field has the focus: where Esc cancels and ⌘B formats.
-    @ObservationIgnored var editFocused = false
     /// Text saved and not yet confirmed, by message id: shown at once,
     /// put back on failure.
     var editedText: [String: String] = [:]
@@ -708,10 +713,13 @@ final class ChatShell {
         guard panelVisible, let card = card(in: (responder as? NSWindow) ?? (responder as? NSView)?.window)
         else { return false }
         if card.listFocused { return true }
-        guard let view = responder as? NSView, let area = card.view, area.bounds.width > 0 else { return false }
+        guard var view = responder as? NSView, let area = card.view, area.bounds.width > 0 else { return false }
         // A view that does not clip has a visible rect larger than itself.
-        let rect = view.visibleRect.intersection(view.bounds)
-        return area.convert(area.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(view.convert(rect, to: nil))
+        // Scrolled out of sight, nothing of it is left: what it scrolls in tells.
+        var rect: CGRect { view.visibleRect.intersection(view.bounds) }
+        while rect.isEmpty, let around = view.superview { view = around }
+        return !rect.isEmpty
+            && area.convert(area.bounds, to: nil).insetBy(dx: -1, dy: -1).contains(view.convert(rect, to: nil))
     }
 
     /// Why the send arrow is off: a grant that cannot send, or not known
@@ -1334,7 +1342,6 @@ extension ChatShell {
         mentionPicks[key] = nil
         if mention?.spaceId == key { mention = nil }
         editing = nil
-        editFocused = false
     }
 
     /// ↑ in an empty compose box: the user's last message that can be

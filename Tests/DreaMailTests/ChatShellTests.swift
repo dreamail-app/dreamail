@@ -604,6 +604,42 @@ final class ChatShellTests: XCTestCase {
         XCTAssertFalse(shell.ownsFocus(chatA))
     }
 
+    /// The focused view scrolled out of sight: still Chat's in the card,
+    /// still mail's beside it, whether it clips what it draws or not.
+    func testAViewScrolledOutOfSightKeepsItsSide() {
+        let shell = ChatShell(demo: true)
+        shell.panelShown = true
+        let windows = twoWindows(shell), window = windows[0].window
+        for (x, chat) in [(0, false), (200, true)] as [(CGFloat, Bool)] {
+            let scroll = NSScrollView(frame: .init(x: x, y: 0, width: 200, height: 100))
+            let rows = NSView(frame: .init(x: 0, y: 0, width: 200, height: 1000))
+            scroll.documentView = rows
+            window.contentView?.addSubview(scroll)
+            for clips in [false, true] {
+                let view = NSView(frame: .init(x: 10, y: 900, width: 50, height: 20))
+                view.clipsToBounds = clips
+                rows.addSubview(view)
+                for y in [850, 0, 500] as [CGFloat] {
+                    rows.scroll(.init(x: 0, y: y))
+                    XCTAssertEqual(view.visibleRect.intersection(view.bounds).isEmpty, y != 850)
+                    XCTAssertEqual(shell.ownsFocus(view), chat, "chat \(chat), clips \(clips), at \(y)")
+                }
+            }
+        }
+        withExtendedLifetime(windows) {}
+    }
+
+    /// Reply or an edit in one window does not take the other's focus.
+    func testOnlyTheWindowTheUserIsInTakesTheFocus() {
+        let shell = ChatShell(demo: true)
+        let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
+        XCTAssertTrue(shell.takesFocus(a.card, key: a.window))
+        XCTAssertFalse(shell.takesFocus(b.card, key: a.window))
+        // A menu or a popover is key: as with one window.
+        XCTAssertTrue(shell.takesFocus(a.card, key: NSWindow()))
+        XCTAssertTrue(shell.takesFocus(a.card, key: nil))
+    }
+
     /// Seen where the user looks: a window behind, at its end, says nothing.
     func testTheEndIsInViewInTheKeyWindow() {
         let shell = ChatShell(demo: true)

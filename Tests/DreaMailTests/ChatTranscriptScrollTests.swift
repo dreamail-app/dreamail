@@ -449,6 +449,19 @@ final class ChatTranscriptScrollTests: XCTestCase {
         XCTAssertFalse(unread)
     }
 
+    /// Nothing in it, its end is in view; the first messages to load say
+    /// where the view is.
+    func testAnEmptyConversationIsAtItsEnd() {
+        open(cached: [])
+        let card = ChatCard()
+        window = makeWindow(card)
+        settle()
+        XCTAssertTrue(card.atEnd)
+        chat.cached = (0..<40).map { message($0, unread: $0 >= 15) }
+        settle()
+        XCTAssertFalse(card.atEnd, "at the unread line")
+    }
+
     /// The message being edited is deleted elsewhere: `editing` stays set.
     func testTheViewFollowsAgainWhenTheEditedMessageIsGone() {
         open()

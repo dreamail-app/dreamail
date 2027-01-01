@@ -469,7 +469,7 @@ struct ChatConversationView: View {
                     // One row with its message: scrolling to that shows both.
                     VStack(alignment: .leading, spacing: 6) {
                         if index == firstUnread { unreadLine }
-                        ChatPanelMessageRow(shell: shell, spaceId: space.id, accountId: space.accountId,
+                        ChatPanelMessageRow(shell: shell, card: card, spaceId: space.id, accountId: space.accountId,
                                             message: message,
                                             showsHeader: Self.startsGroup(messages, at: index),
                                             onReply: { shell.reply(to: message, in: space.id) },
@@ -503,7 +503,7 @@ struct ChatConversationView: View {
                 ChatScheduledList(shell: shell, rows: scheduled)
             }
             Divider()
-            ChatComposeBox(shell: shell, space: space)
+            ChatComposeBox(shell: shell, card: card, space: space)
         }
     }
 
@@ -527,6 +527,7 @@ struct ChatConversationView: View {
 
 private struct ChatPanelMessageRow: View {
     let shell: ChatShell
+    let card: ChatCard
     let spaceId: String
     let accountId: String
     let message: ChatMessageItem
@@ -978,13 +979,13 @@ private struct ChatPanelMessageRow: View {
         .task {
             // Once the ⋮ menu has closed: a focus given while it closes is lost.
             try? await Task.sleep(nanoseconds: 150_000_000)
+            guard shell.takesFocus(card) else { return }
             editFocused = true
             // Focusing selects all: typing would replace the text.
             try? await Task.sleep(nanoseconds: 50_000_000)
             (NSApp.keyWindow?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
         }
-        .onChange(of: editFocused) { shell.editFocused = editFocused }
-        .onDisappear { shell.editFocused = false }
+        .modifier(ChatCardFocus(card: card, field: \.editFocused, focused: editFocused))
         .onChange(of: text) {
             let field = (NSApp.keyWindow?.firstResponder as? NSTextView).flatMap { $0.string == text ? $0 : nil }
             shell.noteComposeChange(key, text: text, caret: field?.selectedRange().location ?? (text as NSString).length)
@@ -1211,6 +1212,7 @@ private struct ChatPanelNotices: View {
 private struct ChatComposeBox: View {
     @Environment(MailStore.self) private var store
     @Bindable var shell: ChatShell
+    let card: ChatCard
     let space: ChatSpaceItem
     @FocusState private var focused: Bool
     /// Where the picked emoji goes: the field's selection when the button opened the picker.
@@ -1368,9 +1370,9 @@ private struct ChatComposeBox: View {
             ComposeAttachmentDrop.fileURLs(from: providers) { shell.attach(urls: $0, to: id) }
             return providers.contains { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         }
-        .onChange(of: focused) { shell.composeFocused = focused }
-        .onDisappear { shell.composeFocused = false }
+        .modifier(ChatCardFocus(card: card, field: \.composeFocused, focused: focused))
         .onChange(of: shell.composeFocusRequest) {
+            guard shell.takesFocus(card) else { return }
             focused = true
             // Focusing selects all: typing would replace the quote.
             DispatchQueue.main.async {

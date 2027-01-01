@@ -1617,10 +1617,12 @@ private extension ContentView {
             if ChatFeatures.isEnabled {
                 let shell = ChatShell.shared
                 let responder = event.window?.firstResponder
+                let card = shell.card(in: event.window)
+                let composeFocused = card?.composeFocused == true, editFocused = card?.editFocused == true
                 // ⌘V of an image or files in the compose box: chips.
                 if event.charactersIgnoringModifiers == "v",
                    event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                   shell.composeFocused, shell.ownsFocus(responder), let id = shell.openedId,
+                   composeFocused, shell.ownsFocus(responder), let id = shell.openedId,
                    shell.canSend(id), shell.attach(pasteboard: .general, to: id) {
                     return nil
                 }
@@ -1634,13 +1636,13 @@ private extension ContentView {
                         || (shell.fullScreen && !shell.minimized && !TextFocus.isEditing(responder)),
                     editingText: TextFocus.isEditing(responder),
                     mentionOpen: shell.mentionListShown,
-                    composeEmpty: shell.composeFocused && shell.editing == nil
+                    composeEmpty: composeFocused && shell.editing == nil
                         && (shell.openedId.flatMap { shell.drafts[$0] } ?? "").isEmpty
                         && (shell.openedId.flatMap { shell.uploads[$0] } ?? []).isEmpty) {
                 case .mail: break
                 case .format(let style):
                     if let id = shell.openedId {
-                        shell.format(style, in: shell.editFocused ? ChatShell.editKey(id) : id,
+                        shell.format(style, in: editFocused ? ChatShell.editKey(id) : id,
                                      textView: responder as? NSTextView)
                     }
                     return nil
@@ -1663,13 +1665,13 @@ private extension ContentView {
                 case .leaveCompose:
                     // Esc in a message being edited cancels the edit and goes
                     // back to the compose box (Chat web).
-                    if shell.editFocused {
+                    if editFocused {
                         shell.cancelEdit()
                         shell.composeFocusRequest += 1
                         return nil
                     }
                     // Into the card, so the next Esc closes the panel.
-                    event.window?.makeFirstResponder(shell.card(in: event.window)?.view)
+                    event.window?.makeFirstResponder(card?.view)
                     return nil
                 case .newLine:
                     (responder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)

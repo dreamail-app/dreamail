@@ -64,7 +64,8 @@ struct ChatTranscriptScroll: ViewModifier {
                         noteEnd(new, follows: atEnd && resized)
                     }
                 }
-                .onAppear { if !messages.isEmpty { place(proxy) } }
+                // Empty, its end is in view.
+                .onAppear { if messages.isEmpty { card.atEnd = true } else { place(proxy) } }
                 // The first messages of a transcript that loads after opening.
                 .onChange(of: messages.isEmpty) { _, empty in if !placed, !empty { place(proxy) } }
                 // Rows came in or left above: back to those on screen.
