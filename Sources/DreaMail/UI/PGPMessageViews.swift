@@ -266,6 +266,11 @@ struct PGPBodyReplacement: View {
                         Button("Decrypt", action: unlock)
                             .disabled(passphrase.isEmpty)
                     }
+                    // Typed and not submitted: not kept in a closed (hidden)
+                    // window, nor after the passphrases are forgotten.
+                    .onDisappear { passphrase = "" }
+                    .onChange(of: MainWindow.isHidden) { passphrase = "" }
+                    .onChange(of: store.openPGP.generation) { passphrase = "" }
                     if store.openPGP.wrongPassphrase.contains(accountId) {
                         Text("That passphrase didn’t unlock your key.")
                             .font(.system(size: 11)).foregroundStyle(.red)

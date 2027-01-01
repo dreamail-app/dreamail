@@ -454,7 +454,7 @@ final class ChatShell {
     /// The user has it in front: what marks messages read. A test sets it.
     /// No card: it shrank to its title bar beside a compose card.
     @ObservationIgnored lazy var inFront: () -> Bool = { [unowned self] in
-        (NSApp?.isActive ?? false) && !cardWindows.isEmpty && onScreen
+        (NSApp?.isActive ?? false) && !MainWindow.isHidden && !cardWindows.isEmpty && onScreen
     }
     /// `key` is the conversation in front: no sound for it.
     func isViewing(_ key: ChatSpaceItem.Key) -> Bool { openSpace == key && inFront() }
