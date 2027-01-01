@@ -113,7 +113,8 @@ GitHub macOS runner, after the method of Flectar Mail's own
 Start it by hand on a branch: workflow "Inbox latency", input `clients`, for
 example `dreamail thunderbird betterbird flectar nimbra`. They are
 measured in that order, each one's results are uploaded as soon as it is done,
-and a run that measures none ends red.
+and a run ends red if a step fails or if it measures none. It does not run on
+`main`.
 
 **Plain-text messages only.** WebKit paints no HTML message on the virtual
 runner, so this comparison says nothing about HTML messages.
@@ -131,7 +132,7 @@ M1 Mac without a GPU of its own, 3 cores, 7.5 GB, macOS 27.0.1, a window of
 filled before and does not sync; the other two had downloaded the mail and
 stayed connected to a local IMAP server.**
 
-| | Samples | DreaMail | Flectar Mail 0.1.0 | Nimbra 0.1.89 |
+| | Samples | DreaMail | Flectar Mail 0.1.0-beta.2 | Nimbra 0.1.89 |
 |---|---:|---:|---:|---:|
 | Launch to window, ms | 5 | 1673 (1395 – 2190) | 464 (399 – 590) | 678 (663 – 697), 4 samples |
 | Launch to list, ms | 5 | 2820 (2279 – 3423) | 531 (499 – 674) | 691 (663 – 883) |
@@ -159,7 +160,7 @@ stayed connected to a local IMAP server.**
 reads a local database filled before and does not sync; the others had all 860
 messages on the disk and stayed connected to a local IMAP server.**
 
-| | Samples | DreaMail | Thunderbird 162.0 | Betterbird 153.9.0 | Flectar Mail 0.1.0 |
+| | Samples | DreaMail | Thunderbird 162.0 | Betterbird 153.9.0 | Flectar Mail 0.1.0-beta.2 |
 |---|---:|---:|---:|---:|---:|
 | Launch to window, ms | 5 | 1559 (1422 – 1695) | 1281 (1239 – 1398) | 1499 (1417 – 1749) | 450 (380 – 566) |
 | Launch to list, ms | 5 | 2715 (2255 – 3156) | 2073 (2064 – 2182) | 2514 (2334 – 2816) | 533 (446 – 630) |
@@ -222,7 +223,7 @@ in these two runs and after it in run 52985034710; before Betterbird here and
 after it in the two later runs with both. So the runs name no winner among
 these three.
 
-In run 52724932153 the script failed on Flectar Mail, Hyperbox and Nimbra.
+In run 52724932153 the script failed on Flectar Mail and Nimbra.
 
 - Mailbox: Flectar's generator at a pinned commit, 860 messages. The IMAP
   clients get them from GreenMail on localhost. DreaMail has no IMAP: a
@@ -251,30 +252,3 @@ In run 52724932153 the script failed on Flectar Mail, Hyperbox and Nimbra.
 - At rest: CPU time and wakeups from `proc_pid_rusage` over 60 s.
 - The runner is a virtual Mac without a GPU of its own. Compare apps within
   one run only.
-
-### On a Mac in daily use
-
-`scripts/benchmarks/clients/mac.py` measures DreaMail, Thunderbird and
-Betterbird on a real Mac, HTML messages included. In this order:
-
-1. `make bench-mac-preflight` changes nothing and says what is missing.
-2. `make bench-mac-prepare` downloads and builds. The Mac stays usable.
-3. `make bench-mac-measure` takes about 36 minutes and needs the Mac left
-   alone. A moved mouse or a pressed key ends it and keeps what is measured.
-4. `make bench-mac-clean` lists what is left; with `YES=1` it removes that.
-
-Everything is in `~/DreaMailBench.noindex` (`BENCH_MAC=` for another folder),
-except what macOS keeps for an app that runs, which `clean` lists.
-
-- No sudo, no system setting, no certificate, no Keychain item, nothing in
-  /Applications. Only processes it started are ended.
-- The measured DreaMail has its own bundle identifier, so its own container,
-  database, settings and Keychain services. `isolate.py` removes what that
-  does not separate: link schemes, update helper, updates, the notification
-  question and the local Ollama. An app that still has one is refused.
-- Thunderbird and Betterbird get a profile of their own, but share
-  `~/Library/Thunderbird`: on a Mac that has it already they are left out.
-- Pictures hold the measured app's windows only. It clicks only while that app
-  is in front and its window is under the pointer.
-- Memory is `phys_footprint` from `proc_pid_rusage`, as `footprint` needs
-  sudo. Never put these figures in one table with those of a CI run.

@@ -7,11 +7,6 @@
 //   screen diff A.png B.png X,Y,W,H       the box of what differs in the area, as X Y W H
 //   screen start X,Y,W,H --list X,Y,W,H [--seconds N] [--save DIR] -- APP [K=V ...] [-- ARG ...]
 //   screen clicks X,Y,W,H --points X,Y;X,Y;... [--seconds N] [--save DIR]
-// With BENCH_ONLY=1 (a Mac in use, see mac.py) a picture holds the windows of
-// the measured app and nothing else: those of BENCH_PID, or, while an app is
-// being launched, those of apps that were not running before. And `clicks`
-// posts no event unless BENCH_PID is in front and under the point; else it
-// exits with 77.
 // Areas and points are in points of the main display. Times are in ms from
 // just before the launch request or the mouse press.
 import AppKit
@@ -102,29 +97,6 @@ struct Picture {
     }
 }
 
-let benchEnvironment = ProcessInfo.processInfo.environment
-/// Marks the events of these tools: see `watch` in ui.swift.
-let ours: Int64 = 0xBE7C4
-
-func checkTarget(_ point: CGPoint) {
-    guard let wanted = benchEnvironment["BENCH_PID"] else { return }
-    func refuse(_ why: String) -> Never {
-        FileHandle.standardError.write(Data("refused: \(why)\n".utf8))
-        exit(77)
-    }
-    guard let pid = pid_t(wanted) else { refuse("no app to act on") }
-    let front = NSWorkspace.shared.frontmostApplication
-    guard front?.processIdentifier == pid else { refuse("\(front?.localizedName ?? "no app") is in front, not the measured app") }
-    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
-    let under = list.first { window in
-        let bounds = (window["kCGWindowBounds"] as? [String: Any]) ?? [:]
-        func side(_ name: String) -> Double { (bounds[name] as? NSNumber)?.doubleValue ?? 0 }
-        return (window["kCGWindowLayer"] as? NSNumber)?.intValue == 0
-            && CGRect(x: side("X"), y: side("Y"), width: side("Width"), height: side("Height")).contains(point)
-    }
-    guard (under?["kCGWindowOwnerPID"] as? NSNumber)?.int32Value == pid else { refuse("the point is not on the measured app's window") }
-}
-
 /// The text of an area as it is on the final picture: which pixels are ink,
 /// how much they stand out from the background, and the rest.
 struct Text {
@@ -172,7 +144,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var session: SCStream?
     private let queue = DispatchQueue(label: "recorder", qos: .userInteractive)
 
-    func start(_ area: CGRect, launching: Bool = false) async throws {
+    func start(_ area: CGRect) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { fail("no display") }
         let configuration = SCStreamConfiguration()
@@ -184,20 +156,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         configuration.colorSpaceName = CGColorSpace.sRGB
         configuration.showsCursor = false
         configuration.queueDepth = 8
-        var filter = SCContentFilter(display: display, excludingWindows: [])
-        #if IN_USE  // compiled by mac.py only
-        if benchEnvironment["BENCH_ONLY"] == "1" {
-            if launching {
-                // The app is not running yet: leave out every app that is.
-                filter = SCContentFilter(display: display, excludingApplications: content.applications, exceptingWindows: [])
-            } else {
-                guard let wanted = benchEnvironment["BENCH_PID"].flatMap({ pid_t($0) }) else { fail("no app to take a picture of") }
-                let measured = content.applications.filter { $0.processID == wanted }
-                guard !measured.isEmpty else { fail("the measured app has no window") }
-                filter = SCContentFilter(display: display, including: measured, exceptingWindows: [])
-            }
-        }
-        #endif
+        let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
@@ -353,7 +312,7 @@ struct Screen {
         configuration.arguments = Array(rest[min(split + 1, rest.count)...])
 
         let recorder = Recorder()
-        try await recorder.start(area, launching: true)
+        try await recorder.start(area)
         try await Task.sleep(nanoseconds: 1_000_000_000)
         recorder.restart()
         let began = mach_absolute_time()
@@ -395,19 +354,15 @@ struct Screen {
         var results: [[String: Any]] = []
         let whole = CGRect(origin: .zero, size: area.size)
         for (index, point) in points.enumerated() {
-            checkTarget(point)
             let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)
-            move?.setIntegerValueField(.eventSourceUserData, value: ours)
             move?.post(tap: .cghidEventTap)
             // The row under the pointer lights up first.
             try await Task.sleep(nanoseconds: 400_000_000)
             recorder.restart()
-            checkTarget(point)
             let began = mach_absolute_time(), clock = Date().timeIntervalSince1970
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
                 let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
                 event?.flags = []  // else a modifier key of an earlier event still counts
-                event?.setIntegerValueField(.eventSourceUserData, value: ours)
                 event?.post(tap: .cghidEventTap)
             }
             try await Task.sleep(nanoseconds: UInt64(seconds * 1e9))

@@ -79,6 +79,7 @@ build)
 server)
     sudo PATH="${JAVA_HOME_21_arm64:-/usr}/bin:$PATH" IMAP_PORT=143 IMAPS_PORT=993 bash "$here/greenmail.sh" "$work/Maildir" "$work/mailserver"
     sudo chmod 644 "$work/mailserver/key.pem"
+    # shellcheck disable=SC2024  # the log is ours, not root's
     sudo nohup python3 "$here/smtp-sink.py" "$work/mailserver/cert.pem" "$work/mailserver/key.pem" 587 465 > "$work/out/smtp.log" 2>&1 &
     sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$work/mailserver/cert.pem" \
         || echo "::warning::the test certificate is not trusted"

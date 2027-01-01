@@ -49,14 +49,6 @@ GITHUB = "https://github.com"
 
 APPS = {
     "dreamail": {"name": "DreaMail (v0.14.6 source, same mailbox)", "app": "/Applications/DreaMailBench.app", "seconds": 7, "env": ["DREAMAIL_DEMO=1"]},
-    "dreamail-release": {
-        "name": "DreaMail (released app, demo mailbox)", "app": "/Applications/DreaMail.app", "env": ["DREAMAIL_DEMO=1"],
-        # Its own demo mail: the released app cannot open the benchmark's.
-        "subjects": ["Re: Design review Monday", "Draft ready for your review", "[dreamail] CI passed on main", "Your receipt from Anthropic",
-                     "The State of Local AI", "Reminder: Board sync at 2pm", "Hacker Newsletter #742", "Your invoice from the App Store",
-                     "Dinner Saturday?", "Garden plot rota", "Documents for the quarterly review"],
-        "html": "[dreamail] CI passed on main",
-        "url": f"{GITHUB}/dreamail-app/dreamail/releases/download/v0.14.6/DreaMail-0.14.6.dmg", "sha256": "bbb8847878479b5fdbcbad6e07d376602b84f94adefcc0d32a4bcfd009dabfb3"},
     "thunderbird": {
         "name": "Thunderbird", "app": "/Applications/Thunderbird.app", "gecko": True,
         "url": "https://download-installer.cdn.mozilla.net/pub/thunderbird/releases/162.0/mac/en-US/Thunderbird%20162.0.dmg",
@@ -75,26 +67,11 @@ APPS = {
         "name": "Nimbra", "app": "/Applications/Nimbra.app", "wizard": True, "env": ["NIMBRA_UPDATE_FEED=http://127.0.0.1:9/none"],
         "url": f"{GITHUB}/nimbra-mail/desktop/releases/download/v0.1.89/Nimbra-0.1.89.dmg",
         "sha256": "4b1981f173eab89abb0b5ebd13718dc5ffbf1b775cdde68b1d76b357e21f7d33"},
-    "mailspring": {
-        "name": "Mailspring", "app": "/Applications/Mailspring.app", "wizard": True,
-        "url": f"{GITHUB}/Foundry376/Mailspring/releases/download/2.0.3/Mailspring-AppleSilicon.zip",
-        "sha256": "faf15dbab115a46316cb989c40fc6812dfda5718db2518b8513bda043ebead22"},
 }
-
-
-class OwnerIsBack(BaseException):
-    """A person uses the Mac again (mac.py): everything stops, whatever is
-    being done. Not an Exception, so that no step takes it for a failure."""
-
-
-# mac.py: `footprint` needs sudo, which a Mac in use is not asked for.
-USE_FOOTPRINT_TOOL = True
 
 
 def run(*command, check=True, timeout=180, **options):
     result = subprocess.run([str(part) for part in command], capture_output=True, text=True, timeout=timeout, **options)
-    if result.returncode == 77 and "BENCH_PID" in (options.get("env") or {}):
-        raise OwnerIsBack(result.stderr.strip() or "the measured app is not in front")
     if check and result.returncode:
         raise RuntimeError(f"{' '.join(map(str, command))[:300]}: {result.stderr.strip()[-600:] or result.stdout.strip()[-600:]}")
     return result.stdout.strip()
@@ -153,14 +130,12 @@ def memory(main, raw):
     """MB (a million bytes, as Flectar counts them) over every process."""
     found = totals(main)
     out, tool = raw.with_suffix(".json"), {}
-    if USE_FOOTPRINT_TOOL:
-        run("sudo", "footprint", "-j", out, *found, check=False)
-        raw.with_suffix(".txt").write_text(run("sudo", "footprint", *found, check=False))
+    run("sudo", "footprint", "-j", out, *found, check=False)
+    raw.with_suffix(".txt").write_text(run("sudo", "footprint", *found, check=False))
     try:
         tool = {p["pid"]: p["footprint"] / 1e6 for p in json.loads(out.read_text())["processes"]}
     except (OSError, ValueError, KeyError) as error:
-        if USE_FOOTPRINT_TOOL:
-            print("footprint gave no JSON:", error)
+        print("footprint gave no JSON:", error)
     parts = [{"pid": pid, "name": name, "footprint": tool.get(pid), "rusage_footprint": u.phys_footprint / 1e6, "rss": u.resident_size / 1e6}
              for pid, (name, u) in found.items()]
     return {"footprint": sum(p["footprint"] or 0 for p in parts) if len(tool) == len(parts) else None,
@@ -200,7 +175,7 @@ class App:
         self.path, self.name = self.spec["app"], self.spec["name"]
         built = self.work / "dreamail-ref"
         if key == "dreamail" and built.exists():
-            self.name = f"DreaMail (main {built.read_text().strip()[:8]})"
+            self.name = f"DreaMail (commit {built.read_text().strip()[:8]})"
         self.out = self.work / "out" / key
         self.out.mkdir(parents=True, exist_ok=True)
         self.pid = None
@@ -229,15 +204,12 @@ class App:
             digest = hashlib.sha256(package.read_bytes()).hexdigest()
             if digest != self.spec["sha256"]:
                 raise RuntimeError(f"{package.name} has SHA-256 {digest}, expected {self.spec['sha256']}")
-            if package.suffix == ".zip":
-                run("ditto", "-x", "-k", package, "/Applications")
-            else:
-                mount = self.work / f"mount-{self.key}"
-                run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, package, stdin=subprocess.DEVNULL)
-                try:
-                    run("ditto", next(mount.glob("*.app")), self.path)
-                finally:
-                    run("hdiutil", "detach", "-force", mount, check=False)
+            mount = self.work / f"mount-{self.key}"
+            run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, package, stdin=subprocess.DEVNULL)
+            try:
+                run("ditto", next(mount.glob("*.app")), self.path)
+            finally:
+                run("hdiutil", "detach", "-force", mount, check=False)
         self.version = self.installed_version()
         print(f"  {self.name}: version {self.version}")
         if self.spec.get("gecko"):
@@ -418,9 +390,6 @@ class App:
     def targets(self):
         """[(subject, is it an HTML newsletter)], newest first. Also
         fills self.plain: the subjects of the messages without HTML."""
-        if "subjects" in self.spec:
-            self.plain = set()
-            return [(subject, subject == self.spec["html"]) for subject in self.spec["subjects"]]
         mail = mailbox.read_maildir(self.work / "Maildir")
         everything = [message for _, message, _ in mail]
         inbox = [message for _, message, labels in mail if "INBOX" in labels][:20 if PLAIN else 16]
@@ -630,8 +599,6 @@ class App:
     def has_body(self, row, seen):
         """Is the message of that row really there? A pane that stays empty,
         or shows a summary instead, gives no figure."""
-        if "subjects" in self.spec:  # the demo mail: only its HTML message is long enough to tell
-            return not row["newsletter"] or seen["dark_pixels"] >= 1000
         if row["newsletter"]:
             return seen["newsletter_pixels"] >= 5000
         expected = self.bodies.get(row["subject"])

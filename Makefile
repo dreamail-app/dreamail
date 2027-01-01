@@ -545,22 +545,6 @@ bench-smooth-compare: gen
 	@if [ -z "$(REF)" ]; then echo "usage: make bench-smooth-compare REF=<branch|sha>"; exit 2; fi
 	python3 scripts/bench-smooth.py compare "$(REF)"
 
-# DreaMail, Thunderbird and Betterbird compared on a Mac in daily use
-# (docs/performance.md, "Other mail clients"). Everything stays in BENCH_MAC;
-# preflight changes nothing, prepare can run while the Mac is used, measure
-# needs it left alone (moving the mouse ends it), clean lists what it would
-# remove and removes it with YES=1. APPS="dreamail" measures only some.
-BENCH_MAC ?= $(HOME)/DreaMailBench.noindex
-.PHONY: bench-mac-preflight bench-mac-prepare bench-mac-measure bench-mac-clean
-bench-mac-preflight bench-mac-prepare:
-	@python3 -B scripts/benchmarks/clients/mac.py $(@:bench-mac-%=%) "$(BENCH_MAC)"
-
-bench-mac-measure:
-	@python3 -B scripts/benchmarks/clients/mac.py measure "$(BENCH_MAC)" $(APPS)
-
-bench-mac-clean:
-	@python3 -B scripts/benchmarks/clients/mac.py clean "$(BENCH_MAC)" $(if $(filter 1,$(YES)),--yes)
-
 signing-doctor:
 	@if [ "$(VALID_SIGNING_IDENTITY)" = "yes" ]; then \
 		echo "Ready: team $(TEAM) has a valid local code-signing identity."; \
