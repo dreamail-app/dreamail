@@ -121,6 +121,9 @@ runner, so this comparison says nothing about HTML messages.
 Compare the apps within one table, never a figure of one table with a figure
 of another: the runners differ.
 
+Every DreaMail measured here is older than 0.14.8, so what that version
+changes in launch and clicks does not show.
+
 **With Flectar Mail and Nimbra.** Run 52998369149, 31 December 2026: a virtual
 M1 Mac without a GPU of its own, 3 cores, 7.5 GB, macOS 27.0.1, a window of
 1320 x 1120 points. DreaMail is `main` at 32451d07, after 0.14.7. Median
