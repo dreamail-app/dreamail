@@ -107,7 +107,7 @@ an error.
 | rPGP 0.21.1 rejects about 1 Ed25519 key in 256 (seed starting with `0x00`); `RPGPLinkedTests` unstable in 1.2 % of runs | [V] `docs/passaggio-orchestratore.md:202` | [A] Not verified whether it also hits `dm_pgp_generate_key`: if so, one generation in 256 fails (or produces a key that cannot be read back). The fix belongs in the library (write access) and reporting it to rPGP needs the owner's yes |
 | Underflow in `aead_setup_rfc9580` on an unknown AEAD octet | [V] DEC-068, `README.md` | Already mapped to `not_integrity_protected`; no client work |
 | Signature packets directly inside the encrypted packet bounded only by the 48 MiB input (≈1.5 GB and 4 s at the limit) | [V] `REPORT.md` | Decrypt off the main thread (already so) and with a time limit in the interface |
-| Accepted advisories RUSTSEC-2023-0071, RUSTSEC-2026-0387 (timing side channels) | [V] DEC-051 | Unchanged |
+| Advisories RUSTSEC-2023-0071, RUSTSEC-2026-0387 (timing side channels), accepted until `v0.4.1` | [V] DEC-051 | Fixed with the `v0.4.3` pin: none accepted |
 | Synchronous, slow calls (Argon2id 64 MiB) | [V] `OUTBOUND.md` | Never on the main thread or the cooperative pool; cancelling a `Task` does not stop the call |
 | The 29/11 audit is "partial": the final independent verification is not complete | [V] `REPORT.md` | To be closed before encryption is called done |
 
@@ -449,7 +449,7 @@ Small proposed changes:
 | **Key loss** | — | Mandatory backup at generation |
 | **Signing text other than what is shown** | — | Sign the exact MIME entity that is sent; no change (signature, footer, tracking) after signing |
 | **Interoperability** | [V] Tested only with OpenPGP.js 6.3.3, and GnuPG inbound | Manual qualification with Thunderbird, Proton, GnuPG before claiming support |
-| **Side channels** | [V] Two accepted advisories (DEC-051) | Unchanged |
+| **Side channels** | [V] No accepted advisory with the `v0.4.3` pin (DEC-051) | None |
 
 ## 9. Plan in small PRs
 

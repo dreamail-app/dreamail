@@ -338,6 +338,7 @@ final class PGPListTests: XCTestCase {
             indicator(.neutral, .unknownKey(keyID: "0x1234")),
             indicator(.error, .badSignature),
             indicator(.warning, .keyNotValid),
+            indicator(.warning, .keyUnusable),
             indicator(.neutral, .unsupported),
             indicator(.neutral, .notChecked),
             indicator(.warning, .partlySigned),

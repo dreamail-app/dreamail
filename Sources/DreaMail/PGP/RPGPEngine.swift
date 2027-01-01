@@ -688,6 +688,7 @@ struct RPGPReply: Decodable, Equatable {
             case "key_not_valid":
                 guard let signer = sig.signer else { throw PGPEngineError.malformed }
                 return .keyNotValid(signer: signer.summary.standing(in: stored))
+            case "key_unusable": return .keyUnusable(keyID: sig.keyID ?? "")
             case "bad": return .bad
             case "unknown_key":
                 // A fingerprint, or a key ID: its last 16 digits, in v6 the first.

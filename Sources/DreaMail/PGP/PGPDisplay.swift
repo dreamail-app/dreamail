@@ -96,13 +96,16 @@ struct PGPSignatureLine: Sendable, Equatable {
         case expired = "Key expired"
         case revoked = "Key revoked"
         case maybeRevoked = "Key may be revoked"
+        /// As Settings names such a key.
+        case keyUnusable = "Can’t verify: broken key"
         case unsupported = "Can’t verify: unsupported"
     }
 
     let status: Status
     /// The signer's user IDs, all unverified; empty when the key is unknown.
     let userIDs: [String]
-    /// Full fingerprint, or the key ID the signature names.
+    /// Full fingerprint, or the key ID the signature names. With no user IDs,
+    /// an identifier only: it says nothing of who signed.
     let keyIdentifier: String
 }
 
@@ -224,6 +227,7 @@ enum PGPDisplay {
         case .unknownKey: return ("Can’t verify the signature: unknown key", "questionmark.circle")
         case .badSignature: return ("Invalid signature", "xmark.seal.fill")
         case .keyNotValid: return ("Signed with an expired, revoked or possibly revoked key", "exclamationmark.triangle.fill")
+        case .keyUnusable: return ("Can’t verify the signature: broken key", "exclamationmark.triangle.fill")
         case .unsupported, .notChecked: return ("Can’t verify the signature", "questionmark.circle")
         case .decryptionUnavailable: return ("Encrypted", "lock")
         // Not the green "Encrypted" of a decrypted message.
@@ -307,6 +311,8 @@ enum PGPDisplay {
                 return PGPSignatureLine(status: .invalid, userIDs: [], keyIdentifier: "")
             case .unknownKey(let keyID):
                 return PGPSignatureLine(status: .unknownKey, userIDs: [], keyIdentifier: keyID)
+            case .keyUnusable(let keyID):
+                return PGPSignatureLine(status: .keyUnusable, userIDs: [], keyIdentifier: keyID)
             case .unsupported:
                 return PGPSignatureLine(status: .unsupported, userIDs: [], keyIdentifier: "")
             }
@@ -318,6 +324,8 @@ enum PGPDisplay {
         switch status {
         case .expired:
             return "The key may have been valid when the message was signed; DreaMail can’t tell."
+        case .keyUnusable:
+            return "DreaMail can’t tell whose key this is, or whether it was revoked."
         default: return nil
         }
     }

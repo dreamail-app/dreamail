@@ -7,8 +7,23 @@ minor versions may still change behavior.
 
 ## [Unreleased]
 
-- The OpenPGP library moves to v0.4.3 (rPGP `pgp` 0.23.1);
-  docs/DEPENDENCIES.md has the pin and its checks.
+- **OpenPGP: a broken key no longer makes a genuine signature look invalid.**
+  The message now says "Can’t verify the signature: broken key". The details
+  show the key's fingerprint and no name, because DreaMail can't tell whose
+  key it is. A message that was changed still says "Invalid signature".
+- **OpenPGP: stricter with some ECDSA keys.** A signature made with a hash too
+  short for its key now reads "Can’t verify the signature". A key that signed
+  its own name that way shows as "Broken" in Settings → OpenPGP keys, and
+  DreaMail no longer encrypts to it. Ask its owner for an updated key.
+- **OpenPGP: Brainpool P-256 and P-384 keys can be read.** DreaMail checks
+  their signatures and decrypts messages sent to them. It does not sign with
+  them or encrypt to them.
+- **OpenPGP: no endless passphrase request.** An encrypted message that hides
+  its recipients and is not for you says, after you type your passphrase, that
+  none of your keys can decrypt it. Before, DreaMail kept asking for it.
+- **OpenPGP library v0.4.3** (rPGP `pgp` 0.23.1), with the fixes for three
+  known security advisories; docs/DEPENDENCIES.md has the pin and its checks.
+
 ## [0.14.8] - 2027-01-01
 
 - **A message opens when you press the mouse button.** With the reading pane

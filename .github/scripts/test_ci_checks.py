@@ -1488,8 +1488,12 @@ class IntegrateOpenPGPTests(unittest.TestCase):
                             .split("\n\n")[0].splitlines()))
 
     def test_advisories_read_from_the_table(self):
-        self.assertEqual(integrate_openpgp.table_advisories(self.dependencies),
-                         ["RUSTSEC-2023-0071", "RUSTSEC-2026-0387", "RUSTSEC-2026-0620"])
+        row = "| Accepted advisories (DEC-051) | "
+        self.assertIn(row, self.dependencies)
+        self.assertEqual(integrate_openpgp.table_advisories(self.dependencies), [])
+        self.assertEqual(integrate_openpgp.table_advisories(self.dependencies.replace(
+            row, row + "RUSTSEC-2023-0071 (`rsa`), RUSTSEC-2026-0387; ")),
+                         ["RUSTSEC-2023-0071", "RUSTSEC-2026-0387"])
 
     def test_changelog_entry_first_under_unreleased(self):
         edited = integrate_openpgp.edit_changelog(self.changelog, "9.8.7", "1.2.3")

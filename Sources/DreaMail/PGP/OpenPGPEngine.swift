@@ -187,6 +187,10 @@ enum PGPSignatureResult: Sendable, Equatable {
     case unknownKey(keyID: String)
     /// Good maths, but the key is expired or revoked.
     case keyNotValid(signer: PGPKeySummary)
+    /// Good maths, but the stored key is broken: nothing says whose it is or
+    /// whether it was revoked. `keyID` is the fingerprint of the key or
+    /// subkey that verified, an identifier only, never a signer.
+    case keyUnusable(keyID: String)
     /// An algorithm or version the engine refuses.
     case unsupported
 }
