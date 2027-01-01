@@ -24,7 +24,7 @@ extension MailStore {
         /// still re-detects from the body package if this is wrong/missing.
         var forwardAll: Bool = false
         let attachments: [MIMEBuilder.Attachment]
-        let replacingDraft: Message?
+        var replacingDraft: Message?
         /// Stable across the undo window and any offline/scheduled replay.
         var messageId: String = MIMEBuilder.makeMessageID()
         /// How the signature goes out (`ComposeSignatureStyle`); `body`

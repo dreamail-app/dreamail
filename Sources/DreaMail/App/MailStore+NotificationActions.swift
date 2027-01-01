@@ -38,7 +38,7 @@ extension MailStore {
                 Notifier.removeNotifications(withIdentifiers: [requestId])
             }
             guard let thread else {
-                if action == .open { NSApp.activate(ignoringOtherApps: true) }
+                if action == .open { MainWindow.show() }
                 return
             }
             self.perform(action, on: thread)
@@ -150,7 +150,7 @@ extension MailStore {
               let original = shown ?? messages.last
         else { return }
         if shown == nil || replyNeedsCompose(to: original) {
-            NSApp.activate(ignoringOtherApps: true)
+            MainWindow.show()
             // Opens in its account's context, as Gmail's notification opens
             // that account's tab; "All accounts" shows it already (DEC-288).
             if let active = activeAccountId, active != thread.accountId {
