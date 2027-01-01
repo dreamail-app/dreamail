@@ -65,10 +65,10 @@ final class MainWindow {
 @MainActor
 final class MainWindowCloser: NSObject, NSWindowDelegate {
     private weak var original: NSWindowDelegate?
-    /// The window shows a Calendar event being written.
-    private let hasEventEditor: (NSWindow) -> Bool
+    /// This window has a Calendar event with changes.
+    private let hasEventChanges: () -> Bool
 
-    init(hasEventEditor: @escaping (NSWindow) -> Bool) { self.hasEventEditor = hasEventEditor }
+    init(hasEventChanges: @escaping () -> Bool) { self.hasEventChanges = hasEventChanges }
 
     func join(_ window: NSWindow) {
         // Already in front: as its own `original` it would forward for ever.
@@ -89,10 +89,9 @@ final class MainWindowCloser: NSObject, NSWindowDelegate {
     override func forwardingTarget(for selector: Selector!) -> Any? { original }
 
     func windowShouldClose(_ window: NSWindow) -> Bool {
-        // File > Close over an event with changes: Gmail's question first,
-        // as the X and ⌘W ask it before they come here.
+        // An event with changes: Gmail's question first.
         let calendar = CalendarPanelCloseGuard.shared
-        if calendar.editorHasChanges, hasEventEditor(window) {
+        if calendar.editorHasChanges, hasEventChanges() {
             calendar.close { window.performClose(nil) }
             return false
         }

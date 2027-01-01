@@ -32,7 +32,7 @@ final class MainWindowTests: XCTestCase {
 
     private var windows: [FakeWindow] = []
     private var closers: [MainWindowCloser] = []
-    private var eventEditor = false
+    private var eventChanges = false
 
     override func setUp() {
         _ = NSApplication.shared
@@ -54,7 +54,7 @@ final class MainWindowTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.identifier = .init(id)
         window.delegate = original
-        let closer = MainWindowCloser(hasEventEditor: { [unowned self] _ in eventEditor })
+        let closer = MainWindowCloser(hasEventChanges: { [unowned self] in eventChanges })
         closer.join(window)
         windows.append(window)
         closers.append(closer)
@@ -142,18 +142,26 @@ final class MainWindowTests: XCTestCase {
         XCTAssertFalse(MainWindow.isHidden)
     }
 
-    /// File > Close: the X and ⌘W ask before they come to the delegate.
-    func testAnEventWithChangesIsAskedAboutFirst() {
+    /// The red X, ⌘W and File > Close: one question, in the delegate.
+    func testAnEventWithChangesIsAskedAboutFirst() throws {
         let window = mainWindow()
         let calendar = CalendarPanelCloseGuard.shared
         calendar.editorHasChanges = true
-        eventEditor = true
+        eventChanges = true
         window.performClose(nil)
         XCTAssertNotNil(calendar.pending)
         XCTAssertTrue(window.isVisible)
         calendar.keep()
         XCTAssertTrue(window.isVisible)
-        window.performClose(nil)
+        try clickX(window)
+        XCTAssertNotNil(calendar.pending)
+        XCTAssertTrue(window.isVisible)
+        // Another window's event is not this one's.
+        let other = mainWindow(id: "main-AppWindow-2")
+        eventChanges = false
+        other.performClose(nil)
+        XCTAssertEqual(other.closed, 1)
+        eventChanges = true
         calendar.discard()
         XCTAssertTrue(MainWindow.shared.hidden === window)
     }

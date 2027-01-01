@@ -1687,7 +1687,7 @@ enum UITestCalendarProbe {
 
 /// The main window's side of the event being written in the panel. Here, not
 /// in the panel: a layout change takes the panel away for a moment and makes
-/// a new one, and closing the window must ask then too.
+/// a new one, and closing the window (`MainWindowCloser`) must ask then too.
 struct CalendarSessionWatch: View {
     let session: CalendarPanelSession
     let integration: CalendarIntegration
@@ -1696,11 +1696,10 @@ struct CalendarSessionWatch: View {
     var body: some View {
         Color.clear
             .frame(width: 0, height: 0)
-            .background { if session.editorHasChanges { CalendarWindowCloseHook() } }
             .onChange(of: session.editorHasChanges) {
                 CalendarPanelCloseGuard.shared.editorHasChanges = session.editorHasChanges
             }
-            // The window closed without the question (File > Close).
+            // The window went away without the question.
             .onDisappear {
                 if session.editorHasChanges { CalendarPanelCloseGuard.shared.editorHasChanges = false }
             }
@@ -1709,65 +1708,5 @@ struct CalendarSessionWatch: View {
             .onChange(of: accountIds.filter { integration.grants[$0] != nil }) { old, new in
                 for id in Set(old).subtracting(new) { session.forget(accountId: id) }
             }
-    }
-}
-
-/// ⌘W and the window's red close button ask first when the panel's editor
-/// holds changes (`CalendarPanelCloseGuard`). The button's own action is put
-/// back when the changes go.
-struct CalendarWindowCloseHook: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { HookView() }
-    func updateNSView(_ view: NSView, context: Context) {}
-
-    final class HookView: NSView {
-        private weak var button: NSButton?
-        private weak var originalTarget: AnyObject?
-        private var originalAction: Selector?
-        private var keyMonitor: Any?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewWillMove(toWindow newWindow: NSWindow?) {
-            super.viewWillMove(toWindow: newWindow)
-            restore()
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let close = window?.standardWindowButton(.closeButton) else { return }
-            button = close
-            originalTarget = close.target
-            originalAction = close.action
-            close.target = self
-            close.action = #selector(closeClicked(_:))
-            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let window = self?.window, event.window === window, event.keyCode == 13,
-                      event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
-                      CalendarPanelCloseGuard.shared.editorHasChanges,
-                      !DialogKeyOwnership.owns(window) else { return event }
-                CalendarPanelCloseGuard.shared.close { window.performClose(nil) }
-                return nil
-            }
-        }
-
-        private func restore() {
-            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-            keyMonitor = nil
-            guard let button else { return }
-            button.target = originalTarget
-            button.action = originalAction
-            self.button = nil
-        }
-
-        @objc private func closeClicked(_ sender: Any?) {
-            let target = originalTarget, action = originalAction, window = window
-            CalendarPanelCloseGuard.shared.close {
-                if let action {
-                    NSApp.sendAction(action, to: target, from: sender)
-                } else {
-                    window?.performClose(nil)
-                }
-            }
-        }
     }
 }

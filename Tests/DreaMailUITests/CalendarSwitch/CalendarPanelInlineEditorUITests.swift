@@ -308,6 +308,29 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
         }
     }
 
+    /// The last window with an event being written: the red button asks, and
+    /// Discard hides the window (DEC-344), which comes back on the same day
+    /// without the event.
+    func testDiscardingAtTheLastWindowsCloseHidesIt() {
+        let app = launch()
+        openPanel(app)
+        let today = element(app, "calendarPanelDate").label
+        element(app, "calendarPanelNext").click()
+        XCTAssertTrue(UITestWait.until(5) { self.element(app, "calendarPanelDate").label != today })
+        let day = element(app, "calendarPanelDate").label
+        create(app)
+        type(app, into: "calendarEditorTitle", "Dropped plan")
+        let windows = app.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main'"))
+        windows.firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+        XCTAssertTrue(element(app, "calendarDiscardConfirm").appears(timeout: 5), "the red button asks")
+        element(app, "calendarDiscardConfirm").click()
+        XCTAssertTrue(UITestWait.until(5) { windows.count == 0 }, "the window goes")
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(windows.firstMatch.appears(timeout: 5))
+        XCTAssertTrue(dayIsBack(app), "without the event")
+        XCTAssertEqual(element(app, "calendarPanelDate").label, day, "the same window, not a new one on today")
+    }
+
     /// The panel's narrowest width holds the editor: every field inside it.
     func testThePanelIsWideEnoughForTheEditor() {
         let app = launch()

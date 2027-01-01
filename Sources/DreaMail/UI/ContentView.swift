@@ -320,7 +320,8 @@ struct ContentView: View {
             ListFocusObserver(facts: $focusFacts, onFocusChange: handleListFocusChange)
             MenuFactsObserver()
             SearchClearObserver()
-            MainWindowCloseHook { installViewCommands() }
+            MainWindowCloseHook(hasEventChanges: { calendarSession.editorHasChanges },
+                                onKey: { installViewCommands() })
         }
         // A click on the row that is already selected (e.g. the pre-highlighted
         // top row) produces no selection change — open it via this token.
