@@ -41,22 +41,34 @@ final class PGPKeyImportHintTests: XCTestCase {
         }
     }
 
-    /// Keys kept over an older copy are not said to be imported, unless
-    /// their secret half was.
-    func testAnImportSaysWhatItKept() {
-        func key(_ validity: PGPKeyValidity = .valid, kept: Bool = false, secret: Bool = false) -> PGPKeySummary {
+    /// A key is said to be imported only where the file changed something.
+    func testAnImportSaysWhatItDid() {
+        func key(_ validity: PGPKeyValidity = .valid, unchanged: Bool = false, secret: Bool = false,
+                 secretKept: Bool = false) -> PGPKeySummary {
             var key = PGPKeySummary(key: PGPKeyReference(fingerprint: "AAAA"), userIDs: [], hasSecretKey: secret,
                                     created: nil, expires: nil, validity: validity)
-            key.keptOverOlderCopy = kept
+            key.certificateUnchanged = unchanged
+            key.secretHalfKept = secretKept
             return key
         }
-        let older = "The copy in the file is older than the one DreaMail has, so the stored one was kept. "
-            + "If the owner retired or changed the key, delete it first, then import the file again."
+        let kept = "The secret key in the file lacks a part of the one on this Mac, so the stored one was kept. "
+            + "Keep the file if it holds a part this Mac doesn’t have."
         XCTAssertEqual(PGPErrorText.imported([key()]), "Imported 1 key.")
-        XCTAssertEqual(PGPErrorText.imported([key(kept: true)]), older)
-        XCTAssertEqual(PGPErrorText.imported([key(kept: true, secret: true)]), "Imported 1 key. " + older)
-        let mixed = PGPErrorText.imported([key(), key(), key(.revoked), key(kept: true)])
+        XCTAssertEqual(PGPErrorText.imported([key(unchanged: true)]), "DreaMail already has everything in that file.")
+        XCTAssertEqual(PGPErrorText.imported([key(unchanged: true, secret: true)]), "Imported 1 key.")
+        XCTAssertEqual(PGPErrorText.imported([key(unchanged: true, secretKept: true)]), kept)
+        XCTAssertEqual(PGPErrorText.imported([key(secretKept: true)]), "Imported 1 key. " + kept)
+        var refused = key()
+        refused.notUpdated = true
+        XCTAssertTrue(PGPErrorText.imported([key(), refused]).hasPrefix("Imported 1 key. Not updated,"))
+        XCTAssertTrue(PGPErrorText.imported([key(.revoked, unchanged: true)]).hasPrefix("Revoked, expired or unsupported: 1."))
+        let mixed = PGPErrorText.imported([key(), key(), key(.revoked), key(unchanged: true), key(unchanged: true, secretKept: true)])
         XCTAssertTrue(mixed.hasPrefix("Imported 3 keys. Revoked, expired or unsupported: 1."), mixed)
-        XCTAssertTrue(mixed.contains("Older in the file than in DreaMail: 1."), mixed)
+        XCTAssertTrue(mixed.contains("nothing new in the file: 1.") && mixed.contains("on this Mac: 1."), mixed)
+        XCTAssertTrue(PGPErrorText.imported([refused]).contains("also deletes its secret key"))
+        XCTAssertTrue(PGPErrorText.imported([refused]).contains(": AAAA. "), "no name: the fingerprint alone")
+        // The owner of a key chooses its names: they cannot forge the text.
+        refused.userIDs = ["Bob\n\u{202E}Imported"]
+        XCTAssertTrue(PGPErrorText.imported([refused]).contains(": AAAA (Bob⟨U+000A⟩⟨U+202E⟩Imported). "))
     }
 }

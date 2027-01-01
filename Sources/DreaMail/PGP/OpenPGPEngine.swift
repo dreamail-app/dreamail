@@ -155,9 +155,13 @@ struct PGPKeySummary: Sendable, Equatable {
     /// completed with a secret half, by an import. Its user IDs come from
     /// its packets, unchecked (`inspect(stored:)`).
     var isUnusableCopy = false
-    /// What an import reports: the copy in the file is older than the valid
-    /// one stored, which was kept (`keepingRevocations`).
-    var keptOverOlderCopy = false
+    /// What an import reports: the file changed nothing in the stored
+    /// certificate; the library refused to merge the two, so both stored
+    /// halves were kept; the file's secret half lacks a part of the stored
+    /// one, which was kept.
+    var certificateUnchanged = false
+    var notUpdated = false
+    var secretHalfKept = false
 }
 
 /// A key's standing when the engine looked at it.

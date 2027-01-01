@@ -54,22 +54,39 @@ enum PGPErrorText {
         return consequence + revocationWarning(key.validity)
     }
 
-    /// What an import did. A key whose stored copy was kept over an older one
-    /// counts as imported only where its secret half went in.
+    /// What an import did. A key counts as imported where the file changed
+    /// the stored certificate or its secret half went in.
     static func imported(_ keys: [PGPKeySummary]) -> String {
-        let stored = keys.filter { !$0.keptOverOlderCopy || $0.hasSecretKey }.count
+        let stored = keys.filter { !$0.notUpdated && (!$0.certificateUnchanged || $0.hasSecretKey) }.count
         let notValid = keys.filter { $0.validity != .valid }.count
-        let older = keys.filter(\.keptOverOlderCopy).count
+        let known = keys.filter {
+            $0.certificateUnchanged && !$0.notUpdated && !$0.hasSecretKey && !$0.secretHalfKept && [.valid, .expired].contains($0.validity)
+        }.count
+        // The fingerprint first: a key's owner chooses its names, and may
+        // write another contact's.
+        let notUpdated = keys.filter(\.notUpdated).map { key in
+            PGPDisplay.grouped(key.key.fingerprint) + (key.userIDs.first.map { " (\(PGPDisplay.safeUserID($0)))" } ?? "")
+        }
+        let secretKept = keys.filter(\.secretHalfKept).count
         var sentences: [String] = []
         if stored > 0 { sentences.append(stored == 1 ? "Imported 1 key." : "Imported \(stored) keys.") }
         if notValid > 0 {
-            sentences.append("Revoked, expired or unsupported: \(notValid). A stored copy in that state is kept; delete the key first to replace it.")
+            sentences.append("Revoked, expired or unsupported: \(notValid). A stored copy that is revoked or can’t be read is kept; delete the key first to replace it.")
         }
-        if older > 0 {
+        if known > 0 {
+            sentences.append(keys.count == 1 ? "DreaMail already has everything in that file."
+                                 : "Already in DreaMail, with nothing new in the file: \(known).")
+        }
+        if secretKept > 0 {
             sentences.append((keys.count == 1
-                ? "The copy in the file is older than the one DreaMail has, so the stored one was kept."
-                : "Older in the file than in DreaMail: \(older). The stored copy was kept.")
-                + " If the owner retired or changed the key, delete it first, then import the file again.")
+                ? "The secret key in the file lacks a part of the one on this Mac, so the stored one was kept."
+                : "Secret keys that lack a part of the ones on this Mac: \(secretKept). The stored ones were kept.")
+                + " Keep the file if it holds a part this Mac doesn’t have.")
+        }
+        if !notUpdated.isEmpty {
+            sentences.append("Not updated, because DreaMail can’t add what the file says to its stored copy: \(notUpdated.joined(separator: ", ")). "
+                + "To use the file’s copy, delete the key first, then import the file again. "
+                + "If it’s your own key, deleting it also deletes its secret key from this Mac: make sure you have a backup.")
         }
         return sentences.joined(separator: " ")
     }
