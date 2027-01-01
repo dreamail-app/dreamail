@@ -12,7 +12,8 @@ import Foundation
 ///
 /// Holding the payload on the main actor removes the hop for the case that
 /// matters — the conversation the user is about to land on, already warmed by
-/// `scheduleNeighborPrefetch` or by the press on its row (`warmPressedThread`). The repository stays the source of truth; this
+/// `scheduleNeighborPrefetch`, by the press on its row (`warmPressedThread`) or by
+/// the pointer resting there (`warmRestedThread`). The repository stays the source of truth; this
 /// is a read-through shortcut that is allowed to miss.
 ///
 /// Payloads are value types whose strings are copy-on-write, so mirroring one
@@ -59,11 +60,17 @@ struct ThreadDetailMirror {
                         for threadId: String,
                         revision: ThreadContentRevision,
                         current: ThreadContentRevision,
-                        suppressing suppressedIds: Set<String>) {
+                        suppressing suppressedIds: Set<String>,
+                        passing: Bool = false) {
         guard revision == current else { return }
         lru.insert(
             Entry(revision: revision, suppressedIds: suppressedIds, payload: payload),
-            for: threadId)
+            for: threadId, passing: passing)
+    }
+
+    /// The conversation was opened (`ThreadDetailLRU.passing`).
+    mutating func keep(_ threadId: String) {
+        lru.keep(threadId)
     }
 
     mutating func removeAll() {
