@@ -1638,7 +1638,8 @@ private extension ContentView {
                     mentionOpen: shell.mentionListShown,
                     composeEmpty: composeFocused && shell.editing == nil
                         && (shell.openedId.flatMap { shell.drafts[$0] } ?? "").isEmpty
-                        && (shell.openedId.flatMap { shell.uploads[$0] } ?? []).isEmpty) {
+                        && (shell.openedId.flatMap { shell.uploads[$0] } ?? []).isEmpty,
+                    repeatedInField: event.isARepeat && (composeFocused || editFocused)) {
                 case .mail: break
                 case .format(let style):
                     if let id = shell.openedId {
@@ -1675,6 +1676,7 @@ private extension ContentView {
                 case .newLine:
                     (responder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)
                     return nil
+                case .heldReturn: return nil
                 }
             }
             // ⇧⌘↩ toggles side-by-side compose (conversation | draft). Runs

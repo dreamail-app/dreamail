@@ -232,6 +232,9 @@ enum ChatPanelKeys {
         case leaveCompose
         /// Shift+Return in the compose box: a new line (Return sends, §10.5).
         case newLine
+        /// Return held down: once a save has moved the focus to the compose
+        /// box, its repeats would send the draft there.
+        case heldReturn
         /// ⌘B, ⌘I, ⌘⇧X in the compose box, as Google Chat web.
         case format(ChatCompose.Style)
         /// The @mention list is open: ↑/↓ move, Return or Tab pick, Esc closes.
@@ -245,13 +248,14 @@ enum ChatPanelKeys {
 
     static let escape: UInt16 = 53
     static let returnKey: UInt16 = 36
+    static let enterKey: UInt16 = 76
     static let tab: UInt16 = 48
     static let up: UInt16 = 126
     static let down: UInt16 = 125
 
     static func route(keyCode: UInt16, shift: Bool, command: Bool = false, panelShown: Bool,
                       panelHasFocus: Bool, editingText: Bool, mentionOpen: Bool = false,
-                      composeEmpty: Bool = false) -> Route {
+                      composeEmpty: Bool = false, repeatedInField: Bool = false) -> Route {
         guard panelShown, panelHasFocus else { return .mail }
         if editingText, command {
             switch (keyCode, shift) {
@@ -272,6 +276,7 @@ enum ChatPanelKeys {
         }
         if keyCode == escape { return editingText ? .leaveCompose : .closePanel }
         if keyCode == returnKey, shift, editingText { return .newLine }
+        if [returnKey, enterKey].contains(keyCode), !shift, repeatedInField { return .heldReturn }
         if keyCode == up, editingText, composeEmpty, !shift, !command { return .editLast }
         return .panel
     }
@@ -479,8 +484,8 @@ final class ChatShell {
     /// The message whose text is being edited in its row (DEC-154); its
     /// text and picks are the field `editKey(spaceId)`'s.
     var editing: Editing?
-    /// A failed save put the edit back.
-    @ObservationIgnored private var editReopened = false
+    /// The user chose Edit and its field has not had the focus yet.
+    @ObservationIgnored private var editWantsFocus = false
     /// Text saved and not yet confirmed, by message id: shown at once,
     /// put back on failure.
     var editedText: [String: String] = [:]
@@ -1335,17 +1340,16 @@ extension ChatShell {
         drafts[key] = shown.draft
         mentionPicks[key] = shown.picks
         editing = Editing(spaceId: id, messageId: message.id)
-        editReopened = false
+        editWantsFocus = true
     }
 
-    /// Whether the edit field that appeared takes the focus. Put back by a
-    /// failed save it does so only from Chat, and not from the next message
-    /// being typed: the user may have gone on.
+    /// Whether the edit field that appeared takes the focus: once, when the
+    /// user chose Edit. Not when a failed save puts it back or its row is
+    /// built again: the user may be typing the next message, or in mail.
     func editTakesFocus(_ card: ChatCard, key: NSWindow? = NSApp?.keyWindow) -> Bool {
-        guard takesFocus(card, key: key) else { return false }
-        guard editReopened else { return true }
-        let typing = card.composeFocused && openedId.flatMap { drafts[$0] }?.isEmpty == false
-        return !typing && ownsFocus(card.view?.window?.firstResponder)
+        guard takesFocus(card, key: key), editWantsFocus else { return false }
+        editWantsFocus = false
+        return true
     }
 
     /// Esc, Cancel and Save: back to the compose box, as Chat web.
@@ -1410,7 +1414,7 @@ extension ChatShell {
                 drafts[key] = typed
                 mentionPicks[key] = picks
                 editing = open
-                editReopened = true
+                editWantsFocus = false
             }
             showNotice("Couldn't edit the message. Try again.", in: open.spaceId)
             return

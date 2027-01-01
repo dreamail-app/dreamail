@@ -206,6 +206,24 @@ final class ChatShellTests: XCTestCase {
                                            panelHasFocus: true, editingText: true), .panel)
     }
 
+    /// Return held after saving an edit does not send the draft in the
+    /// compose box; pressed again it does.
+    func testAHeldReturnSendsNothing() {
+        func route(_ code: UInt16, shift: Bool = false, focus: Bool = true, mention: Bool = false,
+                   held: Bool = true) -> ChatPanelKeys.Route {
+            ChatPanelKeys.route(keyCode: code, shift: shift, panelShown: true, panelHasFocus: focus,
+                                editingText: true, mentionOpen: mention, repeatedInField: held)
+        }
+        for code: UInt16 in [36, 76] {
+            XCTAssertEqual(route(code), .heldReturn)
+            XCTAssertEqual(route(code, held: false), .panel)
+            XCTAssertEqual(route(code, focus: false), .mail)
+        }
+        XCTAssertEqual(route(36, shift: true), .newLine)
+        XCTAssertEqual(route(36, mention: true), .mentionPick)
+        XCTAssertEqual(route(0), .panel, "a held letter is typed")
+    }
+
     // MARK: - List, badge, rail
 
     func testListOrderLeavesOutAppDMsAndPutsNeverUsedLast() {
@@ -604,53 +622,35 @@ final class ChatShellTests: XCTestCase {
         XCTAssertFalse(shell.ownsFocus(chatA))
     }
 
-    /// A failed save puts the edit back: it takes the focus from Chat, not
-    /// from mail or from the next message being typed.
-    func testAReopenedEditTakesTheFocusOnlyFromChat() async throws {
+    /// The edit's field takes the focus once, when the user chose Edit: not
+    /// when a failed save puts it back, nor when its row is built again.
+    func testOnlyAChosenEditTakesTheFocusOnce() async throws {
         let net = FlakyTransport(), shell = ChatShell(demo: true, demoTransport: net.transport)
         let id = ChatDemo.account + "|spaces/demoAda"
         let own = try XCTUnwrap(shell.messages[id]?.first { $0.id == "a1" })
-        shell.panelShown = true
         shell.openedId = id
         let (a, b) = { ($0[0], $0[1]) }(twoWindows(shell))
-        func field(x: CGFloat) -> NSView {
-            let view = FocusableView(frame: .init(x: x, y: 10, width: 50, height: 20))
-            a.window.contentView?.addSubview(view)
-            return view
-        }
-        let mail = field(x: 50), chat = field(x: 250)
-        // The ⋮ menu's Edit takes it wherever it is.
         shell.startEdit(own, in: id)
-        XCTAssertTrue(a.window.makeFirstResponder(mail))
+        XCTAssertFalse(shell.editTakesFocus(b.card, key: a.window), "the other window leaves it to this one")
         XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window))
-        XCTAssertFalse(shell.editTakesFocus(b.card, key: a.window))
+        XCTAssertFalse(shell.editTakesFocus(a.card, key: a.window), "its row built again")
 
+        // Chosen in a window left before the field appeared, then refused.
+        shell.startEdit(own, in: id)
         shell.drafts[ChatShell.editKey(id)] = "changed"
         net.failing = true
         let requests = shell.composeFocusRequest
         await shell.saveEdit()
         XCTAssertEqual(shell.composeFocusRequest, requests + 1, "the next message is typed in the compose box")
         XCTAssertNotNil(shell.editing, "back with what was typed")
-        XCTAssertFalse(shell.editTakesFocus(a.card, key: a.window), "the user is in mail")
-        XCTAssertTrue(a.window.makeFirstResponder(chat))
-        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window))
-        XCTAssertFalse(shell.editTakesFocus(b.card, key: a.window))
-        a.card.composeFocused = true
-        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window), "nothing typed yet")
-        shell.drafts[id] = "next"
         XCTAssertFalse(shell.editTakesFocus(a.card, key: a.window))
-        a.card.composeFocused = false
-        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window), "a draft left there is not being typed")
 
         shell.leaveEdit()
         XCTAssertNil(shell.editing)
         XCTAssertEqual(shell.composeFocusRequest, requests + 2)
-        XCTAssertTrue(a.window.makeFirstResponder(mail))
         shell.startEdit(own, in: id)
-        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window), "asked again")
+        XCTAssertTrue(shell.editTakesFocus(a.card, key: a.window), "chosen again")
     }
-
-    private final class FocusableView: NSView { override var acceptsFirstResponder: Bool { true } }
 
     /// The focused view scrolled out of sight: still Chat's in the card,
     /// still mail's beside it, whether it clips what it draws or not.
