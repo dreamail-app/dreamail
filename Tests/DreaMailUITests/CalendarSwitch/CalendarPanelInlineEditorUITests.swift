@@ -189,12 +189,36 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
     /// field's that had the cursor, on a new event and on an existing one. The red button still asks.
     func testALayoutChangeKeepsTheEventBeingWritten() {
         let app = launch()
+        // The pane's state is kept between runs: start with it shown.
+        let show = app.buttons.matching(NSPredicate(format: "label == 'Show Reading Pane'")).firstMatch
+        if show.exists { show.click() }
         openPanel(app)
         create(app)
         type(app, into: "calendarEditorGuests", "kim@exam")
         type(app, into: "calendarEditorTitle", "Kept plan")
+        // The description's placeholder has the same identifier: its text view.
+        func field(_ id: String) -> XCUIElement {
+            id == "calendarEditorDescription" ? app.textViews.matching(identifier: id).firstMatch : element(app, id)
+        }
         func hasKeyboard(_ id: String) -> Bool {
-            element(app, id).value(forKey: "hasKeyboardFocus") as? Bool ?? false
+            field(id).value(forKey: "hasKeyboardFocus") as? Bool ?? false
+        }
+        // A real click at the field's place: `click()` asks the accessibility
+        // tree first, and refused fields of the panel beside an open
+        // conversation. Whether the click lands is the cursor's check.
+        func clickInto(_ id: String) {
+            XCTAssertTrue(field(id).appears(timeout: 5), id)
+            let middle = CGVector(dx: 0.5, dy: 0.5)
+            let save = element(app, "calendarEditorSave").frame, header = element(app, "calendarPanelEditor").frame
+            let below = field(id).frame.maxY - save.minY + 16, above = header.maxY + 8 - field(id).frame.minY
+            if below > 0 || above > 0 {
+                element(app, "calendarPanel").coordinate(withNormalizedOffset: middle)
+                    .scroll(byDeltaX: 0, deltaY: below > 0 ? -below : above)
+            }
+            field(id).coordinate(withNormalizedOffset: middle).click()
+            XCTAssertTrue(UITestWait.until(5) { hasKeyboard(id) },
+                          "\(id): the cursor (field \(field(id).frame), hittable \(field(id).isHittable), "
+                              + "panel \(element(app, "calendarPanel").frame), pages \(app.webViews.allElementsBoundByIndex.map(\.frame)))")
         }
         func titleHasKeyboard() -> Bool { hasKeyboard("calendarEditorTitle") }
         XCTAssertTrue(UITestWait.until(5) { titleHasKeyboard() }, "typing in the title")
@@ -219,7 +243,7 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
                           "\(step): the guest being typed")
             XCTAssertFalse(element(app, "calendarDiscardConfirm").exists, "\(step): nothing asked")
             XCTAssertEqual(titleHasKeyboard(), !hidden, "\(step): the keyboard stays where it was")
-            if hidden { element(app, "calendarEditorTitle").click() }
+            if hidden { clickInto("calendarEditorTitle") }
         }
         // One click on the window's red button asks, on a rebuilt panel too.
         let discard = element(app, "calendarDiscardConfirm")
@@ -244,12 +268,11 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
         XCTAssertTrue(element(app, "calendarPanelEditor").appears(timeout: 5), "edited in the panel")
         for (id, hidden) in [("calendarEditorTitle", true), ("calendarEditorLocation", false),
                              ("calendarEditorGuests", true), ("calendarEditorDescription", false)] {
-            element(app, id).click()
-            XCTAssertTrue(UITestWait.until(5) { hasKeyboard(id) }, "\(id): the cursor")
+            clickInto(id)
             app.typeKey("0", modifierFlags: [.command, .option])
             XCTAssertTrue(UITestWait.until(5) { (dividers() < before) == hidden }, "\(id): another layout")
             RunLoop.current.run(until: Date().addingTimeInterval(1))
-            XCTAssertTrue(element(app, id).appears(timeout: 5), id)
+            XCTAssertTrue(field(id).appears(timeout: 5), id)
             XCTAssertTrue(UITestWait.until(5) { hasKeyboard(id) }, "\(id): the cursor is back")
         }
     }
