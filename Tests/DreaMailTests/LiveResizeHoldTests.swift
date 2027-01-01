@@ -75,7 +75,8 @@ final class LiveResizeHoldTests: XCTestCase {
 
     private func assertLayoutChanges(_ window: NSWindow, from before: [NSTableView], _ message: String,
                                      line: UInt = #line) {
-        settle(window) { Set(lists(window)).isDisjoint(with: before) }
+        // The 100 checks of the wait take well over 3 s on a slow CI Mac.
+        settle(window, 30) { Set(lists(window)).isDisjoint(with: before) }
         XCTAssertTrue(Set(lists(window)).isDisjoint(with: before), message, line: line)
     }
 
