@@ -80,6 +80,8 @@ extension MailStore {
     func switchContextPanels(from: String?, to: String?) {
         guard ContextPanels.scope(from) != ContextPanels.scope(to) else { return }
         let chat = ChatShell.shared, contacts = ContactsPanelShell.shared
+        // The form is parked as it is: "Discard" would reach the one that comes.
+        contacts.closeGuard.keep()
         var leaving = ContextPanels.Open()
         if var request = composeRequest {
             // Docked in a conversation that is no longer on screen: it comes

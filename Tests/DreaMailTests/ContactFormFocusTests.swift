@@ -140,10 +140,12 @@ final class ContactFormFocusTests: XCTestCase {
         XCTAssertFalse(shell.ownsKeys(in: a.window), "the field has them now")
         XCTAssertNil(typing(in: b.window))
         XCTAssertFalse(b.card.editorHasFocus)
-        // Esc in B's mail leaves the form typed in A; in A it closes it.
+        // Esc in B's mail leaves the form typed in A; in A it asks, then closes it.
         shell.editor?.draft.givenName = "Typed"
         XCTAssertFalse(shell.escape(from: b.window))
         XCTAssertTrue(shell.escape(from: a.window))
+        shell.closeGuard.discard()
+        XCTAssertNil(shell.editor)
         XCTAssertTrue(a.card.refocusSearch)
         XCTAssertFalse(b.card.refocusSearch)
     }
@@ -159,6 +161,21 @@ final class ContactFormFocusTests: XCTestCase {
         XCTAssertEqual(fields(a.window).count, 4)
         XCTAssertEqual(typing(in: a.window), 0, "still in mail")
         XCTAssertFalse(a.card.editorHasFocus)
+    }
+
+    /// A key typed elsewhere ends the wait, even if that field then goes.
+    func testAUserWhoTypedElsewhereNoLongerWaitsForTheForm() throws {
+        try open()
+        let a = windows[0]
+        shell.edit(row, in: a.card)
+        spin(0.3) { false }
+        XCTAssertTrue(a.window.makeFirstResponder(fields(a.window)[0]))
+        XCTAssertFalse(shell.ownsKeys(in: a.window))
+        XCTAssertTrue(a.window.makeFirstResponder(nil))
+        XCTAssertFalse(shell.ownsKeys(in: a.window))
+        wait { [stub] in await stub.gate.open() }
+        XCTAssertEqual(fields(a.window).count, 4)
+        XCTAssertNil(typing(in: a.window))
     }
 
     /// A form another account context parked comes back without the focus,

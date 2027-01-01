@@ -146,6 +146,8 @@ final class ContactsPanelShell {
     /// "Edit contact" in place of the list (DEC-281).
     var editor: ContactEditor? {
         didSet {
+            // The question was about the form that left.
+            if editor !== oldValue { closeGuard.keep() }
             let closed = editor == nil && oldValue != nil
             if closed { refocusSearch = false }
             for card in cards.allObjects {
@@ -181,6 +183,8 @@ final class ContactsPanelShell {
     func ownsKeys(in window: NSWindow?, modifiers: NSEvent.ModifierFlags = []) -> Bool {
         guard panelShown, modifiers.isDisjoint(with: [.command, .control]), let card = card(in: window)
         else { return false }
+        // The user moved on: coming back to no focus is not waiting again.
+        if window?.firstResponder !== window { card.awaitsForm = false }
         return card.listFocused || card.holdsKeys
     }
 
@@ -223,8 +227,15 @@ final class ContactsPanelShell {
     /// undoes what started the close.
     func close(onKeep: (() -> Void)? = nil) {
         guard panelShown else { return }
-        closeGuard.editorHasChanges = editor?.canSave == true
+        closeGuard.editorHasChanges = editor?.hasChanges == true
         closeGuard.close({ [weak self] in self?.panelShown = false }, onKeep: onKeep)
+    }
+
+    /// Esc and Cancel in the form: closes it, or asks first when it holds changes.
+    func cancelEdit() {
+        guard let asked = editor else { return }
+        closeGuard.editorHasChanges = asked.hasChanges
+        closeGuard.close { [weak self] in self?.closeEditor(asked) }
     }
 
     /// The rail button and ⌥⌘P: one card at a time in the Chat card's place.
@@ -248,7 +259,7 @@ final class ContactsPanelShell {
             // The form has no search field: its own fields' focus counts,
             // or nothing to lose (loading, or a failed read).
             guard card.editorHasFocus || editor.base == nil else { return false }
-            self.editor = nil
+            cancelEdit()
             return true
         }
         guard card.hasFocus else { return false }
@@ -302,7 +313,8 @@ final class ContactEditor {
         self.resourceName = resourceName
     }
 
-    var canSave: Bool { base != nil && !saving && draft != base?.draft }
+    var hasChanges: Bool { base != nil && draft != base?.draft }
+    var canSave: Bool { hasChanges && !saving }
 
     /// Once: the view's task runs again when the card comes back from its
     /// collapsed bar, and must not replace what the user typed.

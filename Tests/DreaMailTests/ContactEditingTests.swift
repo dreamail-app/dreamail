@@ -504,12 +504,80 @@ final class ContactEditingTests: XCTestCase {
         shell.closeGuard.discard()
         XCTAssertFalse(shell.panelShown)
         XCTAssertNil(shell.editor)
+        // While a save runs too: it may still fail.
+        let held = Hold()
+        let (slow, _) = try await connected(google(), hold: held)
+        let saving = ContactEditor(accountId: account, resourceName: "people/c1")
+        await saving.load(slow)
+        saving.draft.givenName = "Typed"
+        shell.panelShown = true
+        shell.editor = saving
+        held.path = "/v1/people/c1:updateContact"
+        await held.gate.close()
+        let save = Task { await saving.save(slow) }
+        while !held.arrived { await Task.yield() }
+        XCTAssertFalse(saving.canSave)
+        shell.close()
+        XCTAssertNotNil(shell.closeGuard.pending)
+        await held.gate.open()
+        _ = await save.value
+        // Saved: its form goes, and the question with it, not the panel.
+        shell.closeEditor(saving)
+        XCTAssertNil(shell.closeGuard.pending)
+        XCTAssertTrue(shell.panelShown)
+        shell.panelShown = false
         // Nothing typed: no question.
         shell.panelShown = true
         shell.editor = ContactEditor(accountId: account, resourceName: "people/c1")
         shell.toggle()
         XCTAssertFalse(shell.panelShown)
         XCTAssertNil(shell.closeGuard.pending)
+    }
+
+    /// Esc and Cancel ask for a changed form only; the question goes with
+    /// its form (an account switch brings another), and "Discard" takes the
+    /// form it asked about, whose card's search takes the focus.
+    func testEscAndCancelAskForAChangedFormOnly() async throws {
+        let shell = ContactsPanelShell(), window = NSWindow(), card = ContactsCard()
+        card.view = window.contentView
+        shell.cards.add(card)
+        shell.panelShown = true
+        let (contacts, _) = try await connected(google())
+        func form(_ name: String?) async -> ContactEditor {
+            let form = ContactEditor(accountId: account, resourceName: "people/c1")
+            await form.load(contacts)
+            if let name { form.draft.givenName = name }
+            shell.editor = form
+            card.editorHasFocus = true
+            return form
+        }
+        _ = await form(nil)
+        XCTAssertTrue(shell.escape(from: window))
+        XCTAssertNil(shell.editor, "unchanged: at once")
+        shell.editor = ContactEditor(accountId: account, resourceName: "people/c1")
+        shell.cancelEdit()
+        XCTAssertNil(shell.editor, "loading: at once")
+
+        let asked = await form("Typed")
+        XCTAssertTrue(shell.escape(from: window))
+        XCTAssertNotNil(shell.closeGuard.pending)
+        XCTAssertTrue(shell.editor === asked)
+        shell.closeGuard.keep()
+        XCTAssertTrue(shell.editor === asked)
+        XCTAssertEqual(asked.draft.givenName, "Typed")
+
+        shell.cancelEdit()
+        let other = await form("Other")
+        XCTAssertNil(shell.closeGuard.pending, "the question was about the other form")
+        shell.closeGuard.discard()
+        XCTAssertTrue(shell.editor === other)
+
+        card.refocusSearch = false
+        shell.cancelEdit()
+        shell.closeGuard.discard()
+        XCTAssertNil(shell.editor)
+        XCTAssertTrue(shell.panelShown)
+        XCTAssertTrue(card.refocusSearch)
     }
 
     func testAnAccountGoneTakesItsFormAndDeleteQuestion() {

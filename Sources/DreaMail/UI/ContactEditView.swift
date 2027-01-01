@@ -8,7 +8,8 @@ struct ContactEditView: View {
     @Bindable var editor: ContactEditor
     /// More than one account is in the panel's scope: the header names this contact's.
     let showsAccount: Bool
-    let onClose: () -> Void
+    let onSaved: () -> Void
+    let onCancel: () -> Void
     /// Its window's card: Esc closes the form only from one of its fields.
     let card: ContactsCard
     @FocusState private var focus: String?
@@ -114,10 +115,10 @@ struct ContactEditView: View {
     private var buttons: some View {
         HStack {
             Spacer()
-            Button("Cancel", action: onClose)
+            Button("Cancel", action: onCancel)
                 .accessibilityIdentifier("contactsPanel.edit.cancel")
             Button(editor.saving ? "Saving…" : "Save") {
-                Task { if await editor.save(store.peopleContacts) { onClose() } }
+                Task { if await editor.save(store.peopleContacts) { onSaved() } }
             }
             // The window's default button: Return in a mail field is not for it.
             .keyboardShortcut(focus == nil ? nil : .defaultAction)
