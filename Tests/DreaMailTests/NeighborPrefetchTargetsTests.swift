@@ -51,12 +51,19 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
         XCTAssertNil(NeighborPrefetch.threadId(atTableRow: 1, sections: []))
     }
 
+    /// Never shown, so never key by itself.
+    private final class TestWindow: NSWindow {
+        var key = true
+        override var isKeyWindow: Bool { key }
+    }
+
     /// A real List of `sections` in a window never shown, and the app's hook on it.
     @MainActor
-    private func realList(height: CGFloat = 400, onPress: @escaping (Int) -> Void = { _ in }, onRest: @escaping (Int) -> Void = { _ in })
-        throws -> (window: NSWindow, list: NSTableView, hook: ListScrollToTop.ScrollerView) {
+    private func realList(height: CGFloat = 400, onPress: @escaping (RowPress) -> Bool = { _ in false },
+                          onRelease: @escaping (Int) -> Void = { _ in }, onRest: @escaping (Int) -> Void = { _ in })
+        throws -> (window: TestWindow, list: NSTableView, hook: ListScrollToTop.ScrollerView) {
         let sections = self.sections
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: height),
+        let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: height),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: List {
@@ -65,7 +72,7 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
                     ForEach(sections[index], id: \.self) { Text($0).frame(height: 60) }
                 } header: { Text("Header") }
             }
-        }.listStyle(.plain).background(ListScrollToTop(token: 0, onPress: onPress, onRest: onRest)))
+        }.listStyle(.plain).background(ListScrollToTop(token: 0, onPress: onPress, onRelease: onRelease, onRest: onRest)))
         func find<V: NSView>(_ type: V.Type, in view: NSView?) -> V? {
             (view as? V) ?? view?.subviews.lazy.compactMap { find(type, in: $0) }.first
         }
@@ -88,7 +95,7 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
     @MainActor
     func testAPressOnARealListReportsItsConversation() throws {
         var pressed: [Int] = []
-        let (window, list, hook) = try realList(onPress: { pressed.append($0) })
+        let (window, list, hook) = try realList(onPress: { pressed.append($0.row); return false })
         XCTAssertEqual(list.numberOfRows, 6)
         for row in 0..<list.numberOfRows {
             XCTAssertEqual(list.rect(ofRow: row).height >= 60,
@@ -116,6 +123,53 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
         }
         XCTAssertEqual(try press(NSPoint(x: -20, y: 200)), [], "outside the list")
         XCTAssertEqual(try press(NSPoint(x: 200, y: 2)), [], "below the last row")
+    }
+
+    /// What a press says of itself, and the row where the button went up.
+    @MainActor
+    func testAPressSaysWhereItIsAndOnWhichRowItEnds() throws {
+        var pressed: RowPress?
+        var released: [Int] = []
+        var opens = true
+        let (window, list, hook) = try realList(onPress: { pressed = $0; return opens }, onRelease: { released.append($0) })
+        func event(_ type: NSEvent.EventType, _ point: NSPoint, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let row = list.rect(ofRow: 1)
+        let cell = try XCTUnwrap(list.view(atColumn: 0, row: 1, makeIfNecessary: false))
+        let content = cell.convert(cell.bounds, to: list)
+        let point = list.convert(NSPoint(x: content.minX + 30, y: content.minY + 12), to: nil)
+
+        hook.press(try event(.leftMouseDown, point))
+        XCTAssertEqual(pressed, RowPress(row: 1, isPlain: true, point: CGPoint(x: 30, y: 12), size: content.size))
+        XCTAssertEqual(released, [])
+        hook.release(try event(.leftMouseUp, list.convert(NSPoint(x: row.midX, y: row.maxY - 2), to: nil)))
+        XCTAssertEqual(released, [1], "elsewhere on the same row")
+        hook.release(try event(.leftMouseUp, point))
+        XCTAssertEqual(released, [1], "no press before it")
+
+        hook.press(try event(.leftMouseDown, point))
+        hook.release(try event(.leftMouseUp, list.convert(NSPoint(x: row.midX, y: row.maxY + 20), to: nil)))
+        XCTAssertEqual(released, [1, 2], "on the next row")
+
+        hook.press(try event(.leftMouseDown, point))
+        hook.release(try event(.leftMouseUp, NSPoint(x: -20, y: 200)))
+        hook.release(try event(.leftMouseUp, point))
+        XCTAssertEqual(released, [1, 2], "outside the list, which ends the press")
+
+        // Then the star or check box of that same row.
+        opens = false
+        hook.press(try event(.leftMouseDown, point))
+        hook.release(try event(.leftMouseUp, point))
+        XCTAssertEqual(released, [1, 2], "a press that opened nothing")
+
+        hook.press(try event(.leftMouseDown, point, .option))
+        XCTAssertEqual(pressed?.isPlain, false)
+        window.key = false
+        hook.press(try event(.leftMouseDown, point))
+        XCTAssertEqual(pressed?.isPlain, false, "a click that may only activate the window")
     }
 
     /// The pointer's rules on the same List: it must rest, on a row, with

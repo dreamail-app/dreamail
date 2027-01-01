@@ -1246,7 +1246,7 @@ struct ContentView: View {
         } else if store.selectedView == .outbox {
             OutboxListView()
         } else {
-            ThreadListView()
+            ThreadListView(opensOnPress: layoutMode == .threePane)
         }
     }
 
@@ -2222,6 +2222,7 @@ private extension ContentView {
             return
         }
         detailSelectionTask?.cancel()
+        store.confirmPressedThread()
         store.openDetail(thread.id)
         if opensFullWindow { store.threadFocusMode = true }
     }

@@ -729,8 +729,9 @@ struct ThreadDetailView: View {
             threadId: thread.id,
             lastDate: thread.lastDate,
             // Not while the next conversation prepares: opened again, this
-            // one must arm again.
-            active: appearsActive && (splitMode || store.openedThreadId == thread.id),
+            // one must arm again. Nor while the press that opened it is held.
+            active: appearsActive && (splitMode || store.openedThreadId == thread.id)
+                && store.pressedThreadId != thread.id,
             delay: MarkReadOnOpen.delay(
                 setting: MarkReadDelay.resolved(storedRaw: markReadDelayRaw),
                 inReadingPane: !focusMode && !compactMode))
