@@ -658,9 +658,12 @@ struct ComposeView: View {
         // Typed-but-uncommitted addresses count too — on the close path only.
         // A silent autosave fires while the user may still be typing one, so
         // it leaves the address fields alone and saves the chips as they are.
+        // With the window closed (hidden) nobody is typing: an address counts,
+        // other text stays in its field.
         for (draft, tokens) in [($toDraft, $toTokens), ($ccDraft, $ccTokens), ($bccDraft, $bccTokens)] {
             let next = TokenAddressEditing.persistSnapshot(
-                tokens: tokens.wrappedValue, draft: draft.wrappedValue, committing: !silent)
+                tokens: tokens.wrappedValue, draft: draft.wrappedValue,
+                committing: !silent || MainWindow.isHidden && draft.wrappedValue.contains("@"))
             if next.tokens != tokens.wrappedValue { tokens.wrappedValue = next.tokens }
             if next.draft != draft.wrappedValue { draft.wrappedValue = next.draft }
         }
@@ -675,6 +678,9 @@ struct ComposeView: View {
         // unmount, which can't wait, keeps the text on this Mac as the
         // default asks, encrypted and signed.
         if holdsPlaintextForPGPDefault {
+            // The window was closed (hidden) and the app may quit: kept the
+            // same way, but the card comes back with its own Encrypt and Sign.
+            if silent, MainWindow.isHidden { return await performEncryptedPersist(silent: true) }
             guard !silent else {
                 // No cleartext copy while the default may turn Encrypt on.
                 store.deleteDraftRecoveryCopy(request.id)
@@ -887,7 +893,7 @@ struct ComposeView: View {
         row.forward = request.forward
         row.forwardAll = request.forwardAll
         row.signatureStyle = outgoingSignatureStyle.storageValue
-        row.signed = signsOutgoing
+        row.signed = signsOutgoing || holdsPlaintextForPGPDefault
         row.decryptedQuote = decryptedQuote
         row.updatedAt = now
         let (gmailDraft, outbox) = (liveDraft, localDraft)
@@ -902,7 +908,7 @@ struct ComposeView: View {
         if ComposeFinish.dropsLateDraftSave(finish) { return }
         // Encrypt turned off while the attachments loaded: the save that
         // turning it off asked for writes it to Gmail.
-        guard encryptsOutgoing else {
+        guard encryptsOutgoing || holdsPlaintextForPGPDefault else {
             draftStatus = .idle
             return
         }
@@ -1149,8 +1155,22 @@ struct ComposeView: View {
         .onChange(of: slashActive) {
             if store.composeRequest?.id == request.id { store.slashPickerVisible = slashActive }
         }
-        // Minimize keeps the card mounted (no onDisappear) — stop a live
-        // suggestion stream instead of paying for chips nobody can see.
+        // Closing the window hides it (no onDisappear): what is not saved
+        // goes now, as quitting does not wait for an autosave. While signing
+        // the draft is not to change: it goes after, if the message did not.
+        .onChange(of: MainWindow.isHidden && !isSigning) { _, leaves in
+            guard leaves, !didFinish else { return }
+            autosaveTask?.cancel()
+            Task { await enqueuePersist(silent: true, syncAfter: false) }
+        }
+        // Minimize and hiding the window keep the card mounted (no
+        // onDisappear) — stop a live stream instead of paying for text and
+        // chips nobody can see.
+        .onChange(of: isMinimized || MainWindow.isHidden) { _, unseen in
+            guard unseen else { return }
+            if drafting { stopAIProposal() }
+            if suggestions.loading { dismissSuggestions() }
+        }
         .onChange(of: isMinimized) { _, minimized in
             // However it was minimized (its own button, the Chat bar), the
             // card gives the focus back so mailbox keys work again.
@@ -1159,9 +1179,6 @@ struct ComposeView: View {
                 accessory = nil
                 NSApp.keyWindow?.makeFirstResponder(nil)
             }
-            if minimized, drafting { stopAIProposal() }
-            guard minimized, suggestions.loading else { return }
-            dismissSuggestions()
         }
         // Back on screen with its account context: the caret returns.
         .onChange(of: parked) { _, parked in
@@ -1246,6 +1263,7 @@ struct ComposeView: View {
             signPassphraseSheet(kind)
                 // However the sheet goes, the typed text goes with it.
                 .onDisappear { signPassphrase = "" }
+                .onChange(of: store.openPGP.generation) { signPassphrase = "" }
         }
         // Its own view, so this chain stays within the type checker's limit.
         .background(sendPermissionAlertAnchor)
@@ -2557,7 +2575,8 @@ struct ComposeView: View {
         return HStack(spacing: 8) {
             if outlined {
                 Button {
-                    archivesOnSend = true
+                    // Not from a hidden window: a held send keeps its choice.
+                    if !MainWindow.isHidden { archivesOnSend = true }
                     send()
                 } label: {
                     HStack(spacing: 4) {
@@ -2580,7 +2599,7 @@ struct ComposeView: View {
             // Split send button: Send now | Schedule send menu.
             HStack(spacing: 1) {
                 Button {
-                    archivesOnSend = false
+                    if !MainWindow.isHidden { archivesOnSend = false }
                     send()
                 } label: {
                     Text("Send")
@@ -3503,6 +3522,7 @@ struct ComposeView: View {
     /// As the reply opens, and again when the key lookup ends: the automatic
     /// start (only by choice, DEC-328), or a press that was waiting.
     private func suggestRepliesIfEligible() {
+        guard !MainWindow.isHidden else { return }
         if suggestions == .waiting {
             startSuggestions(asked: true)
         } else if suggestions == .idle, request.prefillBody == nil {
@@ -4045,6 +4065,7 @@ struct ComposeView: View {
     private func installSlashKeyMonitor() {
         guard slashKeyMonitor == nil else { return }
         slashKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard !MainWindow.isHidden else { return event }
             let mods = event.modifierFlags.intersection([.command, .option, .control])
             // Gmail-style link insert. ContentView already stands down on
             // ⌘K while compose text has focus; we own it here. Require pure
@@ -4423,6 +4444,9 @@ struct ComposeView: View {
     }
 
     private func send() {
+        // ⌘↩ with the window hidden. A send confirmed before it was closed
+        // (`preSendChecked`: the questions or the Drive check ended) goes on.
+        guard !MainWindow.isHidden || preSendChecked else { return }
         // Claim finish before any work so a second click / ⌘↩ can't double-queue.
         // Unmount immediately: do not wait on an in-flight createDraft round-trip
         // (that made post-Send `e` archive feel stuck behind Gmail). Body comes
@@ -4676,6 +4700,7 @@ struct ComposeView: View {
     /// can't be removed safely: Encrypt stays on and the window says why.
     /// Cancel leaves everything as it was, Encrypt on.
     private func requestEncryptToggle() {
+        guard !MainWindow.isHidden else { return }
         guard encryptOn && (encryptedOriginal || holdsDecryptedContent) else {
             pgpToggledByHand = true
             return toggleEncrypt()
@@ -4986,7 +5011,8 @@ struct ComposeView: View {
         if let window = NSApp.keyWindow, window.firstResponder is NSText { window.makeFirstResponder(nil) }
         meetingKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             // Never from a card minimized or parked in another context.
-            guard store.composeRequest?.id == request.id, !store.composeMinimized,
+            guard !MainWindow.isHidden,
+                  store.composeRequest?.id == request.id, !store.composeMinimized,
                   [51, 117].contains(event.keyCode), meeting != nil,
                   event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
                   !(event.window?.firstResponder is NSText) else { return event }
@@ -5272,6 +5298,10 @@ struct ComposeView: View {
 
     private func completeProtected(_ kind: ComposeSignedFinish, _ pending: MailStore.PendingSend) {
         guard beginFinish(kind.finish) else { return }
+        // A save may have run since it was packaged (the card was parked and
+        // its window closed): the draft to delete is the one of now.
+        var pending = pending
+        pending.replacingDraft = liveDraft
         switch kind {
         case .send:
             retireLocalDraft()

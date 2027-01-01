@@ -238,9 +238,9 @@ struct CalendarPanelView: View {
             await reload()
         }
         // Polling while the panel is open (§7.1): never closed, never
-        // offline, never while another app is active.
-        .task(id: PollKey(accounts: scopeAccounts, offline: offline)) {
-            guard !offline else { return }
+        // offline, never while another app is active or the window is hidden.
+        .task(id: PollKey(accounts: scopeAccounts, offline: offline || MainWindow.isHidden)) {
+            guard !offline, !MainWindow.isHidden else { return }
             while !Task.isCancelled {
                 if NSApp.isActive { await refresh(scopeAccounts) }
                 let delay = CalendarPanelPolling.nextDelay(fraction: Double.random(in: -1...1))
@@ -248,8 +248,9 @@ struct CalendarPanelView: View {
             }
         }
         // Back in front, or awake again: refresh now, not at the next tick.
+        // With the window hidden the poll above refreshes on return.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if !offline { Task { await refresh(scopeAccounts) } }
+            if !offline, !MainWindow.isHidden { Task { await refresh(scopeAccounts) } }
         }
         // The delete waits out its notice in `CalendarIntegration` (its
         // timer, kept when a layout change rebuilds this view); the panel
@@ -259,7 +260,7 @@ struct CalendarPanelView: View {
         // deleted".
         // An answer given on an invitation card: read the calendars again.
         .onChange(of: integration.cardAnswerRevision) {
-            if !offline { Task { await refresh(scopeAccounts) } }
+            if !offline, !MainWindow.isHidden { Task { await refresh(scopeAccounts) } }
         }
         .onChange(of: offline) { if offline { sendPendingDelete() } }
         .onDisappear { removeKeyMonitor() }
@@ -297,7 +298,7 @@ struct CalendarPanelView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
         .onAppear { installKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
-            if !offline, NSApp.isActive { Task { await refresh(scopeAccounts) } }
+            if !offline, NSApp.isActive, !MainWindow.isHidden { Task { await refresh(scopeAccounts) } }
         }
         .sheet(item: $sheet) { item in
             editor(item, binding: Binding(get: { sheet?.draft ?? item.draft },
@@ -1494,7 +1495,7 @@ struct CalendarPanelView: View {
                 if !inside, selected.wrappedValue != nil { selected.wrappedValue = nil }
                 return event
             }
-            guard let id = selected.wrappedValue, opened.wrappedValue == nil, !event.isARepeat,
+            guard !MainWindow.isHidden, let id = selected.wrappedValue, opened.wrappedValue == nil, !event.isARepeat,
                   CalendarPanelKeys.opens(keyCode: event.keyCode, modifiers: event.modifierFlags),
                   !DialogKeyOwnership.owns(event.window),
                   !TextFocus.isEditing(event.window?.firstResponder) else { return event }

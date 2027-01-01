@@ -195,7 +195,8 @@ struct ThreadDetailView: View {
     @AppStorage(MarkReadDelay.storageKey) private var markReadDelayRaw =
         MarkReadDelay.defaultDelay.rawValue
     /// False while another app (or another window) is in front.
-    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.appearsActive) private var windowAppearsActive
+    private var appearsActive: Bool { windowAppearsActive && !MainWindow.isHidden }
     /// Message count when this open last saw the conversation read (or
     /// marked it read): unread mail past it is new. Nil until the open's
     /// first check.
@@ -763,7 +764,7 @@ struct ThreadDetailView: View {
             threadId: arm.threadId,
             liveIsUnread: liveThread?.isUnread,
             userMarkedUnread: store.markedUnreadSinceOpen.contains(arm.threadId),
-            appActive: NSApp.isActive),
+            appActive: NSApp.isActive && !MainWindow.isHidden),
               let liveThread else { return }
         store.setRead(liveThread, read: true)
         markReadSettledDate = liveThread.lastDate
@@ -1080,8 +1081,9 @@ struct ThreadDetailView: View {
                 }
                 // Side-by-side: open only messages that arrived this refresh.
                 // Diff against prior message ids so a manual collapse survives
-                // background sync / draft-suppression refreshes.
-                if messageExpandPolicy == .multiple {
+                // background sync / draft-suppression refreshes. Not while the
+                // window is hidden: nothing loads unseen.
+                if messageExpandPolicy == .multiple, !MainWindow.isHidden {
                     let arrived = live.subtracting(priorIds)
                     if !arrived.isEmpty {
                         expandedMessageIds.formUnion(arrived)
@@ -1792,14 +1794,17 @@ struct ThreadDetailView: View {
             }
         }
         .padding(.horizontal)
-        .task(id: summaryFingerprint) {
+        // Hidden with its window: a running summary stops, none starts by
+        // itself; it runs again on return.
+        .task(id: "\(summaryFingerprint)|\(MainWindow.isHidden)") {
+            if MainWindow.isHidden { cancelSummary() }
             if summarySourceFingerprint != summaryFingerprint {
                 cancelSummary()
                 aiSummary = nil
                 summaryError = nil
             }
             await loadPersistedSummary()
-            guard autoSummarizeLocal, let resolved = LLMTaskRunner.resolve(.summaries),
+            guard autoSummarizeLocal, !MainWindow.isHidden, let resolved = LLMTaskRunner.resolve(.summaries),
                   await Ollama.knowsOrigin(resolved.config, model: resolved.model),
                   !Task.isCancelled, !summarizing,
                   ThreadSummaryPolicy.shouldAutoSummarize(
