@@ -348,9 +348,12 @@ struct ContentView: View {
                 // The pane shows the conversation opened last, if it is still
                 // the selected one. A row only highlighted stays closed: the
                 // user never opened it, and its remote images would load.
+                // One being read full window stays, wherever the highlight is
+                // (with Ask AI open, j moves only that).
+                let reading = store.threadFocusMode
                 store.threadFocusMode = false
                 detailSelectionTask?.cancel()
-                if store.selectedThreadId != store.openedThreadId { store.openDetail(nil) }
+                if !reading, store.selectedThreadId != store.openedThreadId { store.openDetail(nil) }
             }
         }
         // The style changed in Settings, with no other change to follow.

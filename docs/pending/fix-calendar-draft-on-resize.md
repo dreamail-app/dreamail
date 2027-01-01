@@ -17,5 +17,5 @@
   an account you remove or disconnect goes with it.
 - **⌥⌘0 shows the reading pane again.** After it hid the pane, the same keys
   could do nothing. They now belong to View ▸ Reading Pane, a new menu item,
-  and do nothing while a dialog is open. A conversation that is only highlighted
-  no longer opens when the pane is shown.
+  and do nothing while a dialog is open. With the pane hidden, a conversation you
+  only moved to with j/k or the arrows no longer opens when the pane is shown.
