@@ -57,11 +57,7 @@ extension MailStore {
         _ = ChatShell.shared
         let chat = ChatIntegration.shared
         chat.sound = ChatSound(
-            viewing: { key in
-                let shell = ChatShell.shared
-                return shell.openSpace == key && (NSApp?.isActive ?? false)
-                    && (shell.panelWindow?.occlusionState.contains(.visible) ?? false)
-            },
+            viewing: { ChatShell.shared.isViewing($0) },
             quiet: { ChatSound.screenLocked() || NotchCenter.presenting() })
         chat.startSync { [weak self] in
             let shell = ChatShell.shared
@@ -86,6 +82,12 @@ extension MailStore {
             forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main
         ) { _ in
             Task { @MainActor in ChatIntegration.shared.wakeSync(); ChatShell.shared.markSeen() }
+        })
+        // The user looks at another window: its card may show the end.
+        activityObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { _ in
+            Task { @MainActor in ChatShell.shared.markSeen() }
         })
         // The screen unlocked: the reads stopped by the lock start again now.
         activityObservers.append(DistributedNotificationCenter.default().addObserver(
