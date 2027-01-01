@@ -44,8 +44,8 @@ enum PriorityCandidates {
 
     /// Priority candidates for `mode` on an already-filtered list request
     /// (base + widen + chips + account), newest first, for `fetch`.
-    /// Returns `nil` for modes that do not need a separate candidate query (`.off`, `.vips` — VIP pins stay on
-    /// the page + `vipThreadIds`).
+    /// Returns `nil` for modes that do not need a separate candidate query (`.off`, `.vips`: VIP pins come
+    /// from `vips(in:)`).
     ///
     /// - `.starred`: starred only; `lastDate >= newerThan` when set.
     /// - `.starredImportant`: starred, or IMPORTANT within the window and not
@@ -73,6 +73,17 @@ enum PriorityCandidates {
             q = q.filter(Column("lastDate") >= newerThan)
         }
         return q.order(sql: ThreadListQuery.orderSQL)
+    }
+
+    /// The VIP conversations Priority pins among `rows` (`PrioritySplit`).
+    /// They have no query of their own: a VIP is looked for in the newest
+    /// `ThreadListPaging.lookupDepth` rows, more than a page shows.
+    static func vips(in rows: [MailThread], mode: PrioritySplit.Mode, alwaysPin: Bool,
+                     maxCount: Int, activeVIP: Set<String>) -> [MailThread] {
+        guard mode == .vips || (mode != .off && alwaysPin) else { return [] }
+        return PrioritySplit.partition(
+            rows, mode: .vips, vipThreadIds: VIPMembership.threadIds(in: rows, activeVIP: activeVIP),
+            vipAlwaysPins: alwaysPin, maxCount: maxCount).priority
     }
 
     /// Union `candidates` into `page` by thread id. Page rows win on conflict.

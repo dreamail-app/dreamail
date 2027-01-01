@@ -272,6 +272,18 @@ final class SelectionAdvanceTests: XCTestCase {
             "247")
     }
 
+    /// The list is off screen (a conversation fills the window): the rows
+    /// loaded since follow the last one listed, the Priority ones already
+    /// listed stay where they are.
+    func testContinuedOrderTakesTheRowsLoadedAfterTheLastOne() {
+        XCTAssertEqual(
+            ThreadListNavigation.continued(["vip", "b", "c"], with: ["new", "b", "c", "vip", "d", "e"]),
+            ["vip", "b", "c", "d", "e"], "mail newer than the list waits for the next layout")
+        XCTAssertEqual(ThreadListNavigation.continued(["a", "b"], with: ["a", "b"]), ["a", "b"])
+        XCTAssertEqual(ThreadListNavigation.continued(["a", "gone"], with: ["a", "b"]), ["a", "gone"])
+        XCTAssertEqual(ThreadListNavigation.continued([], with: ["a"]), [])
+    }
+
     func testMoveEmptyOrderReturnsNil() {
         XCTAssertNil(ThreadListNavigation.move(selected: "a", delta: 1, order: []))
     }

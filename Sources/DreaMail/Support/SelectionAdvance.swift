@@ -212,6 +212,13 @@ enum ThreadListNavigation {
         return order[next]
     }
 
+    /// `order`, then the rows of `loaded` after its last one that it lacks.
+    static func continued(_ order: [String], with loaded: [String]) -> [String] {
+        guard let last = order.last, let at = loaded.firstIndex(of: last) else { return order }
+        let listed = Set(order)
+        return order + loaded[(at + 1)...].filter { !listed.contains($0) }
+    }
+
     /// Build the id→index map used by `move` and multi-select range.
     static func indexMap(for order: [String]) -> [String: Int] {
         var map: [String: Int] = [:]
