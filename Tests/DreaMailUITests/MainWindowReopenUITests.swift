@@ -118,14 +118,32 @@ final class MainWindowReopenUITests: XCTestCase {
         XCTAssertTrue(row(app).appears(timeout: 5), "the conversation was not archived")
     }
 
+    /// File > New Window with the mouse: in an open window ⌘N is Compose's.
+    private func chooseNewWindow(_ app: XCUIApplication) {
+        app.menuBars.menuBarItems["File"].click()
+        let item = app.menuBars.menuItems["New Window"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.click()
+    }
+
+    /// ⌘N in an open window writes a message, as Compose's tooltip says; it
+    /// opens no window.
+    func testCommandNInAnOpenWindowWritesAMessage() {
+        let app = launchDemo()
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "composeCard").firstMatch
+            .appears(timeout: 5))
+        XCTAssertEqual(mainWindows(app).count, 1)
+    }
+
     /// With two windows, closing one really closes it.
     func testSecondWindowReallyCloses() {
         let app = launchDemo()
-        app.typeKey("n", modifierFlags: .command)
-        XCTAssertTrue(UITestWait.until(10) { self.mainWindows(app).count == 2 })
+        chooseNewWindow(app)
+        XCTAssertTrue(UITestWait.until(10) { self.mainWindows(app).count == 2 }, "File > New Window adds one")
         app.typeKey("w", modifierFlags: .command)
-        XCTAssertTrue(UITestWait.until(5) { self.mainWindows(app).count == 1 })
-        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(UITestWait.until(5) { self.mainWindows(app).count == 1 }, "⌘W closes one of the two")
+        chooseNewWindow(app)
         XCTAssertTrue(UITestWait.until(10) { self.mainWindows(app).count == 2 }, "a new window, not a hidden one")
     }
 }
