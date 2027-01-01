@@ -144,8 +144,11 @@ final class RPGPEngineTests: XCTestCase {
               {"status":"bad"},
               {"status":"unknown_key","key_id":"1234ABCD"},
               {"status":"key_not_valid","signer":\(aliceJSON)},
+              {"status":"key_unusable","key_id":"BBBB0000"},
+              {"status":"key_unusable","signer":\(aliceJSON)},
               {"status":"unsupported"},
-              {"status":"something_new"}]}
+              {"status":"something_new"},
+              {"status":"something_new","signer":\(aliceJSON)}]}
             """)
         let results = try await engine.verifyDetached(signedData: Data("x".utf8), signature: Data("s".utf8))
         let alice = PGPKeySummary(key: PGPKeyReference(fingerprint: "AAAA0000"),
@@ -153,7 +156,8 @@ final class RPGPEngineTests: XCTestCase {
                                   created: Date(timeIntervalSince1970: 1_700_000_000), expires: nil,
                                   validity: .valid)
         XCTAssertEqual(results, [.good(signer: alice), .bad, .unknownKey(keyID: "1234ABCD"),
-                                 .keyNotValid(signer: alice), .unsupported, .unsupported])
+                                 .keyNotValid(signer: alice), .keyUnusable(keyID: "BBBB0000"),
+                                 .keyUnusable(keyID: ""), .unsupported, .unsupported, .unsupported])
         XCTAssertEqual(canned.calls, ["verifyDetached"])
         XCTAssertEqual(canned.lastNow, 1_800_000_000)
     }

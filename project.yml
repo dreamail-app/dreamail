@@ -26,13 +26,13 @@ packages:
     url: https://github.com/duckduckgo/GRDB.swift
     revision: 46098847eeabdb008f238bef5750a8e64097b6ed
   # The OpenPGP engine (rPGP behind a C interface, step 4B) as a prebuilt,
-  # checksummed static xcframework. Release v0.4.1, pinned by the commit that
+  # checksummed static xcframework. Release v0.4.3, pinned by the commit that
   # sets that version and its checksum in Package.swift; SwiftPM refuses a
   # downloaded zip with another SHA-256. Linked always; called only when the
   # build turns OpenPGP on (the build switch, see PGPFeatures).
   DreaMailRPGP:
     url: https://github.com/dreamail-app/dreamail-openpgp
-    revision: 462b457d458140e915e43eb1caee2c1dfb2e5fee
+    revision: 02b0c5338a33c41870cecc1988dd9d936d9f21c6
 targets:
   DreaMail:
     type: application

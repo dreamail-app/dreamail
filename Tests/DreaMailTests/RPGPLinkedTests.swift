@@ -790,15 +790,6 @@ final class RPGPLinkedTests: XCTestCase {
         let message = try gnupg.encrypt(part, to: alice, signedBy: carol)
         let byBob = try gnupg.detachedSignature(part, by: bob)
 
-        func armor(_ packets: [(tag: UInt8, body: Data)], _ kind: String, dropLast cut: Int = 0) -> Data {
-            let bytes = packets.reduce(into: Data()) { out, packet in
-                out.append(contentsOf: [0xC0 | packet.tag, 255])
-                out.append(contentsOf: withUnsafeBytes(of: UInt32(packet.body.count).bigEndian, Array.init))
-                out.append(packet.body)
-            }
-            let text = bytes.dropLast(cut).base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
-            return Data("-----BEGIN PGP \(kind) KEY BLOCK-----\n\n\(text)\n-----END PGP \(kind) KEY BLOCK-----\n".utf8)
-        }
         let publicPackets = PGPPackets.read(try gnupg.publicKey(bob))
         let secretPackets = PGPPackets.read(try gnupg.secretKey(bob))
         let (maker, _, _, _) = try makeEngine()
@@ -910,6 +901,47 @@ final class RPGPLinkedTests: XCTestCase {
             let second = try await engine.importKeys(file)
             XCTAssertEqual(second.map(\.validity), [.valid, .valid], name)
         }
+    }
+
+    /// Packets as one armored key, its last `cut` bytes left out.
+    private func armor(_ packets: [(tag: UInt8, body: Data)], _ kind: String, dropLast cut: Int = 0) -> Data {
+        let bytes = packets.reduce(into: Data()) { out, packet in
+            out.append(contentsOf: [0xC0 | packet.tag, 255])
+            out.append(contentsOf: withUnsafeBytes(of: UInt32(packet.body.count).bigEndian, Array.init))
+            out.append(packet.body)
+        }
+        let text = bytes.dropLast(cut).base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+        return Data("-----BEGIN PGP \(kind) KEY BLOCK-----\n\n\(text)\n-----END PGP \(kind) KEY BLOCK-----\n".utf8)
+    }
+
+    /// A genuine signature by a key whose stored certificate is broken (a
+    /// name its self-signature does not cover) can't be verified: neither
+    /// valid nor "invalid", and by nobody. Altered data stays invalid.
+    func testASignatureByABrokenKeyCantBeVerified() async throws {
+        let (engine, _, _, _) = try makeEngine()
+        let alice = try await gnupg.makeKey("Alice Example <alice@example.org>")
+        let bob = try await gnupg.makeKey("Bob <bob@example.org>")
+        _ = try await engine.importSecretKeys(try gnupg.secretKey(alice))
+        let certificate = armor(PGPPackets.read(try gnupg.publicKey(bob)).map {
+            $0.tag == PGPPackets.userID ? ($0.tag, Data("Mallory <mallory@example.net>".utf8)) : $0
+        }, "PUBLIC")
+        try await engine.store.addCertificates([PGPArmoredKey(key: PGPKeyReference(fingerprint: bob), armored: certificate)])
+        let listed = try await engine.keys()
+        XCTAssertEqual(listed.first { $0.key.fingerprint == bob }?.validity, .broken)
+
+        let part = Data("Content-Type: text/plain\r\n\r\nHello\r\n".utf8)
+        let signature = try gnupg.detachedSignature(part, by: bob)
+        let detached = try await engine.verifyDetached(signedData: part, signature: signature)
+        let decrypted = try await engine.decrypt(try gnupg.encrypt(part, to: alice, signedBy: bob))
+        for results in [detached, decrypted.signatures] {
+            guard results.count == 1, case .keyUnusable(let keyID)? = results.first else {
+                XCTFail("\(results)")
+                continue
+            }
+            XCTAssertEqual(keyID.uppercased(), bob)
+        }
+        let altered = try await engine.verifyDetached(signedData: part + Data("x".utf8), signature: signature)
+        XCTAssertEqual(altered, [.bad])
     }
 
     /// DEC-338: a key stored as revoked before the mark existed is marked at

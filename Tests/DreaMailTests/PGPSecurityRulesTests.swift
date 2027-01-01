@@ -98,6 +98,20 @@ final class PGPSecurityRulesTests: XCTestCase {
         XCTAssertFalse(unchecked.showsSignedMark)
     }
 
+    /// A broken key: a warning of its own, never "signed", that names nobody.
+    func testASignatureByABrokenKey() {
+        let broken = PGPSignatureResult.keyUnusable(keyID: "AAAABBBB")
+        XCTAssertEqual(signed([broken]), PGPIndicator(tone: .warning, reason: .keyUnusable, showsSignedMark: false,
+                                                      showsLock: false, render: .plain))
+        XCTAssertEqual(PGPDisplay.summary(signed([broken]))?.title, "Can’t verify the signature: broken key")
+        XCTAssertEqual(signed([.unknownKey(keyID: "X"), broken]).reason, .keyUnusable)
+        XCTAssertEqual(signed([broken, .bad]).reason, .badSignature)
+        XCTAssertEqual(signed([broken], whole: false).reason, .partlySigned)
+        let inside = decrypted(signatures: [broken])
+        XCTAssertEqual(inside.reason, .keyUnusable)
+        XCTAssertFalse(inside.showsSignedMark)
+    }
+
     func testWholeEncryption() {
         let inline = PGPRenderPolicy(decryptedContent: .inline, blocksRemoteContent: true)
         XCTAssertEqual(decrypted(), PGPIndicator(tone: .positive, reason: .encrypted,

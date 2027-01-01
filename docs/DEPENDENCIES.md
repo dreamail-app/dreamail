@@ -32,14 +32,25 @@ release ships them is the owner's decision at distribution time.
 |---|---|
 | Package | `DreaMailRPGP`, the project's own OpenPGP engine over rPGP |
 | Upstream | <https://github.com/dreamail-app/dreamail-openpgp> |
-| Release | `v0.4.1` |
-| Commit (`revision:` in `project.yml`) | `462b457d458140e915e43eb1caee2c1dfb2e5fee` |
-| Binary | `DreaMailRPGP.xcframework.zip` from the `v0.4.1` GitHub release, a static library declared as a SwiftPM `binaryTarget`; built twice by the library's Release workflow and published only if both builds are identical |
-| Binary SHA-256 (declared in `Package.swift` at that commit) | `1afec932c380e1763e765152d085d1f882f32b6e3298f7e26b73966268f97b3b` |
-| Recorded | 15 December 2026 |
-| Contents | rPGP (`pgp` =0.22.1, MIT OR Apache-2.0) and 149 crates in all, listed with their licences in the library's `THIRD_PARTY_LICENSES.md`, which ships in the app. `cx448` has no licence text; its algorithms are refused by policy but the code is compiled in |
-| Accepted advisories (DEC-051) | RUSTSEC-2023-0071 (`rsa`, Marvin), RUSTSEC-2026-0387 (`crypto-bigint`), RUSTSEC-2026-0620 (`curve25519-dalek` AVX-512, nightly-only: not affected) |
+| Release | `v0.4.3` |
+| Commit (`revision:` in `project.yml`) | `02b0c5338a33c41870cecc1988dd9d936d9f21c6` |
+| Binary | `DreaMailRPGP.xcframework.zip` from the `v0.4.3` GitHub release, a static library declared as a SwiftPM `binaryTarget`; built twice by the library's Release workflow and published only if both builds are identical |
+| Binary SHA-256 (declared in `Package.swift` at that commit) | `4c6316d0790d7904a76bfb6f5ca81eae822b0417843bcf03f037db721a24a184` |
+| Recorded | 1 January 2027 |
+| Contents | rPGP (`pgp` =0.23.1, MIT OR Apache-2.0) and 144 crates in all, listed with their licences in the library's `THIRD_PARTY_LICENSES.md`, which ships in the app. `ed448-goldilocks` and `x448` (unaudited pre-releases) are compiled in, but their algorithms are refused by policy |
+| Accepted advisories (DEC-051) | none: the library's `rust/deny.toml` ignores none |
 | Linked when | always, also with `DREAMAIL_PGP` off (DEC-060); with the switch off no code path reaches it |
+
+Recorded for `v0.4.3`: the checksum in `Package.swift` at the commit, the
+release's `.sha256` asset and the SHA-256 of the downloaded zip all matched
+(1 January 2027, Integrate dreamail-openpgp workflow). The previous pin,
+`v0.4.1`, was commit `462b457d458140e915e43eb1caee2c1dfb2e5fee`, checksum
+`1afec932c380e1763e765152d085d1f882f32b6e3298f7e26b73966268f97b3b`.
+`v0.4.2`, never pinned, is included: `rsa` 0.10.0, `crypto-bigint` 0.7.12
+and `curve25519-dalek` 5.1.1 fix the three advisories accepted until then
+(RUSTSEC-2023-0071, RUSTSEC-2026-0387, RUSTSEC-2026-0620), `cx448` is gone,
+and an ECDSA signature needs a hash as long as the curve. `v0.4.3` adds the
+signature status `key_unusable` (DEC-345).
 
 Recorded for `v0.4.1`: the checksum in `Package.swift` at the commit, the
 release's `.sha256` asset and the SHA-256 of the downloaded zip all matched

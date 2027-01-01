@@ -399,11 +399,14 @@ final class PGPDisplayTests: XCTestCase {
         let security = PGPMessageSecurity(
             encryption: .notEncrypted,
             signature: .checked([.good(signer: FakeOpenPGPEngine.alice), .keyNotValid(signer: expired),
-                                 .unknownKey(keyID: "1234ABCD"), .bad, .unsupported],
+                                 .unknownKey(keyID: "1234ABCD"), .bad, .unsupported,
+                                 .keyUnusable(keyID: "AAAABBBB")],
                                 coversWholeMessage: true),
             fromHeader: from)
         XCTAssertEqual(PGPDisplay.signatureLines(security).map(\.status),
-                       [.valid, .expired, .unknownKey, .invalid, .unsupported])
+                       [.valid, .expired, .unknownKey, .invalid, .unsupported, .keyUnusable])
+        XCTAssertEqual(PGPDisplay.signatureLines(security).last,
+                       PGPSignatureLine(status: .keyUnusable, userIDs: [], keyIdentifier: "AAAABBBB"))
         XCTAssertEqual(PGPDisplay.signatureLines(security)[2].keyIdentifier, "1234ABCD")
         XCTAssertEqual(PGPDisplay.grouped("AAAABBBBCCCCDD"), "AAAA BBBB CCCC DD")
     }

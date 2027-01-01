@@ -104,6 +104,8 @@ struct PGPIndicator: Sendable, Equatable {
         case unknownKey(keyID: String)
         case badSignature
         case keyNotValid
+        /// By a broken key: no identifier here, so none reads as the signer.
+        case keyUnusable
         case unsupported
         case notChecked
         /// Encrypted, but this build has no OpenPGP library.
@@ -137,7 +139,7 @@ extension PGPIndicator.Reason {
              .passphraseRequired, .decryptionFailed, .notIntegrityProtected:
             return true
         case .none, .signed, .partlySigned, .signerIsNotSender, .unknownKey, .badSignature,
-             .keyNotValid, .unsupported, .notChecked:
+             .keyNotValid, .keyUnusable, .unsupported, .notChecked:
             return false
         }
     }
@@ -246,6 +248,9 @@ enum PGPSecurityRules {
         if sawGoodByOther { return .problem(.warning, .signerIsNotSender) }
         if results.contains(where: { if case .keyNotValid = $0 { return true }; return false }) {
             return .problem(.warning, .keyNotValid)
+        }
+        if results.contains(where: { if case .keyUnusable = $0 { return true }; return false }) {
+            return .problem(.warning, .keyUnusable)
         }
         for case .unknownKey(let keyID) in results {
             return .problem(.neutral, .unknownKey(keyID: keyID))

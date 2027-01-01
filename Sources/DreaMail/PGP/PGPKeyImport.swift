@@ -30,7 +30,7 @@ struct PGPImportPanel: Equatable {
 
 /// What Settings → OpenPGP says for an error of a key import, export or removal.
 enum PGPErrorText {
-    // Workaround: rPGP 0.22.1 refuses about 1 in 256 GnuPG Ed25519 secret keys
+    // Workaround: rPGP 0.23.1 refuses about 1 in 256 GnuPG Ed25519 secret keys
     // exported without a passphrase (rpgp/rpgp#901, dreamail-openpgp#16).
     // Remove this hint when the library accepts these keys.
     static let gnupgPassphraseHint = "If this key comes from GnuPG and has no passphrase, set one and export it again: "
