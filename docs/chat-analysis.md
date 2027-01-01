@@ -801,9 +801,12 @@ code (`ComposePlacement`: gutters, card height, full-screen height).
     unless the conversation was read in full and is empty.
     The menu's "Mark as read" goes up to the newest activity.
   - New messages arriving while the conversation is open and the window
-    key are marked read at the next poll.
-  - Not marked read while the window is in the background or the
-    conversation scrolled away from the bottom [A Gmail].
+    key are marked read after the same 1 s, once the end of the
+    conversation is in view.
+  - Not marked read while the window is in the background. A new message
+    is not while the conversation is scrolled away from the bottom
+    [A Gmail]; it is when the user gets to the end. Opening marks
+    everything, also what is below the "Unread" line.
 - **Thread replies:** `SpaceReadState` does not cover them [V]. In v1 a
   thread reply counts as unread like any message by `createTime`. Google
   may show such a space as read when DreaMail shows it unread, or the

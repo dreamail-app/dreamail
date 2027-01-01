@@ -268,6 +268,55 @@ final class ChatTranscriptScrollTests: XCTestCase {
         assertAtEnd("restored at the end")
     }
 
+    // MARK: - Read at the end
+
+    private var unread: Bool {
+        get { shell.demoSpaces.first { $0.id == bo }!.unread }
+        set { shell.demoSpaces[shell.demoSpaces.firstIndex { $0.id == bo }!].unread = newValue }
+    }
+
+    /// A message that came below the view is read when the end is reached,
+    /// by a scroll or by a send. Not async: the view's steps on the main
+    /// queue would wait for the test.
+    func testReachingTheEndMarksTheConversationRead() {
+        for sends in [false, true] {
+            open()
+            shell.panelShown = true
+            scroll(500)
+            unread = true
+            chat.cached.append(message(40, unread: true))
+            settle()
+            scroll(-100)
+            XCTAssertTrue(unread, "still below")
+            if sends { shell.sends[bo, default: 0] += 1; settle() } else { scroll(-3000) }
+            XCTAssertTrue(shell.atEnd, "sent \(sends)")
+            XCTAssertFalse(unread, "at the end, sent \(sends)")
+        }
+    }
+
+    /// Restored at the "Unread" line of a message that fits: the end is in
+    /// view, and no scroll says so.
+    func testARestoreThatShowsTheEndIsAtTheEnd() {
+        open()
+        chat.shown = false
+        settle()
+        shell.panelShown = true
+        unread = true
+        chat.cached.append(message(40, unread: true))
+        chat.shown = true
+        settle()
+        XCTAssertTrue(shell.atEnd)
+        XCTAssertFalse(unread)
+        chat.shown = false
+        settle()
+        unread = true
+        chat.cached += (41..<70).map { message($0, unread: true) }
+        chat.shown = true
+        settle()
+        XCTAssertFalse(shell.atEnd, "the line is far from the end")
+        XCTAssertTrue(unread)
+    }
+
     // MARK: - Leaving the end, and coming back
 
     /// The last, tiny steps of a scroll are a scroll too: no size changed.

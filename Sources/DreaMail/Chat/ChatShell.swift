@@ -318,6 +318,9 @@ final class ChatShell {
     @ObservationIgnored var scrollAnchors: [String: String] = [:]
     /// The open conversation's view was at its end: a restore goes there.
     @ObservationIgnored var atEnd = true
+    /// The newest message from someone else there was at the opening, which
+    /// marks everything read; a later one is read at the end only.
+    @ObservationIgnored private var openingNewest: String?
     /// Bumped by each message the user sends from here, per conversation:
     /// its view goes to the end.
     var sends: [String: Int] = [:]
@@ -329,6 +332,7 @@ final class ChatShell {
             if openedId != oldValue {
                 scrollAnchors = [:]
                 atEnd = true
+                openingNewest = nil
             }
             if openedId == nil { markReadTask?.cancel(); integration?.close() }
         }
@@ -390,7 +394,7 @@ final class ChatShell {
     /// started before one never overwrites it.
     @ObservationIgnored fileprivate var reactionChanges: [String: Int] = [:]
     @ObservationIgnored fileprivate var noticeSerial = 0
-    private var demoSpaces: [ChatSpaceItem]
+    var demoSpaces: [ChatSpaceItem]
     private var demoMessages: [String: [ChatMessageItem]]
     private let demoAvatars: [String: NSImage]
     /// The real conversations; nil in the demo and in tests.
@@ -608,8 +612,9 @@ final class ChatShell {
         markReadTask = Task { [weak self] in
             await integration.open(space.key)
             try? await Task.sleep(nanoseconds: Self.markReadDwell)
-            guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
-                  self.inFront() else { return }
+            guard let self, !Task.isCancelled, self.openedId == id else { return }
+            self.openingNewest = self.newestIncoming(id)
+            guard self.panelVisible, self.inFront() else { return }
             // Only the dwell is cancelled by leaving: a request already sent
             // runs to its end in a task of its own.
             // Opened again: tried at once, whatever failed before.
@@ -623,7 +628,8 @@ final class ChatShell {
     /// arriving while it is on screen, the app coming to the front, the
     /// screen unlocked. Not while closed, minimized, covered or in the
     /// background; the same 1 s dwell as `open` (the demo at once), or the
-    /// backoff when Google just refused the mark.
+    /// backoff when Google just refused the mark. A message that came after
+    /// the opening is seen when the end is in view.
     func markSeen() {
         guard panelVisible, let id = openedId, let space = space(id), space.unread else { return }
         guard let integration else { return markRead(id) }
@@ -633,9 +639,15 @@ final class ChatShell {
             try? await Task.sleep(nanoseconds: wait)
             guard let self, !Task.isCancelled, self.openedId == id, self.panelVisible,
                   self.inFront() else { return }
+            let newest = self.newestIncoming(id)
+            // Opened with nothing loaded: these are its first messages.
+            if self.openingNewest == nil { self.openingNewest = newest }
+            guard self.atEnd || newest == self.openingNewest else { return }
             Task { await integration.markRead(space.key, automatic: true) }
         }
     }
+
+    private func newestIncoming(_ id: String) -> String? { messages[id]?.last { !$0.isOwn }?.id }
 
     /// "Mark as read" in the list's menu (Gmail's label).
     func markRead(_ id: String) {

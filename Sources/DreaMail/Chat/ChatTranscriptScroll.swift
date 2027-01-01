@@ -52,6 +52,7 @@ struct ChatTranscriptScroll: ViewModifier {
                     .init(offsetY: $0.contentOffset.y, containerHeight: $0.containerSize.height,
                           contentHeight: $0.contentSize.height)
                 } action: { old, new in
+                    layout.metrics = new
                     guard placed, layout.held == nil else { return }
                     // Only a scroll leaves the end, never a size that changes.
                     let resized = old.containerHeight != new.containerHeight
@@ -59,8 +60,7 @@ struct ChatTranscriptScroll: ViewModifier {
                     if atEnd, resized {
                         if !editing { scroll(proxy, to: nil) }
                     } else {
-                        atEnd = AskAILayout.isNearBottom(new)
-                        shell.atEnd = atEnd
+                        noteEnd(new)
                     }
                 }
                 .onAppear { if !messages.isEmpty { place(proxy) } }
@@ -91,6 +91,14 @@ struct ChatTranscriptScroll: ViewModifier {
         scroll(proxy, to: row)
     }
 
+    /// What is below the view is seen when the end comes into it.
+    private func noteEnd(_ metrics: AskAILayout.ScrollMetrics) {
+        let before = atEnd
+        atEnd = AskAILayout.isNearBottom(metrics)
+        shell.atEnd = atEnd
+        if atEnd, !before { shell.markSeen() }
+    }
+
     /// The topmost of the visible rows: after a width change they come in no
     /// certain order.
     static func top(of ids: [String], in messages: [ChatMessageItem]) -> String? {
@@ -108,6 +116,8 @@ struct ChatTranscriptScroll: ViewModifier {
                 go()
                 placed = true
                 layout.held = nil
+                // The "Unread" line and the end may both be in view: no scroll will say so.
+                if !atEnd, let metrics = layout.metrics { noteEnd(metrics) }
             }
         }
     }
@@ -134,6 +144,7 @@ struct ChatTranscriptScroll: ViewModifier {
         /// does not report the same place again when they come back.
         var rows: [String: CGRect] = [:]
         var shown: Set<String> = []
+        var metrics: AskAILayout.ScrollMetrics?
         /// Only for its view behind the content, which knows what is on
         /// screen: SwiftUI may not report the last of several scrolls.
         let content = MessageScrollHold()
