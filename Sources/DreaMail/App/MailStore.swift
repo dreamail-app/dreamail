@@ -1776,6 +1776,8 @@ struct ComposeRequest: Identifiable {
     /// Handle a system open-URL: compose for `mailto:`, or open a locally
     /// cached Gmail conversation for an app-owned `dreamail://thread/…` link.
     func handleOpenURL(_ url: URL) {
+        // Closed in full screen a moment ago: the link keeps the window.
+        MainWindow.shared.leavingFullScreen = nil
         let now = Date()
         if let target = DreaMailDeepLinks.parseThreadURL(url) {
             // Raise the app first: even a delivery we drop was a click, and

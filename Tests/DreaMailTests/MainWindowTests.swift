@@ -192,6 +192,37 @@ final class MainWindowTests: XCTestCase {
         XCTAssertTrue(compose.contains("row.signed = signsOutgoing || holdsPlaintextForPGPDefault"))
     }
 
+    /// `MailStore` and the compose card are not in this target: their
+    /// sources are read. Archived from a notification, the open conversation
+    /// leaves nothing open: neither line may open the next one.
+    func testRemovingTheOpenConversationWhileHiddenOpensNothing() throws {
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Mutations.swift")
+        let start = try XCTUnwrap(store.range(of: "private func advanceForRemoval("))
+        let end = try XCTUnwrap(store.range(of: "interval.end(", range: start.upperBound..<store.endIndex))
+        let body = store[start.upperBound..<end.lowerBound]
+        XCTAssertTrue(body.contains("openDetail(MainWindow.isHidden ? nil : destinations.openedId)"))
+        XCTAssertTrue(body.contains("intent: MainWindow.isHidden ? .quiet : .autoAdvance)"))
+        let content = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ContentView.swift")
+        let focus = try XCTUnwrap(content.range(of: "private func handleListFocusChange() {"))
+        let quiet = try XCTUnwrap(content.range(of: "if intent == .quiet { return }",
+                                                range: focus.upperBound..<content.endIndex))
+        let before = content[focus.upperBound..<quiet.lowerBound]
+        XCTAssertFalse(before.contains("openDetail(") || before.contains("openClickedThread("), "nothing opens before it")
+    }
+
+    /// A signed message deletes the draft there is when it goes, not the one
+    /// there was when it was packaged: a save may have replaced it meanwhile.
+    func testASignedSendDeletesTheLatestDraft() throws {
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        let start = try XCTUnwrap(compose.range(of: "private func completeProtected("))
+        let latest = try XCTUnwrap(compose.range(of: "pending.replacingDraft = liveDraft",
+                                                 range: start.upperBound..<compose.endIndex))
+        for use in ["store.queueSend(pending)", "store.scheduleSend(pending, at: date"] {
+            let at = try XCTUnwrap(compose.range(of: use, range: start.upperBound..<compose.endIndex))
+            XCTAssertLessThan(latest.lowerBound, at.lowerBound, use)
+        }
+    }
+
     /// A mailto: link orders the hidden window in by itself; one opened past
     /// the hidden one takes its place, so there is never a second.
     func testAnyWindowInFrontEndsTheHiding() {

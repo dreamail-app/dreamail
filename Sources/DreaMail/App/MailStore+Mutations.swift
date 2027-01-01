@@ -780,11 +780,11 @@ extension MailStore {
         // empty-state view, but leave unrelated mounted content untouched.
         if destinations.openedWasRemoved {
             // From a notification with the window hidden: nothing opens (and
-            // loads its images) unseen.
+            // loads its images) unseen, here or by the selection below.
             openDetail(MainWindow.isHidden ? nil : destinations.openedId)
         }
         if destinations.selectedWasRemoved {
-            setSelectionFocus(destinations.selectedId, intent: .autoAdvance)
+            setSelectionFocus(destinations.selectedId, intent: MainWindow.isHidden ? .quiet : .autoAdvance)
         }
         interval.end(extraMeta: destinations.openedId == nil ? "empty" : "neighbor")
     }

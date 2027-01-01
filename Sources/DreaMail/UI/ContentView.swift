@@ -2410,6 +2410,8 @@ struct Sidebar: View {
                 // The account switcher lives in the rail (AccountRail).
                 Spacer(minLength: 0)
                 Button {
+                    // ⌘N with the window hidden: it comes back as it was.
+                    if MainWindow.isHidden { return MainWindow.show() }
                     store.openCompose(.init(replyTo: nil))
                 } label: {
                     // Monochrome like the sidebar glyphs: a borderless

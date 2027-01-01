@@ -248,8 +248,9 @@ struct CalendarPanelView: View {
             }
         }
         // Back in front, or awake again: refresh now, not at the next tick.
+        // With the window hidden the poll above refreshes on return.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if !offline { Task { await refresh(scopeAccounts) } }
+            if !offline, !MainWindow.isHidden { Task { await refresh(scopeAccounts) } }
         }
         // The delete waits out its notice in `CalendarIntegration` (its
         // timer, kept when a layout change rebuilds this view); the panel
@@ -259,7 +260,7 @@ struct CalendarPanelView: View {
         // deleted".
         // An answer given on an invitation card: read the calendars again.
         .onChange(of: integration.cardAnswerRevision) {
-            if !offline { Task { await refresh(scopeAccounts) } }
+            if !offline, !MainWindow.isHidden { Task { await refresh(scopeAccounts) } }
         }
         .onChange(of: offline) { if offline { sendPendingDelete() } }
         .onDisappear { removeKeyMonitor() }
@@ -297,7 +298,7 @@ struct CalendarPanelView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelFrame = $0 }
         .onAppear { installKeyMonitor() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
-            if !offline, NSApp.isActive { Task { await refresh(scopeAccounts) } }
+            if !offline, NSApp.isActive, !MainWindow.isHidden { Task { await refresh(scopeAccounts) } }
         }
         .sheet(item: $sheet) { item in
             editor(item, binding: Binding(get: { sheet?.draft ?? item.draft },

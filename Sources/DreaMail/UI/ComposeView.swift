@@ -2575,7 +2575,6 @@ struct ComposeView: View {
         return HStack(spacing: 8) {
             if outlined {
                 Button {
-                    guard !MainWindow.isHidden else { return }
                     archivesOnSend = true
                     send()
                 } label: {
@@ -2599,7 +2598,6 @@ struct ComposeView: View {
             // Split send button: Send now | Schedule send menu.
             HStack(spacing: 1) {
                 Button {
-                    guard !MainWindow.isHidden else { return }
                     archivesOnSend = false
                     send()
                 } label: {
@@ -4445,6 +4443,9 @@ struct ComposeView: View {
     }
 
     private func send() {
+        // ⌘↩ with the window hidden. A send confirmed before it was closed
+        // (`preSendChecked`: the questions or the Drive check ended) goes on.
+        guard !MainWindow.isHidden || preSendChecked else { return }
         // Claim finish before any work so a second click / ⌘↩ can't double-queue.
         // Unmount immediately: do not wait on an in-flight createDraft round-trip
         // (that made post-Send `e` archive feel stuck behind Gmail). Body comes
@@ -4698,6 +4699,7 @@ struct ComposeView: View {
     /// can't be removed safely: Encrypt stays on and the window says why.
     /// Cancel leaves everything as it was, Encrypt on.
     private func requestEncryptToggle() {
+        guard !MainWindow.isHidden else { return }
         guard encryptOn && (encryptedOriginal || holdsDecryptedContent) else {
             pgpToggledByHand = true
             return toggleEncrypt()
@@ -5295,6 +5297,10 @@ struct ComposeView: View {
 
     private func completeProtected(_ kind: ComposeSignedFinish, _ pending: MailStore.PendingSend) {
         guard beginFinish(kind.finish) else { return }
+        // A save may have run since it was packaged (the card was parked and
+        // its window closed): the draft to delete is the one of now.
+        var pending = pending
+        pending.replacingDraft = liveDraft
         switch kind {
         case .send:
             retireLocalDraft()
