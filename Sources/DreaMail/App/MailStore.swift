@@ -5745,6 +5745,8 @@ struct ComposeRequest: Identifiable {
     /// the removed row leaves `threads`, so the reading pane never renders an
     /// empty intermediate state.
     func selectThread(_ id: String?, intent: ThreadSelectionIntent) {
+        // Selected again, from a search, a link or Ask AI.
+        if id == pressedThreadId { confirmPressedThread() }
         UITestBreadcrumbs.record(
             "selectThread(\(id ?? "nil"), intent=\(intent.rawValue))")
         let interval = PerfMetrics.begin(

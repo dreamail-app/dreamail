@@ -15,8 +15,8 @@ struct ListScrollToTop: NSViewRepresentable {
     let token: Int
     /// The table row under a press that can become a plain click.
     let onPress: (RowPress) -> Void
-    /// The button is up again; true on the row it went down on.
-    let onRelease: (Bool) -> Void
+    /// The table row where the button went up, after a press on one.
+    let onRelease: (Int) -> Void
     /// The table row the pointer has rested on, list and buttons still.
     let onRest: (Int) -> Void
 
@@ -42,11 +42,10 @@ struct ListScrollToTop: NSViewRepresentable {
     final class ScrollerView: NSView {
         var token = 0
         var onPress: (RowPress) -> Void = { _ in }
-        var onRelease: (Bool) -> Void = { _ in }
+        var onRelease: (Int) -> Void = { _ in }
         var onRest: (Int) -> Void = { _ in }
         private var pressMonitor: Any?
-        /// Where the pressed row was, in the window: the list may move meanwhile.
-        private var pressedFrame: NSRect?
+        private var isPressed = false
 
         // MARK: Pointer at rest
 
@@ -104,13 +103,13 @@ struct ListScrollToTop: NSViewRepresentable {
 
         /// Nothing for a click that selects several rows or opens a menu.
         func press(_ event: NSEvent) {
-            pressedFrame = nil
+            isPressed = false
             guard event.modifierFlags.isDisjoint(with: [.command, .shift, .control]),
                   let window, event.window === window, let table, let row = row(at: event.locationInWindow),
                   let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { return }
             let point = table.convert(event.locationInWindow, from: nil)
             let content = cell.convert(cell.bounds, to: table)
-            pressedFrame = table.convert(table.rect(ofRow: row), to: nil)
+            isPressed = true
             onPress(RowPress(
                 row: row,
                 isPlain: !event.modifierFlags.contains(.option) && window.isKeyWindow && !table.rowActionsVisible,
@@ -120,9 +119,10 @@ struct ListScrollToTop: NSViewRepresentable {
         /// Not called when a drag session takes the mouse: that press never
         /// counts as a click.
         func release(_ event: NSEvent) {
-            guard let frame = pressedFrame else { return }
-            pressedFrame = nil
-            onRelease(event.window === window && frame.contains(event.locationInWindow))
+            guard isPressed else { return }
+            isPressed = false
+            guard event.window === window, let row = row(at: event.locationInWindow) else { return }
+            onRelease(row)
         }
 
         private func row(at location: NSPoint) -> Int? {

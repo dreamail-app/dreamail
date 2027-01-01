@@ -60,7 +60,7 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
     /// A real List of `sections` in a window never shown, and the app's hook on it.
     @MainActor
     private func realList(height: CGFloat = 400, onPress: @escaping (RowPress) -> Void = { _ in },
-                          onRelease: @escaping (Bool) -> Void = { _ in }, onRest: @escaping (Int) -> Void = { _ in })
+                          onRelease: @escaping (Int) -> Void = { _ in }, onRest: @escaping (Int) -> Void = { _ in })
         throws -> (window: TestWindow, list: NSTableView, hook: ListScrollToTop.ScrollerView) {
         let sections = self.sections
         let window = TestWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: height),
@@ -125,11 +125,11 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
         XCTAssertEqual(try press(NSPoint(x: 200, y: 2)), [], "below the last row")
     }
 
-    /// What a press says of itself, and where the button went up.
+    /// What a press says of itself, and the row where the button went up.
     @MainActor
-    func testAPressSaysWhereItIsAndWhetherItEndsOnItsRow() throws {
+    func testAPressSaysWhereItIsAndOnWhichRowItEnds() throws {
         var pressed: RowPress?
-        var released: [Bool] = []
+        var released: [Int] = []
         let (window, list, hook) = try realList(onPress: { pressed = $0 }, onRelease: { released.append($0) })
         func event(_ type: NSEvent.EventType, _ point: NSPoint, _ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(
@@ -145,13 +145,18 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
         XCTAssertEqual(pressed, RowPress(row: 1, isPlain: true, point: CGPoint(x: 30, y: 12), size: content.size))
         XCTAssertEqual(released, [])
         hook.release(try event(.leftMouseUp, list.convert(NSPoint(x: row.midX, y: row.maxY - 2), to: nil)))
-        XCTAssertEqual(released, [true], "elsewhere on the same row")
+        XCTAssertEqual(released, [1], "elsewhere on the same row")
         hook.release(try event(.leftMouseUp, point))
-        XCTAssertEqual(released, [true], "no press before it")
+        XCTAssertEqual(released, [1], "no press before it")
 
         hook.press(try event(.leftMouseDown, point))
         hook.release(try event(.leftMouseUp, list.convert(NSPoint(x: row.midX, y: row.maxY + 20), to: nil)))
-        XCTAssertEqual(released, [true, false], "on the next row")
+        XCTAssertEqual(released, [1, 2], "on the next row")
+
+        hook.press(try event(.leftMouseDown, point))
+        hook.release(try event(.leftMouseUp, NSPoint(x: -20, y: 200)))
+        hook.release(try event(.leftMouseUp, point))
+        XCTAssertEqual(released, [1, 2], "outside the list, which ends the press")
 
         hook.press(try event(.leftMouseDown, point, .option))
         XCTAssertEqual(pressed?.isPlain, false)

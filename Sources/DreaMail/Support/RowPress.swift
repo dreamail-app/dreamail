@@ -14,9 +14,11 @@ struct RowPress: Equatable {
 
     /// `besidePane`: the conversation shows beside the list. Where it takes
     /// the list's place, the row would leave from under the pointer.
-    func opens(besidePane: Bool, isSelected: Bool, isChecked: Bool, isDraft: Bool,
+    /// `movesRows`: selecting may take another row out of the list, and the
+    /// release would open the one that comes under the pointer.
+    func opens(besidePane: Bool, isSelected: Bool, isChecked: Bool, isDraft: Bool, movesRows: Bool,
                metrics: ThreadListMetrics) -> Bool {
-        besidePane && isPlain && !isSelected && !isChecked && !isDraft && isOffButtons(metrics)
+        besidePane && isPlain && !isSelected && !isChecked && !isDraft && !movesRows && isOffButtons(metrics)
     }
 
     /// Clear of the columns where `ThreadRow` has its buttons, shown or not:

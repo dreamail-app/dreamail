@@ -521,12 +521,17 @@ struct ThreadListView: View {
                     isChecked: store.checkedThreadIds.contains(id),
                     // A release opens the editor of a draft.
                     isDraft: store.thread(withId: id)?.inDrafts ?? true,
+                    // An unstarred row of a hidden category leaves with the selection.
+                    movesRows: !store.starStateKeepIds.isEmpty,
                     metrics: ThreadListMetrics(density: .from(raw: densityRaw), fontScale: fontScale)) {
                     store.openPressedThread(id)
                 } else {
                     store.warmPressedThread(id)
                 }
-            }, onRelease: { if $0 { store.confirmPressedThread() } }, onRest: { row in
+            }, onRelease: { row in
+                // Not for another row's button, nor when the list has moved.
+                if let id = threadId(atTableRow: row), id == store.pressedThreadId { store.confirmPressedThread() }
+            }, onRest: { row in
                 if let id = threadId(atTableRow: row) { store.warmRestedThread(id) }
             }))
             // A thread restored after an account switch: bring its row into view.

@@ -8,9 +8,9 @@ final class RowPressTests: XCTestCase {
 
     private func opens(x: CGFloat = 200, y: CGFloat = 10, size: CGSize? = nil, plain: Bool = true,
                        besidePane: Bool = true, selected: Bool = false, checked: Bool = false,
-                       draft: Bool = false, metrics: ThreadListMetrics? = nil) -> Bool {
+                       draft: Bool = false, movesRows: Bool = false, metrics: ThreadListMetrics? = nil) -> Bool {
         RowPress(row: 1, isPlain: plain, point: CGPoint(x: x, y: y), size: size ?? line)
-            .opens(besidePane: besidePane, isSelected: selected, isChecked: checked, isDraft: draft,
+            .opens(besidePane: besidePane, isSelected: selected, isChecked: checked, isDraft: draft, movesRows: movesRows,
                    metrics: metrics ?? self.metrics)
     }
 
@@ -20,6 +20,7 @@ final class RowPressTests: XCTestCase {
         XCTAssertFalse(opens(selected: true))
         XCTAssertFalse(opens(checked: true))
         XCTAssertFalse(opens(draft: true), "its editor opens at the release")
+        XCTAssertFalse(opens(movesRows: true), "the release would land on another row")
         XCTAssertFalse(opens(besidePane: false), "the conversation takes the list's place")
     }
 
@@ -66,9 +67,12 @@ final class RowPressTests: XCTestCase {
     func testAPressHeldOrDraggedMarksNothingRead() throws {
         let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
         XCTAssertTrue(store.contains("selectThread(id, intent: .click)\n        pressedThreadId = id"))
-        XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ThreadListView.swift")
-            .contains("onRelease: { if $0 { store.confirmPressedThread() } }"))
-        // Opened again on purpose, by a click on the selected row or Return.
+        let list = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ThreadListView.swift")
+        XCTAssertTrue(list.contains("if let id = threadId(atTableRow: row), id == store.pressedThreadId { store.confirmPressedThread() }"))
+        XCTAssertTrue(list.contains("movesRows: !store.starStateKeepIds.isEmpty,"))
+        // Opened again on purpose: from elsewhere, by a click on the selected
+        // row or by Return.
+        XCTAssertTrue(store.contains("intent: ThreadSelectionIntent) {\n        // Selected again, from a search, a link or Ask AI.\n        if id == pressedThreadId { confirmPressedThread() }"))
         XCTAssertTrue(store.contains("func requestOpenSelected() {\n        confirmPressedThread()"))
         XCTAssertTrue(try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ContentView.swift")
             .contains("store.confirmPressedThread()\n        store.openDetail(thread.id)"))
