@@ -3905,7 +3905,8 @@ struct ComposeRequest: Identifiable {
                 }
             }
             // Read here, not above: `openFromOutside` sets it after its reload.
-            let restoredId = self?.pendingThreadRestore?.threadId
+            // Else the open conversation: past the page, it would close.
+            let restoredId = self?.pendingThreadRestore?.threadId ?? self?.openedThreadId
             struct ReloadPayload {
                 var threads: [MailThread]
                 /// The page's own rows, without those merged in for Priority:

@@ -34,8 +34,8 @@ final class ThreadListPagingTests: XCTestCase {
         XCTAssertEqual(ThreadListPaging.probeLimit(), 51)
     }
 
-    /// An account switch brings back the conversation left selected: the page
-    /// grows to hold it, down to the 100th row, as with pages of 100.
+    /// A conversation to bring back, or open, past the page: the page grows
+    /// to 100 rows, as with pages of 100, so new mail does not push it out.
     func testPageGrowsToShowARestoredConversation() {
         let rows = (0..<101).map { n in
             MailThread(
@@ -52,7 +52,7 @@ final class ThreadListPagingTests: XCTestCase {
         XCTAssertEqual(size(nil), 50)
         XCTAssertEqual(size("t3"), 50)
         XCTAssertEqual(size("t49"), 50)
-        XCTAssertEqual(size("t50"), 51)
+        XCTAssertEqual(size("t50"), 100)
         XCTAssertEqual(size("t99"), 100)
         XCTAssertEqual(size("t100"), 50, "the probe row is not looked at")
         XCTAssertEqual(size("gone"), 50)

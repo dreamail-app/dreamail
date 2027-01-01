@@ -31,11 +31,12 @@ enum ThreadListPaging {
     /// date. The page's size before DEC-343, so none of them finds less.
     static let lookupDepth = 100
 
-    /// `pageSize`, or as many of `rows` as it takes to show `id`.
+    /// `pageSize`, or the full depth when `id` is past it: a page that just
+    /// held the row would lose it to the next new mail.
     static func pageSize(_ pageSize: Int, showing id: String?, in rows: [MailThread]) -> Int {
         guard let id, let at = rows.prefix(lookupDepth).firstIndex(where: { $0.id == id })
         else { return pageSize }
-        return max(pageSize, at + 1)
+        return at < pageSize ? pageSize : max(pageSize, lookupDepth)
     }
 
     /// Search is single-window (no Load older), so it keeps the historical
