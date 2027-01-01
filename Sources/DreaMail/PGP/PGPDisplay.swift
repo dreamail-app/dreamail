@@ -96,7 +96,6 @@ struct PGPSignatureLine: Sendable, Equatable {
         case expired = "Key expired"
         case revoked = "Key revoked"
         case maybeRevoked = "Key may be revoked"
-        /// As Settings names such a key.
         case keyUnusable = "Can’t verify: broken key"
         case unsupported = "Can’t verify: unsupported"
     }
@@ -325,7 +324,7 @@ enum PGPDisplay {
         case .expired:
             return "The key may have been valid when the message was signed; DreaMail can’t tell."
         case .keyUnusable:
-            return "DreaMail can’t tell whose key this is, or whether it was revoked."
+            return "DreaMail can’t tell whose key this is. Check its status in Settings → OpenPGP keys."
         default: return nil
         }
     }

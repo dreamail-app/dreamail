@@ -399,6 +399,7 @@ coloured bands across the message, only the indicator.
 | Invalid signature | `xmark.seal.fill` | error | "Invalid signature" |
 | Unknown key | `questionmark.circle` | neutral | "Can't verify the signature: unknown key" |
 | Key expired/revoked | `exclamationmark.triangle.fill` | warning | "Signed with an expired, revoked or possibly revoked key" |
+| Broken key | `exclamationmark.triangle.fill` | warning | "Can't verify the signature: broken key" |
 | Signed by someone else | `exclamationmark.triangle.fill` | warning | "Signed, but not by the sender" |
 | Only part signed/encrypted | `exclamationmark.triangle.fill` | warning | "Only part of this message is …" |
 | Decryption failed | `lock.slash` | error | "This message could not be decrypted" |

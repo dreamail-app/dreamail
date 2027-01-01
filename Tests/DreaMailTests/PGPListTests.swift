@@ -306,9 +306,11 @@ final class PGPListTests: XCTestCase {
         XCTAssertFalse(try derive([message("m2", daysAgo: 0, encrypted: false)]).isEncrypted)
     }
 
-    func testExpiredKeyNoteAndNoNoteElsewhere() {
+    func testExpiredAndBrokenKeyNotesAndNoNoteElsewhere() {
         XCTAssertEqual(PGPDisplay.note(for: .expired),
                        "The key may have been valid when the message was signed; DreaMail can’t tell.")
+        XCTAssertEqual(PGPDisplay.note(for: .keyUnusable),
+                       "DreaMail can’t tell whose key this is. Check its status in Settings → OpenPGP keys.")
         for status in [PGPSignatureLine.Status.valid, .invalid, .unknownKey, .revoked, .unsupported] {
             XCTAssertNil(PGPDisplay.note(for: status))
         }
