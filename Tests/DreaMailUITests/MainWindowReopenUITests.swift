@@ -115,7 +115,10 @@ final class MainWindowReopenUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey("n", modifierFlags: .command)
         XCTAssertTrue(mainWindows(app).firstMatch.appears(timeout: 5))
-        XCTAssertTrue(row(app).appears(timeout: 5), "the conversation was not archived")
+        // In a narrow window the open conversation covers the list: its Inbox
+        // label, not its row, shows that it was not archived.
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "labelChip.remove.INBOX").firstMatch
+            .appears(timeout: 5), "the conversation was not archived")
     }
 
     /// File > New Window with the mouse: in an open window ⌘N is Compose's.
