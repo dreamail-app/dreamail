@@ -81,9 +81,7 @@ struct ContactsPanelView: View {
                 // A form from another context (All accounts) names its account.
                 ContactEditView(editor: editor,
                                 showsAccount: accounts.count > 1 || !accounts.contains(editor.accountId),
-                                onSaved: { shell.closeEditor(editor) },
-                                onCancel: { shell.cancelEdit() },
-                                card: windowCard)
+                                shell: shell, card: windowCard)
                     .id(ObjectIdentifier(editor))
             } else {
                 TextField("Search contacts", text: $shell.query)

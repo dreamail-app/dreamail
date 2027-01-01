@@ -630,7 +630,17 @@ final class ChatShell {
     }
 
     /// The rail button and ⌥⌘J: a minimized card opens again, as its bar's click.
-    func toggle() { if minimized { minimized = false } else { panelShown.toggle() } }
+    /// Opening takes the Contacts panel's place, once a changed contact there
+    /// may go: behind the question, messages nobody saw would be marked read.
+    func toggle() {
+        if minimized {
+            minimized = false
+        } else if panelShown {
+            panelShown = false
+        } else {
+            ContactsPanelShell.shared.close { self.panelShown = true }
+        }
+    }
 
     /// Opens a conversation: its messages, read again from Google, and
     /// after a 1 s dwell with the app frontmost it is marked read (§12).

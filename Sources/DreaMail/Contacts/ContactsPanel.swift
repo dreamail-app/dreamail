@@ -223,12 +223,15 @@ final class ContactsPanelShell {
     /// "Discard unsaved changes?" over a changed form, as Calendar asks.
     let closeGuard = CalendarPanelCloseGuard()
 
-    /// Closes the panel, or asks first when the form holds changes. `onKeep`
-    /// undoes what started the close.
-    func close(onKeep: (() -> Void)? = nil) {
-        guard panelShown else { return }
+    /// Closes the panel, or asks first when the form holds changes. `then`
+    /// (Chat opening in its place) waits for the answer.
+    func close(then: (() -> Void)? = nil) {
+        guard panelShown else { then?(); return }
         closeGuard.editorHasChanges = editor?.hasChanges == true
-        closeGuard.close({ [weak self] in self?.panelShown = false }, onKeep: onKeep)
+        closeGuard.close { [weak self] in
+            self?.panelShown = false
+            then?()
+        }
     }
 
     /// Esc and Cancel in the form: closes it, or asks first when it holds changes.
@@ -248,7 +251,10 @@ final class ContactsPanelShell {
     /// Closes `editor`'s form, and only it: a save that ends after the
     /// user moved on to another contact must not close that one.
     func closeEditor(_ editor: ContactEditor) {
-        if self.editor === editor { self.editor = nil }
+        guard self.editor === editor else { return }
+        // Nothing left to lose: the close that asked goes on.
+        if editor.saved { closeGuard.discard() }
+        self.editor = nil
     }
 
     /// Esc pressed in `window`: closes the form, else clears the search
@@ -257,7 +263,7 @@ final class ContactsPanelShell {
         guard panelShown, let card = card(in: window) else { return false }
         if let editor {
             // The form has no search field: its own fields' focus counts,
-            // or nothing to lose (loading, or a failed read).
+            // or nothing to lose (loading).
             guard card.editorHasFocus || editor.base == nil else { return false }
             cancelEdit()
             return true
@@ -292,7 +298,6 @@ final class ContactEditor {
     let resourceName: String
     private(set) var base: ContactEditBase?
     var draft = ContactDraft()
-    private(set) var loading = true
     private(set) var saving = false
     private(set) var error: String?
     /// Google lacks the permission: the form offers a reconnect.
@@ -320,8 +325,6 @@ final class ContactEditor {
     /// collapsed bar, and must not replace what the user typed.
     func load(_ people: ContactsIntegration) async {
         guard base == nil else { return }
-        loading = true
-        defer { loading = false }
         do {
             let read = try await people.contactForEditing(accountId: accountId, resourceName: resourceName)
             // Another window's read came first: the user may be typing in it.

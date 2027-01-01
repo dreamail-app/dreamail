@@ -494,10 +494,7 @@ final class ContactEditingTests: XCTestCase {
         shell.toggle()
         XCTAssertTrue(shell.panelShown)
         XCTAssertNotNil(shell.closeGuard.pending, "the question is up")
-        var undone = false
-        shell.close(onKeep: { undone = true })
         shell.closeGuard.keep()
-        XCTAssertTrue(undone, "Chat does not open")
         XCTAssertTrue(shell.panelShown && shell.editor === form)
         XCTAssertEqual(form.draft.givenName, "Typed")
         shell.close()
@@ -517,13 +514,26 @@ final class ContactEditingTests: XCTestCase {
         let save = Task { await saving.save(slow) }
         while !held.arrived { await Task.yield() }
         XCTAssertFalse(saving.canSave)
-        shell.close()
+        var closed = false
+        shell.close { closed = true }
         XCTAssertNotNil(shell.closeGuard.pending)
         await held.gate.open()
         _ = await save.value
-        // Saved: its form goes, and the question with it, not the panel.
+        XCTAssertFalse(closed)
+        // Saved: nothing left to ask, the close goes on.
+        shell.closeEditor(saving)
+        XCTAssertTrue(closed)
+        XCTAssertNil(shell.closeGuard.pending)
+        XCTAssertFalse(shell.panelShown)
+        // Under Esc's question it closes the form alone.
+        shell.panelShown = true
+        shell.editor = saving
+        saving.draft.familyName = "More"
+        shell.cancelEdit()
+        XCTAssertNotNil(shell.closeGuard.pending)
         shell.closeEditor(saving)
         XCTAssertNil(shell.closeGuard.pending)
+        XCTAssertNil(shell.editor)
         XCTAssertTrue(shell.panelShown)
         shell.panelShown = false
         // Nothing typed: no question.
@@ -532,6 +542,38 @@ final class ContactEditingTests: XCTestCase {
         shell.toggle()
         XCTAssertFalse(shell.panelShown)
         XCTAssertNil(shell.closeGuard.pending)
+    }
+
+    /// Chat opens in the panel's place only once the changed form may go.
+    func testChatWaitsForTheAnswerToOpen() async throws {
+        let shell = ContactsPanelShell.shared, chat = ChatShell(demo: true)
+        defer { shell.panelShown = false }
+        let (contacts, _) = try await connected(google())
+        shell.panelShown = true
+        let form = ContactEditor(accountId: account, resourceName: "people/c1")
+        shell.editor = form
+        await form.load(contacts)
+        form.draft.givenName = "Typed"
+        chat.toggle()
+        XCTAssertFalse(chat.panelShown, "the question is up")
+        shell.closeGuard.keep()
+        XCTAssertFalse(chat.panelShown)
+        XCTAssertTrue(shell.panelShown && shell.editor === form)
+        chat.toggle()
+        shell.closeGuard.discard()
+        XCTAssertTrue(chat.panelShown)
+        XCTAssertFalse(shell.panelShown)
+        chat.toggle()
+        XCTAssertFalse(chat.panelShown)
+        // Nothing to ask: the list just goes.
+        shell.panelShown = true
+        chat.toggle()
+        XCTAssertTrue(chat.panelShown)
+        XCTAssertFalse(shell.panelShown)
+        // Nor with the panel closed.
+        chat.toggle()
+        chat.toggle()
+        XCTAssertTrue(chat.panelShown)
     }
 
     /// Esc and Cancel ask for a changed form only; the question goes with

@@ -20,7 +20,7 @@ final class ContactFormFocusTests: XCTestCase {
             VStack {
                 TextField("Mail", text: $mail)
                 if let editor = shell.editor {
-                    Form(editor: editor, card: card, people: people).id(ObjectIdentifier(editor))
+                    Form(editor: editor, shell: shell, card: card, people: people).id(ObjectIdentifier(editor))
                 }
             }
             .frame(width: 200, height: 200)
@@ -30,6 +30,7 @@ final class ContactFormFocusTests: XCTestCase {
 
     private struct Form: View {
         @Bindable var editor: ContactEditor
+        let shell: ContactsPanelShell
         let card: ContactsCard
         let people: ContactsIntegration
         @FocusState private var focus: String?
@@ -46,7 +47,7 @@ final class ContactFormFocusTests: XCTestCase {
                     Text("Loading")
                 }
             }
-            .modifier(ContactFormFocus(editor: editor, card: card, people: people, focus: $focus))
+            .modifier(ContactFormFocus(editor: editor, shell: shell, card: card, people: people, focus: $focus))
         }
     }
 
@@ -56,9 +57,11 @@ final class ContactFormFocusTests: XCTestCase {
         func updateNSView(_ view: NSView, context: Context) {}
     }
 
-    private let stub = T.PeopleStub { request, _ in
+    private let refused = T.Box(false)
+    private lazy var stub = T.PeopleStub { [refused] request, _ in
         switch request.url!.path {
         case "/v1/otherContacts": (200, T.page(.other, [], sync: "O"))
+        case "/v1/people/c1" where refused.value: (500, Data())
         case "/v1/people/c1": (200, Data(ContactEditingTests.fullPerson().utf8))
         default: (200, T.page(.saved, [T.person("people/c1", "sam@example.com")], sync: "S"))
         }
@@ -161,6 +164,29 @@ final class ContactFormFocusTests: XCTestCase {
         XCTAssertEqual(fields(a.window).count, 4)
         XCTAssertEqual(typing(in: a.window), 0, "still in mail")
         XCTAssertFalse(a.card.editorHasFocus)
+    }
+
+    /// No network: the form goes, its error is above the list, and the keys
+    /// go to the search of the window where Edit was chosen, if still there.
+    func testAFailedReadClosesTheFormAndSaysWhy() throws {
+        try open()
+        refused.value = true
+        let (a, b) = (windows[0], windows[1])
+        for moved in [false, true] {
+            wait { [stub] in await stub.gate.close() }
+            a.card.refocusSearch = false
+            shell.edit(row, in: a.card)
+            XCTAssertNil(shell.notice)
+            spin(0.3) { false }
+            if moved { XCTAssertTrue(a.window.makeFirstResponder(fields(a.window)[0])) }
+            wait { [stub] in await stub.gate.open() }
+            XCTAssertNil(shell.editor)
+            XCTAssertTrue(shell.panelShown)
+            XCTAssertEqual(shell.notice?.text.hasPrefix("Google Contacts error 500"), true)
+            XCTAssertNil(shell.notice?.reconnect)
+            XCTAssertEqual(a.card.refocusSearch, !moved)
+            XCTAssertFalse(b.card.refocusSearch)
+        }
     }
 
     /// A key typed elsewhere ends the wait, even if that field then goes.

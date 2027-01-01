@@ -594,10 +594,6 @@ struct ContentView: View {
             if ChatFeatures.isEnabled, ChatShell.shared.panelShown { chatPanel }
             if ContactsPanelShell.shared.panelShown { contactsPanel }
         }
-        .onChange(of: ChatShell.shared.panelShown) { _, shown in
-            // A changed contact asks first; kept, Chat does not open.
-            if shown { ContactsPanelShell.shared.close(onKeep: { ChatShell.shared.panelShown = false }) }
-        }
         // Single ComposeView host for both floating and inline so presentation
         // flips keep editor state. Floating = bottom-trailing card; inline =
         // bottom of the reading-pane column (leading inset skips sidebar/list).

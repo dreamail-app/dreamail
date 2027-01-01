@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// On the "Edit contact" form: reads the contact, and keeps its window's
-/// `ContactsCard` and the form's focus in step. In Contacts/, so the unit
-/// tests drive it.
+/// On the "Edit contact" form: reads the contact (a failure closes the form
+/// and shows above the list), and keeps its window's `ContactsCard` and the
+/// form's focus in step. In Contacts/, so the unit tests drive it.
 struct ContactFormFocus: ViewModifier {
     let editor: ContactEditor
+    let shell: ContactsPanelShell
     let card: ContactsCard
     let people: ContactsIntegration
     let focus: FocusState<String?>.Binding
@@ -14,7 +15,12 @@ struct ContactFormFocus: ViewModifier {
         content
             .task {
                 await editor.load(people)
-                if !Task.isCancelled, card.takesFormFocus() { focus.wrappedValue = Self.firstField }
+                guard !Task.isCancelled else { return }
+                if editor.base == nil, let error = editor.error {
+                    shell.notice = .init(text: error, reconnect: editor.needsReconnect ? editor.accountId : nil)
+                    return shell.closeEditor(editor)
+                }
+                if card.takesFormFocus() { focus.wrappedValue = Self.firstField }
             }
             // The address typed in goes (its minus button, or a newer version
             // from Google): with no focus, the next letters would be mail's.
