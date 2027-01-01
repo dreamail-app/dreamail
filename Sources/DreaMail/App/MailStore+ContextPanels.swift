@@ -178,7 +178,7 @@ extension MailStore {
             contacts.panelShown = true
             contacts.pendingDelete = nil
             contacts.notice = nil
-            contacts.editorHasFocus = false
+            contacts.cards.allObjects.forEach { $0.editorHasFocus = false }
             contacts.query = panel.query
             // A save that ended while parked closed its form.
             contacts.editor = panel.editor?.saved == true ? nil : panel.editor

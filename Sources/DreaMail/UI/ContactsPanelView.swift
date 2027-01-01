@@ -35,6 +35,7 @@ struct ContactsPanelView: View {
     let frame: ChatPanelLayout.Frame
     /// The collapsed bar's click: makes room, then the card shows again.
     let onExpand: () -> Void
+    @State private var windowCard = ContactsCard()
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
     /// The selected row: a click or the arrows select it.
@@ -70,7 +71,7 @@ struct ContactsPanelView: View {
                 ContactEditView(editor: editor,
                                 showsAccount: accounts.count > 1 || !accounts.contains(editor.accountId),
                                 onClose: { shell.closeEditor(editor) },
-                                onFocus: { shell.editorHasFocus = $0 })
+                                onFocus: { windowCard.editorHasFocus = $0 })
                     .id(ObjectIdentifier(editor))
             } else {
                 TextField("Search contacts", text: $shell.query)
@@ -81,11 +82,12 @@ struct ContactsPanelView: View {
                     // On opening, and back from the form: the panel keeps the
                     // focus, so Esc goes on clearing the search, then closing.
                     // A turn later: the form's field leaving the window in
-                    // the same update would drop a focus set now.
+                    // the same update would drop a focus set now, and only
+                    // then is the card in its window.
                     .onAppear {
-                        guard shell.refocusSearch else { return }
-                        shell.refocusSearch = false
-                        DispatchQueue.main.async { searchFocused = true }
+                        DispatchQueue.main.async {
+                            if shell.takesSearchFocus(windowCard) { searchFocused = true }
+                        }
                     }
                 if let notice = shell.notice { noticeBar(notice) }
                 list(sections, accounts: accounts)
@@ -97,7 +99,7 @@ struct ContactsPanelView: View {
         .pmCardElevation(cornerRadius: PMRadius.lg, intense: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("contactsPanel")
-        .background(ContactsPanelWindowReader(shell: shell))
+        .background(ContactsCardReader(shell: shell, card: windowCard))
 
         .alert("Delete this contact?", isPresented: Binding(get: { shell.pendingDelete != nil },
                                                             set: { if !$0 { shell.pendingDelete = nil } }),
@@ -109,8 +111,8 @@ struct ContactsPanelView: View {
         } message: { row in
             Text("\(row.name.isEmpty ? row.title : "\(row.title) (\(row.email))") is deleted from your Google contacts (\(row.accountId)). DreaMail cannot undo this.")
         }
-        .onChange(of: searchFocused) { _, _ in shell.hasFocus = searchFocused || listFocused }
-        .onChange(of: listFocused) { _, now in shell.listFocused = now; shell.hasFocus = searchFocused || listFocused }
+        .onChange(of: searchFocused) { _, _ in windowCard.hasFocus = searchFocused || listFocused }
+        .onChange(of: listFocused) { _, now in windowCard.listFocused = now; windowCard.hasFocus = searchFocused || listFocused }
     }
 
     private var header: some View {
@@ -280,7 +282,7 @@ struct ContactsPanelView: View {
             })
             .accessibilityIdentifier("contactsPanel.list")
             // The card can go while the list has the keys (Esc, a double click that opens compose).
-            .onDisappear { shell.listFocused = false }
+            .onDisappear { windowCard.listFocused = false }
         }
     }
 
@@ -387,26 +389,21 @@ struct ContactsPanelView: View {
     }
 }
 
-/// Tells the panel's shell which window shows it, for Esc.
-private struct ContactsPanelWindowReader: NSViewRepresentable {
+/// The card's view in its window (`ContactsCard`), for its keys.
+private struct ContactsCardReader: NSViewRepresentable {
     let shell: ContactsPanelShell
+    let card: ContactsCard
 
     func makeNSView(context: Context) -> ReaderView {
         let view = ReaderView()
-        view.shell = shell
+        card.view = view
+        shell.cards.add(card)
         return view
     }
 
-    func updateNSView(_ view: ReaderView, context: Context) { view.report() }
-
-    static func dismantleNSView(_ view: ReaderView, coordinator: ()) {
-        if view.shell?.panelWindow === view.window { view.shell?.panelWindow = nil }
-    }
+    func updateNSView(_ view: ReaderView, context: Context) {}
 
     final class ReaderView: NSView {
-        weak var shell: ContactsPanelShell?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); report() }
-        func report() { if let window { shell?.panelWindow = window } }
     }
 }

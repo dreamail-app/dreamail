@@ -328,7 +328,9 @@ final class ContactEditingTests: XCTestCase {
         let shell = ContactsPanelShell()
         let main = NSWindow()
         let compose = NSWindow()
-        shell.panelWindow = main
+        let card = ContactsCard()
+        card.view = main.contentView
+        shell.cards.add(card)
         shell.panelShown = true
         let a = ContactEditor(accountId: account, resourceName: "people/c1")
         let b = ContactEditor(accountId: account, resourceName: "people/c2")
@@ -349,7 +351,7 @@ final class ContactEditingTests: XCTestCase {
         // Focus elsewhere in the window (compose field, mail search, list).
         XCTAssertFalse(shell.escape(from: main))
         XCTAssertTrue(shell.editor === c, "the form and its typing stay")
-        shell.editorHasFocus = true
+        card.editorHasFocus = true
         // Esc in another window (a compose window, Settings) is not ours,
         // even with the form's focus state still set.
         XCTAssertFalse(shell.escape(from: compose))
@@ -357,20 +359,64 @@ final class ContactEditingTests: XCTestCase {
         XCTAssertTrue(shell.editor === c)
         XCTAssertTrue(shell.escape(from: main))
         XCTAssertNil(shell.editor)
-        XCTAssertFalse(shell.editorHasFocus)
-        XCTAssertTrue(shell.refocusSearch, "Esc from the form gives the search the focus")
+        XCTAssertFalse(card.editorHasFocus)
+        XCTAssertTrue(shell.takesSearchFocus(card, key: main), "Esc from the form gives the search the focus")
         // A save ending after the user went to type elsewhere does not.
-        shell.refocusSearch = false
         shell.editor = c
         shell.closeEditor(c)
-        XCTAssertFalse(shell.refocusSearch, "the form had no focus: the keys stay where they are")
+        XCTAssertFalse(shell.takesSearchFocus(card, key: main), "the form had no focus: the keys stay where they are")
         XCTAssertTrue(shell.panelShown, "Esc closed the form, not the panel")
         // The search path is held to the panel's window too.
-        shell.hasFocus = true
+        card.hasFocus = true
         XCTAssertFalse(shell.escape(from: compose))
         XCTAssertTrue(shell.panelShown)
         XCTAssertTrue(shell.escape(from: main))
         XCTAssertFalse(shell.panelShown)
+    }
+
+    /// Two main windows show the panel, each with its own focus.
+    func testEachWindowKeepsItsOwnKeys() async throws {
+        let shell = ContactsPanelShell()
+        let windows = [NSWindow(), NSWindow()], cards = [ContactsCard(), ContactsCard()]
+        for (window, card) in zip(windows, cards) {
+            card.view = window.contentView
+            shell.cards.add(card)
+        }
+        let (a, b) = (cards[0], cards[1])
+        shell.panelShown = true
+        // Opened from A: B's search leaves the keys to B's mail.
+        XCTAssertFalse(shell.takesSearchFocus(b, key: windows[0]))
+        XCTAssertTrue(shell.takesSearchFocus(a, key: windows[0]))
+        XCTAssertFalse(shell.takesSearchFocus(a, key: windows[0]), "once")
+
+        a.hasFocus = true
+        a.listFocused = true
+        XCTAssertTrue(shell.listOwnsKeys(in: windows[0]))
+        XCTAssertFalse(shell.listOwnsKeys(in: windows[1]), "B's keys are its mail's")
+        XCTAssertFalse(shell.escape(from: windows[1]))
+        XCTAssertTrue(shell.panelShown)
+
+        // The form is typed in A: Esc in B's mail does not throw it away.
+        let (contacts, _) = try await connected(google())
+        let form = ContactEditor(accountId: account, resourceName: "people/c1")
+        await form.load(contacts)
+        shell.editor = form
+        a.editorHasFocus = true
+        XCTAssertFalse(shell.escape(from: windows[1]))
+        XCTAssertTrue(shell.editor === form)
+        // Saved after the user went to B: A's search takes the focus, not B's.
+        shell.closeEditor(form)
+        XCTAssertFalse(shell.takesSearchFocus(b, key: windows[1]))
+        XCTAssertTrue(shell.takesSearchFocus(a, key: windows[1]))
+
+        // B closes, or its card collapses: A's list keeps its keys.
+        b.view = nil
+        XCTAssertTrue(shell.listOwnsKeys(in: windows[0]))
+        XCTAssertFalse(shell.listOwnsKeys(in: windows[1]))
+        XCTAssertFalse(shell.listOwnsKeys(in: nil))
+        XCTAssertTrue(shell.escape(from: windows[0]))
+        XCTAssertFalse(shell.panelShown)
+        XCTAssertFalse(shell.listOwnsKeys(in: windows[0]))
     }
 
     func testNetworkErrorsKeepTheFormAndAMissingScopeOffersReconnect() async throws {

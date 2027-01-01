@@ -99,8 +99,23 @@ enum ContactsPanelModel {
     static let needsConsentNotice = "Google no longer gives DreaMail access to your contacts. Reconnect and allow Contacts."
 }
 
-/// The Contacts panel's state: shown or not, the search text and whether the
-/// search field has the focus (Esc acts only from inside the panel).
+/// What one main window's card knows of itself: each window shows its own.
+@MainActor
+final class ContactsCard {
+    /// A view of the card, in no window while only the title bar shows.
+    weak var view: NSView?
+    /// The search field or the list has the focus (Esc acts only from
+    /// inside the panel).
+    var hasFocus = false
+    /// The list has the keyboard.
+    var listFocused = false
+    /// A field of the form has the focus (mirrored by the form's onChange).
+    var editorHasFocus = false
+    /// The form closed while typed in: this card's search takes the focus.
+    var refocusSearch = false
+}
+
+/// The Contacts panel's state, shared by the windows that show it.
 @MainActor
 @Observable
 final class ContactsPanelShell {
@@ -108,41 +123,52 @@ final class ContactsPanelShell {
 
     var panelShown = false {
         didSet {
-            if panelShown { refocusSearch = true } else { query = ""; hasFocus = false; listFocused = false; editor = nil; notice = nil; pendingDelete = nil }
+            if panelShown { refocusSearch = true } else { query = ""; editor = nil; notice = nil; pendingDelete = nil }
         }
     }
     var query = ""
-    var hasFocus = false
-    /// The list has the keyboard (mirrored by the view).
-    @ObservationIgnored var listFocused = false
     /// "Edit contact" in place of the list (DEC-281).
     var editor: ContactEditor? {
         didSet {
             guard editor == nil, oldValue != nil else { return }
             // The search takes the focus back only from the form: a save
             // ending late must not pull the keys out of a reply being typed.
-            refocusSearch = editorHasFocus
-            editorHasFocus = false
+            refocusSearch = false
+            for card in cards.allObjects {
+                card.refocusSearch = card.editorHasFocus
+                card.editorHasFocus = false
+            }
         }
     }
-    /// The search field takes the focus when it next appears: on opening
-    /// the panel, and after a form that had the focus closes.
+    /// The panel opened: the search field takes the focus when it appears.
     var refocusSearch = true
-    /// A field of the form has the focus (mirrored by the form's onChange).
-    var editorHasFocus = false
-    /// The window that shows the panel: Esc pressed in another one (a
-    /// compose window, Settings) is never the panel's, even though SwiftUI
-    /// keeps the panel's focus state while its window is not key.
-    @ObservationIgnored weak var panelWindow: NSWindow?
+    /// Esc pressed in a window without a card (a compose window, Settings)
+    /// is never the panel's, even though SwiftUI keeps the panel's focus
+    /// state while its window is not key.
+    @ObservationIgnored let cards = NSHashTable<ContactsCard>.weakObjects()
     /// The saved contact whose deletion waits for its confirmation.
     var pendingDelete: ContactsPanelRow?
     /// The last failed delete or "Add to contacts", above the list.
     var notice: ContactsPanelNotice?
 
+    private func card(in window: NSWindow?) -> ContactsCard? {
+        window.flatMap { window in cards.allObjects.first { $0.view?.window === window } }
+    }
+
     /// True when `window` shows the panel and its list has the keys: the
     /// mailbox shortcuts must not act on them.
     func listOwnsKeys(in window: NSWindow?) -> Bool {
-        panelShown && listFocused && window != nil && window === panelWindow
+        panelShown && card(in: window)?.listFocused == true
+    }
+
+    /// Asked once by each search field that appears. The panel opens in every
+    /// window: only the one the user is in takes the focus, or what they type
+    /// next in another lands in its search.
+    func takesSearchFocus(_ card: ContactsCard, key: NSWindow? = NSApp?.keyWindow) -> Bool {
+        if card.refocusSearch { card.refocusSearch = false; return true }
+        guard refocusSearch, self.card(in: key).map({ $0 === card }) ?? true else { return false }
+        refocusSearch = false
+        return true
     }
 
     /// The rail button and ⌥⌘P: one card at a time in the Chat card's place.
@@ -160,15 +186,15 @@ final class ContactsPanelShell {
     /// Esc pressed in `window`: closes the form, else clears the search
     /// first, then closes. Only from inside the panel. True when handled.
     func escape(from window: NSWindow?) -> Bool {
-        guard panelShown, let window, window === panelWindow else { return false }
+        guard panelShown, let card = card(in: window) else { return false }
         if let editor {
             // The form has no search field: its own fields' focus counts,
             // or nothing to lose (loading, or a failed read).
-            guard editorHasFocus || editor.base == nil else { return false }
+            guard card.editorHasFocus || editor.base == nil else { return false }
             self.editor = nil
             return true
         }
-        guard hasFocus else { return false }
+        guard card.hasFocus else { return false }
         if query.isEmpty { panelShown = false } else { query = "" }
         return true
     }
