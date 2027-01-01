@@ -3839,6 +3839,7 @@ struct ComposeRequest: Identifiable {
         // evicted all ten cached reading-pane payloads, neighbours included.
         // Message-row writes report themselves via `applyThreadContentChange`.
         chipReloadTask?.cancel()   // a direct reload supersedes a pending debounced one
+        if loadMoreTask != nil { loadMoreInterrupted = true }
         loadMoreTask?.cancel()
         loadMoreTask = nil
         threadReloadGeneration += 1
@@ -3871,7 +3872,6 @@ struct ComposeRequest: Identifiable {
             : ThreadListPaging.searchWindowLimit
         let fetchLimit = ThreadListPaging.probeLimit(
             pageSize: max(windowLimit, ThreadListPaging.lookupDepth))
-        let restoredId = pendingThreadRestore?.threadId
         // Priority candidate fetch (inbox only): snapshot settings on MainActor.
         // Defaults match ThreadListView @AppStorage (starred / 7 days / 10).
         let priorityMode: PrioritySplit.Mode = {
@@ -3904,8 +3904,13 @@ struct ComposeRequest: Identifiable {
                         self.threadReloadFinishedGeneration, generation)
                 }
             }
+            // Read here, not above: `openFromOutside` sets it after its reload.
+            let restoredId = self?.pendingThreadRestore?.threadId
             struct ReloadPayload {
                 var threads: [MailThread]
+                /// The page's own rows, without those merged in for Priority:
+                /// counted, they would widen the window at every reload.
+                var pageCount: Int
                 var vipHits: Set<String>
                 var hasMore: Bool
                 /// Cursor from the unmerged page bottom — not the Priority-
@@ -3985,7 +3990,7 @@ struct ComposeRequest: Identifiable {
                     try MailStore.computeVIPThreadIds(
                         threads: listPage, activeVIP: activeVIP, db: db)
                 }
-                return ReloadPayload(threads: listPage, vipHits: vipHits, hasMore: hasMore,
+                return ReloadPayload(threads: listPage, pageCount: page.count, vipHits: vipHits, hasMore: hasMore,
                                      nextCursor: nextCursor, trashProjected: projected)
             }
             if let payload {
@@ -4059,11 +4064,16 @@ struct ComposeRequest: Identifiable {
                 let hasMore = search.isEmpty ? payload.hasMore : false
                 let cursor = hasMore ? payload.nextCursor : nil
                 if search.isEmpty {
-                    let limit = max(self.listWindowLimit, list.count)
+                    let limit = max(self.listWindowLimit, payload.pageCount)
                     if limit != self.listWindowLimit { self.listWindowLimit = limit }
                 }
                 if cursor != self.listCursor { self.listCursor = cursor }
                 if payload.vipHits != self.vipThreadIds { self.vipThreadIds = payload.vipHits }
+                // The next page this reload cancelled: once, from the new cursor.
+                if self.loadMoreInterrupted {
+                    self.loadMoreInterrupted = false
+                    if cursor != nil { self.loadMoreThreads(automatic: true) }
+                }
                 if self.scrollToTopAfterReload {
                     self.scrollToTopAfterReload = false
                     self.listScrollToTopToken &+= 1
@@ -4137,6 +4147,8 @@ struct ComposeRequest: Identifiable {
     private var loadMoreTask: Task<Void, Never>?
     /// Identifies the in-flight load-more so a cancelled task cannot nil a newer one.
     private var loadMoreToken = UUID()
+    /// A reload of the same list cancelled the next page while it loaded.
+    @ObservationIgnored private var loadMoreInterrupted = false
     /// How many rows to re-fetch on reload so load-older survives star/sync.
     var listWindowLimit = ThreadListPaging.pageSize
 
@@ -4147,6 +4159,7 @@ struct ComposeRequest: Identifiable {
         listCursor = nil
         loadMoreTask?.cancel()
         loadMoreTask = nil
+        loadMoreInterrupted = false
         loadMoreToken = UUID()
         olderMailTask?.cancel()
         olderMailTask = nil
@@ -4231,6 +4244,8 @@ struct ComposeRequest: Identifiable {
                 guard let self,
                       generation == self.threadReloadGeneration,
                       !Task.isCancelled else { return }
+                // Landed: a reload from here on has no load to resume.
+                self.loadMoreTask = nil
                 // Dedupe if a concurrent reload already included some rows.
                 let existing = Set(self.threads.map(\.id))
                 let fresh = shownRows.filter { !existing.contains($0.id) }
@@ -4240,7 +4255,7 @@ struct ComposeRequest: Identifiable {
                     self.trashViewProjectedIds.formUnion(shownProjected)
                 }
                 self.vipThreadIds.formUnion(vipHits)
-                self.listWindowLimit = max(self.listWindowLimit, self.threads.count)
+                self.listWindowLimit += page.count
                 // Cursor from this fetched page only — not self.threads, which
                 // may still hold older Priority-merged candidates past the
                 // true page bottom.

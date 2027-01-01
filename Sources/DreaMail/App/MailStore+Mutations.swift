@@ -741,7 +741,7 @@ extension MailStore {
                 let insertion = ThreadListOptimistic.insertionIndex(
                     for: updated, in: threads)
                 threads.insert(updated, at: insertion)
-                listWindowLimit = max(listWindowLimit, threads.count)
+                listWindowLimit += 1
             }
             return
         }

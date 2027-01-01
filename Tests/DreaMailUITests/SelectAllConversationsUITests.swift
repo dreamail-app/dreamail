@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Gmail web's "Select all N conversations" (DEC-262) on the demo inbox,
@@ -78,6 +79,33 @@ final class SelectAllConversationsUITests: XCTestCase {
         element(app, "allConversations.clear").click()
         XCTAssertTrue(UITestWait.until { !text.exists }, "Clear selection hides the banner")
         XCTAssertFalse(element(app, "selectionBar.count").exists, "and clears the checks")
+    }
+
+    /// The conversation selected last, from the app's breadcrumbs (UI tests only).
+    private func lastSelected() -> String? {
+        NSPasteboard(name: NSPasteboard.Name("io.github.bateman.dreamail.uitest.breadcrumbs"))
+            .string(forType: .string)?
+            .components(separatedBy: "=== selectThread(").dropFirst().last
+            .map { String($0.prefix { $0 != "," }) }
+    }
+
+    /// Next on the last loaded row goes on with the next page (DEC-343): the
+    /// footer's auto-load is off, and at 1024 pt the open conversation takes
+    /// the list's place, so nothing else can load it.
+    func testNextGoesPastTheLastLoadedRow() {
+        let app = launch()
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        let top = lastSelected()
+        app.typeKey(.end, modifierFlags: [])
+        XCTAssertTrue(element(app, "compactBackButton").appears(timeout: 10), "the last row opened over the list")
+        let last = lastSelected()
+        XCTAssertNotNil(last)
+        XCTAssertNotEqual(last, top, "End left the first row")
+        // Pressed again while the page loads: at the end it selects the same row.
+        XCTAssertTrue(UITestWait.until(10) {
+            app.typeKey("j", modifierFlags: [])
+            return self.lastSelected() != last
+        }, "Next stays on the last row of the first page, \(last ?? "none")")
     }
 
     func testArchiveAllEmptiesTheInbox() {

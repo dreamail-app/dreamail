@@ -68,6 +68,25 @@ final class ThreadListPagingTests: XCTestCase {
         XCTAssertTrue(store.contains("in: Array(result.prefix(ThreadListPaging.lookupDepth)), mode: priorityMode"))
     }
 
+    /// The conversations merged in for Priority do not widen the window: the
+    /// next reload would read more rows, and the one after more again.
+    func testPinnedRowsDoNotWidenTheWindow() throws {
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
+        XCTAssertTrue(store.contains("pageCount: page.count"))
+        XCTAssertTrue(store.contains("max(self.listWindowLimit, payload.pageCount)"))
+        XCTAssertTrue(store.contains("self.listWindowLimit += page.count"))
+    }
+
+    /// A reload that cancels the next page loads it after its own rows; a
+    /// view change (`resetListWindow`) forgets it.
+    func testReloadResumesTheNextPageItCancelled() throws {
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
+        XCTAssertTrue(store.contains("if loadMoreTask != nil { loadMoreInterrupted = true }"))
+        XCTAssertTrue(store.contains("if cursor != nil { self.loadMoreThreads(automatic: true) }"))
+        let reset = try XCTUnwrap(store.components(separatedBy: "private func resetListWindow() {").last)
+        XCTAssertTrue(reset.prefix(400).contains("loadMoreInterrupted = false"))
+    }
+
     func testNextCursorFromLast() {
         let t = MailThread(
             id: "a:t1", accountId: "a", gmailThreadId: "t1",

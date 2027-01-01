@@ -44,8 +44,8 @@ enum PriorityCandidates {
 
     /// Priority candidates for `mode` on an already-filtered list request
     /// (base + widen + chips + account), newest first, for `fetch`.
-    /// Returns `nil` for modes that do not need a separate candidate query (`.off`, `.vips` — VIP pins stay on
-    /// the page + `vipThreadIds`).
+    /// Returns `nil` for modes that do not need a separate candidate query (`.off`, `.vips`: VIP pins come
+    /// from `vips(in:)`).
     ///
     /// - `.starred`: starred only; `lastDate >= newerThan` when set.
     /// - `.starredImportant`: starred, or IMPORTANT within the window and not
