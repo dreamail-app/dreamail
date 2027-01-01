@@ -44,7 +44,16 @@ struct ContactsPanelView: View {
     @State private var clicked: (row: String, email: String, at: Date)?
 
     var body: some View {
-        if frame.collapsed { collapsedBar } else { card }
+        Group {
+            if frame.collapsed { collapsedBar } else { card }
+        }
+        .alert("Discard unsaved changes?", isPresented: Binding(get: { shell.closeGuard.pending != nil },
+                                                                set: { if !$0 { shell.closeGuard.keep() } })) {
+            Button("Cancel", role: .cancel) { shell.closeGuard.keep() }
+                .accessibilityIdentifier("contactsPanel.discardKeep")
+            Button("Discard", role: .destructive) { shell.closeGuard.discard() }
+                .accessibilityIdentifier("contactsPanel.discardConfirm")
+        }
     }
 
     private var collapsedBar: some View {
@@ -53,9 +62,11 @@ struct ContactsPanelView: View {
             .accessibilityLabel("Contacts")
             .accessibilityHint("Opens the Contacts panel")
             .accessibilityIdentifier("contactsPanel.bar")
-            // Opened as the bar: no search field waits for the focus, and a
-            // later expand leaves it where it is, as Chat does.
-            .onAppear { shell.refocusSearch = false }
+            // A turn later, as the search asks: by then each card is in its window.
+            .onAppear {
+                windowCard.hasFocus = false
+                DispatchQueue.main.async { shell.barAppeared(key: NSApp.keyWindow) }
+            }
     }
 
     private var card: some View {
@@ -71,7 +82,7 @@ struct ContactsPanelView: View {
                 ContactEditView(editor: editor,
                                 showsAccount: accounts.count > 1 || !accounts.contains(editor.accountId),
                                 onClose: { shell.closeEditor(editor) },
-                                onFocus: { windowCard.editorHasFocus = $0 })
+                                card: windowCard)
                     .id(ObjectIdentifier(editor))
             } else {
                 TextField("Search contacts", text: $shell.query)
@@ -86,7 +97,7 @@ struct ContactsPanelView: View {
                     // then is the card in its window.
                     .onAppear {
                         DispatchQueue.main.async {
-                            if shell.takesSearchFocus(windowCard) { searchFocused = true }
+                            if shell.takesSearchFocus(windowCard, key: NSApp.keyWindow) { searchFocused = true }
                         }
                     }
                 if let notice = shell.notice { noticeBar(notice) }
@@ -119,7 +130,7 @@ struct ContactsPanelView: View {
         HStack(spacing: 8) {
             Text("Contacts").font(.headline)
             Spacer(minLength: 0)
-            Button { shell.panelShown = false } label: {
+            Button { shell.close() } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
@@ -166,11 +177,6 @@ struct ContactsPanelView: View {
         }
     }
 
-    private func edit(_ row: ContactsPanelRow) {
-        shell.notice = nil
-        shell.editor = ContactEditor(accountId: row.accountId, resourceName: row.resourceName)
-    }
-
     private func compose(to email: String) {
         store.openCompose(.init(replyTo: nil, prefillTo: email))
     }
@@ -193,7 +199,7 @@ struct ContactsPanelView: View {
         let busy = store.peopleContacts.mutating.contains(row.accountId)
         HStack(spacing: 2) {
             if row.source == .saved {
-                Button { edit(row) } label: { actionIcon("pencil") }
+                Button { shell.edit(row, in: windowCard) } label: { actionIcon("pencil") }
                 .buttonStyle(.plain)
                 .pmHitTarget()
                 .help("Edit contact")
@@ -379,7 +385,7 @@ struct ContactsPanelView: View {
         Divider()
         let busy = store.peopleContacts.mutating.contains(row.accountId) || row.resourceName.isEmpty
         if row.source == .saved {
-            Button { edit(row) } label: { Label("Edit contact", systemImage: "pencil") }.disabled(busy)
+            Button { shell.edit(row, in: windowCard) } label: { Label("Edit contact", systemImage: "pencil") }.disabled(busy)
             Button(role: .destructive) { shell.pendingDelete = row } label: {
                 Label("Delete contact…", systemImage: "trash")
             }.disabled(busy)

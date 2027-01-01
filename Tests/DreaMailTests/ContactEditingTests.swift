@@ -391,8 +391,8 @@ final class ContactEditingTests: XCTestCase {
 
         a.hasFocus = true
         a.listFocused = true
-        XCTAssertTrue(shell.listOwnsKeys(in: windows[0]))
-        XCTAssertFalse(shell.listOwnsKeys(in: windows[1]), "B's keys are its mail's")
+        XCTAssertTrue(shell.ownsKeys(in: windows[0]))
+        XCTAssertFalse(shell.ownsKeys(in: windows[1]), "B's keys are its mail's")
         XCTAssertFalse(shell.escape(from: windows[1]))
         XCTAssertTrue(shell.panelShown)
 
@@ -411,12 +411,118 @@ final class ContactEditingTests: XCTestCase {
 
         // B closes, or its card collapses: A's list keeps its keys.
         b.view = nil
-        XCTAssertTrue(shell.listOwnsKeys(in: windows[0]))
-        XCTAssertFalse(shell.listOwnsKeys(in: windows[1]))
-        XCTAssertFalse(shell.listOwnsKeys(in: nil))
+        XCTAssertTrue(shell.ownsKeys(in: windows[0]))
+        XCTAssertFalse(shell.ownsKeys(in: windows[1]))
+        XCTAssertFalse(shell.ownsKeys(in: nil))
         XCTAssertTrue(shell.escape(from: windows[0]))
         XCTAssertFalse(shell.panelShown)
-        XCTAssertFalse(shell.listOwnsKeys(in: windows[0]))
+        XCTAssertFalse(shell.ownsKeys(in: windows[0]))
+    }
+
+    /// `#` is ⌥à on the Italian layout, `[` ⌥è: typed in the list they are
+    /// the list's; ⌥⌘P still closes the panel.
+    func testTheListKeepsTheKeysTypedWithOption() {
+        let shell = ContactsPanelShell(), window = NSWindow(), card = ContactsCard()
+        card.view = window.contentView
+        shell.cards.add(card)
+        shell.panelShown = true
+        for modifiers: NSEvent.ModifierFlags in [[], .option, .shift, [.option, .shift]] {
+            card.listFocused = true
+            XCTAssertTrue(shell.ownsKeys(in: window, modifiers: modifiers))
+            card.listFocused = false
+            XCTAssertFalse(shell.ownsKeys(in: window, modifiers: modifiers))
+        }
+        card.listFocused = true
+        for modifiers: NSEvent.ModifierFlags in [.command, .control, [.command, .option]] {
+            XCTAssertFalse(shell.ownsKeys(in: window, modifiers: modifiers))
+        }
+    }
+
+    /// Two windows ask Google for the same form: the later answer, or its
+    /// failure, leaves what was typed after the first.
+    func testASecondAnswerKeepsWhatWasTyped() async throws {
+        for fails in [false, true] {
+            let hold = Hold(), refused = T.Box(false)
+            let inner = google()
+            let stub = T.PeopleStub { request, n in
+                refused.value && request.url!.path == "/v1/people/c1" ? (500, Data()) : inner.answer(request, n)
+            }
+            let (contacts, _) = try await connected(stub, hold: hold)
+            let editor = ContactEditor(accountId: account, resourceName: "people/c1")
+            hold.path = "/v1/people/c1"
+            await hold.gate.close()
+            refused.value = fails
+            let late = Task { await editor.load(contacts) }
+            while !hold.arrived { await Task.yield() }
+            refused.value = false
+            await editor.load(contacts)
+            XCTAssertEqual(editor.draft.givenName, "Sam")
+            editor.draft.givenName = "Typed"
+            await hold.gate.open()
+            await late.value
+            XCTAssertEqual(editor.draft.givenName, "Typed", "fails: \(fails)")
+            XCTAssertNil(editor.error)
+            XCTAssertTrue(editor.canSave)
+        }
+    }
+
+    /// The bar in one window leaves the opening's focus to the search of the
+    /// window in front; alone, no later expand takes it.
+    func testTheBarLeavesTheFocusToTheOtherWindowsSearch() {
+        let shell = ContactsPanelShell(), window = NSWindow(), card = ContactsCard(), bar = ContactsCard()
+        card.view = window.contentView
+        shell.cards.add(card)
+        shell.cards.add(bar)
+        shell.panelShown = true
+        shell.barAppeared(key: window)
+        XCTAssertTrue(shell.takesSearchFocus(card, key: window))
+        shell.panelShown = false
+        shell.panelShown = true
+        shell.barAppeared(key: NSWindow())
+        XCTAssertFalse(shell.takesSearchFocus(card, key: window))
+    }
+
+    /// ⌥⌘P and Chat opening ask before they discard a changed form.
+    func testClosingAChangedFormAsksFirst() async throws {
+        let shell = ContactsPanelShell()
+        let (contacts, _) = try await connected(google())
+        shell.panelShown = true
+        let form = ContactEditor(accountId: account, resourceName: "people/c1")
+        shell.editor = form
+        await form.load(contacts)
+        form.draft.givenName = "Typed"
+        shell.toggle()
+        XCTAssertTrue(shell.panelShown)
+        XCTAssertNotNil(shell.closeGuard.pending, "the question is up")
+        var undone = false
+        shell.close(onKeep: { undone = true })
+        shell.closeGuard.keep()
+        XCTAssertTrue(undone, "Chat does not open")
+        XCTAssertTrue(shell.panelShown && shell.editor === form)
+        XCTAssertEqual(form.draft.givenName, "Typed")
+        shell.close()
+        shell.closeGuard.discard()
+        XCTAssertFalse(shell.panelShown)
+        XCTAssertNil(shell.editor)
+        // Nothing typed: no question.
+        shell.panelShown = true
+        shell.editor = ContactEditor(accountId: account, resourceName: "people/c1")
+        shell.toggle()
+        XCTAssertFalse(shell.panelShown)
+        XCTAssertNil(shell.closeGuard.pending)
+    }
+
+    func testAnAccountGoneTakesItsFormAndDeleteQuestion() {
+        let shell = ContactsPanelShell()
+        let row = ContactsPanelRow(accountId: account, name: "Sam", email: "sam@example.com", starred: false)
+        shell.editor = ContactEditor(accountId: account, resourceName: "people/c1")
+        shell.pendingDelete = row
+        shell.forget(accountId: "other@example.com")
+        XCTAssertNotNil(shell.editor)
+        XCTAssertNotNil(shell.pendingDelete)
+        shell.forget(accountId: account)
+        XCTAssertNil(shell.editor)
+        XCTAssertNil(shell.pendingDelete)
     }
 
     func testNetworkErrorsKeepTheFormAndAMissingScopeOffersReconnect() async throws {
