@@ -191,7 +191,10 @@ final class CalendarPanelInlineEditorUITests: XCTestCase {
         let app = launch()
         // The pane's state is kept between runs: start with it shown.
         let show = app.buttons.matching(NSPredicate(format: "label == 'Show Reading Pane'")).firstMatch
+        let hide = app.buttons.matching(NSPredicate(format: "label == 'Hide Reading Pane'")).firstMatch
+        XCTAssertTrue(UITestWait.until { show.exists || hide.exists }, "the pane's button is there")
         if show.exists { show.click() }
+        XCTAssertTrue(hide.appears(timeout: 5), "starts with the pane shown")
         openPanel(app)
         create(app)
         type(app, into: "calendarEditorGuests", "kim@exam")

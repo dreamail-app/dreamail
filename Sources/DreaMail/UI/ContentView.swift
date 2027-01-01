@@ -345,13 +345,12 @@ struct ContentView: View {
                 readingPaneHidden: readingPaneHidden)
             if readingPaneHidden { store.threadFocusMode = false }
             else {
-                // Showing the pane from the full-window view puts the open
-                // conversation into it.
+                // The pane shows the conversation opened last, if it is still
+                // the selected one. A row only highlighted stays closed: the
+                // user never opened it, and its remote images would load.
                 store.threadFocusMode = false
-                if let selected = store.selectedThreadId {
-                    detailSelectionTask?.cancel()
-                    store.openDetail(selected)
-                }
+                detailSelectionTask?.cancel()
+                if store.selectedThreadId != store.openedThreadId { store.openDetail(nil) }
             }
         }
         // The style changed in Settings, with no other change to follow.

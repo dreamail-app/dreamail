@@ -369,8 +369,14 @@ struct DreaMailApp: App {
                 // ⌥⌘0 lives here, not on the toolbar button: every layout
                 // rebuilds that button in another column's toolbar, and the
                 // key did nothing right after (a fixed title, as the panels).
-                Toggle(isOn: Binding(get: { !readingPaneHidden }, set: { readingPaneHidden = !$0 })) {
+                Toggle(isOn: Binding(get: { !readingPaneHidden }, set: {
+                    // The new layout rebuilds the column that holds a dialog,
+                    // with what was typed in it. Any window's: Settings can be
+                    // in front of the one with the dialog.
+                    if !NSApp.windows.contains(where: { DialogKeyOwnership.owns($0) }) { readingPaneHidden = !$0 }
+                })) {
                     Label("Reading Pane", systemImage: "sidebar.trailing")
+                        .labelStyle(.titleAndIcon)
                 }
                 .appShortcut(.readingPane)
                 // The other styles have no reading pane.
