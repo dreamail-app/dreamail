@@ -98,6 +98,20 @@ final class PGPIdentityBindingTests: XCTestCase {
         }
     }
 
+    /// A name the stored certificate does not have, e.g. revoked since the
+    /// file was made, binds no address.
+    func testANameTheStoredCertificateLacksIsNotBound() async throws {
+        let engine = FakeOpenPGPEngine()
+        var stored = summary(new)
+        stored.userIDs = ["Ann <other@x.com>"]
+        engine.importable = [stored]
+        let (center, _) = try makeCenter(engine, boundOld: false)
+        for (key, binds) in [(new, false), (PGPKeyReference(fingerprint: "CCCC3333"), true)] {
+            let plan = await center.plannedBindings(for: [summary(key)], accountId: account, sendingAddresses: [account])
+            XCTAssertEqual(plan?.bindings.map(\.key), binds ? [key] : [])
+        }
+    }
+
     func testTheImportReplacesOnlyTheKeysItWasToldCannotSign() async throws {
         let q = try DatabaseQueue()
         try AppDatabase.migrator.migrate(q)

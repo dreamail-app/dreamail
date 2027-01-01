@@ -425,6 +425,10 @@ extension LinkedRPGPBindings {
         })
     }
 
+    func mergeCertificates(_ stored: Data, _ update: Data, _ now: Int64) -> RPGPRawReply {
+        Self.take(Self.inputs([stored, update]) { dm_pgp_merge_certificates($0[0], $0[1], now) })
+    }
+
     /// Calls `body` with every input borrowed as a `DMInput`, each valid
     /// for the whole call (nested `withUnsafeBytes`, nothing copied).
     private static func inputs<R>(_ data: [Data], _ body: ([DMInput]) -> R) -> R {
