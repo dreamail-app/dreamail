@@ -5320,6 +5320,7 @@ struct ComposeRequest: Identifiable {
     /// Runs a rebindable single-key command. Kept separate from handleKey so
     /// the key→command mapping is the only thing the registry owns.
     func perform(_ command: ShortcutCommand) {
+        guard !MainWindow.isHidden else { return }
         switch command {
         case .archive:
             if !checkedThreadIds.isEmpty { archiveChecked() }

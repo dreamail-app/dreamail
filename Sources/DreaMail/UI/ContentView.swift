@@ -315,6 +315,7 @@ struct ContentView: View {
             ListFocusObserver(facts: $focusFacts, onFocusChange: handleListFocusChange)
             MenuFactsObserver()
             SearchClearObserver()
+            MainWindowCloseHook { installViewCommands() }
         }
         // A click on the row that is already selected (e.g. the pre-highlighted
         // top row) produces no selection change — open it via this token.
@@ -406,7 +407,6 @@ struct ContentView: View {
         .onDisappear {
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             keyMonitor = nil
-            store.viewCommandHandler = nil
             detailSelectionTask?.cancel()
             detailSelectionTask = nil
         }
@@ -1512,10 +1512,9 @@ private extension ContentView {
         showDefaultMailPrompt = true
     }
 
-    /// Gmail-style single-key shortcuts plus Cmd-K. Ignores events when a
-    /// text field, the search bar, or a sheet has focus.
-    private func installKeyMonitor() {
-        guard keyMonitor == nil else { return }
+    /// Again whenever the window becomes key: with two windows the commands
+    /// are the front one's, also after the other one closed.
+    private func installViewCommands() {
         store.viewCommandHandler = { command in
             switch command {
             case .open: openSelectedFromKeyboard()
@@ -1537,8 +1536,16 @@ private extension ContentView {
             default: break
             }
         }
+    }
+
+    /// Gmail-style single-key shortcuts plus Cmd-K. Ignores events when a
+    /// text field, the search bar, or a sheet has focus.
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        installViewCommands()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak store] event in
-            guard let store else { return event }
+            // Hidden: the key is for Settings, or for no window at all.
+            guard let store, !MainWindow.isHidden else { return event }
             // The notch pill's keys (its reply field, Esc) are its own.
             if event.window is NotchPanel { return event }
             // Settings is capturing a key for rebinding — don't run shortcuts.

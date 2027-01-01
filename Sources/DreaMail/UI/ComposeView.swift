@@ -1149,6 +1149,13 @@ struct ComposeView: View {
         .onChange(of: slashActive) {
             if store.composeRequest?.id == request.id { store.slashPickerVisible = slashActive }
         }
+        // Closing the window hides it (no onDisappear): an autosave still
+        // waiting goes now, as quitting does not wait for it.
+        .onChange(of: MainWindow.isHidden) { _, hidden in
+            guard hidden, !didFinish, autosaveTask != nil else { return }
+            autosaveTask?.cancel()
+            Task { await enqueuePersist(silent: true, syncAfter: false) }
+        }
         // Minimize keeps the card mounted (no onDisappear) — stop a live
         // suggestion stream instead of paying for chips nobody can see.
         .onChange(of: isMinimized) { _, minimized in
@@ -4045,6 +4052,7 @@ struct ComposeView: View {
     private func installSlashKeyMonitor() {
         guard slashKeyMonitor == nil else { return }
         slashKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard !MainWindow.isHidden else { return event }
             let mods = event.modifierFlags.intersection([.command, .option, .control])
             // Gmail-style link insert. ContentView already stands down on
             // ⌘K while compose text has focus; we own it here. Require pure
@@ -4986,7 +4994,8 @@ struct ComposeView: View {
         if let window = NSApp.keyWindow, window.firstResponder is NSText { window.makeFirstResponder(nil) }
         meetingKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             // Never from a card minimized or parked in another context.
-            guard store.composeRequest?.id == request.id, !store.composeMinimized,
+            guard !MainWindow.isHidden,
+                  store.composeRequest?.id == request.id, !store.composeMinimized,
                   [51, 117].contains(event.keyCode), meeting != nil,
                   event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
                   !(event.window?.firstResponder is NSText) else { return event }

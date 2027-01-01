@@ -418,6 +418,7 @@ struct TokenAddressField: View {
                     }
                     return event
                 }
+                guard !MainWindow.isHidden else { return event }
                 return Self.handleKeyDown(
                     event,
                     tokens: tokensBinding,

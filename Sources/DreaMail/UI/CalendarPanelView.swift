@@ -1494,7 +1494,7 @@ struct CalendarPanelView: View {
                 if !inside, selected.wrappedValue != nil { selected.wrappedValue = nil }
                 return event
             }
-            guard let id = selected.wrappedValue, opened.wrappedValue == nil, !event.isARepeat,
+            guard !MainWindow.isHidden, let id = selected.wrappedValue, opened.wrappedValue == nil, !event.isARepeat,
                   CalendarPanelKeys.opens(keyCode: event.keyCode, modifiers: event.modifierFlags),
                   !DialogKeyOwnership.owns(event.window),
                   !TextFocus.isEditing(event.window?.firstResponder) else { return event }
