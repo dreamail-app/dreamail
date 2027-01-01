@@ -272,6 +272,8 @@ final class MailStore {
     /// Cancels in-flight neighbor header/body warm when selection moves.
     @ObservationIgnored
     private var neighborPrefetchTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var restLoadTask: Task<Void, Never>?
     /// In-flight contacts rebuild (full-table `message` scan); must be
     /// cancelled and awaited before the DatabasePool is closed on quit.
     @ObservationIgnored
@@ -3370,6 +3372,7 @@ struct ComposeRequest: Identifiable {
             loadMoreTask,
             chipReloadTask,
             neighborPrefetchTask,
+            restLoadTask,
             threadMutationReconcileTask,
             startupTask,
             syncTickTask,
@@ -3391,6 +3394,7 @@ struct ComposeRequest: Identifiable {
         loadMoreTask = nil
         chipReloadTask = nil
         neighborPrefetchTask = nil
+        restLoadTask = nil
         threadMutationReconcileTask = nil
         startupTask = nil
         syncTickTask = nil
@@ -4904,7 +4908,8 @@ struct ComposeRequest: Identifiable {
     /// reading pane; hydrate bodies with `messageBody(id:)` on expand.
     /// Quote-trail scans and HTML document assembly run inside the repository
     /// actor so main-thread render only hands ready strings to WebKit.
-    func threadDetailPayload(threadId: String) async -> ThreadDetailLoad {
+    /// `passing`: for a resting pointer, so it pushes nothing out of memory.
+    func threadDetailPayload(threadId: String, passing: Bool = false) async -> ThreadDetailLoad {
         let suppressed = suppressedDraftMessageIds
         let revision = contentRevisions.revision(of: threadId)
         let fontScale = Self.readingPaneFontScale()
@@ -4916,12 +4921,14 @@ struct ComposeRequest: Identifiable {
             suppressingDrafts: suppressed,
             revision: revision,
             fontScale: fontScale,
-            trashView: trashView)
-        if trashView { return load }
+            trashView: trashView,
+            passing: passing)
+        // Body not on this Mac yet: nothing worth keeping for the pointer.
+        if trashView || (passing && !load.payload.hasBody) { return load }
         payloadMirror.store(
             load.payload, for: threadId,
             revision: revision, current: contentRevisions.revision(of: threadId),
-            suppressing: suppressed)
+            suppressing: suppressed, passing: passing && openedThreadId != threadId)
         return load
     }
 
@@ -5810,6 +5817,10 @@ struct ComposeRequest: Identifiable {
         PerfMetrics.measure(.navDetailOpen, meta: id == nil ? "close" : "open") {
             let previous = openedThreadId
             openedThreadId = id
+            if let id {
+                payloadMirror.keep(id)
+                Task { [threadDetailRepository] in await threadDetailRepository.keep(threadId: id) }
+            }
             readingPaneHold.opened(
                 // On the list, with no pane, the last conversation is not on
                 // screen: nothing to keep there.
@@ -5971,9 +5982,26 @@ struct ComposeRequest: Identifiable {
     /// Does not cancel the neighbour prefetch; they take turns on the
     /// repository.
     func warmPressedThread(_ id: String) {
-        guard !isShuttingDown, openedThreadId != id,
-              !opensTrashReader(threadId: id), warmThreadDetail(threadId: id) == nil else { return }
+        guard needsWarming(id) else { return }
         Task { _ = await threadDetailPayload(threadId: id) }
+    }
+
+    /// The pointer rests on a row: the same local load as a press, so a quick
+    /// click finds it done. One at a time, the last row wins, and it is kept
+    /// apart from the conversations in memory (`ThreadDetailLRU.passing`).
+    func warmRestedThread(_ id: String) {
+        let previous = restLoadTask
+        previous?.cancel()
+        restLoadTask = Task {
+            await previous?.value
+            guard !Task.isCancelled, needsWarming(id) else { return }
+            _ = await threadDetailPayload(threadId: id, passing: true)
+        }
+    }
+
+    private func needsWarming(_ id: String) -> Bool {
+        !isShuttingDown && openedThreadId != id
+            && !opensTrashReader(threadId: id) && warmThreadDetail(threadId: id) == nil
     }
 
     /// `AppStorage("fontScale")` default is `AppFontScale.defaultValue`; UserDefaults yields 0 when unset.
