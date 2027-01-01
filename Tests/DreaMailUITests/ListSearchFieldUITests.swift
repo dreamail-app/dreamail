@@ -728,6 +728,23 @@ final class ListSearchFieldUITests: XCTestCase {
         XCTAssertEqual(hide.count, 1, "one \"Hide Reading Pane\" control only: no >> button")
     }
 
+    /// ⌥⌘0 hides the pane and shows it again, each time: the toolbar that
+    /// holds its button is rebuilt by the change before.
+    func testPaneShortcutWorksAfterEachLayoutChange() {
+        let app = launch(paneHidden: nil, threePaneMinWidth: 600)
+        XCTAssertTrue(element(app, "threadRow.you@example.com:t3").appears(timeout: 10))
+        let show = app.buttons.matching(NSPredicate(format: "label == 'Show Reading Pane'")).firstMatch
+        let hide = app.buttons.matching(NSPredicate(format: "label == 'Hide Reading Pane'")).firstMatch
+        XCTAssertTrue(waitUntil { hide.exists || show.exists }, "the toggle exists")
+        var hidden = show.exists
+        // An even number: the pane is left as it was found.
+        for press in 1...4 {
+            app.typeKey("0", modifierFlags: [.command, .option])
+            hidden.toggle()
+            XCTAssertTrue((hidden ? show : hide).appears(timeout: 5), "press \(press): pane \(hidden ? "hidden" : "shown")")
+        }
+    }
+
     /// Gmail "No split": with the pane hidden a click opens the conversation
     /// full window, Esc goes back to the list, and the pane stays hidden.
     func testHiddenPaneOpensConversationFullWindowAndStaysHidden() {

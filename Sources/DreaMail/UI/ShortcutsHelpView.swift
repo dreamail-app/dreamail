@@ -27,6 +27,7 @@ struct ShortcutsHelpView: View {
             ("Space / ⇧Space", "Page the conversation down / up (Space opens it when closed)"),
             ("← / →", "Hide / show sidebar"),
             (AppShortcut.sidebar.glyphs, "Hide / show sidebar (View menu)"),
+            (AppShortcut.readingPane.glyphs, "Hide / show reading pane (View menu)"),
             ("Return", "Open conversation"),
             ("⇧I", "Mark as read"),
             ("⇧U", "Mark as unread"),

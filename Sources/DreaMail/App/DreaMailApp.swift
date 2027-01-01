@@ -182,6 +182,9 @@ struct DreaMailApp: App {
     @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     // Same key and default as ContentView; ←/→ animate it the same way.
     @AppStorage("sidebarHidden") private var sidebarHidden = true
+    // Same keys and defaults as ContentView.
+    @AppStorage("readingPaneHidden") private var readingPaneHidden = false
+    @AppStorage(ThreadOpenStyle.storageKey) private var threadOpenStyleRaw = ThreadOpenStyle.defaultStyle.rawValue
     /// The Calendar side panel's open state (View › Show Calendar, ⌥⌘K).
     @AppStorage(CalendarPanelLayout.shownKey) private var calendarPanelShown = false
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
@@ -363,6 +366,15 @@ struct DreaMailApp: App {
                     sidebarHidden.toggle()
                 }
                 .appShortcut(.sidebar)
+                // ⌥⌘0 lives here, not on the toolbar button: every layout
+                // rebuilds that button in another column's toolbar, and the
+                // key did nothing right after (a fixed title, as the panels).
+                Toggle(isOn: Binding(get: { !readingPaneHidden }, set: { readingPaneHidden = !$0 })) {
+                    Label("Reading Pane", systemImage: "sidebar.trailing")
+                }
+                .appShortcut(.readingPane)
+                // The other styles have no reading pane.
+                .disabled(ThreadOpenStyle.resolved(storedRaw: threadOpenStyleRaw) != .readingPane)
                 Divider()
                 Button("Increase Text Size") {
                     fontScale = AppFontScale.step(fontScale, direction: 1)

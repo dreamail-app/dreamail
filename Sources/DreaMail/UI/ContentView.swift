@@ -520,7 +520,7 @@ struct ContentView: View {
                 Label(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane",
                       systemImage: "sidebar.trailing")
             }
-            .appShortcut(.readingPane)
+            // Its key, ⌥⌘0, is the View menu's (DreaMailApp).
             // Explicit labels: in one toolbar item both buttons were read
             // now and then as "Hide Reading Pane" (macOS 27, UI test).
             .accessibilityLabel(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane")
