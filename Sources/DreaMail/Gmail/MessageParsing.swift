@@ -61,7 +61,7 @@ enum MessageParser {
         }
         var text = ""
         var html: String?
-        var attachments: [AttachmentRow] = []
+        var files = CollectedFiles()
         /// Image bytes already present on the wire (no separate getAttachment).
         /// Keyed by normalized Content-ID for parse-time `cid:` rewrite.
         var inlineBlobs: [String: (mimeType: String, data: Data)] = [:]
@@ -72,9 +72,10 @@ enum MessageParser {
         let structural = outline.map { PGPStructure.structuralPaths(in: $0, enabled: pgp) } ?? []
         var embedded: [EmbeddedMessage] = []
         collectParts(g.payload, messageId: localId, text: &text, html: &html,
-                     attachments: &attachments, inlineBlobs: &inlineBlobs,
+                     attachments: &files, inlineBlobs: &inlineBlobs,
                      path: [], skipping: structural, embedded: &embedded,
                      listsAttachedMessageFiles: listsAttachedMessageFiles)
+        let attachments = files.rows
         (text, html) = EmbeddedMessage.joined(text: text, html: html, embedded: embedded)
         if var bodyHTML = html, !inlineBlobs.isEmpty {
             // Persisted with the body: a smaller budget than on screen.
@@ -357,12 +358,54 @@ enum MessageParser {
         parse(g, accountId: accountId, pgp: pgp, listsAttachedMessageFiles: false).1
     }
 
+    /// The files of a message as `collectParts` finds them. The names of the
+    /// calendar files are kept apart: looking for each one in the list takes
+    /// too long when a message has thousands.
+    private struct CollectedFiles {
+        private var all: [AttachmentRow] = []
+        private var inlineCalendars = Set<String>(), calendars = Set<String>(), replaced = Set<String>()
+
+        /// Without the inline calendar parts that a file replaced.
+        var rows: [AttachmentRow] {
+            replaced.isEmpty ? all : all.filter {
+                guard AttachmentRow.isInlineCalendarId($0.gmailAttachmentId), let key = Self.calendarKey($0) else { return true }
+                return !replaced.contains(key)
+            }
+        }
+
+        /// A file, whatever its name.
+        mutating func append(_ row: AttachmentRow) {
+            if let key = Self.calendarKey(row) { calendars.insert(key) }
+            all.append(row)
+        }
+
+        /// A file, or nothing for a calendar one whose name is there already.
+        /// It takes the place of an inline calendar part of the same name.
+        mutating func appendUnique(_ row: AttachmentRow) {
+            guard let key = Self.calendarKey(row) else { return all.append(row) }
+            replaced.insert(key)
+            if calendars.insert(key).inserted { all.append(row) }
+        }
+
+        /// An inline calendar part, unless its name is there already.
+        mutating func appendInlineCalendar(_ row: AttachmentRow) {
+            guard let key = Self.calendarKey(row), !calendars.contains(key),
+                  inlineCalendars.insert(key).inserted else { return }
+            all.append(row)
+        }
+
+        private static func calendarKey(_ row: AttachmentRow) -> String? {
+            CalendarInvite.isCalendarAttachment(mimeType: row.mimeType, filename: row.filename)
+                ? CalendarInvite.calendarAttachmentDedupeKey(filename: row.filename) : nil
+        }
+    }
+
     /// `path` is the part's place in the tree (child indexes, as in
     /// `MIMEOutline`); a part in `skipping` and everything under it is
     /// neither text nor attachment.
     private static func collectParts(_ part: GMessage.Part?, messageId: String,
                                      text: inout String, html: inout String?,
-                                     attachments: inout [AttachmentRow],
+                                     attachments: inout CollectedFiles,
                                      inlineBlobs: inout [String: (mimeType: String, data: Data)],
                                      path: [Int] = [], skipping: Set<[Int]> = [],
                                      embedded: inout [EmbeddedMessage], depth: Int = 0,
@@ -382,7 +425,7 @@ enum MessageParser {
             var innerText = ""
             var innerHTML: String?
             var nested: [EmbeddedMessage] = []
-            var innerFiles: [AttachmentRow] = []
+            var innerFiles = CollectedFiles()
             // Its `cid:` images share the outer inline-image map.
             collectParts(root, messageId: messageId, text: &innerText, html: &innerHTML,
                          attachments: &innerFiles, inlineBlobs: &inlineBlobs,
@@ -393,7 +436,9 @@ enum MessageParser {
             // Its inline invite is not this message's: no card for it
             // (`inlineCalendarData` does not look inside either).
             if listsAttachedMessageFiles {
-                attachments += innerFiles.filter { !AttachmentRow.isInlineCalendarId($0.gmailAttachmentId) }
+                for row in innerFiles.rows where !AttachmentRow.isInlineCalendarId(row.gmailAttachmentId) {
+                    attachments.append(row)
+                }
             }
             let body = EmbeddedMessage.joined(text: innerText, html: innerHTML, embedded: nested)
             embedded.append(EmbeddedMessage(headers: root.headers ?? [],
@@ -425,27 +470,7 @@ enum MessageParser {
             // skip same-key duplicates so the reading pane only gets one
             // Accept card. Distinct filenames (standup.ics + retro.ics) keep
             // both rows — including mixed inline + downloadable.
-            if CalendarInvite.isCalendarAttachment(mimeType: mime, filename: name) {
-                let key = CalendarInvite.calendarAttachmentDedupeKey(filename: name)
-                attachments.removeAll {
-                    AttachmentRow.isInlineCalendarId($0.gmailAttachmentId)
-                        && CalendarInvite.isCalendarAttachment(
-                            mimeType: $0.mimeType, filename: $0.filename)
-                        && CalendarInvite.calendarAttachmentDedupeKey(
-                            filename: $0.filename) == key
-                }
-                let already = attachments.contains {
-                    CalendarInvite.isCalendarAttachment(
-                        mimeType: $0.mimeType, filename: $0.filename)
-                        && CalendarInvite.calendarAttachmentDedupeKey(
-                            filename: $0.filename) == key
-                }
-                if !already {
-                    attachments.append(row)
-                }
-            } else {
-                attachments.append(row)
-            }
+            attachments.appendUnique(row)
             // No blob capture here: attachmentId parts are resolved at render
             // time via getAttachment, session-only. Persisting their bytes as
             // data: URIs in message_body would bloat SQLCipher.
@@ -477,20 +502,11 @@ enum MessageParser {
             if isCalendarMime(mime),
                let bytes = decodeBase64URLData(data), !bytes.isEmpty {
                 let name = filename.map { MessageParser.safeFilename($0) } ?? "invite.ics"
-                let key = CalendarInvite.calendarAttachmentDedupeKey(filename: name)
-                let already = attachments.contains {
-                    CalendarInvite.isCalendarAttachment(
-                        mimeType: $0.mimeType, filename: $0.filename)
-                        && CalendarInvite.calendarAttachmentDedupeKey(
-                            filename: $0.filename) == key
-                }
-                if !already {
-                    attachments.append(AttachmentRow(
-                        id: nil, messageId: messageId,
-                        gmailAttachmentId: AttachmentRow.inlineCalendarAttachmentId,
-                        filename: name, mimeType: mime,
-                        size: bytes.count, contentId: contentId))
-                }
+                attachments.appendInlineCalendar(AttachmentRow(
+                    id: nil, messageId: messageId,
+                    gmailAttachmentId: AttachmentRow.inlineCalendarAttachmentId,
+                    filename: name, mimeType: mime,
+                    size: bytes.count, contentId: contentId))
             }
         }
         for (index, child) in (part.parts ?? []).enumerated() {
@@ -626,9 +642,9 @@ enum MessageParser {
     /// be made lazy — `bodyText` is persisted to `message_body` and read by
     /// export, MCP, Gmail filter matching and compose quoting.
     ///
-    /// The patterns and options below are exactly the ones the String API
-    /// used, and no replacement template contains `$` or `\`, so the output
-    /// is byte-identical (pinned by `SyncCPUEquivalenceTests`).
+    /// The output is byte-identical to that of the String API with one
+    /// pattern per step (pinned by `SyncCPUEquivalenceTests`); `LinearHTML`
+    /// keeps the steps that need a closing tag linear.
     /// NSRegularExpression is documented thread-safe, which matters now that
     /// sync parses a page of messages concurrently.
     private static func stripRegex(_ pattern: String,
@@ -637,14 +653,9 @@ enum MessageParser {
         try! NSRegularExpression(pattern: pattern,
                                  options: caseInsensitive ? [.caseInsensitive] : [])
     }
-    private static let stripNonContentTags: [NSRegularExpression] =
-        ["style", "script", "head", "title"].map {
-            stripRegex("<\($0)\\b[^>]*>[\\s\\S]*?</\($0)\\s*>", caseInsensitive: true)
-        }
-    private static let stripComments = stripRegex("<!--[\\s\\S]*?-->")
-    private static let stripBreaks = stripRegex("<br\\s*/?\\s*>", caseInsensitive: true)
+    private static let stripBreaks = stripRegex("<br[\\s]*(?:/[\\s]*)?>", caseInsensitive: true)
     private static let stripBlockClosers = stripRegex(
-        "</(p|div|li|ul|ol|h[1-6]|tr|table|blockquote|pre|section|article|header|footer)\\s*>",
+        "</(p|div|li|ul|ol|h[1-6]|tr|table|blockquote|pre|section|article|header|footer)[\\s]*>",
         caseInsensitive: true)
     private static let stripAnyTag = stripRegex("<[^>]+>")
     private static let stripHorizontalSpace = stripRegex("[ \\t\\r\u{00A0}]+")
@@ -659,16 +670,15 @@ enum MessageParser {
     static func stripHTML(_ html: String) -> String {
         var s = html
         // Tags whose contents are not message text: drop tag AND contents.
-        for regex in stripNonContentTags {
-            s = replacing(regex, in: s, with: " ")
+        for span in [LinearHTML.style, LinearHTML.script, LinearHTML.head, LinearHTML.title, LinearHTML.comment] {
+            s = LinearHTML.replacing(span, in: s, with: " ")
         }
-        s = replacing(stripComments, in: s, with: " ")
         // Structure → newlines, before the tags themselves are stripped.
         // Closing tags only: open+close both breaking would leave a blank
         // line between every adjacent paragraph/list item.
         s = replacing(stripBreaks, in: s, with: "\n")
         s = replacing(stripBlockClosers, in: s, with: "\n")
-        s = replacing(stripAnyTag, in: s, with: "")
+        s = LinearHTML.replacing(stripAnyTag, in: s, with: "")
         s = decodeEntities(s)
         // Tidy: collapse horizontal whitespace per line, trim line edges,
         // and allow at most one blank line between paragraphs.
@@ -1066,9 +1076,21 @@ enum ComposeQuote {
     /// Where a quoted original starts in a compose body: a forwarded block
     /// or a reply attribution line. Nil when the body has none.
     static func quoteStart(in body: String) -> String.Index? {
-        (body.range(of: "\n" + ForwardComposer.marker)
-            ?? body.range(of: #"\n+On .+ wrote:\n"#, options: .regularExpression))?
-            .lowerBound
+        if let forward = body.range(of: "\n" + ForwardComposer.marker) { return forward.lowerBound }
+        guard let reply = body.range(of: #"\nOn .+ wrote:\n"#, options: .regularExpression) else { return nil }
+        let start = lineBreaksStart(before: reply.lowerBound.utf16Offset(in: body), in: body as NSString)
+        return String.Index(utf16Offset: start, in: body)
+    }
+
+    /// The start of the run of line breaks that ends at `location`. Not in
+    /// the pattern: `\n+` is tried again from each line break of a long run.
+    /// Never inside a CRLF: that is one Character, and an index in the
+    /// middle of it takes `collapsed` past the start of the body.
+    static func lineBreaksStart(before location: Int, in text: NSString) -> Int {
+        var start = location
+        while start > 0, text.character(at: start - 1) == 0x0A,
+              start < 2 || text.character(at: start - 2) != 0x0D { start -= 1 }
+        return start
     }
 
     /// A compose body split at its quoted original into the editor's head
@@ -1134,20 +1156,21 @@ enum ComposeQuote {
     /// quoted CSS restyle the authored head in some clients.
     static func sanitizeQuotedHTML(_ html: String) -> String {
         var s = html
-        for tag in ["style", "script", "head", "title"] {
-            s = s.replacingOccurrences(
-                of: "<\(tag)\\b[^>]*>[\\s\\S]*?</\(tag)\\s*>",
-                with: " ", options: [.regularExpression, .caseInsensitive])
+        for span in [LinearHTML.style, LinearHTML.script, LinearHTML.head, LinearHTML.title] {
+            s = LinearHTML.replacing(span, in: s, with: " ")
         }
-        s = s.replacingOccurrences(
-            of: "</?(html|body)\\b[^>]*>",
-            with: "", options: [.regularExpression, .caseInsensitive])
-        // Whole <img … src="cid:…"> tags (and single-quoted / unquoted variants).
-        s = s.replacingOccurrences(
-            of: #"<img\b[^>]*\bsrc\s*=\s*(['"]?)cid:[^'"\s>]*\1[^>]*/?>"#,
-            with: "", options: [.regularExpression, .caseInsensitive])
-        return s
+        s = LinearHTML.replacing(documentTag, in: s, with: "")
+        return LinearHTML.replacing(cidImage, in: s, with: "$2")
     }
+
+    private static let documentTag = try! NSRegularExpression(
+        pattern: #"</?(html|body)\b[^>]*>"#, options: .caseInsensitive)
+    /// Whole <img … src="cid:…"> tags (and single-quoted / unquoted
+    /// variants). Any other <img is group 2, kept: taken whole, so that one
+    /// with many `<img` in it is read once.
+    private static let cidImage = try! NSRegularExpression(
+        pattern: #"<img\b[^>]*\bsrc[\s]*=[\s]*(['"]?)cid:[^'"\s>]*\1[^>]*>|(<img\b[^>]*)"#,
+        options: .caseInsensitive)
 }
 
 /// Builds the quoted trail for replies — plain `> ` lines in the compose
@@ -1267,17 +1290,58 @@ enum QuotedReply {
     // "On …, Full Name <address> wrote:" lines), hence the optional `\n.+`.
     // One alternation, not a pattern list — the split must happen at the
     // EARLIEST marker, not at the first pattern that matches anywhere.
+    // From the last line break before it: `textMarkerStart` adds the others.
     private static let textMarker = try! NSRegularExpression(
-        pattern: #"\n+(On .+(\n.+)? wrote:\s*\n|-{2,} ?Forwarded message ?-{2,})"#)
+        pattern: #"\n(On .+(\n.+)? wrote:[\s]*\n|-{2,} ?Forwarded message ?-{2,})"#)
+
+    /// Where the first attribution or forward marker starts, with every line
+    /// break before it, in UTF-16 units.
+    private static func textMarkerStart(in body: String) -> Int? {
+        let ns = body as NSString
+        return textMarker.firstMatch(in: body, range: NSRange(location: 0, length: ns.length))
+            .map { ComposeQuote.lineBreaksStart(before: $0.range.location, in: ns) }
+    }
 
     /// Structured quote containers emitted by Gmail (`gmail_quote` class on
     /// any element, single- or double-quoted), Outlook's reply-header div, and
-    /// Apple Mail's cite blockquotes.
+    /// Apple Mail's cite blockquotes. The marker is group 1 or 2. The last
+    /// alternative takes any other tag up to its `>`, so that one with many
+    /// `<` in it is read once; `(?>…)` finds only its first `<blockquote`.
     private static let htmlMarker = try! NSRegularExpression(
-        pattern: #"<[^>]+class\s*=\s*["'][^"']*gmail_quote"# + "|"
-            + #"<[^>]+id\s*=\s*["']?divRplyFwdMsg"# + "|"
-            + #"<blockquote[^>]*type\s*=\s*["']?cite"#,
+        pattern: #"(<[^>]+(?:class[\s]*=[\s]*["'][^"']*gmail_quote|id[\s]*=[\s]*["']?divRplyFwdMsg))"# + "|"
+            + #"(?=<)(?>[^>]*?(?=<blockquote))(<blockquote[^>]*type[\s]*=[\s]*["']?cite)"# + "|"
+            + "<[^>]*",
         options: [.caseInsensitive])
+
+    /// What every `htmlMarker` has in it: the slower pattern does not run on
+    /// mail without it, nor on what comes before its tag.
+    private static let htmlMarkerHint = try! NSRegularExpression(
+        pattern: "gmail_quote|divRplyFwdMsg|<blockquote", options: .caseInsensitive)
+
+    /// Where the first structured quote container starts, in UTF-16 units.
+    private static func htmlMarkerStart(in html: String) -> Int? {
+        let ns = html as NSString
+        guard let hint = htmlMarkerHint.firstMatch(
+            in: html, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        /// The last of `characters` before `end`, or nil.
+        func last(_ characters: String, before end: Int) -> Int? {
+            let range = ns.rangeOfCharacter(from: CharacterSet(charactersIn: characters), options: .backwards,
+                                            range: NSRange(location: 0, length: end))
+            return range.location == NSNotFound ? nil : range.location
+        }
+        // The marker's tag has no `>` in it up to the quotation mark that
+        // opens its class, and there is none from there to `gmail_quote`.
+        let opening = last("\"'", before: hint.range.location) ?? hint.range.location
+        let from = last(">", before: opening) ?? 0
+        var start: Int?
+        htmlMarker.enumerateMatches(in: html, range: NSRange(location: from, length: ns.length - from)) { match, _, stop in
+            start = match.flatMap { match in
+                [1, 2].map { match.range(at: $0).location }.first { $0 != NSNotFound }
+            }
+            if start != nil { stop.pointee = true }
+        }
+        return start
+    }
 
     /// Splits a plain-text body at the earliest quoted trail so the thread
     /// card can collapse history behind "…". Boundaries (earliest wins):
@@ -1303,11 +1367,8 @@ enum QuotedReply {
         }
         var cut: String.Index?
 
-        let ns = body as NSString
-        if let match = textMarker.firstMatch(
-            in: body, range: NSRange(location: 0, length: ns.length)),
-           let range = Range(match.range, in: body) {
-            cut = range.lowerBound
+        if let start = textMarkerStart(in: body) {
+            cut = String.Index(utf16Offset: start, in: body)
         }
         if let gt = greaterThanBlockStart(in: body) {
             cut = cut.map { min($0, gt) } ?? gt
@@ -1468,12 +1529,10 @@ enum QuotedReply {
             sample = html
             matchLocationLimit = nil
         }
-        let ns = sample as NSString
-        guard let match = htmlMarker.firstMatch(
-            in: sample, range: NSRange(location: 0, length: ns.length)),
-              matchLocationLimit.map({ match.range.location < $0 }) ?? true
+        guard let start = htmlMarkerStart(in: sample),
+              matchLocationLimit.map({ start < $0 }) ?? true
         else { return nil }
-        return ns.substring(to: match.range.location)
+        return (sample as NSString).substring(to: start)
     }
 
     /// Authored markup before the first quote container. The reading pane
@@ -1534,10 +1593,8 @@ enum QuotedReply {
     /// authored content.
     static func isQuoteOnlyText(_ body: String) -> Bool {
         let body = normalizeNewlines(body)
-        let ns = body as NSString
-        if let match = textMarker.firstMatch(
-            in: body, range: NSRange(location: 0, length: ns.length)) {
-            return ns.substring(to: match.range.location)
+        if let start = textMarkerStart(in: body) {
+            return (body as NSString).substring(to: start)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .isEmpty
         }
@@ -1552,10 +1609,8 @@ enum QuotedReply {
     /// quote-only (or blank).
     private static func htmlAuthoredHead(_ html: String?) -> String {
         guard let html, !html.isEmpty else { return "" }
-        let ns = html as NSString
-        if let match = htmlMarker.firstMatch(
-            in: html, range: NSRange(location: 0, length: ns.length)) {
-            return MessageParser.stripHTML(ns.substring(to: match.range.location))
+        if let start = htmlMarkerStart(in: html) {
+            return MessageParser.stripHTML((html as NSString).substring(to: start))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return MessageParser.stripHTML(html)

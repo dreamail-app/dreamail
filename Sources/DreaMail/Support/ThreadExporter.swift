@@ -140,77 +140,70 @@ enum ThreadExporter {
         // before tags are stripped.
         s = linkifyAnchors(s)
         // Block boundaries → newlines before tag strip.
-        // Note: pattern is `</?tag\b…>` — a stray `#` before the tag name
-        // would make the regex match nothing (block tags would stick words).
-        let blockTags = ["br", "p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"]
-        for tag in blockTags {
-            s = s.replacingOccurrences(
-                of: #"</?\#(tag)\b[^>]*>"#,
-                with: "\n",
-                options: [.regularExpression, .caseInsensitive])
-        }
+        for tag in blockTags { s = LinearHTML.replacing(tag, in: s, with: "\n") }
         // Drop script/style blocks entirely.
-        s = s.replacingOccurrences(
-            of: #"<script\b[^>]*>[\s\S]*?</script>"#,
-            with: "",
-            options: [.regularExpression, .caseInsensitive])
-        s = s.replacingOccurrences(
-            of: #"<style\b[^>]*>[\s\S]*?</style>"#,
-            with: "",
-            options: [.regularExpression, .caseInsensitive])
+        s = LinearHTML.replacing(LinearHTML.script, in: s, with: "")
+        s = LinearHTML.replacing(LinearHTML.style, in: s, with: "")
         // Remaining tags.
-        s = s.replacingOccurrences(
-            of: #"<[^>]+>"#,
-            with: "",
-            options: .regularExpression)
+        s = LinearHTML.replacing(anyTag, in: s, with: "")
         s = s.decodingHTMLEntities()
-        // Collapse runs of blank lines.
+        // Collapse runs of blank lines. `.literal`: `contains` finds one before
+        // a combining mark that a plain replacement does not, for ever.
         while s.contains("\n\n\n") {
-            s = s.replacingOccurrences(of: "\n\n\n", with: "\n\n")
+            s = s.replacingOccurrences(of: "\n\n\n", with: "\n\n", options: .literal)
         }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static let blockTags = ["br", "p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"].map {
+        try! NSRegularExpression(pattern: #"</?\#($0)\b[^>]*>"#, options: .caseInsensitive)
+    }
+    private static let anyTag = try! NSRegularExpression(pattern: "<[^>]+>")
+    /// Double- or single-quoted href. The last alternative takes an `<a`
+    /// without one up to its `>`, so that one with many `<a` in it is read once.
+    private static let anchorOpen = try! NSRegularExpression(
+        pattern: #"<a\b[^>]*\bhref[\s]*=[\s]*(["'])(.*?)\1[^>]*>|<a\b[^>]*"#, options: .caseInsensitive)
+
     /// `<a href="url">text</a>` → `[text](url)`. Nested tags in the label are
     /// stripped; empty labels fall back to the bare URL.
     static func linkifyAnchors(_ html: String) -> String {
-        // Double- or single-quoted href; non-greedy body until </a>.
-        let pattern = #"<a\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>([\s\S]*?)</a>"#
-        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return html
-        }
         let ns = html as NSString
-        let matches = re.matches(in: html, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return html }
+        // An opening tag past the last `</a>`, or past the last `>` before
+        // it, starts no link: it is not looked for there.
+        let lastClose = ns.range(of: "</a>", options: [.backwards, .literal, .caseInsensitive])
+        guard lastClose.location != NSNotFound else { return html }
+        let end = NSMaxRange(LinearHTML.throughLastTag(ns.substring(to: lastClose.location)))
 
-        var result = ""
+        let result = NSMutableString() // UTF-16, as in `LinearHTML.replacing`
         var cursor = 0
-        for match in matches {
-            let full = match.range(at: 0)
-            guard full.location != NSNotFound else { continue }
-            if full.location > cursor {
-                result += ns.substring(with: NSRange(location: cursor, length: full.location - cursor))
-            }
+        var from = 0
+        while from < end, let match = anchorOpen.firstMatch(
+            in: html, range: NSRange(location: from, length: end - from)) {
+            from = NSMaxRange(match.range)
+            guard match.range(at: 2).location != NSNotFound else { continue }
+            let close = ns.range(of: "</a>", options: [.literal, .caseInsensitive],
+                                 range: NSRange(location: from, length: ns.length - from))
+            result.append(ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor)))
             let href = ns.substring(with: match.range(at: 2)).decodingHTMLEntities()
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            var label = ns.substring(with: match.range(at: 3))
             // Strip nested tags from the label only.
-            label = label.replacingOccurrences(
-                of: #"<[^>]+>"#, with: "", options: .regularExpression)
-            label = label.decodingHTMLEntities()
+            let label = LinearHTML.replacing(
+                anyTag, in: ns.substring(with: NSRange(location: from, length: close.location - from)), with: "")
+                .decodingHTMLEntities()
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if href.isEmpty {
-                result += label
+                result.append(label)
             } else if label.isEmpty {
-                result += href
+                result.append(href)
             } else {
-                result += "[\(label)](\(href))"
+                result.append("[\(label)](\(href))")
             }
-            cursor = full.location + full.length
+            cursor = NSMaxRange(close)
+            from = cursor
         }
         if cursor < ns.length {
-            result += ns.substring(from: cursor)
+            result.append(ns.substring(from: cursor))
         }
-        return result
+        return result as String
     }
 }

@@ -18,7 +18,7 @@ struct ListScrollToTop: NSViewRepresentable {
     /// The button is up again; true on the row it went down on.
     var onRelease: (Bool) -> Void = { _ in }
     /// The table row the pointer has rested on, list and buttons still.
-    var onRest: (Int) -> Void = { _ in }
+    let onRest: (Int) -> Void
 
     func makeNSView(context: Context) -> ScrollerView {
         let view = ScrollerView()

@@ -556,6 +556,25 @@ class CheckSharedDocsTests(TempFiles):
             with self.subTest(branch=branch):
                 self.assertEqual(len(check_shared_docs.violations(fragments, branch)), 2)
 
+    def test_release_train_carries_the_consolidation_branch(self):
+        paths = self.SHARED + ["docs/pending/fix-a.md", "project.yml", "Sources/a.swift"]
+        self.assertEqual(check_shared_docs.violations(paths, "ci/train-12-release"), [])
+        # The exact name, not a look-alike.
+        for branch in ("ci/train-12-released", "ci/train-0-release", "ci/train-release",
+                       "ci/train-12-release\n", "x/ci/train-12-release", "ci/train-12-hotfix"):
+            with self.subTest(branch=branch):
+                self.assertEqual(len(check_shared_docs.violations(paths, branch)), 4)
+
+    def test_both_kinds_of_train_are_deleted_when_closed(self):
+        text = (REPO / ".github" / "workflows" / "delete-closed-train.yml").read_text()
+        patterns = re.findall(r'"\$(?:BRANCH|branch)" =~ (\S+) \]\]', text)
+        self.assertEqual(len(patterns), 2)
+        for pattern in patterns:
+            for branch in ("ci/train-12", "ci/train-12-release"):
+                self.assertRegex(branch, pattern)
+            for branch in ("ci/train-12-hotfix", "ci/train-", "ci/release-on-last-train"):
+                self.assertNotRegex(branch, pattern)
+
     def test_grandfathered_and_automated_branches(self):
         branch = sorted(check_shared_docs.GRANDFATHERED)[0]
         self.assertEqual(check_shared_docs.violations(self.SHARED, branch), [])

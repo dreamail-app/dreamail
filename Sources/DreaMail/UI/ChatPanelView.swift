@@ -472,65 +472,30 @@ private struct ChatRow: View {
 struct ChatConversationView: View {
     @Bindable var shell: ChatShell
     let space: ChatSpaceItem
-    /// The opening position is set: once the first messages are there.
-    @State private var placed = false
 
     var body: some View {
         let messages = shell.messages[space.id] ?? []
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        let firstUnread = messages.firstIndex(where: \.unread)
-                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                            if index == firstUnread { unreadLine.id(Self.unreadId) }
-                            ChatPanelMessageRow(shell: shell, spaceId: space.id, accountId: space.accountId,
-                                                message: message,
-                                                showsHeader: Self.startsGroup(messages, at: index),
-                                                onReply: { shell.reply(to: message, in: space.id) },
-                                                onRetry: {
-                                                    Task { await shell.retry(space.id, messageId: message.id) }
-                                                })
-                                .id(message.id)
-                        }
+            LazyVStack(alignment: .leading, spacing: 6) {
+                let firstUnread = messages.firstIndex(where: \.unread)
+                ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                    // One row with its message: scrolling to that shows both.
+                    VStack(alignment: .leading, spacing: 6) {
+                        if index == firstUnread { unreadLine }
+                        ChatPanelMessageRow(shell: shell, spaceId: space.id, accountId: space.accountId,
+                                            message: message,
+                                            showsHeader: Self.startsGroup(messages, at: index),
+                                            onReply: { shell.reply(to: message, in: space.id) },
+                                            onRetry: {
+                                                Task { await shell.retry(space.id, messageId: message.id) }
+                                            })
                     }
-                    .padding(12)
-                    .scrollTargetLayout()
-                }
-                .scrollPosition(id: Binding(get: { shell.scrollAnchors[space.id] },
-                                            set: { shell.scrollAnchors[space.id] = $0 }), anchor: .top)
-                // At the end on opening, and kept there while new messages arrive;
-                // scrolled up to read, a new message does not pull you down (Google Chat).
-                .defaultScrollAnchor(.bottom)
-                .onAppear {
-                    placed = !messages.isEmpty
-                    // Restored from the bar (or a layout change): where it was.
-                    if let top = shell.scrollAnchors[space.id] {
-                        proxy.scrollTo(top, anchor: .top)
-                    } else {
-                        openAtStart(proxy, messages)
-                        // Rows below are estimates until laid out: once more after layout.
-                        DispatchQueue.main.async { openAtStart(proxy, messages) }
-                    }
-                }
-                // The first messages of a transcript that loads after opening.
-                .onChange(of: messages.isEmpty) { _, empty in
-                    guard !placed, !empty, shell.scrollAnchors[space.id] == nil else { return }
-                    placed = true
-                    openAtStart(proxy, messages)
-                    DispatchQueue.main.async { openAtStart(proxy, messages) }
-                }
-                // A message you send from here always shows.
-                .onChange(of: messages.last?.id) { _, id in
-                    if let id, shell.outbox[space.id]?.contains(where: { $0.id == id }) == true {
-                        scrollToEnd(proxy, messages)
-                    }
-                }
-                .onChange(of: shell.editing) { _, open in
-                    guard let open, open.spaceId == space.id else { return }
-                    withAnimation { proxy.scrollTo(open.messageId) }
+                    .modifier(ChatTranscriptScroll.Row(id: message.id))
+                    .id(message.id)
                 }
             }
+            .padding(12)
+            .modifier(ChatTranscriptScroll(shell: shell, spaceId: space.id, messages: messages))
             .accessibilityIdentifier("chatPanel.conversation")
             // A message arriving while this is on screen is seen at once.
             .onChange(of: space.unread) { _, unread in if unread { shell.markSeen() } }
@@ -564,18 +529,6 @@ struct ChatConversationView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Unread")
         .accessibilityIdentifier("chatPanel.unreadLine")
-    }
-
-    private static let unreadId = "chatPanel.unreadLine"
-
-    /// The "Unread" line when there are unread messages, else the last message.
-    private func openAtStart(_ proxy: ScrollViewProxy, _ messages: [ChatMessageItem]) {
-        if messages.contains(where: \.unread) { proxy.scrollTo(Self.unreadId, anchor: .top) }
-        else { scrollToEnd(proxy, messages) }
-    }
-
-    private func scrollToEnd(_ proxy: ScrollViewProxy, _ messages: [ChatMessageItem]) {
-        if let last = messages.last?.id { proxy.scrollTo(last, anchor: .bottom) }
     }
 
     static func startsGroup(_ messages: [ChatMessageItem], at index: Int) -> Bool {
@@ -1597,7 +1550,7 @@ private struct ChatScheduledList: View {
             Spacer(minLength: 4)
             Button("Edit") { shell.editScheduled(row) }
                 .accessibilityIdentifier("chatPanel.scheduled.edit")
-            Button(row.failure == nil ? "Send now" : "Retry") { Task { await shell.post(row) } }
+            Button(row.failure == nil ? "Send now" : "Retry") { Task { await shell.sendNow(row) } }
                 .disabled(!shell.canSend(row.spaceId))
                 .accessibilityIdentifier("chatPanel.scheduled.sendNow")
             Button("Cancel") { Task { await shell.cancelScheduled(row) } }

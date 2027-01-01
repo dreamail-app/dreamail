@@ -287,7 +287,7 @@ enum GreetingAutocomplete {
     }
 
     /// Surname particles: never a first name, so `de.luca@` gives nothing.
-    private static let surnameParticles: Set<String> = [
+    static let surnameParticles: Set<String> = [
         "de", "di", "da", "del", "della", "van", "von", "le", "la", "mc", "mac",
     ]
 

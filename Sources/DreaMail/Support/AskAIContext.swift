@@ -242,8 +242,10 @@ enum AskAIContext {
 
     /// Break forged wrapper tags so mail cannot close the untrusted block.
     static func sanitizeUntrusted(_ text: String) -> String {
+        // `[\s]*`, see `LinearHTML`: a long run of spaces must not end the
+        // search before a forged tag after it.
         guard let regex = try? NSRegularExpression(
-            pattern: #"[<＜]\s*/?\s*untrusted\s*-\s*mail"#,
+            pattern: #"[<＜][\s]*(?:/[\s]*)?untrusted[\s]*-[\s]*mail"#,
             options: [.caseInsensitive]) else { return text }
         let range = NSRange(text.startIndex..., in: text)
         return regex.stringByReplacingMatches(in: text, range: range,

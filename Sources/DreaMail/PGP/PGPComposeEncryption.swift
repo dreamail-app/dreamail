@@ -11,11 +11,13 @@ enum PGPRecipientState: Sendable, Equatable {
     case ready(PGPKeyReference)
     /// No stored key names the address.
     case noKey
-    /// More than one valid stored key names the address: DreaMail does not
-    /// pick one (DEC-064 flags the clash at import).
+    /// More than one valid stored key names the address, or a valid one and
+    /// one that cannot be read: DreaMail does not pick one (DEC-064 flags the
+    /// clash at import).
     case severalKeys
     case expired
     case revoked
+    case maybeRevoked
     /// A key outside the outbound policy (e.g. RSA under 3072 bits, DSA),
     /// without a usable encryption subkey, or with no cipher in common
     /// (DEC-097, DEC-234).
@@ -38,6 +40,7 @@ enum PGPRecipientState: Sendable, Equatable {
         case .severalKeys: return "Several keys: remove the ones you don’t use"
         case .expired: return "Key expired"
         case .revoked: return "Key revoked"
+        case .maybeRevoked: return "Key may be revoked"
         case .unsupported: return "Key DreaMail can’t encrypt to"
         case .unchecked: return "Couldn't check the key"
         }
@@ -50,7 +53,9 @@ enum PGPRecipientState: Sendable, Equatable {
         switch error as? PGPOutboundError {
         case .keyExpired?: return .expired
         case .keyRevoked?: return .revoked
-        case .policyViolation?, .noCommonAlgorithm?, .noEncryptionKey?: return .unsupported
+        case .keyMayBeRevoked?: return .maybeRevoked
+        // `.malformed`: the library cannot read the key at all.
+        case .policyViolation?, .noCommonAlgorithm?, .noEncryptionKey?, .malformed?: return .unsupported
         case .recipientKeyNotAccepted?: return .noKey
         default: return .unchecked
         }
@@ -155,12 +160,16 @@ enum PGPComposeEncryption {
 
     /// The stored key for `address`: the one valid key naming it, or why
     /// there is none. The library still has the last word (`planEncryption`).
+    /// A key that cannot be read or trusted may be the one the owner uses: another one
+    /// is then never chosen for the user.
     static func candidate(for address: String, in keys: [PGPKeySummary]) -> PGPRecipientState {
         let naming = keys.filter { addresses(of: $0).contains(address) }
         let valid = naming.filter { $0.validity == .valid }
-        if valid.count > 1 { return .severalKeys }
+        let unclear = naming.filter { [.unsupported, .broken, .maybeRevoked].contains($0.validity) }
+        if valid.count > 1 || !valid.isEmpty && !unclear.isEmpty { return .severalKeys }
         if let only = valid.first { return .ready(only.key) }
         if naming.contains(where: { $0.validity == .revoked }) { return .revoked }
+        if naming.contains(where: { $0.validity == .maybeRevoked }) { return .maybeRevoked }
         if naming.contains(where: { $0.validity == .expired }) { return .expired }
         return naming.isEmpty ? .noKey : .unsupported
     }
@@ -227,7 +236,7 @@ enum PGPComposeEncryption {
             return "That passphrase didn’t unlock your key."
         case .noSigningKey?:
             return PGPComposeSigning.message(for: error)
-        case .keyExpired?, .keyRevoked?, .policyViolation?:
+        case .keyExpired?, .keyRevoked?, .keyMayBeRevoked?, .policyViolation?:
             // Signing too: most likely the signing key, said as signing
             // alone says it. Otherwise a key the message is encrypted to.
             return signing ? PGPComposeSigning.message(for: error)

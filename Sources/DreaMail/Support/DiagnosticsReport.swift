@@ -48,6 +48,8 @@ enum DiagnosticsReport {
         var aiProviderKinds: [String]
         var calendar: Bool
         var chat: Bool
+        /// How fast Chat's polling runs (`ChatPace`): numbers only.
+        var chatPace: String? = nil
         var pgp: Bool
         var mcp: Bool
         var offline: Bool
@@ -73,7 +75,7 @@ enum DiagnosticsReport {
         out.append("AI: \(onOff(input.ai))"
             + (input.ai && !kinds.isEmpty ? " (providers: \(kinds.joined(separator: ", ")))" : ""))
         out.append("Calendar: \(onOff(input.calendar))")
-        out.append("Chat: \(onOff(input.chat))")
+        out.append("Chat: \(onOff(input.chat))" + (input.chatPace.map { " (\($0))" } ?? ""))
         out.append("PGP: \(onOff(input.pgp))")
         out.append("MCP server: \(onOff(input.mcp))")
         out.append("")
@@ -159,12 +161,15 @@ enum DiagnosticsReport {
         return kept.reversed()
     }
 
+    /// Tried once per run of address characters, from its start.
     private static let addressPattern = try! NSRegularExpression(
-        pattern: #"[^\s<>"'(),;:=]+@[^\s<>"'(),;:=]+"#)
+        pattern: #"(?<![^\s<>"'(),;:=])[^\s<>"'(),;:=]+@[^\s<>"'(),;:=]+"#)
     /// A long run of token characters: an OAuth token, a key. `/` and `=`
-    /// end a run so API paths and `key=value` pairs stay readable.
+    /// end a run so API paths and `key=value` pairs stay readable. `{32}` and
+    /// `+`, not `{33,}`: that one runs out of stack on a very long run, and
+    /// then nothing is masked.
     private static let secretPattern = try! NSRegularExpression(
-        pattern: #"[A-Za-z0-9_\-+.]{33,}"#)
+        pattern: #"[A-Za-z0-9_\-+.]{32}[A-Za-z0-9_\-+.]+"#)
     private static let homePattern = try! NSRegularExpression(pattern: #"/Users/[^/\s]+"#)
 
     /// Last line of defence for every line of the report: addresses, long

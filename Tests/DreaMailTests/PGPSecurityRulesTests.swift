@@ -86,6 +86,8 @@ final class PGPSecurityRulesTests: XCTestCase {
                        PGPIndicator(tone: .neutral, reason: .unknownKey(keyID: "0x1234"),
                                     showsSignedMark: false, showsLock: false, render: .plain))
         XCTAssertEqual(signed([.keyNotValid(signer: alice)]).reason, .keyNotValid)
+        XCTAssertEqual(PGPDisplay.summary(signed([.keyNotValid(signer: alice)]))?.title,
+                       "Signed with an expired, revoked or possibly revoked key")
         XCTAssertEqual(signed([.unsupported]).reason, .unsupported)
         XCTAssertEqual(signed([.unknownKey(keyID: "X"), .good(signer: alice)]).reason,
                        .signed(address: "alice@example.org"))

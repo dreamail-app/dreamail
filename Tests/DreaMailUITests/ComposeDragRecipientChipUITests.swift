@@ -37,10 +37,9 @@ final class ComposeDragRecipientChipUITests: XCTestCase {
     /// Gmail: a double click edits a chip.
     func testDoubleClickingAChipEditsIt() {
         let app = openComposeWithChip()
-        element(app, "addressChip.To.ada@example.com").doubleClick()
-        XCTAssertTrue(UITestWait.until {
-            !self.element(app, "addressChip.To.ada@example.com").exists
-        }, "the chip opens for editing")
+        let chip = element(app, "addressChip.To.ada@example.com")
+        XCTAssertTrue(UITestWait.input("Edit the chip", until: { !chip.exists }) { chip.doubleClick() },
+                      "the chip opens for editing")
         let to = app.textFields.matching(identifier: "addressField.To").firstMatch
         XCTAssertEqual(to.value as? String, "ada@example.com")
     }

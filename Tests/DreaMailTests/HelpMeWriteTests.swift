@@ -64,7 +64,7 @@ final class HelpMeWriteTests: XCTestCase {
         XCTAssertFalse(compose.contains("if let notice = error {"))
         XCTAssertTrue(compose.contains("aiStopNotice = notice"))
         let fetch = try XCTUnwrap(compose.range(of: "private func writingStyle(excluding ids: Set<String>"))
-        let body = compose[fetch.upperBound...].prefix(1_200)
+        let body = compose[fetch.upperBound...].prefix(1_500)
         XCTAssertTrue(body.contains("let recipients = toTokens + ccTokens"), "chips only, never half-typed text")
         XCTAssertTrue(body.contains("cached: writingStyleCache[key]"))
         XCTAssertTrue(body.contains("try? await WritingStyle.read("))

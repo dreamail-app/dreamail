@@ -122,6 +122,22 @@ final class ChatScheduleTests: XCTestCase {
         XCTAssertTrue(try stored(q).isEmpty)
     }
 
+    /// Send now takes the conversation to its end; a message that goes out at
+    /// its time does not move someone reading further up.
+    func testOnlySendNowTakesTheViewToTheEnd() async throws {
+        let chat = shell()
+        let first = await scheduleDraft(chat, "at its time")
+        let second = await scheduleDraft(chat, "now", in: 3600)
+        XCTAssertTrue(first && second)
+        now = now.addingTimeInterval(60)
+        await chat.fireDue()
+        XCTAssertEqual(chat.outbox[bo]?.map(\.text), ["at its time"])
+        XCTAssertNil(chat.sends[bo])
+        await chat.sendNow(try XCTUnwrap(chat.scheduled(in: bo).first))
+        XCTAssertEqual(chat.outbox[bo]?.map(\.text), ["at its time", "now"])
+        XCTAssertEqual(chat.sends[bo], 1)
+    }
+
     func testMentionsGoOnTheWire() async throws {
         let chat = shell()
         chat.mentionPicks[bo] = [ChatCompose.Pick(token: "@Bo", user: "users/bo")]
