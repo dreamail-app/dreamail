@@ -741,7 +741,7 @@ extension MailStore {
                 let insertion = ThreadListOptimistic.insertionIndex(
                     for: updated, in: threads)
                 threads.insert(updated, at: insertion)
-                listWindowLimit = max(listWindowLimit, threads.count)
+                listWindowLimit += 1
             }
             return
         }
@@ -779,10 +779,14 @@ extension MailStore {
         // Mount the replacement first so optimistic removal cannot expose the
         // empty-state view, but leave unrelated mounted content untouched.
         if destinations.openedWasRemoved {
-            openDetail(destinations.openedId)
+            // From a notification with the window hidden: nothing opens (and
+            // loads its images) unseen, here or by the selection below.
+            openDetail(MainWindow.isHidden ? nil : destinations.openedId)
+            // Full-window mode with nothing open would keep search disabled.
+            if MainWindow.isHidden { threadFocusMode = false }
         }
         if destinations.selectedWasRemoved {
-            setSelectionFocus(destinations.selectedId, intent: .autoAdvance)
+            setSelectionFocus(destinations.selectedId, intent: MainWindow.isHidden ? .quiet : .autoAdvance)
         }
         interval.end(extraMeta: destinations.openedId == nil ? "empty" : "neighbor")
     }

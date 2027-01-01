@@ -130,6 +130,15 @@ final class AppShortcutTooltipTests: XCTestCase {
         XCTAssertEqual(removed, splits + 1, "every split view must drop the system toggle")
     }
 
+    /// ⌥⌘0 is bound once, by the View menu: the toolbar button is rebuilt
+    /// with every layout, and its key was dead until the toolbar changed again.
+    func testReadingPaneKeyIsBoundByTheMenuOnly() throws {
+        let files = try sourceFiles().filter { $0.name != "AppShortcuts.swift" }
+        XCTAssertEqual(files.filter { $0.text.contains(".appShortcut(.readingPane)") }.map(\.name), ["DreaMailApp.swift"])
+        let ui = try XCTUnwrap(files.first { $0.name == "ContentView.swift" }).text
+        XCTAssertTrue(ui.contains("shortcut: .readingPane)"), "the button's tooltip still shows it")
+    }
+
     /// Compose's split Send button shows its real shortcut; the arrow beside
     /// it says what it opens (the schedule picker).
     func testComposeSendButtonsHaveTooltips() throws {

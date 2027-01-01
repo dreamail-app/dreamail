@@ -802,6 +802,16 @@ enum CalendarPanelNewEvent {
         }
         return writable.first
     }
+
+    /// The calendars a new event's editor offers: the view's, and always
+    /// the draft's own, which another account's view does not have.
+    static func choices(_ writable: [CalendarPanelCalendarRecord], draft: CalendarEventDraft,
+                        all: [CalendarPanelCalendarRecord]) -> [CalendarPanelCalendarRecord] {
+        func isOwn(_ c: CalendarPanelCalendarRecord) -> Bool {
+            c.accountId == draft.accountId && c.calendarId == draft.calendarId
+        }
+        return writable.contains(where: isOwn) ? writable : writable + all.filter(isOwn)
+    }
 }
 
 // MARK: - Writes

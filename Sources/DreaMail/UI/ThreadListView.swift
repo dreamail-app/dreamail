@@ -42,6 +42,8 @@ enum GroupBy: String, CaseIterable {
 }
 
 struct ThreadListView: View {
+    /// A plain press on a row opens it: the reading pane is beside the list.
+    let opensOnPress: Bool
     @Environment(MailStore.self) var store
     // Deliberately no `ListFocusState` here. `ObservableObject` invalidation
     // is per object, so observing it re-ran this whole body on every ↓ / j:
@@ -51,6 +53,7 @@ struct ThreadListView: View {
     // `FocusedThreadRow` per row.
     @AppStorage("groupBy") private var groupByRaw = GroupBy.date.rawValue
     @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
+    @AppStorage(ListDensity.storageKey) private var densityRaw = ListDensity.compact.rawValue
     @AppStorage("priorityMode") private var priorityModeRaw = PrioritySplit.Mode.starred.rawValue
     @AppStorage("vipAlwaysPins") private var vipAlwaysPins = true
     /// 0 = all starred; default 7 = only pin threads from the last week.
@@ -194,6 +197,12 @@ struct ThreadListView: View {
 
     private func isCollapsed(_ title: String) -> Bool {
         store.selectedView == .labels && collapsedLabels.contains(title)
+    }
+
+    private func threadId(atTableRow row: Int) -> String? {
+        NeighborPrefetch.threadId(atTableRow: row, sections: grouped.map {
+            isCollapsed($0.0) ? [] : $0.1.map(\.id)
+        })
     }
 
     /// Everything `recomputeLayout` (and `groups()`) reads, as one value.
@@ -500,14 +509,31 @@ struct ThreadListView: View {
             .onAppear { recomputeLayout(scrollProxy: proxy) }
             // Every layout input in one comparison — see `LayoutInputs`.
             .onChange(of: layoutInputs) { recomputeLayout(scrollProxy: proxy) }
+            // A list not grouped by date loads more rows (`lookupDepth`).
+            .onChange(of: groupByRaw) { store.reloadThreads() }
             // A click on the current folder: back to the first row, as Gmail.
-            // A press on a row: its text is ready when the release opens it.
-            .background(ListScrollToTop(token: store.listScrollToTopToken) { row in
-                guard let id = NeighborPrefetch.threadId(atTableRow: row, sections: grouped.map {
-                    isCollapsed($0.0) ? [] : $0.1.map(\.id)
-                }) else { return }
-                store.warmPressedThread(id)
-            })
+            // A press on a row opens it, or only loads its text for the
+            // release (`RowPress`).
+            // The pointer resting on a row: the same, for a quicker click.
+            .background(ListScrollToTop(token: store.listScrollToTopToken, onPress: { press in
+                guard let id = threadId(atTableRow: press.row) else { return false }
+                let opens = press.opens(
+                    besidePane: opensOnPress,
+                    isSelected: store.selectedThreadId == id,
+                    isChecked: store.checkedThreadIds.contains(id),
+                    // A release opens the editor of a draft.
+                    isDraft: store.thread(withId: id)?.inDrafts ?? true,
+                    // An unstarred row of a hidden category leaves with the selection.
+                    movesRows: !store.starStateKeepIds.isEmpty,
+                    metrics: ThreadListMetrics(density: .from(raw: densityRaw), fontScale: fontScale))
+                if opens { store.openPressedThread(id) } else { store.warmPressedThread(id) }
+                return opens
+            }, onRelease: { row in
+                // Not when the list has moved and another row is there.
+                if let id = threadId(atTableRow: row), id == store.pressedThreadId { store.confirmPressedThread() }
+            }, onRest: { row in
+                if let id = threadId(atTableRow: row) { store.warmRestedThread(id) }
+            }))
             // A thread restored after an account switch: bring its row into view.
             .onChange(of: store.scrollToThreadId) {
                 guard let id = store.scrollToThreadId else { return }
@@ -2520,6 +2546,8 @@ struct FaviconView: View {
 
 /// Dense row: one line in a wide list, Gmail's three in a narrow one
 /// (`singleLineRow`, `wrappedRow`).
+///
+/// `RowPress` knows where the buttons are: move one, change it too.
 ///
 /// No `@EnvironmentObject` — observing MailStore made every ↓ re-render every
 /// visible row. Actions arrive as closures; body skips when `model` is equal.

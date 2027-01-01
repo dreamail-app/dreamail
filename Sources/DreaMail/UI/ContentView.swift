@@ -47,6 +47,8 @@ struct ContentView: View {
     /// Toolbar bridge for the split-compose conversation column.
     @State private var splitToolbarModel = ThreadToolbarModel()
     @State private var layoutMode: MailLayoutMode = .list
+    /// The layout kept while the window is resized (`LiveResizeHold`).
+    @State private var heldLayoutMode: MailLayoutMode?
     // Persisted so the layout survives relaunch, like the sidebar state.
     @AppStorage("readingPaneHidden") private var readingPaneHidden = false
     // Gmail-style (default): the conversation shows in a reading pane
@@ -77,6 +79,8 @@ struct ContentView: View {
     @AppStorage(CalendarPanelLayout.widthKey) private var calendarStoredWidth =
         Double(CalendarPanelLayout.defaultWidth)
     @State private var calendarPlacement: CalendarPanelLayout.Placement?
+    /// The event being written, kept while the layout rebuilds the panel.
+    @State private var calendarSession = CalendarPanelSession()
     /// The column the panel sits in, and the mailbox host, as last measured.
     @State private var calendarColumnWidth: CGFloat = 0
     @State private var calendarHostWidth: CGFloat = 0
@@ -186,7 +190,7 @@ struct ContentView: View {
                 enabled: store.showAskAI && AIFeatures.isEnabled)
             let panelWidth = askAIVisible
                 ? AskAILayout.panelWidth(hostWidth: proxy.size.width) : 0
-            let mode = MailLayout.mode(
+            let mode = heldLayoutMode ?? MailLayout.mode(
                 width: MailLayout.modeWidth(host: proxy.size.width, askAIPanel: panelWidth,
                                             stripShown: sidebarStripOnScreen),
                 readingPaneHidden: readingPaneHidden,
@@ -254,6 +258,7 @@ struct ContentView: View {
                 calendarHostWidth = proxy.size.width
             }
             .onChange(of: mode) { layoutMode = mode }
+            .modifier(LiveResizeHold(current: mode, held: $heldLayoutMode))
             .onChange(of: panelWidth) { askAIPanelWidth = panelWidth }
             .onChange(of: proxy.size.width) { calendarHostResized(proxy.size.width) }
         }
@@ -315,6 +320,8 @@ struct ContentView: View {
             ListFocusObserver(facts: $focusFacts, onFocusChange: handleListFocusChange)
             MenuFactsObserver()
             SearchClearObserver()
+            MainWindowCloseHook(changedSession: { calendarSession.editorHasChanges ? calendarSession : nil },
+                                onKey: { installViewCommands() })
         }
         // A click on the row that is already selected (e.g. the pre-highlighted
         // top row) produces no selection change — open it via this token.
@@ -340,13 +347,15 @@ struct ContentView: View {
                 readingPaneHidden: readingPaneHidden)
             if readingPaneHidden { store.threadFocusMode = false }
             else {
-                // Showing the pane from the full-window view puts the open
-                // conversation into it.
+                // The pane shows the conversation opened last, if it is still
+                // the selected one. A row only highlighted stays closed: the
+                // user never opened it, and its remote images would load.
+                // One being read full window stays, wherever the highlight is
+                // (with Ask AI open, j moves only that).
+                let reading = store.threadFocusMode
                 store.threadFocusMode = false
-                if let selected = store.selectedThreadId {
-                    detailSelectionTask?.cancel()
-                    store.openDetail(selected)
-                }
+                detailSelectionTask?.cancel()
+                if !reading, store.selectedThreadId != store.openedThreadId { store.openDetail(nil) }
             }
         }
         // The style changed in Settings, with no other change to follow.
@@ -406,7 +415,6 @@ struct ContentView: View {
         .onDisappear {
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             keyMonitor = nil
-            store.viewCommandHandler = nil
             detailSelectionTask?.cancel()
             detailSelectionTask = nil
         }
@@ -515,7 +523,7 @@ struct ContentView: View {
                 Label(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane",
                       systemImage: "sidebar.trailing")
             }
-            .appShortcut(.readingPane)
+            // Its key, ⌥⌘0, is the View menu's (DreaMailApp).
             // Explicit labels: in one toolbar item both buttons were read
             // now and then as "Hide Reading Pane" (macOS 27, UI test).
             .accessibilityLabel(readingPaneHidden ? "Show Reading Pane" : "Hide Reading Pane")
@@ -1238,7 +1246,7 @@ struct ContentView: View {
         } else if store.selectedView == .outbox {
             OutboxListView()
         } else {
-            ThreadListView()
+            ThreadListView(opensOnPress: layoutMode == .threePane)
         }
     }
 
@@ -1509,10 +1517,9 @@ private extension ContentView {
         showDefaultMailPrompt = true
     }
 
-    /// Gmail-style single-key shortcuts plus Cmd-K. Ignores events when a
-    /// text field, the search bar, or a sheet has focus.
-    private func installKeyMonitor() {
-        guard keyMonitor == nil else { return }
+    /// Again whenever the window becomes key: with two windows the commands
+    /// are the front one's, also after the other one closed.
+    private func installViewCommands() {
         store.viewCommandHandler = { command in
             switch command {
             case .open: openSelectedFromKeyboard()
@@ -1534,8 +1541,16 @@ private extension ContentView {
             default: break
             }
         }
+    }
+
+    /// Gmail-style single-key shortcuts plus Cmd-K. Ignores events when a
+    /// text field, the search bar, or a sheet has focus.
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        installViewCommands()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak store] event in
-            guard let store else { return event }
+            // Hidden: the key is for Settings, or for no window at all.
+            guard let store, !MainWindow.isHidden else { return event }
             // The notch pill's keys (its reply field, Esc) are its own.
             if event.window is NotchPanel { return event }
             // Settings is capturing a key for rebinding — don't run shortcuts.
@@ -2207,6 +2222,7 @@ private extension ContentView {
             return
         }
         detailSelectionTask?.cancel()
+        store.confirmPressedThread()
         store.openDetail(thread.id)
         if opensFullWindow { store.threadFocusMode = true }
     }
@@ -2399,6 +2415,8 @@ struct Sidebar: View {
                 // The account switcher lives in the rail (AccountRail).
                 Spacer(minLength: 0)
                 Button {
+                    // ⌘N with the window hidden: it comes back as it was.
+                    if MainWindow.isHidden { return MainWindow.show() }
                     store.openCompose(.init(replyTo: nil))
                 } label: {
                     // Monochrome like the sidebar glyphs: a borderless
@@ -3304,7 +3322,7 @@ private extension ContentView {
             Divider()
             // The demo's calendars come from its own integration, over a
             // fake transport and an in-memory database: never the network.
-            CalendarPanelView(integration: store.calendarPanelIntegration,
+            CalendarPanelView(session: calendarSession, integration: store.calendarPanelIntegration,
                               accountIds: store.accounts.map(\.id), scope: store.activeAccountId,
                               offline: store.isOffline, pushed: pushed,
                               onClose: { calendarShown = false },
@@ -3363,6 +3381,12 @@ private extension ContentView {
     /// stored flag, Ask AI and Calendar close each other.
     var calendarLayer: some View {
         interactionLayer
+            .background {
+                if CalendarFeatures.isEnabled {
+                    CalendarSessionWatch(session: calendarSession, integration: store.calendarPanelIntegration,
+                                         accountIds: store.accounts.map(\.id))
+                }
+            }
             .onChange(of: calendarShown) { calendarShownChanged() }
             .onChange(of: store.showAskAI) {
                 guard store.showAskAI else { return }
@@ -3373,6 +3397,24 @@ private extension ContentView {
                 // does not open.
                 CalendarPanelCloseGuard.shared.close({ calendarShown = false },
                                                      onKeep: { store.showAskAI = false })
+            }
+            // Here, not in the panel: Ask AI opening can change the layout,
+            // and the question would go with the old panel.
+            .alert("Discard unsaved changes?", isPresented: Binding(
+                get: { CalendarPanelCloseGuard.shared.asks(calendarSession) },
+                set: { shown in
+                    // Not when another window's question took its place.
+                    guard !shown, CalendarPanelCloseGuard.shared.asks(calendarSession) else { return }
+                    CalendarPanelCloseGuard.shared.keep()
+                })) {
+                Button("Cancel", role: .cancel) { CalendarPanelCloseGuard.shared.keep() }
+                    .accessibilityIdentifier("calendarDiscardKeep")
+                Button("Discard", role: .destructive) {
+                    calendarSession.inline = nil
+                    calendarSession.sheet = nil
+                    CalendarPanelCloseGuard.shared.discard()
+                }
+                .accessibilityIdentifier("calendarDiscardConfirm")
             }
             // A new layout (mode, peek, split compose) is a new column: the
             // panel is placed again in it.
@@ -3408,6 +3450,8 @@ private extension ContentView {
         } else {
             // A delete waiting out its Undo notice goes now, as Gmail's.
             store.sendCalendarUndo()
+            // Opened again, the panel starts on today with no editor.
+            calendarSession = CalendarPanelSession()
             DispatchQueue.main.async { closeCalendarPanel() }
         }
     }

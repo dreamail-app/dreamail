@@ -49,6 +49,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MemoryRelief.shared.notePeak()
     }
 
+    /// The Dock icon, or DreaMail opened again: the hidden main window comes
+    /// back (DEC-344), also with Settings or About open.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard MainWindow.isHidden else { return true }
+        MainWindow.show()
+        return false
+    }
+
     /// The Dock icon's menu (DEC-227): each account with its colour and the
     /// Dock badge's count for it, then New Message and Check for Mail.
     /// macOS adds the window list and its own items around it.
@@ -166,6 +174,17 @@ private struct CheckForUpdatesButton: View {
     }
 }
 
+/// SwiftUI's own ⌘N item would add a second window next to the hidden one.
+private struct NewWindowButton: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button("New Window", systemImage: "macwindow.badge.plus") {
+            if MainWindow.isHidden { MainWindow.show() } else { openWindow(id: "main") }
+        }
+        .keyboardShortcut("n", modifiers: .command)
+    }
+}
+
 @main
 struct DreaMailApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -182,6 +201,9 @@ struct DreaMailApp: App {
     @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
     // Same key and default as ContentView; ←/→ animate it the same way.
     @AppStorage("sidebarHidden") private var sidebarHidden = true
+    // Same keys and defaults as ContentView.
+    @AppStorage("readingPaneHidden") private var readingPaneHidden = false
+    @AppStorage(ThreadOpenStyle.storageKey) private var threadOpenStyleRaw = ThreadOpenStyle.defaultStyle.rawValue
     /// The Calendar side panel's open state (View › Show Calendar, ⌥⌘K).
     @AppStorage(CalendarPanelLayout.shownKey) private var calendarPanelShown = false
     @AppStorage(AppTheme.storageKey) private var appThemeRaw = AppTheme.system.rawValue
@@ -270,6 +292,7 @@ struct DreaMailApp: App {
                 Button("About DreaMail") { AboutPanel.show() }
                 CheckForUpdatesButton()
             }
+            CommandGroup(replacing: .newItem) { NewWindowButton() }
             CommandGroup(after: .newItem) {
                 Button("Sync All") { Task { await store.syncAll() } }
                     .appShortcut(.syncAll)
@@ -363,6 +386,21 @@ struct DreaMailApp: App {
                     sidebarHidden.toggle()
                 }
                 .appShortcut(.sidebar)
+                // ⌥⌘0 lives here, not on the toolbar button: every layout
+                // rebuilds that button in another column's toolbar, and the
+                // key did nothing right after (a fixed title, as the panels).
+                Toggle(isOn: Binding(get: { !readingPaneHidden }, set: {
+                    // The new layout rebuilds the column that holds a dialog,
+                    // with what was typed in it. Any window's: Settings can be
+                    // in front of the one with the dialog.
+                    if !NSApp.windows.contains(where: { DialogKeyOwnership.owns($0) }) { readingPaneHidden = !$0 }
+                })) {
+                    Label("Reading Pane", systemImage: "sidebar.trailing")
+                        .labelStyle(.titleAndIcon)
+                }
+                .appShortcut(.readingPane)
+                // The other styles have no reading pane.
+                .disabled(ThreadOpenStyle.resolved(storedRaw: threadOpenStyleRaw) != .readingPane)
                 Divider()
                 Button("Increase Text Size") {
                     fontScale = AppFontScale.step(fontScale, direction: 1)
@@ -409,7 +447,10 @@ struct DreaMailApp: App {
                 Divider()
             }
             CommandGroup(after: .help) {
-                Button("Keyboard Shortcuts") { store.showShortcutsHelp = true }
+                Button("Keyboard Shortcuts") {
+                    if MainWindow.isHidden { MainWindow.show() }
+                    store.showShortcutsHelp = true
+                }
             }
         }
         Settings {

@@ -308,7 +308,7 @@ final class NotchCenter {
         let window = store.sendWindow.map { (id: $0.undo.id, run: $0.undo.undo) }
         if NotchSend.undo(pillUndoId: undoId, window: window) {
             // The undone message is back in compose: show it.
-            NSApp.activate(ignoringOtherApps: true)
+            MainWindow.show()
         }
     }
 
