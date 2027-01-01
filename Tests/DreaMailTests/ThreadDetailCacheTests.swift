@@ -38,6 +38,66 @@ final class ThreadDetailCacheTests: XCTestCase {
         XCTAssertEqual(cache.totalCost, 0)
     }
 
+    // MARK: - An entry for a resting pointer
+
+    func testAPassingEntryPushesNothingOut() {
+        var cache = ThreadDetailLRU<Int>(capacity: 2, byteBudget: 100, cost: { $0 })
+        cache.insert(30, for: "opened")
+        cache.insert(30, for: "neighbour")
+        for row in ["r1", "r2", "r3"] { cache.insert(30, for: row, passing: true) }
+        XCTAssertEqual(cache.order, ["opened", "neighbour", "r3"], "one beside the others, the last row")
+        cache.insert(41, for: "large", passing: true)
+        XCTAssertEqual(cache.order, ["opened", "neighbour"], "over the bytes: it leaves, not they")
+        cache.insert(30, for: "r4", passing: true)
+        cache.insert(50, for: "next")
+        XCTAssertEqual(cache.order, ["neighbour", "next"], "an ordinary entry comes first")
+    }
+
+    func testOpeningAPassingEntryMakesItAnOrdinaryOne() {
+        for open in [{ $0.keep("r1") }, { _ = $0.value(for: "r1") }, { $0.insert(1, for: "r1") }]
+            as [(inout ThreadDetailLRU<Int>) -> Void] {
+            var cache = ThreadDetailLRU<Int>(capacity: 2)
+            cache.insert(1, for: "a")
+            cache.insert(1, for: "b")
+            cache.insert(1, for: "r1", passing: true)
+            open(&cache)
+            XCTAssertEqual(cache.order, ["b", "r1"])
+            cache.insert(1, for: "r2", passing: true)
+            XCTAssertEqual(cache.order, ["b", "r1", "r2"])
+            cache.insert(1, for: "b", passing: true)
+            XCTAssertNotEqual(cache.passing, "b", "never demoted")
+            cache.removeValue(for: "r2")
+            XCTAssertNil(cache.passing)
+        }
+    }
+
+    /// Through the repository: a row passed over is read once, then replaced.
+    func testARestingPointerLoadIsReplacedByTheNextOne() async throws {
+        let (repository, revisions) = try await seededRepository()
+        _ = await repository.payload(threadId: "thread", suppressingDrafts: [],
+                                     revision: revisions.revision(of: "thread"))
+        for row in ["r1", "r2"] {
+            _ = await repository.payload(threadId: row, suppressingDrafts: [],
+                                         revision: revisions.revision(of: row), passing: true)
+        }
+        var cached = await repository.cachedThreadIds()
+        XCTAssertEqual(cached, ["thread", "r2"])
+        await repository.keep(threadId: "r2")
+        _ = await repository.payload(threadId: "r3", suppressingDrafts: [],
+                                     revision: revisions.revision(of: "r3"), passing: true)
+        cached = await repository.cachedThreadIds()
+        XCTAssertEqual(cached, ["thread", "r2", "r3"])
+    }
+
+    func testAPayloadWithHeadersOnlyHasNoBody() {
+        func payload(_ message: Message) -> ThreadDetailPayload {
+            ThreadDetailPayload(messages: [message], attachmentsByMessageId: [:], bodyPrepByMessageId: [:])
+        }
+        XCTAssertFalse(payload(fixtureMessage(id: "m", labels: "INBOX")).hasBody)
+        XCTAssertTrue(payload(fixtureMessage(id: "m", labels: "INBOX", bodyText: "Hi")).hasBody)
+        XCTAssertTrue(payload(fixtureMessage(id: "m", labels: "INBOX", bodyHTML: "<p>Hi</p>")).hasBody)
+    }
+
     /// The budget counts what a cached payload really holds: the prepared
     /// documents are each about as large as the body they wrap.
     func testPayloadEstimatedBytesCountsPreparedDocuments() {
