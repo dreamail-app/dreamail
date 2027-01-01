@@ -51,6 +51,8 @@ struct ListScrollToTop: NSViewRepresentable {
         // MARK: Pointer at rest
 
         static let restDelay: TimeInterval = 0.08
+        /// Replaced only by the test: a real click would change its result.
+        var pressedButtons: () -> Int = { NSEvent.pressedMouseButtons }
         /// Where the pointer last moved, and the list's scroll offset then.
         private var lastMove: (point: NSPoint, offset: CGFloat?)?
 
@@ -73,7 +75,7 @@ struct ListScrollToTop: NSViewRepresentable {
         /// Not for a button held down, nor for rows that moved under a still
         /// pointer: only the pointer's next move asks again.
         @objc private func rested() {
-            guard let lastMove, lastMove.offset == scrollOffset, NSEvent.pressedMouseButtons == 0,
+            guard let lastMove, lastMove.offset == scrollOffset, pressedButtons() == 0,
                   let row = row(at: lastMove.point) else { return }
             onRest(row)
         }

@@ -178,6 +178,8 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
     func testOnlyARestingPointerReportsItsRow() throws {
         var rested: [Int] = []
         let (window, list, hook) = try realList(height: 160, onRest: { rested.append($0) })
+        var buttons = 0
+        hook.pressedButtons = { buttons }
         func move(to row: Int) throws {
             let frame = list.rect(ofRow: row)
             hook.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(
@@ -204,6 +206,12 @@ final class NeighborPrefetchTargetsTests: XCTestCase {
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)))
         wait()
         XCTAssertEqual(rested, [2], "the pointer left")
+
+        buttons = 1
+        try move(to: 1)
+        wait()
+        XCTAssertEqual(rested, [2], "a button held down")
+        buttons = 0
 
         try move(to: 1)
         let clip = try XCTUnwrap(list.enclosingScrollView?.contentView)
