@@ -805,8 +805,11 @@ code (`ComposePlacement`: gutters, card height, full-screen height).
     conversation is in view.
   - Not marked read while the window is in the background. A new message
     is not while the conversation is scrolled away from the bottom
-    [A Gmail]; it is when the user gets to the end. Opening marks
-    everything, also what is below the "Unread" line.
+    [A Gmail]; it is when the user gets to the end. The rule is the end
+    of the conversation, not that each message was on screen. Opening
+    marks everything there was, also what is below the "Unread" line; an
+    account switch that puts the conversation back does not.
+  - Not marked read while the card is only its title bar.
 - **Thread replies:** `SpaceReadState` does not cover them [V]. In v1 a
   thread reply counts as unread like any message by `createTime`. Google
   may show such a space as read when DreaMail shows it unread, or the
