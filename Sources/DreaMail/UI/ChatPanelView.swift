@@ -291,6 +291,7 @@ private struct ChatPanelFrameReader: NSViewRepresentable {
     func makeNSView(context: Context) -> FrameView {
         let view = FrameView()
         view.shell = shell
+        shell.cards.add(view)
         return view
     }
 

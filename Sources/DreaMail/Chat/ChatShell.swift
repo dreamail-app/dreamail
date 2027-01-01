@@ -408,16 +408,23 @@ final class ChatShell {
     /// for key routing.
     @ObservationIgnored var panelWindowFrame: CGRect = .zero
     @ObservationIgnored weak var panelWindow: NSWindow?
-    /// The panel's window can be seen: not covered, in the Dock, or behind a
-    /// dark or locked screen.
+    /// A view in each window's card: `panelWindow` is only the last one's, and
+    /// nil once any of them closes.
+    @ObservationIgnored let cards = NSHashTable<NSView>.weakObjects()
+    /// The windows showing the card, not only its title bar.
+    var cardWindows: [NSWindow] { cards.allObjects.compactMap(\.window) }
+    /// A window with the card can be seen (without cards, any of the app's):
+    /// not covered, in the Dock, or behind a dark or locked screen.
     var onScreen: Bool {
-        (panelWindow?.occlusionState.contains(.visible) ?? NSApp?.occlusionState.contains(.visible) ?? true)
-            && !ChatSound.screenLocked()
+        let windows = cardWindows
+        let visible = windows.isEmpty ? NSApp?.occlusionState.contains(.visible) ?? true
+            : windows.contains { $0.occlusionState.contains(.visible) }
+        return visible && !ChatSound.screenLocked()
     }
     /// The user has it in front: what marks messages read. A test sets it.
-    /// No window: the card shrank to its title bar beside a compose card.
+    /// No card: it shrank to its title bar beside a compose card.
     @ObservationIgnored lazy var inFront: () -> Bool = { [unowned self] in
-        (NSApp?.isActive ?? false) && panelWindow != nil && onScreen
+        (NSApp?.isActive ?? false) && !cardWindows.isEmpty && onScreen
     }
     /// A focusable view covering the card: where Esc in the compose box
     /// leaves the focus, so the next Esc still belongs to the panel.

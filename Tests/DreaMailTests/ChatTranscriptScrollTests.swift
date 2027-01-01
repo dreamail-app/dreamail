@@ -364,6 +364,21 @@ final class ChatTranscriptScrollTests: XCTestCase {
         XCTAssertTrue(shell.atEnd)
     }
 
+    /// The same in a conversation shorter than the view.
+    func testARestoredShortConversationIsRead() {
+        open(cached: (0..<3).map { message($0) })
+        chat.shown = false
+        settle()
+        shell.panelShown = true
+        unread = true
+        chat.cached.append(message(3, unread: true))
+        chat.shown = true
+        settle()
+        XCTAssertLessThan(scrollView.documentView!.frame.height, scrollView.frame.height + 1, "all in view")
+        XCTAssertTrue(shell.atEnd)
+        XCTAssertFalse(unread)
+    }
+
     // MARK: - Leaving the end, and coming back
 
     /// The last, tiny steps of a scroll are a scroll too: no size changed.
