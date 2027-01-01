@@ -2,9 +2,11 @@ import XCTest
 
 final class ThreadListPagingTests: XCTestCase {
     func testHasMore() {
-        XCTAssertTrue(ThreadListPaging.hasMore(fetchedCount: 100))
+        // DEC-343: a page is 50 conversations, Gmail web's default.
+        XCTAssertEqual(ThreadListPaging.pageSize, 50)
+        XCTAssertTrue(ThreadListPaging.hasMore(fetchedCount: 50))
         XCTAssertTrue(ThreadListPaging.hasMore(fetchedCount: 150))
-        XCTAssertFalse(ThreadListPaging.hasMore(fetchedCount: 99))
+        XCTAssertFalse(ThreadListPaging.hasMore(fetchedCount: 49))
         XCTAssertFalse(ThreadListPaging.hasMore(fetchedCount: 0))
         // Expanded window: full page at that depth still means "maybe more".
         XCTAssertTrue(ThreadListPaging.hasMore(fetchedCount: 200, pageSize: 200))
@@ -29,6 +31,41 @@ final class ThreadListPagingTests: XCTestCase {
         XCTAssertEqual(exact.count, 4)
         XCTAssertFalse(noMore, "exact pageSize without probe row → no more")
         XCTAssertEqual(ThreadListPaging.probeLimit(pageSize: 100), 101)
+        XCTAssertEqual(ThreadListPaging.probeLimit(), 51)
+    }
+
+    /// An account switch brings back the conversation left selected: the page
+    /// grows to hold it, down to the 100th row, as with pages of 100.
+    func testPageGrowsToShowARestoredConversation() {
+        let rows = (0..<101).map { n in
+            MailThread(
+                id: "t\(n)", accountId: "a", gmailThreadId: "t\(n)",
+                subject: "s", snippet: "", fromDisplay: "F",
+                lastDate: Date(timeIntervalSince1970: Double(1_000 - n)), isUnread: false, isStarred: false,
+                inInbox: true, inTrash: false, labelIds: "INBOX",
+                snoozeUntil: nil, participants: "F", messageCount: 1,
+                hasAttachment: false, reminderAt: nil)
+        }
+        func size(_ id: String?, from size: Int = 50) -> Int {
+            ThreadListPaging.pageSize(size, showing: id, in: rows)
+        }
+        XCTAssertEqual(size(nil), 50)
+        XCTAssertEqual(size("t3"), 50)
+        XCTAssertEqual(size("t49"), 50)
+        XCTAssertEqual(size("t50"), 51)
+        XCTAssertEqual(size("t99"), 100)
+        XCTAssertEqual(size("t100"), 50, "the probe row is not looked at")
+        XCTAssertEqual(size("gone"), 50)
+        XCTAssertEqual(size("t70", from: 200), 200, "a longer window stays")
+    }
+
+    /// The reload shows a page and looks further for both (`MailStore` cannot
+    /// be built in a unit test: read from the source).
+    func testReloadLooksPastThePage() throws {
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
+        XCTAssertTrue(store.contains("pageSize: max(windowLimit, ThreadListPaging.lookupDepth))"))
+        XCTAssertTrue(store.contains("ThreadListPaging.pageSize(windowLimit, showing: restoredId, in: result)"))
+        XCTAssertTrue(store.contains("in: Array(result.prefix(ThreadListPaging.lookupDepth)), mode: priorityMode"))
     }
 
     func testNextCursorFromLast() {

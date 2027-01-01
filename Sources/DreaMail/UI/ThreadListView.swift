@@ -500,6 +500,8 @@ struct ThreadListView: View {
             .onAppear { recomputeLayout(scrollProxy: proxy) }
             // Every layout input in one comparison — see `LayoutInputs`.
             .onChange(of: layoutInputs) { recomputeLayout(scrollProxy: proxy) }
+            // A list not grouped by date loads more rows (`lookupDepth`).
+            .onChange(of: groupByRaw) { store.reloadThreads() }
             // A click on the current folder: back to the first row, as Gmail.
             // A press on a row: its text is ready when the release opens it.
             .background(ListScrollToTop(token: store.listScrollToTopToken) { row in

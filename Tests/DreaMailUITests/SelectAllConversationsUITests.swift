@@ -2,7 +2,7 @@ import XCTest
 
 /// Gmail web's "Select all N conversations" (DEC-262) on the demo inbox,
 /// made larger than the list's first page (`DREAMAIL_DEMO_AMPLIFY`, the
-/// footer's auto-load off so the page stays 100 rows): the
+/// footer's auto-load off so the page stays 50 rows): the
 /// select-all box checks the loaded rows, the banner offers all of them, an
 /// archive asks first; Cancel leaves the Inbox as it was, OK empties it,
 /// rows never loaded included.

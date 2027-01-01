@@ -75,6 +75,17 @@ enum PriorityCandidates {
         return q.order(sql: ThreadListQuery.orderSQL)
     }
 
+    /// The VIP conversations Priority pins among `rows` (`PrioritySplit`).
+    /// They have no query of their own: a VIP is looked for in the newest
+    /// `ThreadListPaging.lookupDepth` rows, more than a page shows.
+    static func vips(in rows: [MailThread], mode: PrioritySplit.Mode, alwaysPin: Bool,
+                     maxCount: Int, activeVIP: Set<String>) -> [MailThread] {
+        guard mode == .vips || (mode != .off && alwaysPin) else { return [] }
+        return PrioritySplit.partition(
+            rows, mode: .vips, vipThreadIds: VIPMembership.threadIds(in: rows, activeVIP: activeVIP),
+            vipAlwaysPins: alwaysPin, maxCount: maxCount).priority
+    }
+
     /// Union `candidates` into `page` by thread id. Page rows win on conflict.
     /// Output stays sorted newest-first by the same key as the list query
     /// (`areInListOrder` is true when the first thread should appear before

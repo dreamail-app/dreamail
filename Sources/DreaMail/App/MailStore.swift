@@ -3864,10 +3864,14 @@ struct ComposeRequest: Identifiable {
         let activeVIP = activeVIPEmails
         // Search is single-window; mailbox views keep expanded load-more depth.
         // Probe limit = window + 1 so hasMore is exact (no phantom Load older).
+        let groupedByDate = view != .labels
+            && GroupBy.resolved(UserDefaults.standard.string(forKey: "groupBy") ?? "") == .date
         let windowLimit = search.isEmpty
-            ? max(ThreadListPaging.pageSize, listWindowLimit)
+            ? max(groupedByDate ? ThreadListPaging.pageSize : ThreadListPaging.lookupDepth, listWindowLimit)
             : ThreadListPaging.searchWindowLimit
-        let fetchLimit = ThreadListPaging.probeLimit(pageSize: windowLimit)
+        let fetchLimit = ThreadListPaging.probeLimit(
+            pageSize: max(windowLimit, ThreadListPaging.lookupDepth))
+        let restoredId = pendingThreadRestore?.threadId
         // Priority candidate fetch (inbox only): snapshot settings on MainActor.
         // Defaults match ThreadListView @AppStorage (starred / 7 days / 10).
         let priorityMode: PrioritySplit.Mode = {
@@ -3940,7 +3944,8 @@ struct ComposeRequest: Identifiable {
                             .limit(fetchLimit).fetchAll(db)
                     }
                 }
-                let (page, hasMore) = ThreadListPaging.splitPage(result, pageSize: windowLimit)
+                let (page, hasMore) = ThreadListPaging.splitPage(
+                    result, pageSize: ThreadListPaging.pageSize(windowLimit, showing: restoredId, in: result))
                 // Paging cursor from the unmerged page only — Priority merge
                 // can append older starred candidates that must not advance
                 // the Load-older watermark.
@@ -3961,6 +3966,11 @@ struct ComposeRequest: Identifiable {
                         exemptVIPs: vipAlwaysPins ? activeVIP : [])
                     listPage = PriorityCandidates.merge(
                         page: page, candidates: candidates)
+                }
+                if search.isEmpty, view == .inbox {
+                    listPage = PriorityCandidates.merge(page: listPage, candidates: PriorityCandidates.vips(
+                        in: Array(result.prefix(ThreadListPaging.lookupDepth)), mode: priorityMode,
+                        alwaysPin: vipAlwaysPins, maxCount: priorityMaxCount, activeVIP: activeVIP))
                 }
                 var projected = Set<String>()
                 if search.isEmpty ? view == .trash
@@ -4225,6 +4235,7 @@ struct ComposeRequest: Identifiable {
                 let existing = Set(self.threads.map(\.id))
                 let fresh = shownRows.filter { !existing.contains($0.id) }
                 self.threads.append(contentsOf: fresh)
+                self.continueDisplayOrder()
                 if !shownProjected.isSubset(of: self.trashViewProjectedIds) {
                     self.trashViewProjectedIds.formUnion(shownProjected)
                 }
@@ -4239,6 +4250,23 @@ struct ComposeRequest: Identifiable {
                 if !split.hasMore { self.loadOlderFromGmail(automatic: automatic) }
             }
         }
+    }
+
+    /// Keys, the Next button or auto-advance reached the last row listed:
+    /// load the next cached page, as scrolling there does, so they go on.
+    private func loadPastLastRow(_ id: String?) {
+        guard let id, id == displayOrder.last else { return }
+        continueDisplayOrder()
+        if id == displayOrder.last, listCursor != nil { loadMoreThreads(automatic: true) }
+    }
+
+    /// While a conversation fills the window the list is off screen, and no
+    /// layout pass adds the rows loaded since to `displayOrder`. Not in
+    /// Labels and Drafts, where the list leaves out some loaded rows.
+    private func continueDisplayOrder() {
+        guard selectedView != .labels, selectedView != .drafts else { return }
+        updateDisplayOrder(ThreadListNavigation.continued(displayOrder, with: threads.map(\.id)),
+                           prioritySectionIds: prioritySectionIds)
     }
 
     // MARK: - Older mail from Gmail (DEC-124)
@@ -5755,7 +5783,8 @@ struct ComposeRequest: Identifiable {
     }
 
     /// Home/End and ⌘↑/⌘↓: jump list focus to the first or last loaded
-    /// conversation. Only ids already in the list — never pages more in.
+    /// conversation. Only ids already in the list: the page that loads at
+    /// its end (`loadPastLastRow`) does not move the focus further.
     func jumpSelection(toEnd: Bool) {
         let order = selectionOrder
         guard let target = toEnd ? order.last : order.first else { return }
@@ -5786,6 +5815,9 @@ struct ComposeRequest: Identifiable {
             pendingSelectionIntent = intent
             selectedThreadId = id
         }
+        // Also when nothing moved: a reload can cancel the page's load, and
+        // the next key at the end asks for it again.
+        loadPastLastRow(id)
     }
 
     /// Every selection write records its intent in `setSelectionFocus` just
