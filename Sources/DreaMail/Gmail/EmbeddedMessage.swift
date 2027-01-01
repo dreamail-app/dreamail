@@ -71,15 +71,13 @@ struct EmbeddedMessage {
     /// boxed in by `contain:paint` on the block. Gmail scopes those sheets
     /// instead (DEC-125).
     static func withoutStyleSheets(_ html: String) -> String {
-        var s = html.replacingOccurrences(
-            of: #"<style\b[^>]*>[\s\S]*?</style\s*>"#, with: "",
-            options: [.regularExpression, .caseInsensitive])
         // An unclosed `<style>` would read the rest of the document as CSS.
-        s = s.replacingOccurrences(
-            of: #"</?(style|link)\b[^>]*>"#, with: "",
-            options: [.regularExpression, .caseInsensitive])
-        return s
+        LinearHTML.replacing(styleOrLinkTag, in: LinearHTML.replacing(LinearHTML.style, in: html, with: ""),
+                             with: "")
     }
+
+    private static let styleOrLinkTag = try! NSRegularExpression(
+        pattern: #"</?(style|link)\b[^>]*>"#, options: .caseInsensitive)
 
     /// The shown header lines that have a value, as (label, value).
     var headerLines: [(String, String)] {

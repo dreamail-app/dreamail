@@ -127,11 +127,11 @@ struct PGPKeySummary: Sendable, Equatable {
     /// User IDs as the key states them (e.g. `Name <addr@example.org>`),
     /// without revoked ones. None of them is verified: anyone can put any
     /// address in a key they make.
-    let userIDs: [String]
+    var userIDs: [String]
     var hasSecretKey: Bool
     let created: Date?
-    let expires: Date?
-    let validity: PGPKeyValidity
+    var expires: Date?
+    var validity: PGPKeyValidity
     /// The key signs under the outbound policy (DEC-097, DEC-230): the
     /// library's own verdict (`can_sign_outbound`) for some subkey or the
     /// primary key, false where it says nothing.
@@ -151,14 +151,29 @@ struct PGPKeySummary: Sendable, Equatable {
     /// made elsewhere, e.g. by GnuPG. It signs only once re-protected
     /// (`reprotectSecretKey`).
     var needsReprotection = false
+    /// A stored copy that cannot be read or trusted: never replaced, or
+    /// completed with a secret half, by an import. Its user IDs come from
+    /// its packets, unchecked (`inspect(stored:)`).
+    var isUnusableCopy = false
+    /// What an import reports: the file changed nothing in the stored
+    /// certificate; the library refused to merge the two, so both stored
+    /// halves were kept; the file's secret half lacks a part of the stored
+    /// one, which was kept.
+    var certificateUnchanged = false
+    var notUpdated = false
+    var secretHalfKept = false
 }
 
 /// A key's standing when the engine looked at it.
 enum PGPKeyValidity: String, Sendable, Equatable {
     case valid, expired, revoked
+    /// The stored copy holds a revocation the library does not count (or it
+    /// cannot read the copy): treated as revoked, never as proof (DEC-338).
+    case maybeRevoked
     /// A self-signature does not verify or uses a rejected hash: not stored.
     case broken
-    /// An algorithm the engine refuses (Ed448, X448): not stored.
+    /// An algorithm the engine refuses (Ed448, X448): not stored. Also a
+    /// stored key a newer library cannot read (`inspect(stored:)`).
     case unsupported
 }
 
@@ -220,6 +235,13 @@ enum PGPKeyImportError: Error, Equatable {
     case secretKeyInPublicImport
     /// The import ran but the account's key list does not show the key.
     case notListed
+}
+
+/// The copy of a key stored in the account cannot be read or trusted: it is
+/// not exported, and an import does not replace it.
+struct PGPStoredKeyUnreadable: Error, Equatable {
+    /// What is known of the stored copy, a revocation first.
+    let validity: PGPKeyValidity
 }
 
 /// "Export public key…" refused to write anything.

@@ -1101,8 +1101,7 @@ struct CalendarPanelView: View {
                                 Label {
                                     Text(entry.name)
                                 } icon: {
-                                    Image(systemName: "circle.fill")
-                                        .foregroundStyle(Self.color(entry.colorHex))
+                                    Image(nsImage: AccountLabelColor.dotImage(hex: entry.colorHex, accountId: account))
                                 }
                             }
                             .accessibilityIdentifier("calendarPicker.\(account).\(entry.calendarId)")

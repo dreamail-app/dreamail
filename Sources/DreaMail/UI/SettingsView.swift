@@ -453,7 +453,8 @@ struct DiagnosticsSettings: View {
     }
 
     private func refresh() async {
-        report = await store.diagnosticsReport(chat: ChatFeatures.isEnabled)
+        report = await store.diagnosticsReport(chat: ChatFeatures.isEnabled,
+                                               chatPace: ChatFeatures.isEnabled ? ChatIntegration.shared.pace.text : nil)
         status = nil
     }
 
@@ -2738,7 +2739,7 @@ struct AISettings: View {
                         .accentTextTint()
                         .accessibilityIdentifier("settings.aiSeeWhatIsSent")
                 } footer: {
-                    Text("Help me write and writing suggestions follow your messages to the same people; this adds your other sent messages when those are few. A hosted model gets a description of your habits in place of those messages.")
+                    Text("Help me write and writing suggestions follow your messages to the same people; this adds your other sent messages when those are few. A hosted model gets a description of your habits in place of those messages, with your “Send as” name if you sign with it.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -3599,7 +3600,7 @@ private struct WritingHabitsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("What a hosted model is told about how you write").font(.headline)
-            Text("Worked out on this Mac when you write and not saved. This is for a new message: the language and tone of your draft and of the conversation, which are sent too, can change which messages are used.")
+            Text("Worked out on this Mac when you write and not saved. This is for a new message: the language and tone of your draft and of the conversation, which are sent too, can change which messages are used; its signature and From address can change the line with your name.")
                 .fixedSize(horizontal: false, vertical: true)
                 .font(.caption).foregroundStyle(.secondary)
             Form {

@@ -49,15 +49,19 @@ enum Markdown {
         if text.contains("~~") { return true }
         // An indented line (⌘]): only the HTML part can keep the indent.
         if text.range(of: #"(?m)^ {2,}\S"#, options: .regularExpression) != nil { return true }
-        if text.range(of: underlinePattern, options: .regularExpression) != nil { return true }
-        if text.range(of: #"\[.+?\]\(.+?\)"#, options: .regularExpression) != nil { return true }
+        // `(?>…)`: only the first opening of a line is tried, as the text
+        // after it holds all the text after a later one.
+        if text.range(of: #"(?:^|\n)(?>[^\n]*?<u>)[^\n]+?</u>"#, options: .regularExpression) != nil { return true }
+        if text.range(of: #"(?m)^(?>.*?\[)(?>.+?\]\().+?\)"#, options: .regularExpression) != nil { return true }
         if text.range(of: #"(?m)^#{1,6}\s+\S"#, options: .regularExpression) != nil { return true }
         if text.range(of: #"(?m)^>\s"#, options: .regularExpression) != nil { return true }
         // Lists: require ≥2 consecutive items so a sign-off like `- Ron` or a
-        // lone `2026. …` line doesn't force an HTML part.
-        if text.range(of: #"(?m)^(\s*[-*+])\s+\S.*\n(\s*[-*+])\s+\S"#,
+        // lone `2026. …` line doesn't force an HTML part. Only horizontal
+        // space before the item: with `\s*` a run of blank lines is read
+        // again from each of them.
+        if text.range(of: #"(?m)^([\t\p{Zs}]*[-*+])\s+\S.*\n(\s*[-*+])\s+\S"#,
                       options: .regularExpression) != nil { return true }
-        if text.range(of: #"(?m)^(\s*\d+\.)\s+\S.*\n(\s*\d+\.)\s+\S"#,
+        if text.range(of: #"(?m)^([\t\p{Zs}]*\d+\.)\s+\S.*\n(\s*\d+\.)\s+\S"#,
                       options: .regularExpression) != nil { return true }
         // Inline code, but not a bare backtick (typo).
         if text.range(of: #"`[^`\n]+`"#, options: .regularExpression) != nil { return true }
@@ -97,6 +101,8 @@ enum Markdown {
 
         var html: [String] = []
         var i = 0
+        /// False once an opening `$$` found no closing one: no later one can.
+        var mathCloses = true
         while i < lines.count {
             let line = lines[i]
 
@@ -138,7 +144,7 @@ enum Markdown {
                 var chunk = trimmed == "$$" ? "" : String(trimmed.dropFirst(2))
                 var j = i + 1
                 var closed = false
-                while j < lines.count {
+                while mathCloses, j < lines.count {
                     let t = lines[j].trimmingCharacters(in: .whitespaces)
                     if t.hasSuffix("$$") {
                         let inner = t == "$$" ? "" : String(t.dropLast(2))
@@ -157,6 +163,7 @@ enum Markdown {
                     i = j
                     continue
                 }
+                mathCloses = false
                 // No closer — emit the opening line as a normal paragraph and
                 // advance (must not fall through or `i` stalls forever on `$$`).
                 html.append(dirBlock("p", text: line, inner: inlineHTML(line)))
@@ -576,7 +583,7 @@ enum Markdown {
     /// One line of `plainText`. Code, math and URLs are set aside first so
     /// the emphasis rules never touch them (`snake_case` in a URL).
     private static func inlinePlainText(_ text: String, emphasis: String) -> String {
-        var work = text.replacingOccurrences(of: "\u{FFFC}", with: "")
+        var work = text.replacingOccurrences(of: "\u{FFFC}", with: "", options: .literal)
         var protected: [String] = []
         func protect(_ kept: String) -> String {
             protected.append(kept)
@@ -606,10 +613,7 @@ enum Markdown {
         if emphasis.isEmpty {
             work = replaceAll(work, regex: CompiledPattern.italicStar) { $0[2] }
         }
-        for (index, kept) in protected.enumerated().reversed() {
-            work = work.replacingOccurrences(of: "\u{FFFC}\(index)\u{FFFC}", with: kept)
-        }
-        return work
+        return restored(work, protected[...])
     }
 
     /// ⌘U over several lines: each non-empty line gets its own `<u>…</u>`
@@ -1034,13 +1038,10 @@ enum Markdown {
     }
 
     private static func stripListMarker(_ line: String) -> String {
-        var t = line
-        while t.hasPrefix(" ") || t.hasPrefix("\t") { t.removeFirst() }
-        if let c = t.first, c == "-" || c == "*" || c == "+" {
-            t.removeFirst()
-            while t.hasPrefix(" ") || t.hasPrefix("\t") { t.removeFirst() }
-        }
-        return t
+        func unindented(_ s: Substring) -> Substring { s.drop { $0 == " " || $0 == "\t" } }
+        let t = unindented(line[...])
+        if let c = t.first, c == "-" || c == "*" || c == "+" { return String(unindented(t.dropFirst())) }
+        return String(t)
     }
 
     /// The number typed before the `.` of an ordered item; nil when it does
@@ -1056,8 +1057,9 @@ enum Markdown {
 
     /// Inline markdown → HTML. Order matters: protect code/math first.
     static func inlineHTML(_ text: String) -> String {
-        // Strip object-replacement chars so pasted U+FFFC can't alias placeholders.
-        var work = text.replacingOccurrences(of: "\u{FFFC}", with: "")
+        // Strip object-replacement chars so pasted U+FFFC can't alias placeholders
+        // (`.literal`: also one that a combining mark follows).
+        var work = text.replacingOccurrences(of: "\u{FFFC}", with: "", options: .literal)
         var protected: [String] = []
 
         func protect(_ html: String) -> String {
@@ -1119,13 +1121,19 @@ enum Markdown {
         }
 
         // Escape remaining plain text, restore protected spans.
-        // Descending index order: later spans may nest earlier placeholders
-        // (e.g. `**see `x` here**` → strong wraps a code placeholder).
-        var out = escapeHTML(work)
-        for (idx, html) in protected.enumerated().reversed() {
-            out = out.replacingOccurrences(of: "\u{FFFC}\(idx)\u{FFFC}", with: html)
-        }
-        return out
+        return restored(escapeHTML(work), protected[...])
+    }
+
+    /// `text` with each U+FFFC-index-U+FFFC replaced by that protected span.
+    /// A span may hold earlier ones only (`**see `x` here**` → strong wraps a
+    /// code placeholder). Every other piece between U+FFFC is an index.
+    private static func restored(_ text: String, _ protected: ArraySlice<String>) -> String {
+        text.unicodeScalars.split(separator: "\u{FFFC}", omittingEmptySubsequences: false).enumerated()
+            .map { index, piece in
+                guard index % 2 == 1, let span = Int(String(piece)), protected.indices.contains(span)
+                else { return String(piece) }
+                return restored(protected[span], protected[..<span])
+            }.joined()
     }
 
     private static func renderInlineMath(_ latex: String) -> String {
@@ -1171,11 +1179,14 @@ enum Markdown {
         static let displayMath = compile(#"\$\$([^$]+)\$\$"#)
         static let inlineMath = compile(Markdown.inlineMathPattern)
         /// One level of balanced parentheses in the URL (`…/Foo_(bar)`).
-        static let link = compile(#"\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)"#)
+        /// The last alternative takes a `[` that starts no link up to the
+        /// next `]`: read once however many `[` are before it.
+        static let link = compile(#"\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\[[^\]]*"#)
         static let boldStar = compile(Markdown.boldStarPattern)
         static let boldUnderscore = compile(Markdown.boldUnderscorePattern)
         static let strikethrough = compile(#"~~([^~\n]+)~~"#)
-        static let underline = compile(Markdown.underlinePattern)
+        /// The last alternative: a `<u>` that no `</u>` closes on its line.
+        static let underline = compile(Markdown.underlinePattern + #"|<u>[^\n]*"#)
         static let italicStar = compile(Markdown.italicStarPattern)
         static let italicUnderscore = compile(Markdown.italicUnderscorePattern)
 
@@ -1184,21 +1195,24 @@ enum Markdown {
         }
     }
 
-    /// Regex replace with capture groups as [full, g1, g2, ...].
+    /// Regex replace with capture groups as [full, g1, g2, ...]. A match
+    /// without group 1 (the alternative that only skips text) stays as it is.
     private static func replaceAll(_ input: String, regex: NSRegularExpression,
                                    with transform: ([String]) -> String) -> String {
         let ns = input as NSString
         let matches = regex.matches(in: input, range: NSRange(location: 0, length: ns.length))
-        var result = input
-        for match in matches.reversed() {
+        var result = ""
+        var copied = 0
+        for match in matches where match.numberOfRanges == 1 || match.range(at: 1).location != NSNotFound {
             var groups: [String] = []
             for g in 0..<match.numberOfRanges {
                 let r = match.range(at: g)
                 groups.append(r.location == NSNotFound ? "" : ns.substring(with: r))
             }
-            guard let range = Range(match.range, in: result) else { continue }
-            result.replaceSubrange(range, with: transform(groups))
+            result += ns.substring(with: NSRange(location: copied, length: match.range.location - copied))
+                + transform(groups)
+            copied = NSMaxRange(match.range)
         }
-        return result
+        return result + ns.substring(from: copied)
     }
 }
