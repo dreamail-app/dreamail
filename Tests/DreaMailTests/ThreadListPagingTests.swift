@@ -165,6 +165,18 @@ final class ThreadListPagingTests: XCTestCase {
         XCTAssertEqual(sections.map { $0.1.map(\.id) }, [["1"], ["0", "3"], ["2", "4"], ["5"], ["6"]])
     }
 
+    /// The older-mail footer waits for the first rows, and only for those: an
+    /// empty list keeps it (the list view cannot be built here: read from the
+    /// source).
+    func testOlderFooterComesAfterTheRows() throws {
+        let list = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ThreadListView.swift")
+        XCTAssertTrue(list.contains("rowsPending: grouped.isEmpty && !visibleThreads.isEmpty,"))
+        XCTAssertTrue(list.contains("&& lhs.rowsPending == rhs.rowsPending"))
+        let pending = try XCTUnwrap(list.range(of: "        if rowsPending {"))
+        let footers = try XCTUnwrap(list.range(of: "} else if store.olderMailOffline {"))
+        XCTAssertLessThan(pending.lowerBound, footers.lowerBound)
+    }
+
     func testNeighborPrefetch() {
         let order = ["a", "b", "c"]
         let mid = NeighborPrefetch.neighbors(selected: "b", in: order)
