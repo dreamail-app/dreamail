@@ -6,10 +6,189 @@ on:
         description: Released tag or commit to compare with the selected ref
         required: true
         default: v0.6.0
+      clients:
+        description: "Instead, on a branch: compare with other mail clients, of dreamail thunderbird betterbird flectar nimbra"
+        required: false
+        default: ''
+      dreamail_ref:
+        description: "With clients: the commit of DreaMail to build, 40 characters (default: v0.14.6). Without dreamail in clients it is only built, for the next run"
+        required: false
+        default: ''
+      quick:
+        description: "With clients: only the set-up, two launches and a few clicks"
+        type: boolean
+        default: false
+      minutes:
+        description: "With clients: minutes the job may take"
+        required: false
+        default: '60'
 permissions:
   contents: read
 jobs:
+  # DreaMail and other mail clients on one runner (docs/performance.md). Never
+  # on main: it runs other people's apps, and main's caches reach every pull request.
+  clients:
+    if: inputs.clients != '' && github.ref != 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: ${{ fromJSON(inputs.minutes || '60') }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      WORK: /Users/Shared/clients
+      JOB_MINUTES: ${{ inputs.minutes }}
+      QUICK: ${{ inputs.quick }}
+      DREAMAIL_REF: ${{ inputs.dreamail_ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Measuring tools
+        run: |
+          mkdir -p "$WORK"
+          date +%s > "$WORK/started"
+          bash scripts/benchmarks/clients/prepare.sh tools "$WORK"
+      - name: Display and screen capture
+        if: ${{ !cancelled() }}
+        run: bash scripts/benchmarks/clients/prepare.sh display "$WORK"
+      # The mailbox and the app that holds it, kept between runs of a branch.
+      - name: Restore what an earlier run built
+        id: built
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /Users/Shared/clients/Maildir
+            /Users/Shared/clients/mail.json
+            /Users/Shared/clients/DreaMailBench.app
+            /Users/Shared/clients/dreamail-ref
+          key: clients-${{ inputs.dreamail_ref || 'v0.14.6' }}-${{ hashFiles('scripts/benchmarks/clients/prepare.sh', 'scripts/benchmarks/clients/BenchMailbox.swift', 'scripts/benchmarks/clients/mailbox.py') }}
+      - name: Mailbox and mail server
+        if: ${{ !cancelled() }}  # DreaMail needs no server
+        run: |
+          bash scripts/benchmarks/clients/prepare.sh mailbox "$WORK"
+          bash scripts/benchmarks/clients/prepare.sh server "$WORK"
+      # Only if no earlier run kept it. Setting the other apps up is not
+      # timed, so the build may run beside it.
+      - name: Build DreaMail, set the other apps up
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' dreamail ') }}
+        env:
+          CLIENTS: ${{ inputs.clients }}
+        run: |
+          if [[ -d "$WORK/DreaMailBench.app" ]]; then
+            ditto "$WORK/DreaMailBench.app" /Applications/DreaMailBench.app
+            exit 0
+          fi
+          bash .github/scripts/install-xcodegen.sh
+          bash scripts/benchmarks/clients/prepare.sh build "$WORK" > "$WORK/out/build.log" 2>&1 &
+          build=$!
+          read -r -a apps <<< "$CLIENTS"
+          others=()
+          for app in "${apps[@]}"; do [[ "$app" == dreamail ]] || others+=("$app"); done
+          python3 -u scripts/benchmarks/clients/compare.py "$WORK" setup "${others[@]}"
+          wait "$build" || { tail -40 "$WORK/out/build.log"; echo "::warning::DreaMail did not build"; }
+          ditto "$WORK/DreaMailBench.app" /Applications/DreaMailBench.app
+      # The most important first. Each one is kept as soon as it is measured,
+      # and one that fails or hangs takes nothing from the others.
+      - name: Measure DreaMail
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' dreamail ') }}
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure dreamail
+      - name: Upload DreaMail
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' dreamail ') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-dreamail
+          path: |
+            /Users/Shared/clients/out/dreamail
+            /Users/Shared/clients/results.json
+          retention-days: 14
+      - name: Measure Thunderbird
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' thunderbird ') }}
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure thunderbird
+      - name: Upload Thunderbird
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' thunderbird ') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-thunderbird
+          path: |
+            /Users/Shared/clients/out/thunderbird
+            /Users/Shared/clients/results.json
+          retention-days: 14
+      - name: Measure Betterbird
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' betterbird ') }}
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure betterbird
+      - name: Upload Betterbird
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' betterbird ') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-betterbird
+          path: |
+            /Users/Shared/clients/out/betterbird
+            /Users/Shared/clients/results.json
+          retention-days: 14
+      - name: Measure Flectar
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' flectar ') }}
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure flectar
+      - name: Upload Flectar
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' flectar ') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-flectar
+          path: |
+            /Users/Shared/clients/out/flectar
+            /Users/Shared/clients/results.json
+          retention-days: 14
+      - name: Measure Nimbra
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' nimbra ') }}
+        timeout-minutes: 16
+        run: python3 -u scripts/benchmarks/clients/compare.py "$WORK" measure nimbra
+      - name: Upload Nimbra
+        if: ${{ !cancelled() && contains(format(' {0} ', inputs.clients), ' nimbra ') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients-nimbra
+          path: |
+            /Users/Shared/clients/out/nimbra
+            /Users/Shared/clients/results.json
+          retention-days: 14
+      - name: Build DreaMail for the next run
+        if: ${{ !cancelled() && inputs.dreamail_ref != '' && !contains(format(' {0} ', inputs.clients), ' dreamail ') }}
+        run: |
+          bash .github/scripts/install-xcodegen.sh
+          bash scripts/benchmarks/clients/prepare.sh build "$WORK" > "$WORK/out/build.log" 2>&1 || { tail -40 "$WORK/out/build.log"; exit 1; }
+      - name: Is there a build to keep?
+        id: build
+        if: ${{ !cancelled() && steps.built.outputs.cache-hit != 'true' }}
+        run: if [[ -d "$WORK/DreaMailBench.app" ]]; then echo "app=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Keep the build for the next run
+        if: ${{ !cancelled() && steps.build.outputs.app == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /Users/Shared/clients/Maildir
+            /Users/Shared/clients/mail.json
+            /Users/Shared/clients/DreaMailBench.app
+            /Users/Shared/clients/dreamail-ref
+          key: ${{ steps.built.outputs.cache-primary-key }}
+      - name: Report
+        if: always()
+        run: |
+          set -o pipefail
+          python3 scripts/benchmarks/clients/compare.py "$WORK" report | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload pictures and results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clients
+          path: |
+            /Users/Shared/clients/out
+            /Users/Shared/clients/results.json
+            /Users/Shared/clients/mailserver/greenmail.log
+          retention-days: 14
   compare:
+    if: inputs.clients == ''
     runs-on: xcode-27
     timeout-minutes: 45
     env:
