@@ -96,4 +96,60 @@ final class ComposeKeyOwnershipTests: XCTestCase {
         XCTAssertFalse(again(pending: false, edited: search, whenAsked: search))
         XCTAssertFalse(again(pending: false, edited: nil))
     }
+
+    /// An answer that arrives by itself never takes the caret from the field
+    /// being typed into; a click or a key that asks for the body does.
+    func testALateAnswerLeavesTheCaretInTheEditedField() {
+        let body = NSObject(), passphrase = NSObject()
+        func may(late: Bool, edited: NSObject?) -> Bool {
+            ComposeKeyOwnership.bodyMayTakeCaret(late: late, edited: edited, body: body)
+        }
+        XCTAssertFalse(may(late: true, edited: passphrase))
+        XCTAssertTrue(may(late: true, edited: nil), "nothing is being edited")
+        XCTAssertTrue(may(late: true, edited: body))
+        XCTAssertTrue(may(late: false, edited: passphrase), "Reply, clicked while a field has the caret")
+    }
+
+    /// What arrives after a wait asks as `late`: an AI answer, a Drive
+    /// upload, a save or send that failed.
+    func testWhatArrivesAfterAWaitAsksForTheCaretAsLate() throws {
+        let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        for name in ["abortFinish", "applyAIVersion"] {
+            let function = try Self.function(name, in: view)
+            XCTAssertTrue(function.contains("focusBody(late: true)"), name)
+            XCTAssertFalse(function.contains("focusBody()"), name)
+        }
+        XCTAssertTrue(try Self.function("runDrive", in: view).contains(".link, late: true)"))
+        let insert = try Self.function("insertFromDrive", in: view)
+        XCTAssertTrue(insert.contains("focusBody(late: late)"))
+        XCTAssertFalse(insert.contains("bodyFocused = true"))
+    }
+
+    /// The caret comes on the next turn, not only after the 150 ms of the
+    /// second request: keys typed in between would be mailbox shortcuts.
+    func testTheBodyAsksForTheCaretOnTheNextTurn() throws {
+        let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        let focus = try Self.function("focusBody", in: view)
+        let first = try XCTUnwrap(focus.range(of: "DispatchQueue.main.async {"), "asked on the next turn")
+        let request = try XCTUnwrap(focus.range(of: "bodyFocused = true"))
+        let fallback = try XCTUnwrap(focus.range(of: "DispatchQueue.main.asyncAfter("), "and once more after a beat")
+        XCTAssertLessThan(first.lowerBound, request.lowerBound)
+        XCTAssertLessThan(request.lowerBound, fallback.lowerBound, "not only after the delay")
+    }
+
+    /// A message with a recipient or text already in it (a `mailto:` link)
+    /// starts in the body: To must not take the caret back 100 ms later.
+    func testToDoesNotTakeTheCaretOfAPrefilledMessage() throws {
+        let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        let to = try XCTUnwrap(view.range(of: #"TokenAddressField\(label: "To"[\s\S]*?autoFocus:[\s\S]*?\)\)"#,
+                                       options: .regularExpression))
+        XCTAssertTrue(view[to].hasSuffix("&& !request.isPrefilled))"), String(view[to]))
+    }
+
+    /// The source of one method of a type, up to its closing brace.
+    private static func function(_ name: String, in source: String) throws -> Substring {
+        let start = try XCTUnwrap(source.range(of: "    private func \(name)("), name)
+        let end = try XCTUnwrap(source.range(of: "\n    }\n", range: start.lowerBound..<source.endIndex), name)
+        return source[start.lowerBound..<end.upperBound]
+    }
 }

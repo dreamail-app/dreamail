@@ -405,7 +405,7 @@ struct ComposeView: View {
         if hasContent { scheduleAutosave() }
         // beginFinish resigned focus so mailbox keys would work; put the
         // caret back so the re-enabled card is usable without a click.
-        focusBody()
+        focusBody(late: true)
     }
 
     /// Dismiss this card only if it is still the store's active request.
@@ -499,27 +499,35 @@ struct ComposeView: View {
     /// Never re-arm focus after `beginFinish` — a delayed re-steal on an
     /// still-editable body would make `TextFocus.isEditing` swallow mailbox
     /// keys (post-Send archive) until the card unmounts.
-    private func focusBody() {
-        var asked = false
-        var editedWhenAsked: NSResponder?
-        func ask() {
-            guard !didFinish, store.composeRequest?.id == request.id, !isMinimized else { return }
-            let body = formatTarget.textView
-            let edited = TextFocus.edited(body?.window?.firstResponder)
-            if !asked {
-                asked = true
-                editedWhenAsked = edited
-                bodyFocused = true
-            } else if ComposeKeyOwnership.asksAgainForBody(
-                pending: bodyFocused, edited: edited, whenAsked: editedWhenAsked, body: body) {
-                body?.window?.makeFirstResponder(body)
-            } else if edited !== body {
-                // Another field has the caret: a later update must not take it.
-                bodyFocused = false
+    ///
+    /// `late`: for what arrives on its own after a wait (an AI answer, an
+    /// upload, a save that failed). A field edited meanwhile keeps the caret.
+    private func focusBody(late: Bool = false) {
+        func edited() -> NSResponder? {
+            // The body has no window yet on the first turn of a new card.
+            TextFocus.edited((formatTarget.textView?.window ?? NSApp.keyWindow)?.firstResponder)
+        }
+        func isOnScreen() -> Bool {
+            !didFinish && store.composeRequest?.id == request.id && !isMinimized
+        }
+        DispatchQueue.main.async {
+            let whenAsked = edited()
+            guard isOnScreen(), ComposeKeyOwnership.bodyMayTakeCaret(
+                late: late, edited: whenAsked, body: formatTarget.textView) else { return }
+            bodyFocused = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                guard isOnScreen() else { return }
+                let body = formatTarget.textView
+                let now = edited()
+                if ComposeKeyOwnership.asksAgainForBody(
+                    pending: bodyFocused, edited: now, whenAsked: whenAsked, body: body) {
+                    body?.window?.makeFirstResponder(body)
+                } else if now !== body {
+                    // Another field has the caret: a later update must not take it.
+                    bodyFocused = false
+                }
             }
         }
-        DispatchQueue.main.async(execute: ask)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: ask)
     }
 
     /// Inlines the collapsed quote into the editor, making it editable.
@@ -3825,7 +3833,7 @@ struct ComposeView: View {
         helpMeWriteHistory.add(version.text, replacing: replaced)
         helpMeWritePrompt = ""
         setBody(updated, caretUTF16: version.caretUTF16)
-        focusBody()
+        focusBody(late: true)
     }
 
     /// Undo / Redo of the prompt bar: the previous or next version in place
@@ -5386,7 +5394,7 @@ struct ComposeView: View {
         ZStack {
             Color.clear.sheet(isPresented: unlessParked($drivePicker)) {
                 DriveInsertSheet(accountId: signingAccountId,
-                                 onInsert: insertFromDrive,
+                                 onInsert: { insertFromDrive($0, $1) },
                                  onUpload: { urls in loadThenUpload(urls) })
             }
             // Cancel leaves the card as it is, unsent. The send goes once the
@@ -5441,7 +5449,7 @@ struct ComposeView: View {
             Task { @MainActor in
                 defer { driveBusy -= 1 }
                 do {
-                    insertFromDrive(try await store.uploadToDrive(files, accountId: account), .link)
+                    insertFromDrive(try await store.uploadToDrive(files, accountId: account), .link, late: true)
                 } catch DriveError.notGranted {
                     drivePending = action
                 } catch {
@@ -5464,12 +5472,12 @@ struct ComposeView: View {
     }
 
     /// Picked files: links at the caret, or their bytes as attachments.
-    private func insertFromDrive(_ files: [DriveFile], _ mode: DriveInsertMode) {
+    private func insertFromDrive(_ files: [DriveFile], _ mode: DriveInsertMode, late: Bool = false) {
         guard !files.isEmpty else { return }
         if mode == .link {
             let next = DriveClient.insertingLinks(files, into: body_, atUTF16: bodySelection.location)
             setBody(next.body, caretUTF16: next.caret)
-            bodyFocused = true
+            focusBody(late: late)
             scheduleAutosave()
             return
         }

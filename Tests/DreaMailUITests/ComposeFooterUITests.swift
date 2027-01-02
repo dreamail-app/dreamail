@@ -258,6 +258,7 @@ final class ComposeFooterUITests: XCTestCase {
         XCTAssertLessThanOrEqual(more.frame.maxX, discard.frame.minX, "⋮ is clear of Discard")
         let tools = card.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'composeFormat.'"))
             .allElementsBoundByIndex
+        XCTAssertFalse(tools.isEmpty, "some tools fit beside Send")
         for tool in tools {
             XCTAssertGreaterThanOrEqual(tool.frame.minX, send.frame.maxX, "\(tool.identifier) is clear of Send")
             XCTAssertLessThanOrEqual(tool.frame.maxX, more.frame.minX, "\(tool.identifier) is clear of ⋮")
