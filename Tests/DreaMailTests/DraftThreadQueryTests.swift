@@ -89,4 +89,36 @@ final class DraftThreadQueryTests: XCTestCase {
             XCTAssertFalse(statements.contains { $0.lowercased().contains("body") })
         }
     }
+
+    /// A click on a draft-only row never opens its conversation; one that
+    /// holds a message, or none of the drafts, opens as before.
+    func testOnlyAClickOnADraftOnlyRowSkipsTheConversation() throws {
+        for (labels, skips) in [(["DRAFT"], true), (["DRAFT", "DRAFT"], true),
+                                (["INBOX", "DRAFT"], false), (["INBOX"], false)] {
+            let draftOnly = try makeDB(labels: labels).read {
+                try DraftThreadQuery.isDraftOnly(db: $0, threadId: self.threadId, suppressing: [])
+            }
+            XCTAssertEqual(ThreadSelectionIntent.click.skipsDetail(draftOnly: draftOnly), skips, "\(labels)")
+            for intent in [ThreadSelectionIntent.browse, .autoAdvance, .explicitOpen, .quiet, .restoreFocus] {
+                XCTAssertFalse(intent.skipsDetail(draftOnly: draftOnly), "\(intent) \(labels)")
+            }
+        }
+        // Held j/k: the row is not looked up for any other intent.
+        XCTAssertFalse(ThreadSelectionIntent.browse.skipsDetail(draftOnly: { XCTFail("read"); return true }()))
+    }
+
+    /// Both places that opened it (`MailStore` and the views cannot be built
+    /// here: read from the source).
+    func testTheClickedDraftIsOpenedBeforeAnyConversation() throws {
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
+        XCTAssertTrue(store.contains("if intent.skipsDetail(draftOnly:"))
+        let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ContentView.swift")
+        let start = try XCTUnwrap(view.range(of: "private func openClickedThread("))
+        let body = view[start.upperBound...]
+        let draft = try XCTUnwrap(body.range(of: "store.editDraft(inThread: thread)"))
+        let close = try XCTUnwrap(body.range(of: "store.clearSelection()"))
+        let open = try XCTUnwrap(body.range(of: "store.openDetail(selectedId)"))
+        XCTAssertLessThan(draft.lowerBound, close.lowerBound, "the conversation on screen closes")
+        XCTAssertLessThan(close.lowerBound, open.lowerBound)
+    }
 }

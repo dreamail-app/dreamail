@@ -26,6 +26,21 @@ enum ComposeKeyOwnership {
                       finishing: finishing)
     }
 
+    /// Whether the body may ask for the caret. After a click or a key it
+    /// always may; an answer that arrives `late` leaves it to the field being
+    /// edited, or the rest of a passphrase would be typed into the draft.
+    static func bodyMayTakeCaret(late: Bool, edited: AnyObject?, body: AnyObject?) -> Bool {
+        !late || edited == nil || edited === body
+    }
+
+    /// The body was asked to take the caret: whether to ask once more.
+    /// `pending` turns false when the body gives the caret up, so a request
+    /// that was met is never repeated; nor one overtaken by another field.
+    static func asksAgainForBody(pending: Bool, edited: AnyObject?,
+                                 whenAsked: AnyObject?, body: AnyObject?) -> Bool {
+        pending && edited !== body && (edited == nil || edited === whenAsked)
+    }
+
     /// Whether an editable first responder should still block mailbox keys.
     ///
     /// Mid-finish (`composeFinishing`) must bypass `TextFocus.isEditing`:

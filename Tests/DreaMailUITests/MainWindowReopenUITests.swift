@@ -96,9 +96,16 @@ final class MainWindowReopenUITests: XCTestCase {
             opened.fulfill()
         }
         wait(for: [opened], timeout: 10)
-        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "composeCard").firstMatch
-            .appears(timeout: 5))
+        let card = app.descendants(matching: .any).matching(identifier: "composeCard").firstMatch
+        XCTAssertTrue(card.appears(timeout: 5))
         XCTAssertEqual(mainWindows(app).count, 1)
+        // To is filled in: the caret is in the body, and To (which asks for
+        // it a little later on an empty message) has not taken it.
+        XCTAssertFalse(UITestWait.until(1) { !card.exists })
+        app.typeText("Hello")
+        XCTAssertTrue(UITestWait.until(5) {
+            card.textViews.allElementsBoundByIndex.contains { ($0.value as? String)?.contains("Hello") == true }
+        }, "the word is in the body")
     }
 
     /// No mailbox key and no Message command acts while nobody sees the window.

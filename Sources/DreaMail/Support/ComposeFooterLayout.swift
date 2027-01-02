@@ -8,14 +8,45 @@ import Foundation
 /// right. The live SwiftUI structure in `ComposeView` enforces it with two
 /// fixed ends (`.fixedSize()`, layoutPriority 1) around the tools
 /// (`.frame(minWidth: 0).clipped()`, layoutPriority 0), whose last buttons
-/// move into "⋮" when they do not fit (ViewThatFits). These helpers encode
-/// the same numbers for regression tests; they are not called from the view.
+/// move into "⋮" when they do not fit (`toolsShown`, which the view calls).
+/// The helpers about the two ends encode the contract for regression tests.
 ///
 /// Contract: both ends always get their ideal width; the tools receive
 /// only the remainder. Without that split the HStack's ideal width
 /// overflowed and the card's clip cut Send (the screenshot bug).
 /// The order itself is checked on the real footer (`ComposeFooterUITests`).
 enum ComposeFooterLayout {
+    /// The cell of each tool but Snippets.
+    static let toolWidth: CGFloat = 24
+    static let toolHeight: CGFloat = 22
+    static let toolSpacing: CGFloat = 2
+    /// A vertical `Divider`.
+    static let hairlineWidth: CGFloat = 1
+
+    /// What no frame of ours sets: Snippets, with its text, and "⋮".
+    struct MeasuredWidths {
+        let snippets: CGFloat
+        let more: CGFloat
+    }
+
+    /// A hairline where character styles meet block markers.
+    static func hasHairline(before index: Int, in items: [ComposeToolbarItem]) -> Bool {
+        index > 0 && items[index].isFormat && items[index - 1].isFormat
+            && items[index].isStructure != items[index - 1].isStructure
+    }
+
+    /// How many of `items`, from the first, fit in `width` with "⋮" after them.
+    static func toolsShown(_ items: [ComposeToolbarItem], in width: CGFloat,
+                           widths: MeasuredWidths) -> Int {
+        var used = widths.more
+        for (index, item) in items.enumerated() {
+            used += (item == .snippets ? widths.snippets : toolWidth) + toolSpacing
+            if hasHairline(before: index, in: items) { used += hairlineWidth + toolSpacing }
+            if used > width { return index }
+        }
+        return items.count
+    }
+
     /// Width left for the tools and "⋮" after the two ends (Send, Discard)
     /// claim their ideal size (`rightClusterWidth`: both ends). Never negative.
     static func leftToolsMaxWidth(cardInnerWidth: CGFloat,

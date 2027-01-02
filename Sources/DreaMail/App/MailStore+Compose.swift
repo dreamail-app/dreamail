@@ -396,7 +396,7 @@ extension MailStore {
             showNotice(PGPComposeEncryption.undoneWaitsNotice)
             return
         }
-        composeRequest = p.restoredCompose
+        composeRequest = p.restoredCompose.byItself
     }
 
     /// Mailbox whose Gmail API actually carries `p` — the same resolution

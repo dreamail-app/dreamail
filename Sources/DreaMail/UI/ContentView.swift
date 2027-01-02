@@ -2321,17 +2321,18 @@ private extension ContentView {
     private func openClickedThread(_ selectedId: String,
                                    intent: ThreadSelectionIntent = .click) {
         detailSelectionTask?.cancel()
-        store.openDetail(selectedId)
         if intent.redirectsDraftToCompose,
            let thread = store.selectedThread,
            store.isDraftOnly(thread) {
             store.editDraft(inThread: thread)
+            // Closes the conversation on screen, too.
             store.clearSelection()
-            // Gmail: a draft from Drafts is the floating window. Its thread
-            // was opened above, but there is no conversation to dock under.
+            // Gmail: a draft from Drafts is the floating window, also when
+            // its thread is the open one: no conversation to dock under.
             store.promoteInlineComposeIfNeeded(openThreadId: nil, readingPaneHidden: true)
             return
         }
+        store.openDetail(selectedId)
         guard intent.opensConversation else { return }
         if opensFullWindow { store.threadFocusMode = true }
     }

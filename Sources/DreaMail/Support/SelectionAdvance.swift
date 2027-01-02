@@ -25,6 +25,13 @@ enum ThreadSelectionIntent: String, Equatable {
         self == .click || self == .explicitOpen
     }
 
+    /// A click on a row that is only a draft opens the editor and never its
+    /// conversation. Only a click: it always comes from the list on screen,
+    /// while a link may arrive before the window that redirects it.
+    func skipsDetail(draftOnly: @autoclosure () -> Bool) -> Bool {
+        self == .click && draftOnly()
+    }
+
     /// Draft redirection is navigation, not a side effect of triage or Undo.
     var redirectsDraftToCompose: Bool {
         self == .click || self == .explicitOpen
