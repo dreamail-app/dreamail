@@ -66,6 +66,77 @@ final class MissingAttachmentTests: XCTestCase {
         XCTAssertNil(removed.error)
     }
 
+    /// What a card saves, as `ComposeView.contentFingerprint` joins it.
+    private struct Card {
+        var text = "Hello", files: [String] = [], missing = ["m1"]
+        var saved = ""
+        var content: String { ([text] + files + ["/"] + missing).joined(separator: "|") }
+        var isUnsaved: Bool { content != saved }
+        init() { saved = content }
+        mutating func filesArrive(savedCopyHasThem: Bool = true) {
+            let before = content
+            files.append("plan.pdf")
+            missing = []
+            saved = ComposeDrafts.savedFingerprint(saved, before: before, after: content,
+                                                   savedCopyHasIt: savedCopyHasThem)
+        }
+    }
+
+    /// Opening a Gmail draft with a file changes nothing; what the user
+    /// changes before or after the file arrives is still saved.
+    func testADraftsOwnFilesAreNoChangeButEditsAre() {
+        var opened = Card()
+        opened.filesArrive()
+        XCTAssertFalse(opened.isUnsaved, "opened and left alone")
+        opened.files = []
+        XCTAssertTrue(opened.isUnsaved, "file removed after the download")
+
+        var typed = Card()
+        typed.text = "Hello there"
+        typed.filesArrive()
+        XCTAssertTrue(typed.isUnsaved, "typed during the download")
+
+        var added = Card()
+        added.files = ["notes.txt"]
+        added.filesArrive()
+        XCTAssertTrue(added.isUnsaved, "file added during the download")
+    }
+
+    /// A forward as attachment is new, and a copy kept on this Mac was saved
+    /// without the files: both are saved once the files are in.
+    func testFilesTheSavedCopyLacksAreAChange() throws {
+        var card = Card()
+        card.filesArrive(savedCopyHasThem: false)
+        XCTAssertTrue(card.isUnsaved)
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        let start = try XCTUnwrap(compose.range(
+            of: "keepingSavedState(if: editingDraft != nil && localDraft == nil && encryptedDraft == nil) {\n"))
+        let end = try XCTUnwrap(compose.range(of: "\n            }\n", range: start.upperBound..<compose.endIndex))
+        let block = compose[start.upperBound..<end.lowerBound]
+        // All that the fingerprint holds of the files changes inside it.
+        for change in ["inlineImages += split.images", "restoredAttachments.append(contentsOf: split.files)",
+                       "setBody(fixed.body, caretUTF16: fixed.caret)",
+                       "missingAttachments.removeAll { !load.missing.contains($0) }"] {
+            XCTAssertTrue(block.contains(change), change)
+        }
+    }
+
+    /// A file removed and another of the same name put in before the
+    /// autosave: the names are as they were, the draft is not.
+    func testAFileReplacedUnderTheSameNameIsAChange() throws {
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        let start = try XCTUnwrap(compose.range(of: "private var contentFingerprint: String {"))
+        XCTAssertTrue(compose[start.upperBound...].prefix(900).contains("\"\\(removedFiles)\","))
+        // Nor is a forward whose file was replaced an untouched one.
+        let content = try XCTUnwrap(compose.range(of: "private var hasContent: Bool {"))
+        XCTAssertTrue(compose[content.upperBound..<start.lowerBound]
+            .contains("|| (removedFiles > 0 && !restoredAttachments.isEmpty)"))
+        for removal in ["restoredAttachments.remove(at: idx)", "attachmentURLs.removeAll { $0 == url }"] {
+            XCTAssertEqual(compose.components(separatedBy: removal).count, 2, removal)
+            XCTAssertTrue(compose.contains("\(removal)\n                    removedFiles += 1\n"), removal)
+        }
+    }
+
     /// Only a reopened draft leaves one on Gmail; a forward's files are in
     /// the original.
     func testAnEncryptedDraftSaysWhenItsGmailDraftIsKept() {

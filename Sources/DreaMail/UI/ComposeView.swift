@@ -89,6 +89,9 @@ struct ComposeView: View {
     /// Attachments carried back from an undone send, or pulled off the
     /// original message on a forward (data already loaded).
     @State private var restoredAttachments: [MIMEBuilder.Attachment] = []
+    /// Files the user took out. The fingerprint holds only names: this tells
+    /// a file from another put in its place under the same name.
+    @State private var removedFiles = 0
     /// The body's images (DEC-276), one per U+FFFC of the body, in order;
     /// each has a `contentId`. Kept in step by the editor.
     @State private var inlineImages: [MIMEBuilder.Attachment] = []
@@ -573,6 +576,9 @@ struct ComposeView: View {
                 != initialBody.trimmingCharacters(in: .whitespacesAndNewlines)
             || !attachmentURLs.isEmpty
             || restoredAttachments.map(\.filename) != prefilledAttachmentNames
+            // A forwarded file replaced by another of the same name. With no
+            // file left, a new mail is empty again.
+            || (removedFiles > 0 && !restoredAttachments.isEmpty)
             || meeting != nil
     }
 
@@ -585,7 +591,7 @@ struct ComposeView: View {
          bccTokens.joined(separator: ","), subject, outgoingBody,
          outgoingSignatureStyle.storageValue ?? "",
          attachmentURLs.map(\.lastPathComponent).joined(separator: "|"),
-         restoredAttachments.map(\.filename).joined(separator: "|"),
+         restoredAttachments.map(\.filename).joined(separator: "|"), "\(removedFiles)",
          missingAttachments.map(\.messageId).joined(separator: "|"),
          inlineImages.compactMap(\.contentId).joined(separator: "|")]
             .joined(separator: "\u{1e}")
@@ -1714,12 +1720,14 @@ struct ComposeView: View {
             ForEach(Array(restoredAttachments.enumerated()), id: \.offset) { idx, att in
                 attachmentRow(att.filename, bytes: att.data.count) {
                     restoredAttachments.remove(at: idx)
+                    removedFiles += 1
                 }
             }
             ForEach(attachmentURLs, id: \.self) { url in
                 attachmentRow(url.lastPathComponent,
                               bytes: (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize) {
                     attachmentURLs.removeAll { $0 == url }
+                    removedFiles += 1
                 }
             }
         }
@@ -3435,21 +3443,25 @@ struct ComposeView: View {
             // the body cannot show, kept out (decrypted) or not loaded
             // comes back as a file or not at all, and its place goes.
             let split = ComposeInlineImages.split(load.files, order: draftImageOrder)
-            inlineImages += split.images
-            restoredAttachments.append(contentsOf: split.files)
-            if !split.dropped.isEmpty {
-                let fixed = ComposeInlineImages.removingPlaces(body_, split.dropped, caret: bodyCaretUTF16)
-                if load.missing.isEmpty {
-                    setBody(fixed.body, caretUTF16: fixed.caret)
-                } else {
-                    // After a failed download nothing is saved for this.
-                    draftImagePlaces = (body_, fixed.body, draftImageOrder)
-                    draftImageOrder = []
-                    keepingSavedState { setBody(fixed.body, caretUTF16: fixed.caret) }
+            // A Gmail draft already has these files. A copy on this Mac was
+            // saved without them, and a forward is new: those still save.
+            keepingSavedState(if: editingDraft != nil && localDraft == nil && encryptedDraft == nil) {
+                inlineImages += split.images
+                restoredAttachments.append(contentsOf: split.files)
+                if !split.dropped.isEmpty {
+                    let fixed = ComposeInlineImages.removingPlaces(body_, split.dropped, caret: bodyCaretUTF16)
+                    if load.missing.isEmpty {
+                        setBody(fixed.body, caretUTF16: fixed.caret)
+                    } else {
+                        // After a failed download nothing is saved for this.
+                        draftImagePlaces = (body_, fixed.body, draftImageOrder)
+                        draftImageOrder = []
+                        keepingSavedState { setBody(fixed.body, caretUTF16: fixed.caret) }
+                    }
                 }
+                missingAttachments.removeAll { !load.missing.contains($0) }
             }
             prefilledAttachmentNames += split.files.map(\.filename)
-            missingAttachments.removeAll { !load.missing.contains($0) }
             loadingAttachments = false
             if let reason = load.error {
                 error = MissingAttachment.loadFailure(reason)
@@ -3459,11 +3471,13 @@ struct ComposeView: View {
         }
     }
 
-    /// A change that is not the user's: what was saved still counts as saved.
-    private func keepingSavedState(_ change: () -> Void) {
-        let wasSaved = contentFingerprint == lastSavedFingerprint
+    /// A change that is not the user's: what was saved still counts as saved,
+    /// if the saved copy has it too.
+    private func keepingSavedState(if savedCopyHasIt: Bool = true, _ change: () -> Void) {
+        let before = contentFingerprint
         change()
-        if wasSaved { lastSavedFingerprint = contentFingerprint }
+        lastSavedFingerprint = ComposeDrafts.savedFingerprint(
+            lastSavedFingerprint, before: before, after: contentFingerprint, savedCopyHasIt: savedCopyHasIt)
     }
 
     /// Send and schedule wait for the user's choice on missing files.

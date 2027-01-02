@@ -36,6 +36,13 @@ enum ComposeDrafts {
         // Chronological last non-draft (msgs is oldest-first from messages(inThread:)).
         return ForwardComposer.newestSentMessage(in: msgs)
     }
+
+    /// What counts as saved after a change that is not the user's (`before`
+    /// to `after`). It moves along only if nothing was unsaved and the saved
+    /// copy already has the change: an edit made meanwhile stays unsaved.
+    static func savedFingerprint(_ saved: String, before: String, after: String, savedCopyHasIt: Bool) -> String {
+        before == saved && savedCopyHasIt ? after : saved
+    }
 }
 
 /// How the user explicitly left a compose card.
