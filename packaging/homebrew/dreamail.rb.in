@@ -23,6 +23,9 @@ cask "dreamail" do
     DreaMail is not notarized by Apple yet. The first time you open it, macOS
     says it cannot verify the app: click Done, open
     System Settings > Privacy & Security, scroll down and click Open Anyway
-    next to the DreaMail message. You only do this once.
+    next to the DreaMail message.
+
+    "brew reinstall" and "brew cu" make macOS ask again. Update from the app,
+    or with: brew upgrade --cask --greedy dreamail
   EOS
 end

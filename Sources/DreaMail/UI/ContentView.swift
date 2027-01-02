@@ -2538,16 +2538,16 @@ struct Sidebar: View {
                 .padding(.horizontal, 12).padding(.top, 8)
                 .help("Fictional mail only — Gmail sync and sending are disabled")
             }
-            if let version = updates.restartVersion {
+            if let notice = updates.restartNotice {
                 HStack(spacing: 7) {
                     Image(systemName: "arrow.clockwise.circle.fill")
                         .font(.system(size: 12))
                         .accessibilityHidden(true)
-                    Text(UpdateChecker.restartNotice(version))
+                    Text(notice)
                         .font(.system(size: 12.5, weight: .medium))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button(updates.installing ? "Restarting…" : "Restart") {
+                    Button(updates.restartButtonTitle) {
                         Task { await updates.restartToInstalledVersion() }
                     }
                         .buttonStyle(.borderless)

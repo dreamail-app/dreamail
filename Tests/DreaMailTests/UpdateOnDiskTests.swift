@@ -48,9 +48,27 @@ final class UpdateOnDiskTests: XCTestCase {
         }
     }
 
-    func testNoticeText() {
-        XCTAssertEqual(UpdateChecker.restartNotice("1.1.0"),
-                       "DreaMail 1.1.0 is installed. Restart to use it.")
+    /// What the sidebar and Settings show, read again at each activation.
+    func testNoticeFollowsTheQuarantineOfTheRelauncher() async throws {
+        let app = try makeApp(version: "1.1.0")
+        let helper = try addRelauncher(to: app)
+        try tag(helper, flags: "0181")
+        let verified = Counter()
+        let (checker, log) = try await checkerReadyToRestart(app: app, verify: { _, _ in verified.add() })
+        let restart = "DreaMail 1.1.0 is installed. Restart to use it."
+        let quit = "DreaMail 1.1.0 is installed. Quit and open it again to use it. "
+            + "macOS may ask you to allow it in System Settings ▸ Privacy & Security."
+        XCTAssertEqual(checker.restartNotice, quit)
+        XCTAssertEqual(checker.restartButtonTitle, "Quit")
+
+        checker.observeActivation()
+        try tag(helper, flags: "01c1")
+        try await activate(until: { checker.restartNotice == restart })
+        XCTAssertEqual(checker.restartButtonTitle, "Restart")
+        try tag(helper, flags: "0181")
+        try await activate(until: { checker.restartNotice == quit })
+        XCTAssertEqual(verified.count, 1, "a known version is not hashed again")
+        XCTAssertEqual(log.events, [])
     }
 
     /// Noticed when the app becomes active, without network, once verified;
@@ -217,19 +235,46 @@ final class UpdateOnDiskTests: XCTestCase {
         XCTAssertEqual(checker.activity, .idle)
     }
 
+    /// The button of a blocked copy quits, asking about an open draft first,
+    /// and starts nothing.
+    func testQuitOnABlockedCopyStartsNoRelauncher() async throws {
+        let app = try makeApp(version: "1.1.0")
+        let helper = try addRelauncher(to: app)
+        try tag(helper, flags: "0181")
+        let (checker, log) = try await checkerReadyToRestart(app: app)
+        checker.hasOpenDraft = { true }
+        var answer = NSApplication.ModalResponse.alertSecondButtonReturn
+        checker.runAlert = { alert in
+            log.events.append("\(alert.messageText) \(alert.buttons.map(\.title))")
+            return answer
+        }
+        let question = "Quit DreaMail? [\"Quit\", \"Cancel\"]"
+        await checker.restartToInstalledVersion()
+        XCTAssertEqual(log.events, [question])
+
+        log.events = []
+        answer = .alertFirstButtonReturn
+        await checker.restartToInstalledVersion()
+        XCTAssertEqual(log.events, [question, "prepareForQuit", "quit"])
+        XCTAssertEqual(quarantine(of: helper), "0181;00000000;test;")
+    }
+
+    /// Blocked between the notice and the click: the alert, then the notice
+    /// that says to quit.
     func testRelauncherHeldByQuarantineIsNotStarted() async throws {
         let app = try makeApp(version: "1.1.0")
-        let helper = UpdateInstaller.relauncherURL(inside: app)
-        try FileManager.default.createDirectory(at: helper, withIntermediateDirectories: true)
+        let helper = try addRelauncher(to: app)
         XCTAssertFalse(UpdateInstaller.isRelauncherBlocked(inside: app))
         try tag(helper, flags: "01c1")
         XCTAssertFalse(UpdateInstaller.isRelauncherBlocked(inside: app), "approved by the user")
-        try tag(helper, flags: "0181")
-        XCTAssertTrue(UpdateInstaller.isRelauncherBlocked(inside: app))
 
         let (checker, log) = try await checkerReadyToRestart(app: app)
+        XCTAssertEqual(checker.restartButtonTitle, "Restart")
+        try tag(helper, flags: "0181")
+        XCTAssertTrue(UpdateInstaller.isRelauncherBlocked(inside: app))
         await checker.restartToInstalledVersion()
         XCTAssertEqual(log.events, ["DreaMail couldn't restart by itself"])
+        XCTAssertEqual(checker.restartButtonTitle, "Quit")
         XCTAssertEqual(quarantine(of: helper), "0181;00000000;test;")
     }
 
@@ -339,6 +384,12 @@ final class UpdateOnDiskTests: XCTestCase {
                                                 withIntermediateDirectories: true)
         if let version { try writeInfo(version: version, to: app) }
         return app
+    }
+
+    private func addRelauncher(to app: URL) throws -> URL {
+        let helper = UpdateInstaller.relauncherURL(inside: app)
+        try FileManager.default.createDirectory(at: helper, withIntermediateDirectories: true)
+        return helper
     }
 
     private func writeInfo(version: String, to app: URL) throws {

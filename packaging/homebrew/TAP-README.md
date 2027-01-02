@@ -22,14 +22,22 @@ brew trust --cask dreamail-app/tap/dreamail
 DreaMail is signed but not notarized by Apple yet. The first time you open
 it, macOS says it cannot verify the app: click **Done**, open
 **System Settings → Privacy & Security**, scroll down and click
-**Open Anyway** next to the DreaMail message. You only do this once.
+**Open Anyway** next to the DreaMail message. Updates as described below keep
+this approval.
 
 ## Update
 
 DreaMail updates itself: an **Update app** button appears in the sidebar
 when a new version is out. The cask is marked `auto_updates`, so
-`brew upgrade` leaves it alone; `brew upgrade --greedy` also works.
+`brew upgrade` leaves it alone. To update with Homebrew instead, run:
+
+```sh
+brew upgrade --cask --greedy dreamail
+```
+
 If DreaMail is open during the upgrade, it then asks you to restart it.
+Avoid `brew reinstall` and `brew cu`: they do not keep your approval, and
+macOS asks you to click **Open Anyway** again.
 
 ## Uninstall
 
