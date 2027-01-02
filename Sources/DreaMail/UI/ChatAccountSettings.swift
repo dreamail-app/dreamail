@@ -50,7 +50,7 @@ struct ChatAccountSettings: View {
                 set: { store.setChatNotifications(accountId, $0) }))
                 .accessibilityIdentifier("settings.account.chatNotifications.\(accountId)")
                 .accessibilityLabel("Chat notifications for \(accountId)")
-            Text("Direct messages, group chats and @mentions, while DreaMail is open; they can come later than on your phone.")
+            Text("Direct messages, group chats and @mentions while DreaMail is open, also from muted conversations; they can come later than on your phone.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

@@ -31,10 +31,10 @@ final class ChatNotificationsTests: XCTestCase {
     }
 
     private func items(_ spaces: [ChatSpaceItem], _ messages: [ChatMessageRecord], on: Bool = true,
-                       firstSync: Bool = false, viewing: String? = nil, quiet: Bool = false) -> [Item] {
+                       viewing: String? = nil, quiet: Bool = false) -> [Item] {
         let rule = ChatNotifications(enabled: { _ in on }, viewing: { $0.space == viewing }, quiet: { quiet })
         let fresh = Dictionary(grouping: messages) { ChatSpaceItem.Key(accountId: $0.accountId, space: $0.spaceName) }
-        return rule.items(fresh: fresh, firstSync: firstSync, spaces: spaces, names: ["users/2": "Ada Example"])
+        return rule.items(fresh: fresh, spaces: spaces, names: ["users/2": "Ada Example"])
     }
 
     func testDirectMessagesGroupChatsAndMentionsNotifyOtherSpaceMessagesDoNot() {
@@ -51,7 +51,6 @@ final class ChatNotificationsTests: XCTestCase {
     func testSilentCases() {
         let dm = [space("D", .directMessage)], news = [message("D")]
         XCTAssertEqual(items(dm, news, on: false), [], "off for the account")
-        XCTAssertEqual(items(dm, news, firstSync: true), [], "the first read after launch")
         XCTAssertEqual(items(dm, news, viewing: "spaces/D"), [], "open and in view")
         XCTAssertEqual(items(dm, news, viewing: "spaces/X").count, 1)
         XCTAssertEqual(items(dm, news, quiet: true), [], "locked or presenting")
@@ -64,6 +63,20 @@ final class ChatNotificationsTests: XCTestCase {
                           [message("D", "1"), message("D", "2", at: 5), message("G", "3", at: 9)])
         XCTAssertEqual(found.map(\.message), ["spaces/G/messages/3", "spaces/D/messages/2"])
         XCTAssertEqual(found.map(\.count), [1, 2])
+    }
+
+    func testAskedAgainRightBeforePosting() {
+        let d = space("D", .directMessage), item = Item(accountId: account, space: "spaces/D", sender: "", spaceName: "", message: "")
+        func due(_ spaces: [ChatSpaceItem], on: Bool = true, viewing: Bool = false, quiet: Bool = false, connected: Bool = true) -> Int {
+            ChatNotifications(enabled: { _ in on }, viewing: { _ in viewing }, quiet: { quiet })
+                .stillDue([item], spaces: spaces) { _ in connected }.count
+        }
+        XCTAssertEqual(due([d]), 1)
+        XCTAssertEqual(due([space("D", .directMessage, unread: false)]), 0, "read")
+        XCTAssertEqual(due([d], on: false), 0)
+        XCTAssertEqual(due([d], viewing: true), 0)
+        XCTAssertEqual(due([d], quiet: true), 0, "locked or presenting meanwhile")
+        XCTAssertEqual(due([d], connected: false), 0)
     }
 
     // MARK: The words
@@ -79,7 +92,7 @@ final class ChatNotificationsTests: XCTestCase {
         XCTAssertEqual(generic.map(\.body), [""])
         let detailed = NotificationContent.newChat([item(1)], detailed: true, salt: salt)
         XCTAssertEqual(detailed.map(\.title), ["Ada Example"])
-        XCTAssertEqual(detailed.map(\.body), ["Garden club"])
+        XCTAssertEqual(detailed.map(\.body), ["Chat · Garden club"])
         // One sound per message, Chat's own; no mail action; nothing but hashes outside the text.
         for request in generic + detailed {
             XCTAssertFalse(request.sound)
@@ -102,11 +115,38 @@ final class ChatNotificationsTests: XCTestCase {
     func testThePillSaysTheSameAndHasNoReply() {
         let detailed = NotificationContent.newChat([item(1)], detailed: true, salt: salt)
         let pill = NotchPill.chat(detailed[0], item: item(1), accountTitle: "Personal")
-        XCTAssertEqual([pill.id, pill.title, pill.detail], [detailed[0].id, "Ada Example", "Garden club"])
+        XCTAssertEqual([pill.id, pill.title, pill.detail], [detailed[0].id, "Ada Example", "Chat · Garden club"])
         XCTAssertTrue(pill.opensOnly && pill.showsSender)
         XCTAssertFalse(pill.canReply)
         let generic = NotificationContent.newChat([item(1)], detailed: false, salt: salt)
         XCTAssertFalse(NotchPill.chat(generic[0], item: item(1), accountTitle: "Personal").showsSender)
+    }
+
+    /// A mail sync, or "Important mail only", takes off mail pills alone.
+    func testMailPassesLeaveAChatPill() {
+        let request = NotificationContent.newChat([item(1)], detailed: false, salt: salt)[0]
+        var queue = NotchQueue()
+        queue.push([.chat(request, item: item(1), accountTitle: ""), NotchPill(id: "mail/1", title: "New mail")], now: Date())
+        queue.remove(now: Date()) { $0.isNewMail }
+        XCTAssertEqual(queue.current?.id, request.id)
+        XCTAssertEqual(queue.moreCount, 0)
+    }
+
+    /// A busy conversation does not hold the notch while others wait.
+    func testALaterMessageKeepsThePillsTimeWhileOthersWait() {
+        let start = Date(timeIntervalSince1970: 0), request = NotificationContent.newChat([item(1)], detailed: false, salt: salt)[0]
+        let pill = NotchPill.chat(request, item: item(1), accountTitle: "")
+        var later = pill
+        later.messageId = "2"
+        var queue = NotchQueue()
+        queue.push(pill, now: start)
+        let first = queue.deadline
+        queue.push(later, now: start.addingTimeInterval(2))
+        XCTAssertEqual(queue.deadline, first?.addingTimeInterval(2), "alone: its full time again")
+        queue.push(NotchPill(id: "mail/1", title: "New mail"), now: start.addingTimeInterval(3))
+        queue.push(pill, now: start.addingTimeInterval(4))
+        XCTAssertEqual(queue.deadline, first?.addingTimeInterval(2))
+        XCTAssertEqual(queue.current?.messageId, pill.messageId, "its content is the new one")
     }
 
     func testOffWithdrawsOnlyChatAndAClickFindsTheConversation() throws {
@@ -217,24 +257,79 @@ final class ChatNotificationsTests: XCTestCase {
 
     /// The open conversation's own reads notify too, unless it is in view.
     func testTheOpenConversationNotifiesOnlyWhenNotInView() async throws {
-        for viewing in [true, false] {
+        for (viewing, readOnPhone) in [(true, false), (false, true), (false, false)] {
             let fake = dm(), log = Log()
             let h = try harness(fake, log, viewing: viewing)
             await h.chat.refresh(accountId: account)
             arrive(fake, [("2", "users/2")])
+            if readOnPhone { fake.readStates = ["spaces/D": "2026-12-01T10:30:00Z"] }
             await h.chat.refreshOpen(ChatSpaceItem.Key(accountId: account, space: "spaces/D"))
-            XCTAssertEqual(log.posted.count, viewing ? 0 : 1)
+            XCTAssertEqual(log.posted.count, viewing || readOnPhone ? 0 : 1, "viewing \(viewing), read \(readOnPhone)")
         }
     }
 
-    func testDisconnectingAndALostGrantWithdrawTheAccountsNotifications() async throws {
+    func testLosingAccessWithdrawsTheNotifications() async throws {
         let log = Log()
         let h = try harness(dm(), log)
         await h.chat.refresh(accountId: account)
-        await h.chat.noteFailure(ChatError.notGranted, accountId: account)
-        XCTAssertEqual(log.accounts, [account])
+        let id = NotificationContent.chatIdentifier(accountId: account, space: "spaces/D")
+        XCTAssertEqual(h.chat.spaces.filter(\.notifies).count, 1)
+        log.withdrawn = []
         try await h.chat.disconnect(accountId: account)
-        XCTAssertEqual(log.accounts, [account, account])
+        XCTAssertTrue(log.withdrawn.contains(id), "disconnected, or the account removed")
+
+        let refused = Log()
+        let r = try harness(dm(), refused)
+        await r.chat.refresh(accountId: account)
+        refused.withdrawn = []
+        await r.chat.noteFailure(ChatError.http(403, reason: "PERMISSION_DENIED"), accountId: account)
+        XCTAssertTrue(refused.withdrawn.contains(id), "Google refuses the account")
+
+        let lost = Log()
+        try await harness(dm(), lost).chat.noteFailure(ChatError.notGranted, accountId: account)
+        XCTAssertEqual(lost.accounts, [account], "the grant is gone, the cache stays")
+
+        let narrow = Log()
+        let n = try harness(dm(), narrow)
+        n.grantedScope = ChatScope.connect.joined(separator: " ")
+        await n.chat.refresh(accountId: account)
+        XCTAssertEqual(n.chat.status(for: account), .needsUpgrade)
+        XCTAssertEqual(narrow.accounts, [account], "a narrower token")
+    }
+
+    /// A launch with no token for the account: a disconnect cut short.
+    func testALaunchWithNoTokenWithdraws() async throws {
+        let log = Log()
+        let h = try harness(dm(), log)
+        h.keychain.value = .notFound
+        h.chat.startSync { [account] in
+            ChatPollContext(accountIds: [account], panelShown: false, appActive: false, lowPower: false, offline: true)
+        }
+        for _ in 0..<200 where log.accounts.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        await h.chat.stopSync()?.value
+        XCTAssertEqual(log.accounts, [account])
+    }
+
+    /// @all notifies everyone in the space; a message the user wrote from
+    /// another of their accounts notifies nobody.
+    func testAtAllNotifiesAndTheUsersOtherAccountDoesNot() async throws {
+        for (sender, count) in [("users/2", 1), ("users/9", 0)] {
+            let fake = dm(), log = Log()
+            fake.spaces = [Chat.space("S", type: "SPACE")]
+            fake.messages = ["spaces/S": [Chat.message("S", "1", from: "users/2", at: "2026-12-01T10:00:00Z", text: "old")]]
+            let h = try harness(fake, log)
+            try await h.db.write { db in
+                try Account(id: "other@gmail.com", displayName: "", historyId: nil, lastSyncAt: nil, senderName: "").insert(db)
+                try ChatAccountRecord(accountId: "other@gmail.com", userName: "users/9", polledAt: nil, lostAt: nil).insert(db)
+            }
+            await h.chat.refresh(accountId: account)
+            fake.spaces = [Chat.space("S", type: "SPACE", active: "2026-12-01T10:05:00Z")]
+            fake.messages["spaces/S"]?.insert(Chat.message(
+                "S", "2", from: sender, at: "2026-12-01T10:05:00Z", text: "hello",
+                extra: #","annotations":[{"type":"USER_MENTION","userMention":{"user":{"name":"users/all"}}}]"#), at: 0)
+            await h.chat.refresh(accountId: account)
+            XCTAssertEqual(log.posted.count, count, sender)
+        }
     }
 
     // MARK: The setting

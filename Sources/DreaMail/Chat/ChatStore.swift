@@ -662,7 +662,10 @@ enum ChatStore {
         }
         let rich = ChatRichLinks.extract(message)
         let mentionsMe = userName.map { me in
-            (message.annotations ?? []).contains { $0.type == "USER_MENTION" && $0.userMention?.user?.name == me }
+            // "users/all": @all, which notifies everyone.
+            (message.annotations ?? []).contains {
+                $0.type == "USER_MENTION" && [me, "users/all"].contains($0.userMention?.user?.name)
+            }
         } ?? false
         return ChatMessageRecord(
             accountId: accountId, spaceName: space, name: message.name,

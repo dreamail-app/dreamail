@@ -20,13 +20,11 @@ struct ChatNotifications {
     /// What to notify of what one read stored (`fresh`: new messages from
     /// others, by conversation): one item per conversation, newest first.
     /// Every message of a direct message or a group chat, and the @mentions
-    /// of the user in a space, as Gmail (DEC-120). Nothing at the first read
-    /// after launch, for a conversation in view or read elsewhere meanwhile
-    /// (`spaces`, as just stored), or while the Mac is `quiet`. `names`: the
-    /// senders' names by `users/{id}`.
-    func items(fresh: [ChatSpaceItem.Key: [ChatMessageRecord]], firstSync: Bool, spaces: [ChatSpaceItem],
+    /// of the user in a space, as Gmail (DEC-120). Nothing for a conversation
+    /// in view or read elsewhere meanwhile (`spaces`, as just stored), or while
+    /// the Mac is `quiet`. `names`: the senders' names by `users/{id}`.
+    func items(fresh: [ChatSpaceItem.Key: [ChatMessageRecord]], spaces: [ChatSpaceItem],
                names: [String: String]) -> [NotificationContent.ChatItem] {
-        guard !firstSync else { return [] }
         let news = spaces.compactMap { space -> (ChatSpaceItem, ChatMessageRecord, Int)? in
             guard space.notifies, enabled(space.accountId), !viewing(space.key) else { return nil }
             let messages = (fresh[space.key] ?? []).filter { space.kind != .space || $0.mentionsMe }
@@ -38,6 +36,18 @@ struct ChatNotifications {
                 accountId: space.accountId, space: space.name,
                 sender: message.senderName.flatMap { names[$0] } ?? "Someone",
                 spaceName: space.notificationName, message: message.name, count: count)
+        }
+    }
+
+    /// What of `items` may still show, asked right before posting: the
+    /// settings and the Mac can have changed since.
+    func stillDue(_ items: [NotificationContent.ChatItem], spaces: [ChatSpaceItem],
+                  connected: (String) -> Bool) -> [NotificationContent.ChatItem] {
+        guard !items.isEmpty, !quiet() else { return [] }
+        let waiting = Set(spaces.filter(\.notifies).map(\.key))
+        return items.filter {
+            let key = ChatSpaceItem.Key(accountId: $0.accountId, space: $0.space)
+            return waiting.contains(key) && enabled($0.accountId) && connected($0.accountId) && !viewing(key)
         }
     }
 
@@ -58,7 +68,8 @@ struct ChatNotifications {
     }
 
     /// What a notification is about: its account, and its conversation (nil
-    /// for a count, or one that is gone). Nil for an account no longer here.
+    /// for a count, or one that is gone). Nil for an account not in
+    /// `accounts`: removed, or with no Chat any more.
     static func target(of identifier: String, accounts: [String], spaces: [ChatSpaceItem],
                        salt: String = NotificationContent.identifierSalt)
         -> (accountId: String, space: ChatSpaceItem?)? {

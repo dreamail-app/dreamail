@@ -263,7 +263,6 @@ final class ChatIntegration {
     /// The Keychain token goes with the account purge.
     func forget(accountId: String) async {
         generation[accountId, default: 0] += 1
-        notifications.withdrawAccount(accountId)
         onForget?(accountId)
         connected.remove(accountId)
         needingConsent.remove(accountId)
@@ -418,7 +417,6 @@ final class ChatIntegration {
             failures[accountId] = Self.busyMessage
         case .some(let e) where e.isRefusal:
             if case .http(_, let reason) = e { refused[accountId] = reason ?? "PERMISSION_DENIED" }
-            notifications.withdrawAccount(accountId)
             failures[accountId] = nil
             try? await deps.database().write { try ChatStore.wipe($0, accountId: accountId) }
             avatars = avatars.filter { !$0.key.hasPrefix(accountId + "|") }

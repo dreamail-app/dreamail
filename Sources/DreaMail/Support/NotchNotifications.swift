@@ -131,6 +131,9 @@ struct NotchPill: Equatable, Identifiable {
     /// No mail behind it, a Chat message (DEC-348): a click opens it, with no mail actions.
     var opensOnly = false
 
+    /// Goes once its conversation is no longer new mail.
+    var isNewMail: Bool { kind == .mail && !isSample && !opensOnly }
+
     /// What the user is looking at: a later message of a conversation is a
     /// new pill to them, under the same `id`.
     var identity: String { "\(id)|\(messageId ?? "")" }
@@ -309,7 +312,8 @@ struct NotchQueue: Equatable {
         if let shown = current, shown.id == pill.id {
             if replyDraft.isEmpty || shown.messageId == pill.messageId {
                 current = pill
-                deadline = deadline(for: pill, now: now)
+                // A busy Chat conversation never keeps the others waiting for good.
+                if !pill.opensOnly || waiting.isEmpty { deadline = deadline(for: pill, now: now) }
             } else {
                 waiting.removeAll { $0.id == pill.id && drafts[$0.identity] == nil }
                 waitNext(pill)

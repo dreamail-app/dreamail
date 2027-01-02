@@ -170,7 +170,7 @@ enum NotificationContent {
         return items.map {
             Request(id: chatIdentifier(accountId: $0.accountId, space: $0.space, salt: salt),
                     title: detailed ? LinkHoverLabel.displayAddress($0.sender) : "New chat message",
-                    body: detailed ? $0.spaceName : "")
+                    body: detailed ? "Chat · " + $0.spaceName : "")
         }
     }
 

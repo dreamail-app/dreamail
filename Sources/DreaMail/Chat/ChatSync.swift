@@ -243,6 +243,7 @@ extension ChatIntegration {
                 // No token, but a cache: a disconnect cut short (quit, a
                 // failed write). Nothing may stay (DEC-019).
                 if !connected.contains(id) {
+                    notifications.withdrawAccount(id)
                     try? await deps.database().write { try ChatStore.forget($0, accountId: id) }
                 }
             }
@@ -352,6 +353,7 @@ extension ChatIntegration {
             // consent is needed to read the conversations (§6.2).
             guard grant.canReadMessages, let account else {
                 needingUpgrade.insert(accountId)
+                notifications.withdrawAccount(accountId)
                 return
             }
             let client = ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
@@ -526,6 +528,13 @@ extension ChatIntegration {
             if fresh != nil, failures[accountId] == Self.conversationMessage { failures[accountId] = nil }
             // Only the open conversation's 3 s reads, after the first list poll.
             if !readState, let fresh, !fresh.isEmpty, swept.contains(accountId) {
+                // Read on the phone already? This read did not ask. A failure
+                // counts as unread: the list poll tells it.
+                if notifications.enabled(accountId), !notifications.viewing(key) {
+                    _ = try? await refreshSpace(client, grant: grant, accountId: accountId, row: row, pageSize: nil,
+                                                userName: account.userName, started: started)
+                    guard isCurrent(accountId, started) else { return }
+                }
                 await announce([key: fresh], firstSync: false, accountId: accountId, started: started)
             }
         } catch {
@@ -551,11 +560,14 @@ extension ChatIntegration {
         // Names and what is still unread, as the list shows them.
         await reload()
         let senders = Set(fresh.values.joined().compactMap(\.senderName))
-        let names = (try? await deps.database().read {
-            try ChatStore.displayNames($0, accountId: accountId, users: Array(senders))
-        }) ?? [:]
+        let (names, own) = (try? await deps.database().read {
+            try (ChatStore.displayNames($0, accountId: accountId, users: Array(senders)),
+                 Set(ChatAccountRecord.fetchAll($0).compactMap(\.userName)))
+        }) ?? ([:], [])
         guard isCurrent(accountId, started), status(for: accountId) == .connected else { return }
-        let items = notifications.items(fresh: fresh, firstSync: firstSync, spaces: spaces, names: names)
+        // Nor what the user wrote from another of their accounts.
+        let others = fresh.mapValues { $0.filter { $0.senderName.map(own.contains) != true } }
+        let items = notifications.items(fresh: others, spaces: spaces, names: names)
         if !items.isEmpty { await notifications.post(items) }
     }
 

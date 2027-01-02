@@ -122,14 +122,9 @@ extension MailStore {
         let detailAccounts = await notificationDetailAccounts()
         let toNotch = await NotchCenter.takesNewMail()
         // Again, with no wait before posting (as `notifyNewMail`): turned
-        // off, disconnected, opened or read meanwhile, and nothing follows.
+        // off, disconnected, opened, read or locked meanwhile: nothing follows.
         let chat = ChatIntegration.shared
-        let waiting = Set(chat.spaces.filter(\.notifies).map(\.key))
-        let now = items.filter {
-            let key = ChatSpaceItem.Key(accountId: $0.accountId, space: $0.space)
-            return waiting.contains(key) && chatNotificationsOn($0.accountId)
-                && chat.status(for: $0.accountId) == .connected && !ChatShell.shared.isViewing(key)
-        }
+        let now = chat.notifications.stillDue(items, spaces: chat.spaces) { chat.status(for: $0) == .connected }
         guard !isShuttingDown, let account = now.first?.accountId else { return }
         let detailed = detailAccounts.contains(account)
             && accounts.first { $0.id == account }?.notificationDetails == true
@@ -169,13 +164,13 @@ extension MailStore {
             // A click that launched DreaMail: nothing is read yet.
             for _ in 0..<50 where shell.spaces.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
             guard let self, !self.isShuttingDown,
-                  let target = ChatNotifications.target(of: requestId, accounts: self.accounts.map(\.id),
-                                                        spaces: shell.spaces) else { return }
+                  // Only accounts that still have Chat: else the click changes nothing.
+                  let target = ChatNotifications.target(
+                      of: requestId, accounts: self.accounts.map(\.id).filter { self.chatButtonShown(in: $0) },
+                      spaces: shell.spaces) else { return }
             if let active = self.activeAccountId, active != target.accountId {
                 self.setActiveAccount(target.accountId)
             }
-            // The conversation, or Chat itself, can have gone meanwhile.
-            guard self.chatPanelAccounts.contains(target.accountId) else { return }
             shell.show(target.space?.id)
         }
     }
