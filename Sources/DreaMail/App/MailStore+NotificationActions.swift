@@ -18,6 +18,7 @@ extension MailStore {
     /// offline queue included, then withdraws the notification. Only `.open`
     /// brings DreaMail forward.
     func handleNotification(_ action: NotificationActions.Action, requestId: String) {
+        if NotificationContent.isChat(requestId) { return openChatNotification(requestId) }
         let pool = db
         // Removed accounts are not candidates: nothing of theirs is acted on.
         let accountIds = accounts.map(\.id)
@@ -178,7 +179,8 @@ extension MailStore {
     /// the UI-test build and the demo inbox) shows that demo conversation's
     /// pill as new mail would, in the notch `DREAMAIL_UI_TEST_NOTCH_SCREEN=1`
     /// simulates. `t1:detailed` first turns the demo account's "Show sender
-    /// and subject in notifications" on, through the real setting.
+    /// and subject in notifications" on, through the real setting. `chat` (a
+    /// build with Chat): the first unread demo conversation's pill.
     private func showDemoNotchIfRequested() {
         let env = ProcessInfo.processInfo.environment
         guard demoMode, env["DREAMAIL_UI_TEST"] == "1",
@@ -188,6 +190,7 @@ extension MailStore {
         // `t1,t2`: several pills, the first shown and the others waiting.
         let keys = parts[0].split(separator: ",").map { "\(DemoSeed.account):\($0)" }
         if parts.last == "detailed" { setNotificationDetails(DemoSeed.account, true) }
+        if parts[0] == "chat" { return showDemoChatNotch(detailed: parts.last == "detailed") }
         let pool = db
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))

@@ -40,6 +40,12 @@ struct ChatSpaceItem: Identifiable, Equatable, Sendable {
     var memberCount: Int?
     /// A DM's other person, `users/{id}`: whose photo the row shows.
     var dmUser: String?
+
+    /// Unread and of the kind Gmail counts and notifies (DEC-118, DEC-120):
+    /// a direct message, a group chat, or a space with an @mention.
+    var notifies: Bool { unread && !isBotDm && (kind != .space || mentioned) }
+    /// Beside the sender in a notification: a DM's own name is the sender.
+    var notificationName: String { kind == .directMessage ? kind.title : displayName }
 }
 
 struct ChatMessageItem: Identifiable, Equatable, Sendable {
@@ -122,7 +128,7 @@ enum ChatBadge: Equatable {
 
     static func value(_ spaces: [ChatSpaceItem]) -> ChatBadge {
         let listed = spaces.filter { $0.unread && !$0.isBotDm }
-        let counted = listed.filter { $0.kind != .space || $0.mentioned }.count
+        let counted = listed.filter(\.notifies).count
         if counted > 0 { return .count(counted) }
         return listed.isEmpty ? .none : .dot
     }
@@ -716,6 +722,18 @@ final class ChatShell {
     }
 
     func back() { openedId = nil }
+
+    /// A click on a notification (DEC-348): the card open on that
+    /// conversation, or on the list. Takes the Contacts panel's place as
+    /// `toggle` does.
+    func show(_ id: String?) {
+        let open = { [self] in
+            panelShown = true
+            minimized = false
+            if let id { self.open(id) } else { back() }
+        }
+        if panelShown { open() } else { ContactsPanelShell.shared.close(then: open) }
+    }
 
     /// What the polling reads of the panel at each tick.
     var openSpace: ChatSpaceItem.Key? {

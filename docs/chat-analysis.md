@@ -821,6 +821,11 @@ code (`ComposePlacement`: gutters, card height, full-screen height).
 
 ## 13. Notifications [P]
 
+Built with DEC-348 (#792), which differs from the plan below: the switch
+is "Chat notifications", **off by default**; nothing is shown while the
+screen is locked or the user presents; the only sound is the Chat sound
+(DEC-263); more than three conversations at once give one count.
+
 As Gmail (owner's decision, 2 December 2026). Source:
 https://support.google.com/mail/answer/7655718 (section 4).
 

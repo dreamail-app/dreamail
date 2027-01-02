@@ -146,6 +146,34 @@ enum NotificationContent {
         return requests
     }
 
+    /// New messages of one Google Chat conversation (DEC-348): never their text.
+    struct ChatItem: Equatable {
+        var accountId: String
+        /// `spaces/…`.
+        var space: String
+        var sender: String
+        /// "Direct message" for one.
+        var spaceName: String
+        /// The newest message's resource name: in memory only.
+        var message: String
+        var count = 1
+    }
+
+    /// One account's Chat news: one notification per conversation, which a
+    /// later one replaces, or a count when more than `detailedMailLimit`
+    /// conversations have some at once. No `sound`: Chat's own plays.
+    static func newChat(_ items: [ChatItem], detailed: Bool, salt: String = identifierSalt) -> [Request] {
+        if items.count > detailedMailLimit {
+            return [Request(id: chatIdentifier(accountId: items[0].accountId, space: nil, salt: salt),
+                            title: "\(items.reduce(0) { $0 + $1.count }) new chat messages", body: "")]
+        }
+        return items.map {
+            Request(id: chatIdentifier(accountId: $0.accountId, space: $0.space, salt: salt),
+                    title: detailed ? LinkHoverLabel.displayAddress($0.sender) : "New chat message",
+                    body: detailed ? "Chat · " + $0.spaceName : "")
+        }
+    }
+
     /// Same split as `newMail`.
     static func reminders(_ items: [MailItem], detailAccounts: Set<String>,
                           salt: String = identifierSalt) -> [Request] {
@@ -189,7 +217,7 @@ enum NotificationContent {
     // MARK: - Identifiers
 
     enum Kind: String, CaseIterable {
-        case mail, reminder, scheduled
+        case mail, reminder, scheduled, chat
     }
 
     /// `<kind>/<account>[,<account>…]/<key>`, each account as a salted hash
@@ -217,6 +245,14 @@ enum NotificationContent {
         let item = MailItem(accountId: accountId, threadId: threadId, sender: "", subject: "")
         return [Kind.mail, .reminder].map { threadIdentifier(kind: $0, item: item, salt: salt) }
     }
+
+    /// A Chat conversation's notification; `space` nil: the account's count.
+    static func chatIdentifier(accountId: String, space: String?, salt: String = identifierSalt) -> String {
+        identifier(kind: .chat, accounts: [accountId], key: space.map { hashed($0, salt: salt) } ?? "batch",
+                   salt: salt)
+    }
+
+    static func isChat(_ identifier: String) -> Bool { identifier.hasPrefix(Kind.chat.rawValue + "/") }
 
     /// True when the notification `identifier` must go once `accountId` is
     /// removed: it names that account, or it predates account-scoped

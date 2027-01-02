@@ -20,6 +20,8 @@ struct Account: Codable, Identifiable, Hashable, FetchableRecord, PersistableRec
     /// default (DEC-122). Kept as text so an unknown value cannot fail the
     /// whole row's decoding.
     var mailNotifications: String = MailNotificationMode.all.rawValue
+    /// "Chat notifications" (`ChatNotificationSetting`, DEC-348).
+    var chatNotifications: Bool = false
 }
 
 struct MailThread: Codable, Identifiable, Hashable, FetchableRecord, PersistableRecord {
@@ -3530,6 +3532,12 @@ final class AppDatabase: @unchecked Sendable {
         // launch (`PGPCenter.rememberRevokedKeys`) and by imports.
         m.registerMigration("v114") { db in
             try PGPKeyTable.addRevokedColumn(db)
+        }
+        // v115: "Chat notifications" of each account (DEC-348), off for all.
+        m.registerMigration("v115") { db in
+            try db.alter(table: "account") { t in
+                t.add(column: "chatNotifications", .boolean).notNull().defaults(to: false)
+            }
         }
         return m
     }

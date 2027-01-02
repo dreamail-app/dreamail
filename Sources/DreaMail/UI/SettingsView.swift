@@ -587,7 +587,7 @@ struct AccountsSettings: View {
                             CalendarAccountSettings(accountId: account.id)
                         }
                         if store.chatUIEnabled, ChatFeatures.isOffered(accountId: account.id) {
-                            ChatAccountSettings(accountId: account.id)
+                            ChatAccountSettings(account: account)
                         }
                         if !store.demoMode {
                             ContactsAccountSettings(accountId: account.id)
@@ -690,7 +690,7 @@ struct AccountsSettings: View {
                 set: { store.setNotificationDetails(account.id, $0) }))
                 .accessibilityIdentifier("settings.account.notificationDetails.\(account.id)")
                 .accessibilityLabel("Show sender and subject in notifications for \(account.id)")
-            Text("Off: notifications only say “New mail”, and ones already in Notification Center are removed.")
+            Text("Off: notifications only say “New mail”\(store.chatUIEnabled ? " or “New chat message”" : ""), and ones already in Notification Center are removed.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -1525,7 +1525,7 @@ struct GeneralSettings: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("Notch shows new mail as a pill at the top of the screen, also during Focus. Copied sign-in codes go to the clipboard, hidden from clipboard managers that honour it.\(ChatFeatures.isEnabled ? " The Chat sound plays with no banner; turn it off for Focus." : "")")
+                    Text("Notch shows new mail as a pill at the top of the screen, also during Focus. Copied sign-in codes go to the clipboard, hidden from clipboard managers that honour it.\(ChatFeatures.isEnabled ? " The Chat sound also plays during Focus." : "")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 

@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 
-/// A sound, and nothing else, for new Chat messages (DEC-263): no banner,
-/// no notch pill, no text, sender or space name anywhere (DEC-121). On
+/// A sound for new Chat messages (DEC-263): no text, sender or space name
+/// (DEC-121). Also the only sound of a Chat notification (DEC-348). On
 /// unless the user turns it off (DEC-285). The decision is pure; the Mac's
 /// state and the player are injected.
 @MainActor

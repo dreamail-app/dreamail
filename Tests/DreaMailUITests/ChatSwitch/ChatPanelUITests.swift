@@ -30,8 +30,12 @@ import XCTest
 ///
 /// Demo inbox; the three-pane threshold is lowered for the 1,024 pt CI screen.
 final class ChatPanelUITests: XCTestCase {
-    private func launch(_ extraArguments: [String] = []) -> XCUIApplication {
+    private func launch(_ extraArguments: [String] = [], notch: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
+        if let notch {
+            app.launchEnvironment["DREAMAIL_UI_TEST_NOTCH_SCREEN"] = "1"
+            app.launchEnvironment["DREAMAIL_DEMO_NOTCH"] = notch
+        }
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_THREE_PANE_MIN_WIDTH"] = "900"
@@ -70,6 +74,23 @@ final class ChatPanelUITests: XCTestCase {
     }
 
     private func panel(_ app: XCUIApplication) -> XCUIElement { element(app, "chatPanel") }
+
+    /// DEC-348: a Chat message's pill has the sender, the kind of
+    /// conversation and Close, no mail action; a click opens the conversation.
+    func testAChatPillOpensItsConversation() {
+        let app = launch(["-notificationStyle", "notch"], notch: "chat:detailed")
+        let open = element(app, "notch.pill.open")
+        XCTAssertTrue(open.waitForExistence(timeout: 15), "the pill shows")
+        XCTAssertTrue(open.label.contains("Ada Example") && open.label.contains("Direct message"), open.label)
+        XCTAssertFalse(open.label.contains("report draft"), "never the text: \(open.label)")
+        XCTAssertTrue(element(app, "notch.close").exists)
+        for id in ["notch.archive", "notch.delete", "notch.markRead", "notch.reply"] {
+            XCTAssertFalse(element(app, id).exists, id)
+        }
+        open.click()
+        XCTAssertTrue(element(app, "chatPanel.conversation").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(element(app, "chatPanel.title")).contains("Ada Example"))
+    }
 
     private func dividers(_ app: XCUIApplication) -> [XCUIElement] {
         app.windows.firstMatch.splitters.allElementsBoundByIndex

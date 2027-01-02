@@ -960,7 +960,7 @@ final class RPGPLinkedTests: XCTestCase {
         let bobKey = bob.summary.key
         try await q.write { db in
             try Account(id: self.account, displayName: self.account, historyId: nil, lastSyncAt: nil,
-                        senderName: "").insert(db)
+                        senderName: "").insertIntoEarlierSchema(db)
             for (key, certificate) in [(alice.summary.key, alice.publicKey), (bobKey, bob.revocation)] {
                 try db.execute(sql: "INSERT INTO pgpKey VALUES (?, ?, ?, 0, ?, NULL)",
                                arguments: [self.account, key.fingerprint, certificate, Date()])

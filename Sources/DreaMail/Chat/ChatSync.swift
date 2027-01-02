@@ -243,6 +243,7 @@ extension ChatIntegration {
                 // No token, but a cache: a disconnect cut short (quit, a
                 // failed write). Nothing may stay (DEC-019).
                 if !connected.contains(id) {
+                    notifications.withdrawAccount(id)
                     try? await deps.database().write { try ChatStore.forget($0, accountId: id) }
                 }
             }
@@ -341,7 +342,7 @@ extension ChatIntegration {
         let tokens = tokenSource(accountId)
         let db = deps.database()
         let firstPoll = !swept.contains(accountId)
-        var newIncoming: [ChatSpaceItem.Key: Int] = [:]
+        var newIncoming: [ChatSpaceItem.Key: [ChatMessageRecord]] = [:]
         do {
             let grant = try await tokens.currentGrant()
             guard isCurrent(accountId, started) else { return }
@@ -352,6 +353,7 @@ extension ChatIntegration {
             // consent is needed to read the conversations (§6.2).
             guard grant.canReadMessages, let account else {
                 needingUpgrade.insert(accountId)
+                notifications.withdrawAccount(accountId)
                 return
             }
             let client = ChatClient(grant: grant, tokens: tokens, transport: deps.transport)
@@ -410,13 +412,14 @@ extension ChatIntegration {
                             ? (reconcile ? ChatClient.cacheWindow : ChatClient.pollWindow) : nil,
                         userName: account.userName, started: started) else { continue }
                     if readMessages { behind[accountId]?.remove(row.name) }
-                    if fresh > 0 { newIncoming[key] = fresh }
+                    if !fresh.isEmpty { newIncoming[key] = fresh }
                 } catch where isCurrent(accountId, started) && setAside(key, after: error) {
                     // Still behind; the others go on.
                 }
             }
             guard isCurrent(accountId, started) else { return }
-            sound.notify(newIncoming: newIncoming, firstSync: firstPoll)
+            await announce(newIncoming, firstSync: firstPoll, accountId: accountId, started: started)
+            guard isCurrent(accountId, started) else { return }
             // The grant can go during the last read: marking the account polled would undo `markLost` (DEC-119).
             if full, status(for: accountId) == .connected {
                 try await db.write { try ChatStore.markPolled($0, accountId: accountId, at: at) }
@@ -429,8 +432,8 @@ extension ChatIntegration {
         } catch {
             if isCurrent(accountId, started) {
                 // A round cut short keeps what it stored: its sound too.
-                sound.notify(newIncoming: newIncoming, firstSync: firstPoll)
-                await noteFailure(error, accountId: accountId)
+                await announce(newIncoming, firstSync: firstPoll, accountId: accountId, started: started)
+                if isCurrent(accountId, started) { await noteFailure(error, accountId: accountId) }
             }
         }
         if isCurrent(accountId, started) { await reload() }
@@ -524,8 +527,15 @@ extension ChatIntegration {
             // The notice is about the open conversation: this one reads well.
             if fresh != nil, failures[accountId] == Self.conversationMessage { failures[accountId] = nil }
             // Only the open conversation's 3 s reads, after the first list poll.
-            if !readState, let fresh, fresh > 0, swept.contains(accountId) {
-                sound.notify(newIncoming: [key: fresh], firstSync: false)
+            if !readState, let fresh, !fresh.isEmpty, swept.contains(accountId) {
+                // Read on the phone already? This read did not ask. A failure
+                // counts as unread: the list poll tells it.
+                if notifications.enabled(accountId), !notifications.viewing(key) {
+                    _ = try? await refreshSpace(client, grant: grant, accountId: accountId, row: row, pageSize: nil,
+                                                userName: account.userName, started: started)
+                    guard isCurrent(accountId, started) else { return }
+                }
+                await announce([key: fresh], firstSync: false, accountId: accountId, started: started)
             }
         } catch {
             if isCurrent(accountId, started) {
@@ -541,17 +551,37 @@ extension ChatIntegration {
         if readState { await reload() } else { await reloadOpen() }
     }
 
+    /// The sound (DEC-263), then the notifications (DEC-348) for the new
+    /// messages from others that one read of the account stored.
+    private func announce(_ fresh: [ChatSpaceItem.Key: [ChatMessageRecord]], firstSync: Bool, accountId: String,
+                          started: Int) async {
+        sound.notify(newIncoming: fresh.mapValues(\.count), firstSync: firstSync)
+        guard !firstSync, !fresh.isEmpty, notifications.enabled(accountId) else { return }
+        // Names and what is still unread, as the list shows them.
+        await reload()
+        let senders = Set(fresh.values.joined().compactMap(\.senderName))
+        let (names, own) = (try? await deps.database().read {
+            try (ChatStore.displayNames($0, accountId: accountId, users: Array(senders)),
+                 Set(ChatAccountRecord.fetchAll($0).compactMap(\.userName)))
+        }) ?? ([:], [])
+        guard isCurrent(accountId, started), status(for: accountId) == .connected else { return }
+        // Nor what the user wrote from another of their accounts.
+        let others = fresh.mapValues { $0.filter { $0.senderName.map(own.contains) != true } }
+        let items = notifications.items(fresh: others, spaces: spaces, names: names)
+        if !items.isEmpty { await notifications.post(items) }
+    }
+
     /// One space: read state, members (DMs and group chats, and a
     /// conversation being opened, for @mentions; daily), and
     /// with `pageSize` its newest messages. A 404: the space is gone. The
-    /// number of new incoming messages; nil when its messages are not stored.
+    /// new incoming messages; nil when its messages are not stored.
     private func refreshSpace(_ client: ChatClient, grant: ChatGrant, accountId: String, row: ChatSpaceRecord,
                               pageSize: Int?, readState: Bool = true, userName: String?,
-                              started: Int) async throws -> Int? {
+                              started: Int) async throws -> [ChatMessageRecord]? {
         let db = deps.database()
         let space = row.name
         let key = ChatSpaceItem.Key(accountId: accountId, space: space)
-        var fresh = 0
+        var fresh: [ChatMessageRecord] = []
         do {
             if readState, grant.canReadReadState {
                 let marks = readMarks[key, default: (0, 0)]
