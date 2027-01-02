@@ -216,9 +216,9 @@ everyone." This doc is about `make release`.
    ```
    For a release that is already out, `make tap-bump` alone does the same
    (version from `project.yml`). Users then get it with
-   `brew install --cask dreamail-app/tap/dreamail`; the cask has
-   `auto_updates true`, so `brew upgrade` leaves updates to the app's own
-   updater. The tap's README is
+   `brew install --cask dreamail-app/tap/dreamail`. The cask has
+   `auto_updates true`: the app updates itself, and `brew upgrade` may update
+   it too. The tap's README is
    [`packaging/homebrew/TAP-README.md`](../packaging/homebrew/TAP-README.md).
 
 ## Tag & version rules
