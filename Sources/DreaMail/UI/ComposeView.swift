@@ -501,7 +501,7 @@ struct ComposeView: View {
     /// keys (post-Send archive) until the card unmounts.
     ///
     /// `late`: for what arrives on its own after a wait (an AI answer, an
-    /// upload, a save that failed). A field edited meanwhile keeps the caret.
+    /// upload, a pasted image once read, a save or send that failed). A field edited meanwhile keeps the caret.
     private func focusBody(late: Bool = false) {
         func edited() -> NSResponder? {
             // The body has no window yet on the first turn of a new card.
@@ -1454,7 +1454,9 @@ struct ComposeView: View {
             } else if loaded.count + refused.count < attempted {
                 error = attempted == 1 ? "Couldn't read the image." : "Some images couldn't be read."
             }
+            guard !fitting.isEmpty else { return }
             formatTarget.insertImages?(fitting)
+            focusBody(late: true)
         }
     }
 
@@ -2857,7 +2859,9 @@ struct ComposeView: View {
                 signOn = local.signed
             }
             initialBody = ""   // an undone send always counts as content
-            focusBody()
+            // A failed send opens its card again by itself; a draft kept on
+            // this Mac is opened by a click.
+            focusBody(late: request.localDraft == nil && request.encryptedDraft == nil)
             return
         }
 

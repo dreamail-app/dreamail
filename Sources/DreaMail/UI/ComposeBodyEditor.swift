@@ -395,7 +395,8 @@ struct ComposeBodyEditor: NSViewRepresentable {
             }
         }
 
-        /// Images pasted or dropped: in at the caret, one undo step.
+        /// Images pasted or dropped: in at the caret, one undo step. Focus
+        /// is not taken: they arrive once read, maybe seconds later.
         func insertImages(_ files: [MIMEBuilder.Attachment]) {
             guard let textView, let storage = textView.textStorage else { return }
             let inserted = NSMutableAttributedString()
@@ -403,7 +404,6 @@ struct ComposeBodyEditor: NSViewRepresentable {
                 inserted.append(NSAttributedString(attachment: image))
             }
             guard inserted.length > 0 else { return }
-            textView.window?.makeFirstResponder(textView)
             let range = textView.rangeForUserTextChange
             guard range.location != NSNotFound else { return }
             _ = UndoableTextEdit.asOneStep(in: textView) {

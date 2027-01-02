@@ -111,10 +111,10 @@ final class ComposeKeyOwnershipTests: XCTestCase {
     }
 
     /// What arrives after a wait asks as `late`: an AI answer, a Drive
-    /// upload, a save or send that failed.
+    /// upload, a pasted image once read, a save or send that failed.
     func testWhatArrivesAfterAWaitAsksForTheCaretAsLate() throws {
         let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
-        for name in ["abortFinish", "applyAIVersion"] {
+        for name in ["abortFinish", "applyAIVersion", "insertInlineImages"] {
             let function = try Self.function(name, in: view)
             XCTAssertTrue(function.contains("focusBody(late: true)"), name)
             XCTAssertFalse(function.contains("focusBody()"), name)
@@ -123,6 +123,13 @@ final class ComposeKeyOwnershipTests: XCTestCase {
         let insert = try Self.function("insertFromDrive", in: view)
         XCTAssertTrue(insert.contains("focusBody(late: late)"))
         XCTAssertFalse(insert.contains("bodyFocused = true"))
+        // A send that failed opens its card again by itself.
+        XCTAssertTrue(try Self.function("prefill", in: view)
+            .contains("focusBody(late: request.localDraft == nil && request.encryptedDraft == nil)"))
+        let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
+        let start = try XCTUnwrap(editor.range(of: "func insertImages("))
+        let end = try XCTUnwrap(editor.range(of: "\n        }\n", range: start.lowerBound..<editor.endIndex))
+        XCTAssertFalse(editor[start.lowerBound..<end.lowerBound].contains("makeFirstResponder"))
     }
 
     /// The caret comes on the next turn, not only after the 150 ms of the
@@ -131,6 +138,8 @@ final class ComposeKeyOwnershipTests: XCTestCase {
         let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
         let focus = try Self.function("focusBody", in: view)
         let first = try XCTUnwrap(focus.range(of: "DispatchQueue.main.async {"), "asked on the next turn")
+        XCTAssertTrue(focus.contains("guard isOnScreen(), ComposeKeyOwnership.bodyMayTakeCaret("),
+                      "never from a field being edited, when late")
         let request = try XCTUnwrap(focus.range(of: "bodyFocused = true"))
         let fallback = try XCTUnwrap(focus.range(of: "DispatchQueue.main.asyncAfter("), "and once more after a beat")
         XCTAssertLessThan(first.lowerBound, request.lowerBound)
