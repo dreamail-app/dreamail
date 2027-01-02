@@ -310,10 +310,15 @@ struct NotchQueue: Equatable {
             pill.codeUntil = now.addingTimeInterval(MenuBarContent.codeWindow)
         }
         if let shown = current, shown.id == pill.id {
+            // A busy Chat conversation never keeps the others waiting for
+            // good: its later message takes its turn behind them.
+            if pill.opensOnly, !waiting.isEmpty {
+                waiting.removeAll { $0.id == pill.id }
+                return waiting.append(pill)
+            }
             if replyDraft.isEmpty || shown.messageId == pill.messageId {
                 current = pill
-                // A busy Chat conversation never keeps the others waiting for good.
-                if !pill.opensOnly || waiting.isEmpty { deadline = deadline(for: pill, now: now) }
+                deadline = deadline(for: pill, now: now)
             } else {
                 waiting.removeAll { $0.id == pill.id && drafts[$0.identity] == nil }
                 waitNext(pill)

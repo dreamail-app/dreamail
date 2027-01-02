@@ -132,21 +132,37 @@ final class ChatNotificationsTests: XCTestCase {
         XCTAssertEqual(queue.moreCount, 0)
     }
 
-    /// A busy conversation does not hold the notch while others wait.
-    func testALaterMessageKeepsThePillsTimeWhileOthersWait() {
+    /// A busy conversation does not hold the notch while others wait, and
+    /// its later message is not lost: it comes after them.
+    func testALaterMessageWaitsBehindTheOthers() {
         let start = Date(timeIntervalSince1970: 0), request = NotificationContent.newChat([item(1)], detailed: false, salt: salt)[0]
-        let pill = NotchPill.chat(request, item: item(1), accountTitle: "")
-        var later = pill
-        later.messageId = "2"
+        func pill(_ message: String) -> NotchPill {
+            var pill = NotchPill.chat(request, item: item(1), accountTitle: "")
+            pill.messageId = message
+            return pill
+        }
         var queue = NotchQueue()
-        queue.push(pill, now: start)
+        queue.push(pill("1"), now: start)
         let first = queue.deadline
-        queue.push(later, now: start.addingTimeInterval(2))
+        queue.push(pill("2"), now: start.addingTimeInterval(2))
+        XCTAssertEqual(queue.current?.messageId, "2")
         XCTAssertEqual(queue.deadline, first?.addingTimeInterval(2), "alone: its full time again")
         queue.push(NotchPill(id: "mail/1", title: "New mail"), now: start.addingTimeInterval(3))
-        queue.push(pill, now: start.addingTimeInterval(4))
+        queue.push(pill("3"), now: start.addingTimeInterval(4))
+        queue.push(pill("4"), now: start.addingTimeInterval(5))
+        XCTAssertEqual(queue.current?.messageId, "2", "the one on screen stays as it is")
         XCTAssertEqual(queue.deadline, first?.addingTimeInterval(2))
-        XCTAssertEqual(queue.current?.messageId, pill.messageId, "its content is the new one")
+        XCTAssertEqual(queue.waiting.map(\.messageId), [nil, "4"], "the mail first, then the newest message")
+
+        var read = queue
+        read.remove(now: start) { $0.id == request.id }
+        XCTAssertEqual(read.current?.id, "mail/1", "reading the conversation takes both off")
+        XCTAssertTrue(read.waiting.isEmpty)
+
+        queue.close(now: start.addingTimeInterval(6))
+        XCTAssertEqual(queue.current?.id, "mail/1")
+        queue.close(now: start.addingTimeInterval(7))
+        XCTAssertEqual(queue.current?.messageId, "4")
     }
 
     func testOffWithdrawsOnlyChatAndAClickFindsTheConversation() throws {
@@ -278,12 +294,18 @@ final class ChatNotificationsTests: XCTestCase {
         try await h.chat.disconnect(accountId: account)
         XCTAssertTrue(log.withdrawn.contains(id), "disconnected, or the account removed")
 
+        // Before the first list load: an earlier run's notification goes too.
+        let early = Log()
+        try await harness(dm(), early).chat.disconnect(accountId: account)
+        XCTAssertEqual(early.accounts, [account])
+
         let refused = Log()
         let r = try harness(dm(), refused)
         await r.chat.refresh(accountId: account)
         refused.withdrawn = []
         await r.chat.noteFailure(ChatError.http(403, reason: "PERMISSION_DENIED"), accountId: account)
         XCTAssertTrue(refused.withdrawn.contains(id), "Google refuses the account")
+        XCTAssertEqual(refused.accounts, [account], "at once, before the reload")
 
         let lost = Log()
         try await harness(dm(), lost).chat.noteFailure(ChatError.notGranted, accountId: account)
