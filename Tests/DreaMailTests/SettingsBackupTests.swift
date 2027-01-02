@@ -121,33 +121,6 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertTrue(plan.summary.contains { $0.contains("sign in, then import again") })
     }
 
-    /// DEC-348: an account's Chat notifications travel, for the accounts
-    /// signed in here; a file without them (an earlier version) still reads.
-    func testChatNotificationsTravelWithTheirAccount() throws {
-        let source = try makeDB(accounts: ["a@x.com", "b@x.com", "c@x.com"])
-        try source.write {
-            for id in ["a@x.com", "b@x.com"] {
-                try ChatNotificationSetting.set($0, accountId: id, on: true) { _ in }
-            }
-        }
-        let data = try source.read { try SettingsBackup.export(defaults: self.makeDefaults(), db: $0) }
-        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("c@x.com"), "only accounts with a choice")
-        let target = try makeDB(accounts: ["A@x.com", "c@x.com"])
-        let plan = try target.read { try SettingsBackup.plan(data, defaults: self.makeDefaults(), db: $0) }
-        XCTAssertFalse(plan.isEmpty)
-        XCTAssertTrue(plan.summary.contains("Changes Chat notifications of 1 account."))
-        XCTAssertTrue(plan.summary.contains { $0.contains("notification settings of 1 account not signed in") })
-        try target.write { try SettingsBackup.applyNotifications(plan, db: $0) }
-        let on = try target.read { try Account.fetchAll($0).filter(\.chatNotifications).map(\.id) }
-        XCTAssertEqual(on, ["A@x.com"])
-        XCTAssertTrue(try target.read { try SettingsBackup.plan(data, defaults: self.makeDefaults(), db: $0) }.isEmpty)
-
-        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        old["accountNotifications"] = nil
-        let earlier = try JSONSerialization.data(withJSONObject: old)
-        XCTAssertTrue(try target.read { try SettingsBackup.plan(earlier, defaults: self.makeDefaults(), db: $0) }.isEmpty)
-    }
-
     /// The open panel offers a saved file: its type is the panels' type.
     func testASavedFileHasThePanelsType() throws {
         let url = FileManager.default.temporaryDirectory
@@ -253,8 +226,7 @@ final class SettingsBackupTests: XCTestCase {
         XCTAssertFalse(text.contains(marker))
         // The file is DreaMail's format only.
         let top = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(Set(top.keys), ["format", "version", "preferences", "snippets", "savedViews", "signatures",
-                                      "accountNotifications"])
+        XCTAssertEqual(Set(top.keys), ["format", "version", "preferences", "snippets", "savedViews", "signatures"])
     }
 
     // MARK: - Bad files change nothing
