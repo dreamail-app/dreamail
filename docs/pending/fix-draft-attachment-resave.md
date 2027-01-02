@@ -2,7 +2,7 @@
 
 ## docs/piano-sviluppo.md: Stato
 
-| — | `fix/draft-attachment-resave` | — | Unito (livello standard): aprire una bozza con un allegato o un'immagine, senza toccarla, non la salva più su Gmail. I file scaricati contavano come una modifica: dopo circa 2 secondi la bozza era sostituita da una identica e, se intanto era stata cambiata su Gmail web o sul telefono, potevano restarne due. Ora i file che la bozza aveva già non contano come modifica. Si salva come prima ciò che cambia l'utente, anche durante lo scaricamento, e si salvano i file che la copia salvata non ha: inoltro come allegato, copia in Posta in uscita, bozza OpenPGP su questo Mac. Corretto anche il caso opposto: un file tolto e sostituito subito da un altro con lo stesso nome non risultava una modifica, e su Gmail restava il vecchio. |
+| — | `fix/draft-attachment-resave` | — | Unito (livello standard): aprire una bozza con un allegato o un'immagine, senza toccarla, non la salva più su Gmail. I file scaricati contavano come una modifica: dopo circa 2 secondi la bozza era sostituita da una identica e, se intanto era stata cambiata su Gmail web o sul telefono, potevano restarne due. Ora i file che la bozza aveva già non contano come modifica. Si salva come prima ciò che cambia l'utente, anche durante lo scaricamento, e si salvano i file che la copia salvata non ha: inoltro come allegato, copia in Posta in uscita, bozza OpenPGP su questo Mac. Corretto anche il caso opposto: un file tolto e sostituito subito da un altro con lo stesso nome non risultava una modifica: su Gmail restava il vecchio e, chiudendo un inoltro, il nuovo andava perso. |
 
 ## docs/piano-sviluppo.md: Prove
 

@@ -576,6 +576,9 @@ struct ComposeView: View {
                 != initialBody.trimmingCharacters(in: .whitespacesAndNewlines)
             || !attachmentURLs.isEmpty
             || restoredAttachments.map(\.filename) != prefilledAttachmentNames
+            // A forwarded file replaced by another of the same name. With no
+            // file left, a new mail is empty again.
+            || (removedFiles > 0 && !restoredAttachments.isEmpty)
             || meeting != nil
     }
 

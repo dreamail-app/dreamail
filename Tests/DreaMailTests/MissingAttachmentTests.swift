@@ -127,6 +127,10 @@ final class MissingAttachmentTests: XCTestCase {
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
         let start = try XCTUnwrap(compose.range(of: "private var contentFingerprint: String {"))
         XCTAssertTrue(compose[start.upperBound...].prefix(900).contains("\"\\(removedFiles)\","))
+        // Nor is a forward whose file was replaced an untouched one.
+        let content = try XCTUnwrap(compose.range(of: "private var hasContent: Bool {"))
+        XCTAssertTrue(compose[content.upperBound..<start.lowerBound]
+            .contains("|| (removedFiles > 0 && !restoredAttachments.isEmpty)"))
         for removal in ["restoredAttachments.remove(at: idx)", "attachmentURLs.removeAll { $0 == url }"] {
             XCTAssertEqual(compose.components(separatedBy: removal).count, 2, removal)
             XCTAssertTrue(compose.contains("\(removal)\n                    removedFiles += 1\n"), removal)
