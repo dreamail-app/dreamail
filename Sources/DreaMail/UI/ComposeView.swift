@@ -89,6 +89,9 @@ struct ComposeView: View {
     /// Attachments carried back from an undone send, or pulled off the
     /// original message on a forward (data already loaded).
     @State private var restoredAttachments: [MIMEBuilder.Attachment] = []
+    /// Files the user took out. The fingerprint holds only names: this tells
+    /// a file from another put in its place under the same name.
+    @State private var removedFiles = 0
     /// The body's images (DEC-276), one per U+FFFC of the body, in order;
     /// each has a `contentId`. Kept in step by the editor.
     @State private var inlineImages: [MIMEBuilder.Attachment] = []
@@ -585,7 +588,7 @@ struct ComposeView: View {
          bccTokens.joined(separator: ","), subject, outgoingBody,
          outgoingSignatureStyle.storageValue ?? "",
          attachmentURLs.map(\.lastPathComponent).joined(separator: "|"),
-         restoredAttachments.map(\.filename).joined(separator: "|"),
+         restoredAttachments.map(\.filename).joined(separator: "|"), "\(removedFiles)",
          missingAttachments.map(\.messageId).joined(separator: "|"),
          inlineImages.compactMap(\.contentId).joined(separator: "|")]
             .joined(separator: "\u{1e}")
@@ -1714,12 +1717,14 @@ struct ComposeView: View {
             ForEach(Array(restoredAttachments.enumerated()), id: \.offset) { idx, att in
                 attachmentRow(att.filename, bytes: att.data.count) {
                     restoredAttachments.remove(at: idx)
+                    removedFiles += 1
                 }
             }
             ForEach(attachmentURLs, id: \.self) { url in
                 attachmentRow(url.lastPathComponent,
                               bytes: (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize) {
                     attachmentURLs.removeAll { $0 == url }
+                    removedFiles += 1
                 }
             }
         }

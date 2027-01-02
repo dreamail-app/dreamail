@@ -109,11 +109,28 @@ final class MissingAttachmentTests: XCTestCase {
         card.filesArrive(savedCopyHasThem: false)
         XCTAssertTrue(card.isUnsaved)
         let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
-        XCTAssertTrue(compose.contains("""
-            keepingSavedState(if: editingDraft != nil && localDraft == nil && encryptedDraft == nil) {
-                            inlineImages += split.images
-                            restoredAttachments.append(contentsOf: split.files)
-            """))
+        let start = try XCTUnwrap(compose.range(
+            of: "keepingSavedState(if: editingDraft != nil && localDraft == nil && encryptedDraft == nil) {\n"))
+        let end = try XCTUnwrap(compose.range(of: "\n            }\n", range: start.upperBound..<compose.endIndex))
+        let block = compose[start.upperBound..<end.lowerBound]
+        // All that the fingerprint holds of the files changes inside it.
+        for change in ["inlineImages += split.images", "restoredAttachments.append(contentsOf: split.files)",
+                       "setBody(fixed.body, caretUTF16: fixed.caret)",
+                       "missingAttachments.removeAll { !load.missing.contains($0) }"] {
+            XCTAssertTrue(block.contains(change), change)
+        }
+    }
+
+    /// A file removed and another of the same name put in before the
+    /// autosave: the names are as they were, the draft is not.
+    func testAFileReplacedUnderTheSameNameIsAChange() throws {
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        let start = try XCTUnwrap(compose.range(of: "private var contentFingerprint: String {"))
+        XCTAssertTrue(compose[start.upperBound...].prefix(900).contains("\"\\(removedFiles)\","))
+        for removal in ["restoredAttachments.remove(at: idx)", "attachmentURLs.removeAll { $0 == url }"] {
+            XCTAssertEqual(compose.components(separatedBy: removal).count, 2, removal)
+            XCTAssertTrue(compose.contains("\(removal)\n                    removedFiles += 1\n"), removal)
+        }
     }
 
     /// Only a reopened draft leaves one on Gmail; a forward's files are in
