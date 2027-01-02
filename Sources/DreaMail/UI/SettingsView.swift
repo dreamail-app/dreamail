@@ -321,9 +321,9 @@ struct UpdatesSettings: View {
             Form {
                 Section {
                     LabeledContent("Current version", value: updates.currentVersion)
-                    if let version = updates.restartVersion {
-                        LabeledContent(UpdateChecker.restartNotice(version)) {
-                            Button(updates.installing ? "Restarting…" : "Restart") {
+                    if let notice = updates.restartNotice {
+                        LabeledContent(notice) {
+                            Button(updates.restartButtonTitle) {
                                 Task { await updates.restartToInstalledVersion() }
                             }
                                 .buttonStyle(.borderedProminent)

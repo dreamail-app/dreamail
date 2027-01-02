@@ -66,7 +66,9 @@ DreaMail is not notarized by Apple, so macOS blocks the first launch:
 2. Open **System Settings → Privacy & Security**, scroll down and click
    **Open Anyway** next to the DreaMail message, then confirm.
 
-You only do this once.
+Updates from the app do not ask again. A new copy from the `.dmg`,
+`brew reinstall` or `brew cu` does. With Homebrew, update from the app or with
+`brew upgrade --cask --greedy dreamail`.
 
 ### Updates
 
