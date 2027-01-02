@@ -4,6 +4,8 @@ import AppKit
 /// Shared handle so the format toolbar can mutate the live NSTextView
 /// (and its selection) without the button stealing first-responder.
 final class ComposeBodyFormatTarget {
+    /// The live editor, to tell whether it has the focus.
+    weak var textView: NSTextView?
     var apply: ((ComposeBodyEditor.FormatAction) -> Void)?
     func run(_ action: ComposeBodyEditor.FormatAction) { apply?(action) }
     /// Rewrites the body as one undoable edit (only the changed span is
@@ -330,6 +332,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
         }
 
         func bindFormatTarget() {
+            formatTarget?.textView = textView
             formatTarget?.apply = { [weak self] action in
                 self?.apply(action)
             }
@@ -392,7 +395,8 @@ struct ComposeBodyEditor: NSViewRepresentable {
             }
         }
 
-        /// Images pasted or dropped: in at the caret, one undo step.
+        /// Images pasted or dropped: in at the caret, one undo step. Focus
+        /// is not taken: they arrive once read, maybe seconds later.
         func insertImages(_ files: [MIMEBuilder.Attachment]) {
             guard let textView, let storage = textView.textStorage else { return }
             let inserted = NSMutableAttributedString()
@@ -400,7 +404,6 @@ struct ComposeBodyEditor: NSViewRepresentable {
                 inserted.append(NSAttributedString(attachment: image))
             }
             guard inserted.length > 0 else { return }
-            textView.window?.makeFirstResponder(textView)
             let range = textView.rangeForUserTextChange
             guard range.location != NSNotFound else { return }
             _ = UndoableTextEdit.asOneStep(in: textView) {
@@ -1084,6 +1087,7 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
         if urls.contains(where: ComposeInlineImages.isInlineImageFile) {
             let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
             if index != NSNotFound { setSelectedRange(NSRange(location: index, length: 0)) }
+            window?.makeFirstResponder(self)
         }
         onFilesDropped?(urls)
         return true

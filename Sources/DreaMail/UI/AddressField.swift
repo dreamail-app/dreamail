@@ -65,6 +65,8 @@ struct TokenAddressField: View {
     var fieldIdentifier: String? = nil
     var suggestionWidth: CGFloat = 380
     var autoFocus = false
+    /// `autoFocus` leaves the caret to a field being edited.
+    var autoFocusYields = false
     /// Bumped by the owner to move keyboard focus here (Gmail ⌘⇧C / ⌘⇧B).
     var focusRequest = 0
     @FocusState private var focused: Bool
@@ -255,7 +257,10 @@ struct TokenAddressField: View {
         .zIndex(focused ? 10 : 0)
         .onAppear {
             if autoFocus {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { focused = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    if autoFocusYields, TextFocus.isEditing(NSApp.keyWindow?.firstResponder) { return }
+                    focused = true
+                }
             }
         }
         .onChange(of: focusRequest) {

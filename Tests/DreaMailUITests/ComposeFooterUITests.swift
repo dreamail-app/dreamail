@@ -32,8 +32,10 @@ final class ComposeFooterUITests: XCTestCase {
 
     /// `pinsOptions`: the "⋮" toggles kept to Gmail's defaults (off) for
     /// this run, whatever an earlier run left; false lets a test flip them.
-    private func launchDemo(pinsOptions: Bool = true, extra: [String] = []) -> XCUIApplication {
+    private func launchDemo(pinsOptions: Bool = true, extra: [String] = [],
+                            windowWidth: Int? = nil) -> XCUIApplication {
         let app = XCUIApplication()
+        if let windowWidth { app.launchEnvironment["DREAMAIL_UI_TEST_WINDOW_WIDTH"] = "\(windowWidth)" }
         app.launchEnvironment["DREAMAIL_DEMO"] = "1"
         app.launchEnvironment["DREAMAIL_UI_TEST"] = "1"
         app.launchEnvironment["DREAMAIL_DEMO_LABELS"] = "small"
@@ -198,6 +200,77 @@ final class ComposeFooterUITests: XCTestCase {
         XCTAssertFalse(text.contains("-- "), "no signature as text in the editor: \(text)")
         XCTAssertFalse(text.contains("*Example Studio*"), "no Markdown markers: \(text)")
         assertFooterInside(card, "reopened draft")
+    }
+
+    /// A draft takes the keys as soon as it is open, and a click on its row
+    /// while it is open keeps the one card, with what was typed.
+    func testAnOpenedDraftTakesTheKeysAtOnceAndStaysOneCard() {
+        let app = launchDemo()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "threadRow.you@example.com:t1")
+            .firstMatch.appears(timeout: 10))
+        app.menuBars.menuBarItems["Go"].click()
+        let drafts = app.menuItems["Drafts"]
+        XCTAssertTrue(drafts.appears(timeout: 5))
+        drafts.click()
+        let row = app.descendants(matching: .any)
+            .matching(identifier: "threadRow.you@example.com:t12").firstMatch
+        XCTAssertTrue(row.appears(timeout: 10), "the demo draft is in Drafts")
+        row.click()
+        app.typeText("Typed at once ")
+        let cards = app.descendants(matching: .any).matching(identifier: "composeCard")
+        XCTAssertTrue(cards.firstMatch.appears(timeout: 5), "the draft opens in the floating card")
+        func bodyText() -> String {
+            let byId = app.textViews.matching(identifier: "compose.body").firstMatch
+            if byId.exists { return byId.value as? String ?? "" }
+            return cards.firstMatch.textViews.allElementsBoundByIndex
+                .compactMap { $0.value as? String }.first { $0.contains("Agenda") } ?? ""
+        }
+        XCTAssertTrue(UITestWait.until(5) { bodyText().hasPrefix("Typed at once ") },
+                      "every key, at the top of the body: \(bodyText())")
+        XCTAssertFalse(app.staticTexts.matching(identifier: "threadSubject").firstMatch.exists,
+                       "no conversation behind the editor")
+        let count = cards.count
+        row.click()
+        XCTAssertFalse(UITestWait.until(2) { cards.count != count }, "still one card")
+        XCTAssertTrue(bodyText().hasPrefix("Typed at once "), "the same card: \(bodyText())")
+    }
+
+    /// The smallest card, side by side in the narrowest window: every tool
+    /// shown is whole, between Send and Discard, and the others are in "⋮".
+    func testNoToolIsCutInTheSmallestCard() {
+        let app = launchDemo(windowWidth: 900)
+        let thread = app.descendants(matching: .any)
+            .matching(identifier: "threadRow.you@example.com:t1").firstMatch
+        XCTAssertTrue(thread.appears(timeout: 10))
+        thread.click()
+        XCTAssertTrue(app.staticTexts.matching(identifier: "threadSubject").firstMatch
+            .appears(timeout: 5), "the conversation is open")
+        app.typeKey("r", modifierFlags: [])
+        XCTAssertTrue(app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN {'composeCard', 'composeInline'}")).firstMatch.appears(timeout: 5))
+        app.typeKey("\r", modifierFlags: [.command, .shift])
+        let card = element("composeSplit", in: app)
+        XCTAssertTrue(card.appears(timeout: 8), "side by side")
+        let send = element("compose.scheduleSend", in: card), more = element("compose.moreTools", in: card)
+        let discard = element("compose.discard", in: card)
+        XCTAssertTrue(more.appears(timeout: 5))
+        XCTAssertGreaterThanOrEqual(more.frame.minX, send.frame.maxX, "⋮ is clear of Send")
+        XCTAssertLessThanOrEqual(more.frame.maxX, discard.frame.minX, "⋮ is clear of Discard")
+        let tools = card.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'composeFormat.'"))
+            .allElementsBoundByIndex
+        XCTAssertFalse(tools.isEmpty, "some tools fit beside Send")
+        for tool in tools {
+            XCTAssertGreaterThanOrEqual(tool.frame.minX, send.frame.maxX, "\(tool.identifier) is clear of Send")
+            XCTAssertLessThanOrEqual(tool.frame.maxX, more.frame.minX, "\(tool.identifier) is clear of ⋮")
+            XCTAssertGreaterThanOrEqual(tool.frame.width, 20, "\(tool.identifier) is whole: \(tool.frame)")
+        }
+        let shown = Set(tools.map(\.identifier))
+        more.click()
+        for (id, title) in [("heading", "Heading"), ("bullet", "Bullet list"), ("math", "Math")] {
+            XCTAssertEqual(app.menuItems[title].exists, !shown.contains("composeFormat.\(id)"),
+                           "\(title) is either in the footer or in ⋮")
+        }
+        app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
     }
 
     /// A reply with the Gmail signature: the quote pill is there, the body
