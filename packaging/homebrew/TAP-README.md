@@ -28,8 +28,8 @@ this approval.
 ## Update
 
 DreaMail updates itself: an **Update app** button appears in the sidebar
-when a new version is out. The cask is marked `auto_updates`, so
-`brew upgrade` leaves it alone. To update with Homebrew instead, run:
+when a new version is out. `brew upgrade` may update it too. To update only
+DreaMail with Homebrew, run:
 
 ```sh
 brew upgrade --cask --greedy dreamail

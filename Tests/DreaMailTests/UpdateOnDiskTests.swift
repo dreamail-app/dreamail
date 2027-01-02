@@ -224,6 +224,18 @@ final class UpdateOnDiskTests: XCTestCase {
         await checker.restartToInstalledVersion()
         XCTAssertEqual(log.events, ["DreaMail couldn't restart by itself"])
         XCTAssertNil(checker.restartVersion)
+
+        // Quit on a blocked copy: DreaMail stays open too.
+        valid.value = true
+        let blocked = try makeApp(version: "1.1.0")
+        try tag(try addRelauncher(to: blocked), flags: "0181")
+        let (quitting, quitLog) = try await checkerReadyToRestart(app: blocked, verify: { _, _ in
+            if !valid.value { throw UpdateChecker.UpdateError.adHocDowngrade }
+        })
+        valid.value = false
+        await quitting.restartToInstalledVersion()
+        XCTAssertEqual(quitLog.events, ["DreaMail didn't quit"])
+        XCTAssertNil(quitting.restartVersion)
     }
 
     /// A relauncher that is missing or never answers leaves DreaMail open.
@@ -233,6 +245,38 @@ final class UpdateOnDiskTests: XCTestCase {
         await checker.restartToInstalledVersion()
         XCTAssertEqual(log.events, ["DreaMail couldn't restart by itself"])
         XCTAssertEqual(checker.activity, .idle)
+    }
+
+    /// Updating to a newer release would start the blocked relauncher.
+    func testABlockedCopyWinsOverANewerRelease() async throws {
+        let app = try makeApp(version: "1.1.0")
+        let helper = try addRelauncher(to: app)
+        try tag(helper, flags: "0181")
+        let checker = UpdateChecker(
+            channel: UpdateChannel("example/app"), runningTeamID: "ABCDE12345",
+            appURL: app, currentVersion: "1.0.0", verifyBundle: { _, _ in }, fetch: Self.fetch(.release("1.2.0")))
+        let outcome = await checker.check()
+        XCTAssertEqual(outcome, .updateFound, "no alert from the menu")
+        XCTAssertNil(checker.status)
+        XCTAssertEqual(checker.restartVersion, "1.1.0")
+        XCTAssertEqual(checker.restartButtonTitle, "Quit")
+
+        try tag(helper, flags: "01c1")
+        await checker.checkDisk()
+        XCTAssertNil(checker.restartNotice)
+        XCTAssertEqual(checker.available?.version, "1.2.0")
+    }
+
+    /// Approved just before the click: still a quit, and the button says so.
+    func testQuitStaysQuitWhenTheCopyWasJustApproved() async throws {
+        let app = try makeApp(version: "1.1.0")
+        let helper = try addRelauncher(to: app)
+        try tag(helper, flags: "0181")
+        let (checker, log) = try await checkerReadyToRestart(app: app)
+        checker.prepareForQuit = { log.events.append(checker.restartButtonTitle) }
+        try tag(helper, flags: "01c1")
+        await checker.restartToInstalledVersion()
+        XCTAssertEqual(log.events, ["Quit", "quit"])
     }
 
     /// The button of a blocked copy quits, asking about an open draft first,

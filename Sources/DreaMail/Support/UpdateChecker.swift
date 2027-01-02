@@ -142,10 +142,11 @@ final class UpdateChecker: ObservableObject {
     /// put a newer one there and it passed `verifyBundle`.
     @Published private(set) var installedOnDisk: DiskCopy?
     /// The version a restart is enough for: shown in place of the update
-    /// notice, unless GitHub has a newer one still.
+    /// notice, unless GitHub has a newer one still. A blocked copy wins over
+    /// that one too: installing it would start the blocked relauncher.
     var restartVersion: String? {
         guard let version = installedOnDisk?.version else { return nil }
-        if let available, Self.isNewer(available.version, than: version) { return nil }
+        if !mustQuit, let available, Self.isNewer(available.version, than: version) { return nil }
         return version
     }
     private var mustQuit: Bool { installedOnDisk?.relauncherBlocked == true }
@@ -183,8 +184,9 @@ final class UpdateChecker: ObservableObject {
         // is already flushed, so if quitting stalls, staying open only
         // misleads the user — and the relauncher's wait is bounded.
         DispatchQueue.global().asyncAfter(deadline: .now() + 5) { exit(0) }
-        // The relauncher is already running and watching this process; quitting
-        // is the signal for it to unquarantine the new bundle and reopen it.
+        // After a restart or an update the relauncher is already running and
+        // watching this process; quitting is the signal for it to unquarantine
+        // the new bundle and reopen it. After a plain Quit nothing reopens.
         NSApp.terminate(nil)
     }
 
@@ -299,9 +301,12 @@ final class UpdateChecker: ObservableObject {
         guard confirmRestartOverOpenDraft(
             title: onlyQuit ? "Quit DreaMail?" : "Restart to use DreaMail \(version)?",
             button: onlyQuit ? "Quit" : "Restart") else { return }
-        installedOnDisk = await newerVersionOnDisk(alreadyVerified: nil)
-        guard installedOnDisk != nil else {
-            showRestartFailure("The copy of DreaMail on disk changed and could not be verified. "
+        let found = await newerVersionOnDisk(alreadyVerified: nil)
+        // A copy approved meanwhile must not turn Quit into "Restarting…".
+        if !onlyQuit || found == nil { installedOnDisk = found }
+        guard found != nil else {
+            showFailure(onlyQuit ? "DreaMail didn't quit" : Self.restartFailureTitle,
+                        "The copy of DreaMail on disk changed and could not be verified. "
                 + "Install DreaMail again from its release page before you quit.")
             return
         }
@@ -316,7 +321,8 @@ final class UpdateChecker: ObservableObject {
                 }
                 try await startRelauncher(appURL)
             } catch {
-                showRestartFailure("Quit DreaMail and open it again to use the new version. macOS may "
+                showFailure(Self.restartFailureTitle,
+                            "Quit DreaMail and open it again to use the new version. macOS may "
                     + "ask you to allow it in System Settings ▸ Privacy & Security.")
                 return
             }
@@ -325,9 +331,11 @@ final class UpdateChecker: ObservableObject {
         quit()
     }
 
-    private func showRestartFailure(_ message: String) {
+    private static let restartFailureTitle = "DreaMail couldn't restart by itself"
+
+    private func showFailure(_ title: String, _ message: String) {
         let alert = NSAlert()
-        alert.messageText = "DreaMail couldn't restart by itself"
+        alert.messageText = title
         alert.informativeText = message
         _ = runAlert(alert)
     }
