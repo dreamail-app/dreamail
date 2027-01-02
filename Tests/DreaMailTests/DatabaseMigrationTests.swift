@@ -341,7 +341,7 @@ final class DatabaseMigrationTests: XCTestCase {
         message.listUnsubscribePost = "List-Unsubscribe=One-Click"
         try q.write { db in
             try Account(id: "ron@x.com", displayName: "P", historyId: nil,
-                        lastSyncAt: nil, senderName: "").save(db)
+                        lastSyncAt: nil, senderName: "").insertIntoEarlierSchema(db)
             // Only the columns a v102 database has: later migrations add more.
             let existing = Set(try db.columns(in: "message").map(\.name))
             let values = try message.databaseDictionary.filter { existing.contains($0.key) }
@@ -364,7 +364,7 @@ final class DatabaseMigrationTests: XCTestCase {
         try AppDatabase.migrator.migrate(q, upTo: "v106")
         try q.write { db in
             try Account(id: "ron@x.com", displayName: "P", historyId: nil,
-                        lastSyncAt: nil, senderName: "").save(db)
+                        lastSyncAt: nil, senderName: "").insertIntoEarlierSchema(db)
             try ChatAccountRecord(accountId: "ron@x.com", userName: "users/1", polledAt: nil, lostAt: nil).insert(db)
             let rows: [(String, String?)] = [("https://youtu.be/abcdEFGH_12", nil), ("https://news.example.com/a", "Story")]
             for (url, title) in rows {

@@ -10,8 +10,9 @@ import GRDB
 // scrub overwrite what goes (DEC-019).
 //
 // The names say "googleChat": `chatConversation` and `chatMessage` are Ask
-// AI's own tables. Nothing here is read by the search index, Ask AI, MCP or
-// notifications, and nothing logs (DEC-121).
+// AI's own tables. Nothing here is read by the search index, Ask AI or MCP,
+// a notification gets at most a sender and a space name (DEC-348), and
+// nothing logs (DEC-121).
 
 struct ChatAccountRecord: Codable, FetchableRecord, PersistableRecord, Equatable, Sendable {
     static let databaseTableName = "googleChatAccount"
@@ -586,8 +587,8 @@ enum ChatStore {
     /// or of the whole history, counts as the reconciliation (§9.3).
     @discardableResult
     static func saveMessages(_ db: Database, accountId: String, space: String, messages: [GChatMessage],
-                             pageSize: Int, userName: String?, at: Date) throws -> Int {
-        guard try ChatSpaceRecord.fetchOne(db, key: ["accountId": accountId, "name": space]) != nil else { return 0 }
+                             pageSize: Int, userName: String?, at: Date) throws -> [ChatMessageRecord] {
+        guard try ChatSpaceRecord.fetchOne(db, key: ["accountId": accountId, "name": space]) != nil else { return [] }
         var kept: [ChatMessageRecord] = []
         var deleted: [String] = []
         for message in messages where message.name.hasPrefix(space + "/messages/") {
@@ -623,12 +624,12 @@ enum ChatStore {
         for record in kept where try cached[record.name]?.databaseDictionary != record.databaseDictionary {
             try record.save(db)
         }
-        // New and incoming, for the sound (DEC-263): not cached before, not
+        // New and incoming, for the sound and the notifications (DEC-263, DEC-348): not cached before, not
         // the user's own, and newer than the cache (a space read for the
         // first time brings its history, which is not news).
-        let fresh = userName == nil || newest == nil ? 0 : kept.filter {
+        let fresh = userName == nil || newest == nil ? [] : kept.filter {
             cached[$0.name] == nil && $0.senderName != userName && $0.created > newest!
-        }.count
+        }
         try noteAvatars(db, accountId: accountId, users: messages.compactMap { message in
             message.deletionMetadata == nil && message.name.hasPrefix(space + "/messages/") ? message.sender : nil
         })

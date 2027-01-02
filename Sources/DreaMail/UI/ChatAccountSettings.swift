@@ -7,9 +7,10 @@ import SwiftUI
 /// `MailStore.chatUIEnabled`, and only for personal Gmail accounts.
 struct ChatAccountSettings: View {
     @Environment(MailStore.self) private var store
-    let accountId: String
+    let account: Account
     @State private var confirmingDisconnect = false
 
+    private var accountId: String { account.id }
     private var chat: ChatIntegration { .shared }
 
     var body: some View {
@@ -26,6 +27,7 @@ struct ChatAccountSettings: View {
                     Text(chat.summary(accountId: accountId) ?? "Reading your conversations…")
                         .font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("settings.chat.counts")
+                    notificationsToggle
                 }
             }
             .task(id: accountId) { chat.load(accountId: accountId) }
@@ -37,6 +39,19 @@ struct ChatAccountSettings: View {
             } message: {
                 Text("Removes the Chat sign-in and saved conversations from this Mac. Mail is not affected.")
             }
+        }
+    }
+
+    /// Off by default (DEC-348): direct messages, group chats and @mentions.
+    private var notificationsToggle: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle("Chat notifications", isOn: Binding(
+                get: { account.chatNotifications },
+                set: { store.setChatNotifications(accountId, $0) }))
+                .accessibilityIdentifier("settings.account.chatNotifications.\(accountId)")
+                .accessibilityLabel("Chat notifications for \(accountId)")
+            Text("Direct messages, group chats and @mentions, while DreaMail is open; they can come later than on your phone.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

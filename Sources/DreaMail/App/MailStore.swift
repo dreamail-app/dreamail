@@ -1686,7 +1686,18 @@ final class MailStore {
         }
         // A pill does not say whether its mail is important, and one may
         // wait until closed (DEC-301).
-        if mode == .important { NotchCenter.shared.removeMail { $0.accountId == id } }
+        if mode == .important { NotchCenter.shared.removeMail { $0.accountId == id && !$0.opensOnly } }
+        reloadAccounts()
+    }
+
+    /// "Chat notifications" of an account (DEC-348). Off also removes those
+    /// already in Notification Center or the notch.
+    func setChatNotifications(_ id: String, _ on: Bool) {
+        try? db.write { db in
+            try ChatNotificationSetting.set(db, accountId: id, on: on) {
+                Notifier.removeNotifications(forAccount: $0, kinds: [.chat])
+            }
+        }
         reloadAccounts()
     }
 

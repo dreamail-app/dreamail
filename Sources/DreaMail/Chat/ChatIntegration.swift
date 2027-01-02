@@ -76,7 +76,12 @@ final class ChatIntegration {
 
     /// The cached conversations of the connected accounts, as the list
     /// shows them.
-    private(set) var spaces: [ChatSpaceItem] = []
+    private(set) var spaces: [ChatSpaceItem] = [] {
+        didSet {
+            let ids = ChatNotifications.settled(from: oldValue, to: spaces)
+            if !ids.isEmpty { notifications.withdraw(ids) }
+        }
+    }
     /// The open conversation's cached messages, by `ChatSpaceItem.id`.
     var messages: [String: [ChatMessageItem]] = [:]
     /// The open conversation's members, for @mentions (DEC-150).
@@ -107,6 +112,8 @@ final class ChatIntegration {
     @ObservationIgnored var swept: Set<String> = []
     /// The sound for new messages (DEC-263); set with the polling.
     @ObservationIgnored var sound = ChatSound(enabled: { false })
+    /// The notifications for them (DEC-348); set with the polling.
+    @ObservationIgnored var notifications = ChatNotifications()
     /// Accounts with a list poll running: one at a time per account.
     @ObservationIgnored var refreshing: Set<String> = []
     /// The conversation open in the panel: its messages are kept loaded.
@@ -256,6 +263,7 @@ final class ChatIntegration {
     /// The Keychain token goes with the account purge.
     func forget(accountId: String) async {
         generation[accountId, default: 0] += 1
+        notifications.withdrawAccount(accountId)
         onForget?(accountId)
         connected.remove(accountId)
         needingConsent.remove(accountId)
@@ -402,6 +410,7 @@ final class ChatIntegration {
         switch error as? ChatError {
         case .notGranted?:
             needingConsent.insert(accountId)
+            notifications.withdrawAccount(accountId)
             failures[accountId] = nil
             try? await deps.database().write { try ChatStore.markLost($0, accountId: accountId, at: at) }
         case .rateLimited(let retryAfter)?:
@@ -409,6 +418,7 @@ final class ChatIntegration {
             failures[accountId] = Self.busyMessage
         case .some(let e) where e.isRefusal:
             if case .http(_, let reason) = e { refused[accountId] = reason ?? "PERMISSION_DENIED" }
+            notifications.withdrawAccount(accountId)
             failures[accountId] = nil
             try? await deps.database().write { try ChatStore.wipe($0, accountId: accountId) }
             avatars = avatars.filter { !$0.key.hasPrefix(accountId + "|") }

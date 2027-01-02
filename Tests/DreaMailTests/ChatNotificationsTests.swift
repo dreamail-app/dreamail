@@ -1,0 +1,255 @@
+import GRDB
+import XCTest
+
+/// Optional Chat notifications (DEC-348): what notifies, what it says, and
+/// when it is taken back. Nothing is posted: `post` and `withdraw` record.
+@MainActor
+final class ChatNotificationsTests: XCTestCase {
+    private typealias Chat = ChatSyncTests
+    private typealias Item = NotificationContent.ChatItem
+    private let account = ChatConnectTests.account
+    private let salt = "salt"
+
+    private final class Log { var posted: [[NotificationContent.ChatItem]] = []; var withdrawn: [String] = []
+        var accounts: [String] = [] }
+
+    // MARK: The rule
+
+    private func space(_ id: String, _ kind: ChatSpaceKind, unread: Bool = true, mentioned: Bool = false,
+                       account: String? = nil) -> ChatSpaceItem {
+        ChatSpaceItem(accountId: account ?? self.account, name: "spaces/\(id)", kind: kind,
+                      displayName: kind == .directMessage ? "Ada Example" : "Garden club",
+                      unread: unread, mentioned: mentioned)
+    }
+
+    private func message(_ space: String, _ id: String = "1", mention: Bool = false, at: TimeInterval = 0)
+        -> ChatMessageRecord {
+        ChatMessageRecord(accountId: account, spaceName: "spaces/\(space)", name: "spaces/\(space)/messages/\(id)",
+                          senderName: "users/2", senderDisplayName: nil,
+                          created: ChatConnectTests.clock.addingTimeInterval(at), updated: nil, text: "the secret text",
+                          placeholder: nil, threadReply: false, mentionsMe: mention)
+    }
+
+    private func items(_ spaces: [ChatSpaceItem], _ messages: [ChatMessageRecord], on: Bool = true,
+                       firstSync: Bool = false, viewing: String? = nil, quiet: Bool = false) -> [Item] {
+        let rule = ChatNotifications(enabled: { _ in on }, viewing: { $0.space == viewing }, quiet: { quiet })
+        let fresh = Dictionary(grouping: messages) { ChatSpaceItem.Key(accountId: $0.accountId, space: $0.spaceName) }
+        return rule.items(fresh: fresh, firstSync: firstSync, spaces: spaces, names: ["users/2": "Ada Example"])
+    }
+
+    func testDirectMessagesGroupChatsAndMentionsNotifyOtherSpaceMessagesDoNot() {
+        XCTAssertEqual(items([space("D", .directMessage)], [message("D")]),
+                       [Item(accountId: account, space: "spaces/D", sender: "Ada Example",
+                             spaceName: "Direct message", message: "spaces/D/messages/1")])
+        XCTAssertEqual(items([space("G", .groupChat)], [message("G")]).map(\.spaceName), ["Garden club"])
+        XCTAssertEqual(items([space("S", .space)], [message("S")]), [])
+        XCTAssertEqual(items([space("S", .space, mentioned: true)], [message("S", mention: true)]).count, 1)
+        // An earlier mention still unread does not let an ordinary message through.
+        XCTAssertEqual(items([space("S", .space, mentioned: true)], [message("S")]), [])
+    }
+
+    func testSilentCases() {
+        let dm = [space("D", .directMessage)], news = [message("D")]
+        XCTAssertEqual(items(dm, news, on: false), [], "off for the account")
+        XCTAssertEqual(items(dm, news, firstSync: true), [], "the first read after launch")
+        XCTAssertEqual(items(dm, news, viewing: "spaces/D"), [], "open and in view")
+        XCTAssertEqual(items(dm, news, viewing: "spaces/X").count, 1)
+        XCTAssertEqual(items(dm, news, quiet: true), [], "locked or presenting")
+        XCTAssertEqual(items([space("D", .directMessage, unread: false)], news), [], "read elsewhere")
+        XCTAssertEqual(items([], news), [], "the conversation is gone")
+    }
+
+    func testSeveralMessagesOfAConversationAreOneItemWithTheNewest() {
+        let found = items([space("D", .directMessage), space("G", .groupChat)],
+                          [message("D", "1"), message("D", "2", at: 5), message("G", "3", at: 9)])
+        XCTAssertEqual(found.map(\.message), ["spaces/G/messages/3", "spaces/D/messages/2"])
+        XCTAssertEqual(found.map(\.count), [1, 2])
+    }
+
+    // MARK: The words
+
+    private func item(_ n: Int, count: Int = 1) -> Item {
+        Item(accountId: account, space: "spaces/\(n)", sender: "Ada Example", spaceName: "Garden club",
+             message: "spaces/\(n)/messages/1", count: count)
+    }
+
+    func testGenericUnlessTheAccountShowsSenders() {
+        let generic = NotificationContent.newChat([item(1, count: 4)], detailed: false, salt: salt)
+        XCTAssertEqual(generic.map(\.title), ["New chat message"])
+        XCTAssertEqual(generic.map(\.body), [""])
+        let detailed = NotificationContent.newChat([item(1)], detailed: true, salt: salt)
+        XCTAssertEqual(detailed.map(\.title), ["Ada Example"])
+        XCTAssertEqual(detailed.map(\.body), ["Garden club"])
+        // One sound per message, Chat's own; no mail action; nothing but hashes outside the text.
+        for request in generic + detailed {
+            XCTAssertFalse(request.sound)
+            XCTAssertNil(request.category)
+            let content = Notifier.content(for: request)
+            XCTAssertNil(content.sound)
+            XCTAssertTrue(content.userInfo.isEmpty)
+            XCTAssertFalse(request.id.contains("spaces") || request.id.contains("@"), request.id)
+        }
+        XCTAssertEqual(generic[0].id, detailed[0].id, "a later one replaces it")
+    }
+
+    func testManyConversationsAtOnceAreACount() {
+        let requests = NotificationContent.newChat((1...4).map { item($0, count: $0) }, detailed: true, salt: salt)
+        XCTAssertEqual(requests.map(\.title), ["10 new chat messages"])
+        XCTAssertEqual(requests.map(\.body), [""])
+        XCTAssertEqual(NotificationContent.newChat((1...3).map { item($0) }, detailed: true, salt: salt).count, 3)
+    }
+
+    func testThePillSaysTheSameAndHasNoReply() {
+        let detailed = NotificationContent.newChat([item(1)], detailed: true, salt: salt)
+        let pill = NotchPill.chat(detailed[0], item: item(1), accountTitle: "Personal")
+        XCTAssertEqual([pill.id, pill.title, pill.detail], [detailed[0].id, "Ada Example", "Garden club"])
+        XCTAssertTrue(pill.opensOnly && pill.showsSender)
+        XCTAssertFalse(pill.canReply)
+        let generic = NotificationContent.newChat([item(1)], detailed: false, salt: salt)
+        XCTAssertFalse(NotchPill.chat(generic[0], item: item(1), accountTitle: "Personal").showsSender)
+    }
+
+    func testOffWithdrawsOnlyChatAndAClickFindsTheConversation() throws {
+        let chat = NotificationContent.chatIdentifier(accountId: account, space: "spaces/D", salt: salt)
+        let count = NotificationContent.chatIdentifier(accountId: account, space: nil, salt: salt)
+        let mail = NotificationContent.identifier(kind: .mail, accounts: [account], key: "k", salt: salt)
+        let gone = { (kinds: Set<NotificationContent.Kind>?) in
+            [chat, count, mail].filter {
+                NotificationContent.belongs($0, toAccount: self.account, kinds: kinds, salt: self.salt)
+            }
+        }
+        XCTAssertEqual(gone([.chat]), [chat, count])
+        XCTAssertEqual(gone([.mail]), [mail], "mail's Off leaves Chat")
+        XCTAssertEqual(gone(nil), [chat, count, mail], "a removed account")
+
+        let spaces = [space("X", .space), space("D", .directMessage, account: "other@gmail.com"),
+                      space("D", .directMessage)]
+        let target = { (id: String, accounts: [String]) in
+            ChatNotifications.target(of: id, accounts: accounts, spaces: spaces, salt: self.salt)
+        }
+        XCTAssertEqual(target(chat, ["other@gmail.com", account])?.space?.id, account + "|spaces/D")
+        XCTAssertEqual(target(count, [account])?.accountId, account)
+        XCTAssertNil(target(count, [account])?.space)
+        XCTAssertNil(target(chat, ["other@gmail.com"]), "the account is gone")
+        XCTAssertTrue(NotificationContent.isChat(chat))
+        XCTAssertFalse(NotificationContent.isChat(mail))
+    }
+
+    // MARK: Taking them back
+
+    func testReadOrGoneConversationsAreWithdrawn() {
+        let id = { (space: String?) in
+            NotificationContent.chatIdentifier(accountId: self.account, space: space.map { "spaces/\($0)" }, salt: self.salt)
+        }
+        let settled = { (old: [ChatSpaceItem], new: [ChatSpaceItem]) in
+            Set(ChatNotifications.settled(from: old, to: new, salt: self.salt))
+        }
+        let d = space("D", .directMessage), g = space("G", .groupChat)
+        let dRead = space("D", .directMessage, unread: false), gRead = space("G", .groupChat, unread: false)
+        XCTAssertEqual(settled([d, g], [dRead, g]), [id("D")], "the count stays while one waits")
+        XCTAssertEqual(settled([dRead, g], [dRead, gRead]), [id("G"), id(nil)])
+        XCTAssertEqual(settled([d], []), [id("D"), id(nil)], "left, or Chat disconnected")
+        XCTAssertEqual(settled([], [dRead, g]), [id("D")], "at launch: read while DreaMail was closed")
+        XCTAssertEqual(settled([dRead], [d]), [])
+        XCTAssertEqual(settled([dRead], [dRead]), [])
+    }
+
+    // MARK: Through the polling
+
+    private func harness(_ fake: Chat.FakeChat, _ log: Log, viewing: Bool = false) throws -> ChatConnectTests.Harness {
+        let h = try ChatConnectTests.Harness()
+        h.net.respond = { request, _ in fake.answer(request) }
+        try h.connectedAccount()
+        h.chat.notifications = ChatNotifications(
+            enabled: { _ in true }, viewing: { _ in viewing },
+            post: { log.posted.append($0) }, withdraw: { log.withdrawn += $0 },
+            withdrawAccount: { log.accounts.append($0) })
+        return h
+    }
+
+    private func dm() -> Chat.FakeChat {
+        let fake = Chat.FakeChat()
+        fake.spaces = [Chat.space("D", type: "DIRECT_MESSAGE")]
+        fake.members = ["spaces/D": #"{"member":{"name":"users/1","displayName":"Me","type":"HUMAN"}},{"member":{"name":"users/2","displayName":"Ada Example","type":"HUMAN"}}"#]
+        fake.messages = ["spaces/D": [Chat.message("D", "1", from: "users/2", at: "2026-12-01T10:00:00Z", text: "old")]]
+        return fake
+    }
+
+    /// New messages arrive in the DM, the newest first.
+    private func arrive(_ fake: Chat.FakeChat, _ messages: [(String, String)]) {
+        let active = "2026-12-01T10:0\(messages.count):00Z"
+        fake.spaces = [Chat.space("D", type: "DIRECT_MESSAGE", active: active)]
+        for (i, message) in messages.enumerated() {
+            fake.messages["spaces/D"]?.insert(Chat.message("D", message.0, from: message.1,
+                                                           at: "2026-12-01T10:0\(i + 1):00Z", text: "the secret text"), at: 0)
+        }
+    }
+
+    func testTheFirstReadIsSilentThenOneItemAndReadingItOnThePhoneWithdrawsIt() async throws {
+        let fake = dm(), log = Log()
+        let h = try harness(fake, log)
+        await h.chat.refresh(accountId: account)
+        XCTAssertTrue(log.posted.isEmpty, "the first read after launch")
+        arrive(fake, [("2", "users/2"), ("3", "users/2"), ("4", "users/1")])
+        await h.chat.refresh(accountId: account)
+        XCTAssertEqual(log.posted, [[Item(accountId: account, space: "spaces/D", sender: "Ada Example",
+                                          spaceName: "Direct message", message: "spaces/D/messages/3", count: 2)]],
+                       "one for the conversation, own messages apart")
+        await h.chat.refresh(accountId: account)
+        XCTAssertEqual(log.posted.count, 1, "never twice")
+        log.withdrawn = []
+        fake.readStates = ["spaces/D": "2026-12-01T10:30:00Z"]
+        await h.chat.refresh(accountId: account)
+        XCTAssertTrue(log.withdrawn.contains(NotificationContent.chatIdentifier(accountId: account, space: "spaces/D")))
+    }
+
+    func testOwnMessagesAndMessagesReadElsewhereDoNotNotify() async throws {
+        let fake = dm(), log = Log()
+        let h = try harness(fake, log)
+        await h.chat.refresh(accountId: account)
+        arrive(fake, [("2", "users/1")])
+        await h.chat.refresh(accountId: account)
+        fake.readStates = ["spaces/D": "2026-12-01T10:30:00Z"]
+        arrive(fake, [("3", "users/1"), ("4", "users/2")])
+        await h.chat.refresh(accountId: account)
+        XCTAssertTrue(log.posted.isEmpty)
+    }
+
+    /// The open conversation's own reads notify too, unless it is in view.
+    func testTheOpenConversationNotifiesOnlyWhenNotInView() async throws {
+        for viewing in [true, false] {
+            let fake = dm(), log = Log()
+            let h = try harness(fake, log, viewing: viewing)
+            await h.chat.refresh(accountId: account)
+            arrive(fake, [("2", "users/2")])
+            await h.chat.refreshOpen(ChatSpaceItem.Key(accountId: account, space: "spaces/D"))
+            XCTAssertEqual(log.posted.count, viewing ? 0 : 1)
+        }
+    }
+
+    func testDisconnectingAndALostGrantWithdrawTheAccountsNotifications() async throws {
+        let log = Log()
+        let h = try harness(dm(), log)
+        await h.chat.refresh(accountId: account)
+        await h.chat.noteFailure(ChatError.notGranted, accountId: account)
+        XCTAssertEqual(log.accounts, [account])
+        try await h.chat.disconnect(accountId: account)
+        XCTAssertEqual(log.accounts, [account, account])
+    }
+
+    // MARK: The setting
+
+    func testOffByDefaultAndOffWithdraws() throws {
+        let q = try DatabaseQueue()
+        try AppDatabase.migrator.migrate(q, upTo: "v114")
+        try q.write { try $0.execute(sql: "INSERT INTO account (id, displayName, senderName) VALUES ('a@x.com', 'A', '')") }
+        try AppDatabase.migrator.migrate(q)
+        XCTAssertEqual(try q.read { try Account.fetchOne($0)?.chatNotifications }, false)
+        var withdrawn: [String] = []
+        try q.write { try ChatNotificationSetting.set($0, accountId: "a@x.com", on: true) { withdrawn.append($0) } }
+        XCTAssertEqual(try q.read { try Account.fetchOne($0)?.chatNotifications }, true)
+        XCTAssertEqual(withdrawn, [])
+        try q.write { try ChatNotificationSetting.set($0, accountId: "a@x.com", on: false) { withdrawn.append($0) } }
+        XCTAssertEqual(withdrawn, ["a@x.com"])
+    }
+}

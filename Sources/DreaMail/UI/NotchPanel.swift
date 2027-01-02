@@ -545,7 +545,8 @@ struct NotchPillView: View {
         // A new pill is a new view: focus and the field do not carry over.
         .id(pill.identity)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(pill.kind == .mail ? "New mail notification" : pill.title)
+        .accessibilityLabel(pill.opensOnly ? "New message notification"
+                            : pill.kind == .mail ? "New mail notification" : pill.title)
         .accessibilityIdentifier("notch.pill")
     }
 
@@ -708,14 +709,16 @@ struct NotchPillView: View {
 
     @ViewBuilder
     private func mailButtons(_ pill: NotchPill) -> some View {
-        roundButton("archivebox", "Archive", id: "notch.archive") {
-            center.perform(.archive, pillId: pill.id)
-        }
-        roundButton("trash", "Delete, moves to Trash", help: "Delete", id: "notch.delete") {
-            center.perform(.trash, pillId: pill.id)
-        }
-        roundButton("envelope.open", "Mark as read", id: "notch.markRead") {
-            center.perform(.markRead, pillId: pill.id)
+        if !pill.opensOnly {
+            roundButton("archivebox", "Archive", id: "notch.archive") {
+                center.perform(.archive, pillId: pill.id)
+            }
+            roundButton("trash", "Delete, moves to Trash", help: "Delete", id: "notch.delete") {
+                center.perform(.trash, pillId: pill.id)
+            }
+            roundButton("envelope.open", "Mark as read", id: "notch.markRead") {
+                center.perform(.markRead, pillId: pill.id)
+            }
         }
         roundButton("xmark", "Close", help: "Close (Esc)", id: "notch.close") { center.close(pillId: pill.id) }
     }

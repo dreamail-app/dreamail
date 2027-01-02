@@ -6,7 +6,7 @@ import GRDB
 /// Inbox, only mail Gmail marks important, or none. Stored on the account
 /// row (`Account.mailNotifications`), so it goes with the account. Applies
 /// to new-mail notifications only: follow-up reminders, scheduled sends and
-/// Chat (DEC-120) keep their own rules; unread counts and the Dock badge
+/// Chat (`ChatNotificationSetting`) keep their own rules; unread counts and the Dock badge
 /// never depend on it.
 enum MailNotificationMode: String, CaseIterable, Identifiable {
     case all, important, off
@@ -48,6 +48,15 @@ enum MailNotificationMode: String, CaseIterable, Identifiable {
         try db.execute(sql: "UPDATE account SET mailNotifications = ? WHERE id = ?",
                        arguments: [mode.rawValue, accountId])
         if mode == .off { withdraw(accountId) }
+    }
+}
+
+/// "Chat notifications" of one account (DEC-348), off by default.
+enum ChatNotificationSetting {
+    /// Off also withdraws the account's Chat notifications (`withdraw`).
+    static func set(_ db: Database, accountId: String, on: Bool, withdraw: (String) -> Void) throws {
+        try db.execute(sql: "UPDATE account SET chatNotifications = ? WHERE id = ?", arguments: [on, accountId])
+        if !on { withdraw(accountId) }
     }
 }
 

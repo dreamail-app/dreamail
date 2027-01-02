@@ -108,13 +108,13 @@ final class ChatSoundTests: XCTestCase {
                                        messages: list, pageSize: 25, userName: "users/1",
                                        at: now.addingTimeInterval(-7 * 24 * 3600))
         }
-        XCTAssertEqual(first, 1)
+        XCTAssertEqual(first.map(\.name), ["spaces/OLD/messages/11"])
         let again = try h.db.write {
             try ChatStore.saveMessages($0, accountId: ChatConnectTests.account, space: "spaces/OLD",
                                        messages: list, pageSize: 25, userName: "users/1",
                                        at: now.addingTimeInterval(-7 * 24 * 3600))
         }
-        XCTAssertEqual(again, 0)
+        XCTAssertEqual(again, [])
     }
 
     func testANewSpaceUsesTheAccountsNewestMessageAsReference() throws {
@@ -138,7 +138,7 @@ final class ChatSoundTests: XCTestCase {
             // The cached message of spaces/OLD is at `now`: one newer counts, one older does not.
             return try ChatStore.saveMessages(db, accountId: ChatConnectTests.account, space: "spaces/NEW",
                                               messages: [try msg(1, age: -5), try msg(2, age: 3600)],
-                                              pageSize: 25, userName: "users/1", at: now)
+                                              pageSize: 25, userName: "users/1", at: now).count
         }
         XCTAssertEqual(count, 1)
     }

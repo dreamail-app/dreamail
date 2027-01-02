@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 /// Settings → General → Export / Import settings (#499, DEC-243): one
 /// `.dreamail-settings` JSON file with DreaMail's own preferences, on the
-/// allow-list below, plus the local snippets, saved views and signatures.
+/// allow-list below, plus the local snippets, saved views and signatures, and
+/// each account's Chat notifications.
 /// Never in it: tokens, the Google client secret, AI provider keys and
 /// endpoints, encryption keys, mail, caches or any other table. The import
 /// reads and checks the whole file before it writes anything.
@@ -180,6 +181,12 @@ enum SettingsBackup {
         }
     }
 
+    /// One account's notification choices that are not the default.
+    struct AccountNotifications: Codable, Equatable {
+        var account: String
+        var chatNotifications: Bool?
+    }
+
     private struct Header: Decodable {
         var format: String
         var version: Int
@@ -192,6 +199,8 @@ enum SettingsBackup {
         var snippets: [Lossy<SnippetImport.Item>]
         var savedViews: [Lossy<SavedView>]
         var signatures: [Lossy<Signature>]
+        /// Nil in files of earlier versions.
+        var accountNotifications: [Lossy<AccountNotifications>]?
     }
 
     enum ImportError: LocalizedError, Equatable {
@@ -236,10 +245,14 @@ enum SettingsBackup {
                 defaultFor: book.defaults.filter { $0.signatureId == s.id }
                     .map { Signature.Default(address: $0.sendAsEmail, use: $0.use) }))
         }
+        let notifications = try Account.order(Column("id")).fetchAll(db).filter(\.chatNotifications).map {
+            Lossy(AccountNotifications(account: $0.id, chatNotifications: true))
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(File(preferences: prefs, snippets: snippets,
-                                       savedViews: views, signatures: signatures))
+                                       savedViews: views, signatures: signatures,
+                                       accountNotifications: notifications))
     }
 
     /// A stored preference as the file writes it; nil for a value of
@@ -300,6 +313,9 @@ enum SettingsBackup {
         var snippets: [SnippetImport.Item] = []
         var savedViews: [SavedView] = []
         var signatures: [PlannedSignature] = []
+        /// Only what differs from this Mac's, under the account as signed in here.
+        var accountNotifications: [AccountNotifications] = []
+        var notificationsWithoutAccount = 0
         /// Signatures of accounts not signed in here.
         var signaturesWithoutAccount = 0
         /// Unknown keys and entries DreaMail cannot read or keep.
@@ -307,6 +323,7 @@ enum SettingsBackup {
 
         var isEmpty: Bool {
             preferences.isEmpty && snippets.isEmpty && savedViews.isEmpty && signatures.isEmpty
+                && accountNotifications.isEmpty
         }
 
         /// The lines the confirmation shows.
@@ -329,6 +346,13 @@ enum SettingsBackup {
                 .filter { $0.0 > 0 }.map { count($0.0, $0.1) }
             if !added.isEmpty {
                 lines.append("Adds " + ListFormatter.localizedString(byJoining: added) + ".")
+            }
+            if !accountNotifications.isEmpty {
+                lines.append("Changes Chat notifications of \(count(accountNotifications.count, "account")).")
+            }
+            if notificationsWithoutAccount > 0 {
+                lines.append("Leaves out the notification settings of \(count(notificationsWithoutAccount, "account")) "
+                             + "not signed in here: sign in, then import again.")
             }
             if signaturesWithoutAccount > 0 {
                 lines.append("Leaves out \(count(signaturesWithoutAccount, "signature")) of accounts "
@@ -358,7 +382,8 @@ enum SettingsBackup {
             throw ImportError.notASettingsFile
         }
         guard file.preferences.count <= maxEntries, file.snippets.count <= maxEntries,
-              file.savedViews.count <= maxEntries, file.signatures.count <= maxEntries else {
+              file.savedViews.count <= maxEntries, file.signatures.count <= maxEntries,
+              (file.accountNotifications?.count ?? 0) <= maxEntries else {
             throw ImportError.tooLarge
         }
         var plan = Plan()
@@ -421,6 +446,23 @@ enum SettingsBackup {
                                                     body: clean.body, html: s.html,
                                                     defaults: uses))
         }
+
+        let here = try Account.fetchAll(db)
+        for entry in file.accountNotifications ?? [] {
+            guard var item = entry.value else {
+                plan.skipped += 1
+                continue
+            }
+            guard let account = here.first(where: {
+                $0.id.caseInsensitiveCompare(item.account) == .orderedSame
+            }) else {
+                plan.notificationsWithoutAccount += 1
+                continue
+            }
+            item.account = account.id
+            if item.chatNotifications == account.chatNotifications { item.chatNotifications = nil }
+            if item.chatNotifications != nil { plan.accountNotifications.append(item) }
+        }
         return plan
     }
 
@@ -460,6 +502,15 @@ enum SettingsBackup {
                     && Column("use") == d.use.rawValue).fetchCount(db) == 0 {
                 try SignatureStore.setDefault(db, accountId: s.account, email: d.address,
                                               use: d.use, choice: .signature(id))
+            }
+        }
+    }
+
+    /// `withdraw`: an account whose Chat notifications go off.
+    static func applyNotifications(_ plan: Plan, db: Database, withdraw: (String) -> Void = { _ in }) throws {
+        for item in plan.accountNotifications {
+            if let on = item.chatNotifications {
+                try ChatNotificationSetting.set(db, accountId: item.account, on: on, withdraw: withdraw)
             }
         }
     }

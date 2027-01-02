@@ -22,7 +22,13 @@ extension MailStore {
     /// changes nothing.
     func applySettingsImport(_ plan: SettingsBackup.Plan) throws {
         guard cacheAcceptsWrites(silent: true) else { throw SignatureWriteError.readOnly }
-        try db.write { try SettingsBackup.applyRows(plan, db: $0) }
+        try db.write {
+            try SettingsBackup.applyRows(plan, db: $0)
+            try SettingsBackup.applyNotifications(plan, db: $0) {
+                Notifier.removeNotifications(forAccount: $0, kinds: [.chat])
+            }
+        }
+        reloadAccounts()
         SettingsBackup.applyPreferences(plan, defaults: .standard)
         // What is read once at launch rather than watched.
         keyBindings.reload()

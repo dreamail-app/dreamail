@@ -312,7 +312,7 @@ final class BlockedArrivalsTests: XCTestCase {
             ("queued", "ok@example.com", "INBOX", "SPAM"), ("starred", "ok@example.com", "INBOX", "STARRED"),
         ]
         try q.write { db in
-            try Account(id: self.me, displayName: "A", historyId: nil, lastSyncAt: nil, senderName: "").save(db)
+            try Account(id: self.me, displayName: "A", historyId: nil, lastSyncAt: nil, senderName: "").insertIntoEarlierSchema(db)
             for c in conversations {
                 for (id, from, labels) in [("\(c.id)-b", "bad@example.com", "SPAM"), ("\(c.id)-g", c.from, c.labels)] {
                     try Message(

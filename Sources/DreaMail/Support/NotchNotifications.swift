@@ -99,6 +99,7 @@ enum NotchPillDuration: String, CaseIterable, Identifiable {
 /// In memory only, never stored.
 struct NotchPill: Equatable, Identifiable {
     enum Kind: Equatable {
+        /// New mail, or a Chat message (`opensOnly`): the queue treats them alike.
         case mail
         /// In the undo-send window; Undo runs the toast's own undo (`undoId`).
         case sending(undoId: UUID)
@@ -127,6 +128,8 @@ struct NotchPill: Equatable, Identifiable {
     /// "Send test notification" (DEC-228): no mail behind it, so every
     /// action only closes it.
     var isSample = false
+    /// No mail behind it, a Chat message (DEC-348): a click opens it, with no mail actions.
+    var opensOnly = false
 
     /// What the user is looking at: a later message of a conversation is a
     /// new pill to them, under the same `id`.
@@ -146,9 +149,10 @@ struct NotchPill: Equatable, Identifiable {
         codeCopied = false
     }
 
-    /// Sender and subject are shown, so the avatar is the sender's; Reply is
-    /// offered exactly then (DEC-014).
-    var showsSender: Bool { canReply }
+    /// Sender and subject are shown, so the avatar is the sender's; for mail
+    /// Reply is offered exactly then (DEC-014). For Chat the detail is the
+    /// space's name, there only with the sender.
+    var showsSender: Bool { canReply || opensOnly && !detail.isEmpty }
 
     /// What a new mail's pill says. Each account's privacy setting applies
     /// as for a notification (DEC-014, DEC-056): a generic account shows
@@ -172,6 +176,13 @@ struct NotchPill: Equatable, Identifiable {
                          detail: lines.isEmpty ? subject : subject + "\n" + lines,
                          code: item.code, messageId: item.messageId, codeCopied: item.codeCopied,
                          canReply: true)
+    }
+
+    /// A Chat notification as a pill: the same words.
+    static func chat(_ request: NotificationContent.Request, item: NotificationContent.ChatItem,
+                     accountTitle: String) -> NotchPill {
+        NotchPill(id: request.id, accountId: item.accountId, accountTitle: accountTitle,
+                  title: request.title, detail: request.body, messageId: item.message, opensOnly: true)
     }
 
     /// The invented mail of "Send test notification" (DEC-228).
