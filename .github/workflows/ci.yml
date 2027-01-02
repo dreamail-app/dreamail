@@ -383,11 +383,13 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     # Each shard restores the unit-test job's build cache (read-only, below)
-    # and runs about a quarter of the suite's measured time (16 minutes on
-    # 14 December 2026: three shards of 21 ran 25-30 on loaded runners and
-    # timed out four times in two days). The limit is
-    # headroom for slow runners; a shard regularly over fifteen minutes
-    # wants another shard, not a higher limit. The test step stops at 32
+    # and runs about a quarter of the suite's measured time (19 minutes on
+    # 1 January 2027, plus about 5 before the first test). The limit is
+    # headroom for slow runners. If a shard times out again with its tests
+    # passed, first look at the split (`ui-shards.py show 4`): old durations
+    # had put 24 minutes in one. Balanced and still too slow, it wants a
+    # fifth shard, not a higher limit; that is 8 macOS jobs on 5 runners
+    # (and the count in run-ci.sh). The test step stops at 32
     # (loaded runners ran the same tests 40% slower on 4 December 2026),
     # leaving time to upload the failure diagnostics.
     timeout-minutes: 38
