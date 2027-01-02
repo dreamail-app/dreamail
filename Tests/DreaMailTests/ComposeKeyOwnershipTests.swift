@@ -123,13 +123,37 @@ final class ComposeKeyOwnershipTests: XCTestCase {
         let insert = try Self.function("insertFromDrive", in: view)
         XCTAssertTrue(insert.contains("focusBody(late: late)"))
         XCTAssertFalse(insert.contains("bodyFocused = true"))
-        // A send that failed opens its card again by itself.
-        XCTAssertTrue(try Self.function("prefill", in: view)
-            .contains("focusBody(late: request.localDraft == nil && request.encryptedDraft == nil)"))
         let editor = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeBodyEditor.swift")
         let start = try XCTUnwrap(editor.range(of: "func insertImages("))
         let end = try XCTUnwrap(editor.range(of: "\n        }\n", range: start.lowerBound..<editor.endIndex))
         XCTAssertFalse(editor[start.lowerBound..<end.lowerBound].contains("makeFirstResponder"))
+        // The drop itself is the user's own act: the body takes the caret then.
+        let drop = try XCTUnwrap(editor.range(of: "override func performDragOperation("))
+        let dropped = try XCTUnwrap(editor.range(of: "onFilesDropped?(urls)", range: drop.lowerBound..<editor.endIndex))
+        XCTAssertTrue(editor[drop.lowerBound..<dropped.lowerBound].contains("window?.makeFirstResponder(self)"))
+    }
+
+    /// A card that opens by itself (a failed send, a message or a link that
+    /// waited for another card) asks as late, in the body and in To. Undo,
+    /// Edit in Compose and a link just clicked take the caret.
+    func testOnlyACardThatOpensByItselfAsksAsLate() throws {
+        let store = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore.swift")
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/App/MailStore+Compose.swift")
+        XCTAssertTrue(try Self.function("restoreFailedSend", in: compose).contains("p.restoredCompose.byItself"))
+        for name in ["cancelPendingSend", "editScheduledSend"] {
+            XCTAssertFalse(try Self.function(name, in: compose).contains("byItself"), name)
+        }
+        XCTAssertTrue(try Self.function("clearComposeRequest", in: store).contains(".restoredCompose.byItself"))
+        XCTAssertTrue(try Self.function("openPendingMailto", in: store).contains("openMailtoCompose(mail, byItself: true)"))
+        XCTAssertFalse(try Self.function("handleOpenURL", in: store).contains("byItself"))
+        XCTAssertTrue(try Self.function("presentMailtoCompose", in: store).contains("opensByItself: byItself"))
+
+        let view = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertEqual(try Self.function("prefill", in: view)
+            .components(separatedBy: "focusBody(late: request.opensByItself)").count - 1, 2, "restored, prefilled")
+        XCTAssertTrue(view.contains("autoFocusYields: request.opensByItself)"), "To, for an empty mailto:")
+        let field = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/AddressField.swift")
+        XCTAssertTrue(field.contains("if autoFocusYields, TextFocus.isEditing(NSApp.keyWindow?.firstResponder) { return }"))
     }
 
     /// The caret comes on the next turn, not only after the 150 ms of the
@@ -157,7 +181,7 @@ final class ComposeKeyOwnershipTests: XCTestCase {
 
     /// The source of one method of a type, up to its closing brace.
     private static func function(_ name: String, in source: String) throws -> Substring {
-        let start = try XCTUnwrap(source.range(of: "    private func \(name)("), name)
+        let start = try XCTUnwrap(source.range(of: "    (private )?func \(name)\\(", options: .regularExpression), name)
         let end = try XCTUnwrap(source.range(of: "\n    }\n", range: start.lowerBound..<source.endIndex), name)
         return source[start.lowerBound..<end.upperBound]
     }

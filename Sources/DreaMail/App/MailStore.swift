@@ -1743,6 +1743,14 @@ struct ComposeRequest: Identifiable {
         /// pins one (no reply parent, no draft). Set by the `mailto:` path
         /// from the recipients' correspondence history; nil = active account.
         var preferredAccountId: String? = nil
+        /// The card opens without a click or a key for it (a failed send, a
+        /// link that waited): a field being edited keeps the caret.
+        var opensByItself = false
+        var byItself: ComposeRequest {
+            var request = self
+            request.opensByItself = true
+            return request
+        }
         /// Floating card vs reading-pane dock. Placement helpers set this;
         /// pop-out / hide-pane can promote inline → floating without remount.
         var presentation: ComposePresentation = .floating
@@ -1875,14 +1883,14 @@ struct ComposeRequest: Identifiable {
     /// mail is addressed to (`RecipientMailbox`), looked up on a pool reader
     /// before the card mounts. The user sees the right account, not a card
     /// that flips a moment after it opens.
-    private func openMailtoCompose(_ mail: DefaultMailClient.Mailto) {
+    private func openMailtoCompose(_ mail: DefaultMailClient.Mailto, byItself: Bool = false) {
         // Direct open supersedes anything queued (e.g. mailto while expanded,
         // then minimize, then a second mailto — only the direct one should win).
         pendingMailto = nil
         mailtoOpenGeneration += 1
         let generation = mailtoOpenGeneration
         guard accounts.count > 1 else {
-            presentMailtoCompose(mail, preferredAccountId: nil)
+            presentMailtoCompose(mail, preferredAccountId: nil, byItself: byItself)
             return
         }
         let addresses = mail.to + mail.cc + mail.bcc
@@ -1899,7 +1907,7 @@ struct ComposeRequest: Identifiable {
                 self.showNotice("Finish your draft — the email link will open next")
                 return
             }
-            self.presentMailtoCompose(mail, preferredAccountId: mailbox)
+            self.presentMailtoCompose(mail, preferredAccountId: mailbox, byItself: byItself)
         }
     }
 
@@ -1908,7 +1916,7 @@ struct ComposeRequest: Identifiable {
     @ObservationIgnored private var mailtoOpenGeneration = 0
 
     private func presentMailtoCompose(_ mail: DefaultMailClient.Mailto,
-                                      preferredAccountId: String?) {
+                                      preferredAccountId: String?, byItself: Bool) {
         // An encrypted card saved nowhere stays: the link opens after it.
         guard composeMayBeReplaced() else {
             pendingMailto = mail
@@ -1922,7 +1930,8 @@ struct ComposeRequest: Identifiable {
             prefillBcc: fields.bcc,
             prefillSubject: fields.subject,
             prefillBody: fields.body,
-            preferredAccountId: preferredAccountId))
+            preferredAccountId: preferredAccountId,
+            opensByItself: byItself))
         // Bind the dedupe record to the card this link just opened, so a
         // repeat delivery is dropped but a re-click after it closes is not.
         lastMailto?.requestId = composeRequest?.id
@@ -1936,7 +1945,7 @@ struct ComposeRequest: Identifiable {
         fromPickerOpen = false
         // A send undone while an encrypted card was open comes back first.
         if !undoneSendsWaiting.isEmpty {
-            composeRequest = undoneSendsWaiting.removeFirst().restoredCompose
+            composeRequest = undoneSendsWaiting.removeFirst().restoredCompose.byItself
             return
         }
         openPendingMailto()
@@ -1946,7 +1955,7 @@ struct ComposeRequest: Identifiable {
     func openPendingMailto() {
         guard let mail = pendingMailto else { return }
         pendingMailto = nil
-        openMailtoCompose(mail)
+        openMailtoCompose(mail, byItself: true)
     }
 
     /// Promote an inline compose to the floating card (same request id).

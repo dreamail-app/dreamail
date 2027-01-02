@@ -1087,6 +1087,7 @@ final class ComposeBodyTextView: ComposeCaretSettlingTextView {
         if urls.contains(where: ComposeInlineImages.isInlineImageFile) {
             let index = characterIndexForInsertion(at: convert(sender.draggingLocation, from: nil))
             if index != NSNotFound { setSelectedRange(NSRange(location: index, length: 0)) }
+            window?.makeFirstResponder(self)
         }
         onFilesDropped?(urls)
         return true

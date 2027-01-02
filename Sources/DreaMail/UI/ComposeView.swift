@@ -1873,7 +1873,8 @@ struct ComposeView: View {
                               autoFocus: request.restore == nil
                                   && (request.forward
                                       || (original == nil && editingDraft == nil
-                                          && !request.isPrefilled)))
+                                          && !request.isPrefilled)),
+                              autoFocusYields: request.opensByItself)
                 .environment(\.recipientMove, { moveRecipient($0, from: $1, to: $2) })
                 .overlay(alignment: .trailing) {
                     // Cc/Bcc live on the To row, Gmail-style.
@@ -2859,9 +2860,7 @@ struct ComposeView: View {
                 signOn = local.signed
             }
             initialBody = ""   // an undone send always counts as content
-            // A failed send opens its card again by itself; a draft kept on
-            // this Mac is opened by a click.
-            focusBody(late: request.localDraft == nil && request.encryptedDraft == nil)
+            focusBody(late: request.opensByItself)
             return
         }
 
@@ -2950,7 +2949,7 @@ struct ComposeView: View {
                 // Prefill is not author-typed dirty content for discard prompts.
                 initialBody = b
             }
-            focusBody()
+            focusBody(late: request.opensByItself)
             return
         }
         guard let original else { return }
