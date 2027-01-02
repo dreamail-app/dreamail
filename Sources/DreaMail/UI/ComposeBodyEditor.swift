@@ -4,6 +4,8 @@ import AppKit
 /// Shared handle so the format toolbar can mutate the live NSTextView
 /// (and its selection) without the button stealing first-responder.
 final class ComposeBodyFormatTarget {
+    /// The live editor, to tell whether it has the focus.
+    weak var textView: NSTextView?
     var apply: ((ComposeBodyEditor.FormatAction) -> Void)?
     func run(_ action: ComposeBodyEditor.FormatAction) { apply?(action) }
     /// Rewrites the body as one undoable edit (only the changed span is
@@ -330,6 +332,7 @@ struct ComposeBodyEditor: NSViewRepresentable {
         }
 
         func bindFormatTarget() {
+            formatTarget?.textView = textView
             formatTarget?.apply = { [weak self] action in
                 self?.apply(action)
             }

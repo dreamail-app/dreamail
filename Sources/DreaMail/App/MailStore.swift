@@ -1735,6 +1735,10 @@ struct ComposeRequest: Identifiable {
         var prefillBcc: String? = nil
         var prefillSubject: String? = nil
         var prefillBody: String? = nil
+        /// The caret starts in the body, not in To.
+        var isPrefilled: Bool {
+            [prefillTo, prefillCc, prefillBcc, prefillSubject, prefillBody].contains { $0 != nil }
+        }
         /// Mailbox a brand-new compose should send from when nothing else
         /// pins one (no reply parent, no draft). Set by the `mailto:` path
         /// from the recipients' correspondence history; nil = active account.
@@ -5799,7 +5803,10 @@ struct ComposeRequest: Identifiable {
         let interval = PerfMetrics.begin(
             .selectionFocus,
             meta: "intent=\(intent.rawValue)")
-        if intent.opensDetailImmediately {
+        if intent.skipsDetail(draftOnly: threads.first { $0.id == id }.map(isDraftOnly) ?? false) {
+            // `openClickedThread` opens the draft, and closes the conversation
+            // on screen: mounting this one behind the editor only delays it.
+        } else if intent.opensDetailImmediately {
             openDetail(id)
         } else if NeighborPrefetch.warmsOnSelection(intent) {
             // Warm the highlighted row and prev/next while the user is still

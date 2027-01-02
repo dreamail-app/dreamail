@@ -31,6 +31,13 @@ enum TextFocus {
         }
     }
 
+    /// The control being typed into, or nil: the field itself, not the
+    /// editor that all the fields of a window share.
+    static func edited(_ responder: NSResponder?) -> NSResponder? {
+        guard isEditing(responder) else { return nil }
+        return (responder as? NSTextView)?.delegate as? NSTextField ?? responder
+    }
+
     /// `true` when the first responder already owns ⌘A, so the mailbox
     /// select-all chord must stand down and let the responder chain answer.
     ///

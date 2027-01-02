@@ -106,4 +106,19 @@ final class TextFocusTests: XCTestCase {
         XCTAssertFalse(label.isSelectable, "precondition: labels start read-only")
         XCTAssertFalse(TextFocus.ownsSelectAll(label))
     }
+
+    /// The fields of a window share one editor: what is edited is the field.
+    @MainActor
+    func testEditedTellsTheFieldsOfAWindowApart() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let to = NSTextField(string: "to"), subject = NSTextField(string: "subject"), body = NSTextView()
+        for view in [to, subject, body] { window.contentView?.addSubview(view) }
+        XCTAssertNil(TextFocus.edited(window.firstResponder))
+        for view in [to, subject, body] {
+            XCTAssertTrue(window.makeFirstResponder(view))
+            XCTAssertTrue(TextFocus.edited(window.firstResponder) === view)
+        }
+    }
 }

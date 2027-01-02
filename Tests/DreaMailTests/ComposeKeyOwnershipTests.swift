@@ -78,4 +78,22 @@ final class ComposeKeyOwnershipTests: XCTestCase {
         XCTAssertFalse(ComposeKeyOwnership.undoChordBypassesTextFocus(
             pendingSend: false, composeClaimsTyping: true))
     }
+
+    /// The body is asked for the caret at once and once more after a beat:
+    /// the second time only if the first was dropped and no other field has
+    /// the caret since.
+    func testTheSecondRequestForTheBodyTakesTheCaretFromNobody() {
+        let body = NSObject(), to = NSObject(), search = NSObject()
+        func again(pending: Bool = true, edited: NSObject?, whenAsked: NSObject? = nil) -> Bool {
+            ComposeKeyOwnership.asksAgainForBody(pending: pending, edited: edited, whenAsked: whenAsked, body: body)
+        }
+        XCTAssertTrue(again(edited: nil), "dropped: nothing is being edited")
+        XCTAssertTrue(again(edited: search, whenAsked: search), "dropped: still where it was")
+        XCTAssertFalse(again(edited: body), "the body has it: the caret stays where it is")
+        XCTAssertFalse(again(edited: to), "To was clicked meanwhile")
+        XCTAssertFalse(again(edited: to, whenAsked: search), "Tab or a click moved on")
+        // The body had it and gave it up: even back to the first field.
+        XCTAssertFalse(again(pending: false, edited: search, whenAsked: search))
+        XCTAssertFalse(again(pending: false, edited: nil))
+    }
 }

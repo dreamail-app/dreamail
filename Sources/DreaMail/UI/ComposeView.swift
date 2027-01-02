@@ -293,6 +293,7 @@ struct ComposeView: View {
     @AppStorage(ComposeToolbarVisibility.storageKey) private var composeToolbarHidden = ""
     @AppStorage(ComposeToolbarVisibility.orderKey) private var composeToolbarOrder = ""
     @AppStorage("fontScale") private var fontScale = AppFontScale.defaultValue
+    @Environment(\.displayScale) private var displayScale
 
     @State private var initialBody = ""
     @State private var initialSubject = ""
@@ -491,18 +492,34 @@ struct ComposeView: View {
             measuredTextHeight: bodyTextHeight).min
     }
 
-    /// Focuses the body editor. Setting the FocusState synchronously in
-    /// onAppear fires before the TextEditor is ready and gets dropped —
-    /// same trick as AddressField's autoFocus, delayed a beat.
+    /// Focuses the body editor in the next turn: synchronously in onAppear
+    /// the editor is not ready and the request gets dropped. If it is dropped
+    /// all the same, it is made again after a beat.
     ///
     /// Never re-arm focus after `beginFinish` — a delayed re-steal on an
     /// still-editable body would make `TextFocus.isEditing` swallow mailbox
     /// keys (post-Send archive) until the card unmounts.
     private func focusBody() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+        var asked = false
+        var editedWhenAsked: NSResponder?
+        func ask() {
             guard !didFinish, store.composeRequest?.id == request.id, !isMinimized else { return }
-            bodyFocused = true
+            let body = formatTarget.textView
+            let edited = TextFocus.edited(body?.window?.firstResponder)
+            if !asked {
+                asked = true
+                editedWhenAsked = edited
+                bodyFocused = true
+            } else if ComposeKeyOwnership.asksAgainForBody(
+                pending: bodyFocused, edited: edited, whenAsked: editedWhenAsked, body: body) {
+                body?.window?.makeFirstResponder(body)
+            } else if edited !== body {
+                // Another field has the caret: a later update must not take it.
+                bodyFocused = false
+            }
         }
+        DispatchQueue.main.async(execute: ask)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: ask)
     }
 
     /// Inlines the collapsed quote into the editor, making it editable.
@@ -1841,10 +1858,12 @@ struct ComposeView: View {
                               accountId: fromAccountId.isEmpty ? nil : fromAccountId,
                               // New mail and forwards start with no recipients,
                               // so typing lands in To. A restored (undone) send
-                              // has recipients — the body keeps focus there.
+                              // has recipients — the body keeps focus there,
+                              // and in a prefilled message.
                               autoFocus: request.restore == nil
                                   && (request.forward
-                                      || (original == nil && editingDraft == nil)))
+                                      || (original == nil && editingDraft == nil
+                                          && !request.isPrefilled)))
                 .environment(\.recipientMove, { moveRecipient($0, from: $1, to: $2) })
                 .overlay(alignment: .trailing) {
                     // Cc/Bcc live on the To row, Gmail-style.
@@ -2205,14 +2224,15 @@ struct ComposeView: View {
                     .layoutPriority(1)
 
                 // The tools in the user's order (Settings → Compose toolbar).
-                // ViewThatFits measures each candidate and keeps the first
-                // that fits: the last tools move into "⋮", Gmail's "More
-                // options", instead of being cut at the card's edge.
-                ViewThatFits(in: .horizontal) {
-                    ForEach(Array(stride(from: toolbarItems.count, through: 0, by: -1)), id: \.self) { shown in
-                        toolbarCluster(shown: shown)
-                    }
+                // Those that do not fit move into "⋮", Gmail's "More options",
+                // instead of being cut at the card's edge. Counted from the
+                // width, not with ViewThatFits: that builds every candidate,
+                // which was most of the time a card took to open.
+                GeometryReader { proxy in
+                    toolbarCluster(width: proxy.size.width)
+                        .frame(height: ComposeFooterLayout.toolHeight) // "⋮" alone is lower
                 }
+                .frame(height: ComposeFooterLayout.toolHeight)
                 .background {
                     if !composeToolVisible(.snippets) {
                         // Keep ⌘/ even when the button is hidden (Settings only
@@ -2479,35 +2499,25 @@ struct ComposeView: View {
         }
     }
 
-    /// The first `shown` tools, then "⋮" with the rest and Gmail's options.
-    private func toolbarCluster(shown: Int) -> some View {
+    /// The first tools that fit, then "⋮" with the rest and Gmail's options.
+    private func toolbarCluster(width: CGFloat) -> some View {
         let items = toolbarItems
-        return HStack(spacing: 2) {
+        let shown = ComposeFooterLayout.toolsShown(
+            items, in: width, widths: FooterToolWidths.measured(displayScale: displayScale))
+        return HStack(spacing: ComposeFooterLayout.toolSpacing) {
             ForEach(Array(items.prefix(shown).enumerated()), id: \.element) { index, item in
-                // A hairline where character styles meet block markers.
-                if index > 0, item.isFormat, items[index - 1].isFormat,
-                   item.isStructure != items[index - 1].isStructure {
+                if ComposeFooterLayout.hasHairline(before: index, in: items) {
                     Divider().frame(height: 12)
                 }
                 toolButton(item)
             }
-            Menu {
+            MoreToolsMenu {
                 ForEach(items.suffix(from: shown)) { item in
                     Button { runTool(item) } label: { Label(item.title, systemImage: item.systemImage) }
                 }
                 if shown < items.count { Divider() }
                 moreOptionsItems
-            } label: {
-                Image(systemName: "ellipsis")
-                    .rotationEffect(.degrees(90))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.primary.opacity(0.7))
-                    .frame(width: 24, height: 22)
-                    .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden)
-            .tint(Color.primary.opacity(0.7))
-            .fixedSize()
             .hoverCircle(diameter: 26).pmPointingHandCursor()
             .help("More options")
             .accessibilityLabel("More options")
@@ -2763,15 +2773,9 @@ struct ComposeView: View {
 
     private var snippetsButton: some View {
         Button { runTool(.snippets) } label: {
-            HStack(spacing: 4) {
-                Image(systemName: ComposeToolbarItem.snippets.systemImage)
-                Text("Snippets")
-                    .font(.system(size: 12))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(accessory == .snippets ? AnyShapeStyle(.accentForeground) : AnyShapeStyle(Color.primary.opacity(0.7)))
-            .padding(.horizontal, 6).frame(height: 22)
-            .contentShape(Rectangle())
+            SnippetsToolLabel()
+                .foregroundStyle(accessory == .snippets ? AnyShapeStyle(.accentForeground) : AnyShapeStyle(Color.primary.opacity(0.7)))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         // Same as Send: never wrap/compress when "Draft saved" appears.
@@ -2797,7 +2801,7 @@ struct ComposeView: View {
                 .foregroundStyle(Color.primary.opacity(0.7))
                 // Fixed cell so the chain/paperclip glyphs aren't clipped on the
                 // left bearing (the original "link button is cut off" report).
-                .frame(width: 24, height: 22)
+                .frame(width: ComposeFooterLayout.toolWidth, height: ComposeFooterLayout.toolHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2909,12 +2913,7 @@ struct ComposeView: View {
             return
         }
         // New mail prefill: header click ("email to X") or system `mailto:`.
-        if original == nil,
-           request.prefillTo != nil
-            || request.prefillCc != nil
-            || request.prefillBcc != nil
-            || request.prefillSubject != nil
-            || request.prefillBody != nil {
+        if original == nil, request.isPrefilled {
             if let to = request.prefillTo {
                 toTokens = MessageParser.splitAddresses(to)
                     .map { MessageParser.emailAddress($0) }
@@ -3284,7 +3283,7 @@ struct ComposeView: View {
             Image(systemName: ComposeToolbarItem.signature.systemImage)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Color.primary.opacity(0.7))
-                .frame(width: 24, height: 22)
+                .frame(width: ComposeFooterLayout.toolWidth, height: ComposeFooterLayout.toolHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -5801,6 +5800,56 @@ final class SubjectTextFieldCell: NSTextFieldCell {
 /// The view the compose signature menu pops up from.
 final class SignatureMenuAnchor {
     weak var view: NSView?
+}
+
+/// The footer's "⋮".
+private struct MoreToolsMenu<Items: View>: View {
+    @ViewBuilder let items: Items
+
+    var body: some View {
+        Menu { items } label: {
+            Image(systemName: "ellipsis")
+                .rotationEffect(.degrees(90))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.7))
+                .frame(width: ComposeFooterLayout.toolWidth, height: ComposeFooterLayout.toolHeight)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .tint(Color.primary.opacity(0.7))
+        .fixedSize()
+    }
+}
+
+/// The one tool with text.
+private struct SnippetsToolLabel: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: ComposeToolbarItem.snippets.systemImage)
+            Text("Snippets")
+                .font(.system(size: 12))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 6).frame(height: ComposeFooterLayout.toolHeight)
+    }
+}
+
+/// The two footer items whose width SwiftUI decides, not our frames: text,
+/// and a menu, which ignores its label's frame (20 pt, not 24).
+@MainActor private enum FooterToolWidths {
+    /// Once per display scale: text is rounded to that display's pixels.
+    private static var known: [CGFloat: ComposeFooterLayout.MeasuredWidths] = [:]
+
+    static func measured(displayScale: CGFloat) -> ComposeFooterLayout.MeasuredWidths {
+        if let widths = known[displayScale] { return widths }
+        func width(_ view: some View) -> CGFloat {
+            NSHostingView(rootView: view.fixedSize().environment(\.displayScale, displayScale)).fittingSize.width
+        }
+        let widths = ComposeFooterLayout.MeasuredWidths(
+            snippets: width(SnippetsToolLabel()), more: width(MoreToolsMenu { EmptyView() }))
+        known[displayScale] = widths
+        return widths
+    }
 }
 
 private struct SignatureMenuAnchorView: NSViewRepresentable {
