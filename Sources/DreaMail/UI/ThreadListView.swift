@@ -497,6 +497,7 @@ struct ThreadListView: View {
                     grouped: grouped,
                     rowDisplay: rowDisplay,
                     layoutGeneration: layoutGeneration,
+                    rowsPending: grouped.isEmpty && !visibleThreads.isEmpty,
                     collapsedLabels: collapsedLabels,
                     onToggleCollapsed: { title in
                         withAnimation(PMMotion.feedback) {
@@ -948,7 +949,8 @@ extension EnvironmentValues {
 
 /// Section headers, rows, and the load-older footer. Equatable (by
 /// conformance only — see `ThreadSelectionList`) on the
-/// layout generation (plus the collapsed set its headers draw), so a focus
+/// layout generation (plus the collapsed set its headers draw and
+/// `rowsPending`, which its footer waits for), so a focus
 /// move — which re-runs `ThreadSelectionList` — never rebuilds row models.
 /// Store properties read here (checks, AI categories, paging flags) are
 /// tracked by Observation
@@ -969,6 +971,8 @@ private struct ThreadListSections: View, Equatable {
     let grouped: [(String, [MailThread])]
     let rowDisplay: [String: ThreadRowDisplay]
     let layoutGeneration: Int
+    /// The list was empty, and the layout pass for its new rows is still to come.
+    let rowsPending: Bool
     let collapsedLabels: Set<String>
     let onToggleCollapsed: (String) -> Void
 
@@ -984,6 +988,7 @@ private struct ThreadListSections: View, Equatable {
     // (reference-backed), so a kept old copy stays correct.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.layoutGeneration == rhs.layoutGeneration
+            && lhs.rowsPending == rhs.rowsPending
             && lhs.collapsedLabels == rhs.collapsedLabels
     }
 
@@ -1044,7 +1049,9 @@ private struct ThreadListSections: View, Equatable {
         }
         // Section footers, not rows: a row would take the thread rows' minimum
         // height (`ThreadSelectionList`), three lines in a narrow list.
-        if store.olderMailOffline {
+        if rowsPending {
+            // Rows first: with a footer already in the table, AppKit measures every row inserted above it.
+        } else if store.olderMailOffline {
             // DEC-124: no network for older mail. No automatic retry; the
             // footer comes back once a sync succeeds.
             Section {} footer: {
