@@ -66,6 +66,56 @@ final class MissingAttachmentTests: XCTestCase {
         XCTAssertNil(removed.error)
     }
 
+    /// What a card saves, as `ComposeView.contentFingerprint` joins it.
+    private struct Card {
+        var text = "Hello", files: [String] = [], missing = ["m1"]
+        var saved = ""
+        var content: String { ([text] + files + ["/"] + missing).joined(separator: "|") }
+        var isUnsaved: Bool { content != saved }
+        init() { saved = content }
+        mutating func filesArrive(savedCopyHasThem: Bool = true) {
+            let before = content
+            files.append("plan.pdf")
+            missing = []
+            saved = ComposeDrafts.savedFingerprint(saved, before: before, after: content,
+                                                   savedCopyHasIt: savedCopyHasThem)
+        }
+    }
+
+    /// Opening a Gmail draft with a file changes nothing; what the user
+    /// changes before or after the file arrives is still saved.
+    func testADraftsOwnFilesAreNoChangeButEditsAre() {
+        var opened = Card()
+        opened.filesArrive()
+        XCTAssertFalse(opened.isUnsaved, "opened and left alone")
+        opened.files = []
+        XCTAssertTrue(opened.isUnsaved, "file removed after the download")
+
+        var typed = Card()
+        typed.text = "Hello there"
+        typed.filesArrive()
+        XCTAssertTrue(typed.isUnsaved, "typed during the download")
+
+        var added = Card()
+        added.files = ["notes.txt"]
+        added.filesArrive()
+        XCTAssertTrue(added.isUnsaved, "file added during the download")
+    }
+
+    /// A forward as attachment is new, and a copy kept on this Mac was saved
+    /// without the files: both are saved once the files are in.
+    func testFilesTheSavedCopyLacksAreAChange() throws {
+        var card = Card()
+        card.filesArrive(savedCopyHasThem: false)
+        XCTAssertTrue(card.isUnsaved)
+        let compose = try ForkIdentityTests.repoFile("Sources/DreaMail/UI/ComposeView.swift")
+        XCTAssertTrue(compose.contains("""
+            keepingSavedState(if: editingDraft != nil && localDraft == nil && encryptedDraft == nil) {
+                            inlineImages += split.images
+                            restoredAttachments.append(contentsOf: split.files)
+            """))
+    }
+
     /// Only a reopened draft leaves one on Gmail; a forward's files are in
     /// the original.
     func testAnEncryptedDraftSaysWhenItsGmailDraftIsKept() {

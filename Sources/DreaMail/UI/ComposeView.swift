@@ -3435,21 +3435,25 @@ struct ComposeView: View {
             // the body cannot show, kept out (decrypted) or not loaded
             // comes back as a file or not at all, and its place goes.
             let split = ComposeInlineImages.split(load.files, order: draftImageOrder)
-            inlineImages += split.images
-            restoredAttachments.append(contentsOf: split.files)
-            if !split.dropped.isEmpty {
-                let fixed = ComposeInlineImages.removingPlaces(body_, split.dropped, caret: bodyCaretUTF16)
-                if load.missing.isEmpty {
-                    setBody(fixed.body, caretUTF16: fixed.caret)
-                } else {
-                    // After a failed download nothing is saved for this.
-                    draftImagePlaces = (body_, fixed.body, draftImageOrder)
-                    draftImageOrder = []
-                    keepingSavedState { setBody(fixed.body, caretUTF16: fixed.caret) }
+            // A Gmail draft already has these files. A copy on this Mac was
+            // saved without them, and a forward is new: those still save.
+            keepingSavedState(if: editingDraft != nil && localDraft == nil && encryptedDraft == nil) {
+                inlineImages += split.images
+                restoredAttachments.append(contentsOf: split.files)
+                if !split.dropped.isEmpty {
+                    let fixed = ComposeInlineImages.removingPlaces(body_, split.dropped, caret: bodyCaretUTF16)
+                    if load.missing.isEmpty {
+                        setBody(fixed.body, caretUTF16: fixed.caret)
+                    } else {
+                        // After a failed download nothing is saved for this.
+                        draftImagePlaces = (body_, fixed.body, draftImageOrder)
+                        draftImageOrder = []
+                        keepingSavedState { setBody(fixed.body, caretUTF16: fixed.caret) }
+                    }
                 }
+                missingAttachments.removeAll { !load.missing.contains($0) }
             }
             prefilledAttachmentNames += split.files.map(\.filename)
-            missingAttachments.removeAll { !load.missing.contains($0) }
             loadingAttachments = false
             if let reason = load.error {
                 error = MissingAttachment.loadFailure(reason)
@@ -3459,11 +3463,13 @@ struct ComposeView: View {
         }
     }
 
-    /// A change that is not the user's: what was saved still counts as saved.
-    private func keepingSavedState(_ change: () -> Void) {
-        let wasSaved = contentFingerprint == lastSavedFingerprint
+    /// A change that is not the user's: what was saved still counts as saved,
+    /// if the saved copy has it too.
+    private func keepingSavedState(if savedCopyHasIt: Bool = true, _ change: () -> Void) {
+        let before = contentFingerprint
         change()
-        if wasSaved { lastSavedFingerprint = contentFingerprint }
+        lastSavedFingerprint = ComposeDrafts.savedFingerprint(
+            lastSavedFingerprint, before: before, after: contentFingerprint, savedCopyHasIt: savedCopyHasIt)
     }
 
     /// Send and schedule wait for the user's choice on missing files.
